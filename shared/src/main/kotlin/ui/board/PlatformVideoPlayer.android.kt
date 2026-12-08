@@ -122,6 +122,7 @@ internal fun NativePlatformVideoPlayer(
     val currentAutoPlay by rememberUpdatedState(options.autoPlay)
     // Read by the panel's listener, so a change of the setting takes effect on the open player (audit 65).
     val currentFollowChrome by rememberUpdatedState(options.controlsFollowChrome)
+    val currentControllerExtent by rememberUpdatedState(options.onControllerExtentKnown)
     LaunchedEffect(mediaItem, player, editing) {
         val activePlayer = player ?: return@LaunchedEffect
         currentCallback(VideoPlayerState.Buffering)
@@ -208,6 +209,15 @@ internal fun NativePlatformVideoPlayer(
                         currentControlsCallback(true)
                     }
                     false
+                }
+                addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                    val report = currentControllerExtent ?: return@addOnLayoutChangeListener
+                    val seekbar = view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_progress)
+                        ?.takeIf { it.isShown } ?: return@addOnLayoutChangeListener
+                    val bounds = android.graphics.Rect()
+                    seekbar.getDrawingRect(bounds)
+                    (view as android.view.ViewGroup).offsetDescendantRectToMyCoords(seekbar, bounds)
+                    report((view.height - bounds.top).coerceAtLeast(0))
                 }
             }
         },

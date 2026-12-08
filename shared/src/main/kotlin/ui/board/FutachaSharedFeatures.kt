@@ -219,7 +219,6 @@ internal fun ProvideFutachaSharedFeatures(
     var settingsPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     var closedBatch by remember { mutableStateOf<com.valoser.futacha.shared.compat.ClosedTabBatch?>(null) }
     val notifications = remember { mutableStateListOf<String>() }
-    val notification = notifications.firstOrNull()
     val scope = rememberCoroutineScope()
     val features = remember(store, preferencesState, httpClient, activeRepository, fileSystem, cookieRepository, appVersion, appStateStore) {
         FutachaSharedFeatures(store, preferencesState, httpClient, activeRepository, fileSystem,
@@ -234,10 +233,41 @@ internal fun ProvideFutachaSharedFeatures(
     CompatForegroundLifecycleEffect { foreground = it }
     val noticeLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
     val noticeUnlocked by (noticeLock?.sessionUnlocked?.collectAsState() ?: remember { mutableStateOf(true) })
-    LaunchedEffect(closedBatch, foreground, noticeUnlocked) {
-        if (closedBatch != null && foreground && noticeUnlocked) {
-            delay(features.intValue("control", "controlCloseToastDuration", 1000..30000)?.toLong() ?: 7000L)
-            closedBatch = null
+    // Owner 2026-12-09 (standard components): the notices go through one SnackbarHostState, shown in the screen's own
+    // Scaffold snackbar slot (FutachaScreenSnackbarHost), so they queue, sit above the screen's bottom bars, never
+    // overlap the screen's own snackbar, and a plain notice hides by itself (Long, which TalkBack's timeouts lengthen).
+    val sharedSnackbar = remember { FutachaSharedSnackbar() }
+    // A batch already restored (from the tab list) is no longer offered.
+    val offeredBatch = closedBatch?.takeUnless(features.closedTabsUndo::isRestored)
+    LaunchedEffect(offeredBatch, foreground, noticeUnlocked) {
+        val batch = offeredBatch ?: return@LaunchedEffect
+        if (!foreground || !noticeUnlocked) return@LaunchedEffect
+        // The undo comes before a notice on screen; that notice is shown again after it.
+        sharedSnackbar.pushAside()
+        val result = kotlinx.coroutines.withTimeoutOrNull(
+            features.intValue("control", "controlCloseToastDuration", 1000..30000)?.toLong() ?: 7000L
+        ) {
+            sharedSnackbar.state.showSnackbar(
+                message = "タブを閉じました",
+                actionLabel = "元に戻す",
+                duration = SnackbarDuration.Indefinite
+            )
+        }
+        if (result == SnackbarResult.ActionPerformed) {
+            try { features.closedTabsUndo.restore(store, batch) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { notifications.add("タブを復元できませんでした") }
+        }
+        closedBatch = null
+    }
+    LaunchedEffect(foreground, noticeUnlocked) {
+        if (!foreground || !noticeUnlocked) return@LaunchedEffect
+        while (true) {
+            val message = snapshotFlow { notifications.firstOrNull() }.first { it != null } ?: continue
+            val shown = sharedSnackbar.state.showSnackbar(message, duration = SnackbarDuration.Long)
+            // A notice the undo pushed aside is shown again; one seen to its end or closed is done.
+            val pushedAside = shown == SnackbarResult.Dismissed && sharedSnackbar.pushedAside(message)
+            if (!pushedAside && notifications.firstOrNull() == message) notifications.removeAt(0)
         }
     }
     val refreshEnabled by remember(preferencesState) {
@@ -307,26 +337,15 @@ internal fun ProvideFutachaSharedFeatures(
     ) {
         MaterialTheme(typography = compatibilityTypography(font, MaterialTheme.typography)) {
         com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, appStateStore, compatibilityMode = false) {
+        CompositionLocalProvider(LocalFutachaSharedSnackbar provides sharedSnackbar) {
         Box(Modifier.fillMaxSize()) {
             content()
-            // A batch already restored (from the tab list) is no longer offered here.
-            val offeredBatch = closedBatch?.takeUnless(features.closedTabsUndo::isRestored)
-            if (foreground && noticeUnlocked && (offeredBatch != null || notification != null)) Snackbar(
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp),
-                action = { if (offeredBatch != null) TextButton(
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inversePrimary),
-                    modifier = Modifier.testTag("futacha-closed-tabs-undo"),
-                    onClick = {
-                    val batch = offeredBatch
-                    scope.launch {
-                        try { features.closedTabsUndo.restore(store, batch); closedBatch = null }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { notifications.add("タブを復元できませんでした"); closedBatch = null }
-                    }
-                }) { Text("元に戻す") } },
-                dismissAction = { if (offeredBatch == null) TextButton(onClick = { if (notifications.isNotEmpty()) notifications.removeAt(0) },
-                    modifier = Modifier.testTag("futacha-notice-dismiss")) { Text("閉じる") } }
-            ) { Text(if (offeredBatch != null) "タブを閉じました" else notification.orEmpty()) }
+            // No futacha screen's Scaffold shows the notices (a dialog-only host, a test): shown here as before.
+            if (sharedSnackbar.screenHosts == 0) FutachaSharedSnackbarHost(
+                sharedSnackbar,
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(8.dp)
+            )
+        }
         }
         settingsPaths.lastOrNull()?.let { path ->
             val close = { settingsPaths = settingsPaths.dropLast(1) }
@@ -361,5 +380,66 @@ internal fun ProvideFutachaSharedFeatures(
         }
         }
         }
+    }
+}
+
+/** ふたちゃ's notices (owner 2026-12-09: standard components): one SnackbarHostState for every screen. */
+internal class FutachaSharedSnackbar {
+    val state = SnackbarHostState()
+    /** How many futacha screens show it in their Scaffold now. */
+    var screenHosts by mutableIntStateOf(0)
+    private var pushedAsideMessage: String? = null
+
+    /** Dismisses a plain notice for the tab undo; [pushedAside] then says it is to be shown again. */
+    fun pushAside() {
+        val data = state.currentSnackbarData ?: return
+        if (data.visuals.actionLabel != null) return
+        pushedAsideMessage = data.visuals.message
+        data.dismiss()
+    }
+
+    fun pushedAside(message: String): Boolean = (pushedAsideMessage == message).also { pushedAsideMessage = null }
+}
+
+internal val LocalFutachaSharedSnackbar = staticCompositionLocalOf<FutachaSharedSnackbar?> { null }
+
+/**
+ * A futacha screen's Scaffold snackbar slot: its own snackbars, and ふたちゃ's shared notices above them (the two never
+ * overlap). Outside ふたちゃ's host it is a plain SnackbarHost.
+ */
+@Composable
+internal fun FutachaScreenSnackbarHost(screenState: SnackbarHostState) {
+    val shared = LocalFutachaSharedSnackbar.current
+    Column {
+        if (shared != null) {
+            DisposableEffect(shared) {
+                shared.screenHosts++
+                onDispose { shared.screenHosts-- }
+            }
+            FutachaSharedSnackbarHost(shared)
+        }
+        SnackbarHost(screenState)
+    }
+}
+
+@Composable
+private fun FutachaSharedSnackbarHost(shared: FutachaSharedSnackbar, modifier: Modifier = Modifier) {
+    SnackbarHost(shared.state, modifier) { data ->
+        val undo = data.visuals.actionLabel
+        Snackbar(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            action = {
+                if (undo != null) TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inversePrimary),
+                    modifier = Modifier.testTag("futacha-closed-tabs-undo"),
+                    onClick = { data.performAction() }
+                ) { Text(undo) }
+            },
+            dismissAction = {
+                if (undo == null) TextButton(onClick = { data.dismiss() }, modifier = Modifier.testTag("futacha-notice-dismiss")) {
+                    Text("閉じる")
+                }
+            }
+        ) { Text(data.visuals.message) }
     }
 }

@@ -14,14 +14,17 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.ui.board.ThreadMediaPreviewDialogFrame
+import com.valoser.futacha.shared.ui.board.ThreadMediaPreviewPager
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
-/** ふたちゃ's viewer: the page follows the finger and slides like としあき(仮)'s, and the arrow buttons are gone. */
+/**
+ * ふたちゃ's viewer: the page follows the finger and slides like としあき(仮)'s, and the arrow buttons are gone. Since the
+ * owner report 2026-12-09 the viewer is a HorizontalPager: attachment 0 is red, its next (1) green, its previous (2) blue.
+ */
 class FutachaViewerSwipeTransitionInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val next = AtomicInteger()
@@ -29,15 +32,16 @@ class FutachaViewerSwipeTransitionInstrumentedTest {
 
     private fun show(total: Int = 3) {
         rule.setContent { MaterialTheme {
-            ThreadMediaPreviewDialogFrame(
-                navigationKey = "page",
+            ThreadMediaPreviewPager(
+                pageCount = total,
+                currentIndex = 0,
                 onDismiss = {},
                 onNavigateNext = { next.incrementAndGet() },
-                onNavigatePrevious = { previous.incrementAndGet() },
-                canNavigate = total > 1,
-                previousPreview = { Box(Modifier.fillMaxSize().background(Color.Blue)) },
-                nextPreview = { Box(Modifier.fillMaxSize().background(Color.Green)) }
-            ) { Box(Modifier.fillMaxSize().background(Color.Red)) }
+                onNavigatePrevious = { previous.incrementAndGet() }
+            ) { page, _, _, _ ->
+                val colour = when (page.index) { 0 -> Color.Red; 1 -> Color.Green; else -> Color.Blue }
+                Box(Modifier.fillMaxSize().background(colour))
+            }
         } }
         rule.waitForIdle()
     }
@@ -63,7 +67,9 @@ class FutachaViewerSwipeTransitionInstrumentedTest {
         val y = display.heightPixels / 2f
         val downTime = android.os.SystemClock.uptimeMillis()
         motion(android.view.MotionEvent.ACTION_DOWN, downTime, w * 0.7f, y)
-        for (i in 1..10) { Thread.sleep(16); motion(android.view.MotionEvent.ACTION_MOVE, downTime, w * 0.7f - w * 0.04f * i, y) }
+        // 60% of the width: since the pager's own fling (owner 2026-12-09: standard components) a slow drag turns the page
+        // once past half of it (the finger is held still below, so the release has no speed).
+        for (i in 1..10) { Thread.sleep(16); motion(android.view.MotionEvent.ACTION_MOVE, downTime, w * 0.7f - w * 0.06f * i, y) }
         Thread.sleep(400)
         rule.waitForIdle()
         val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
@@ -75,18 +81,22 @@ class FutachaViewerSwipeTransitionInstrumentedTest {
             android.graphics.Color.red(left) > 200 && android.graphics.Color.green(left) < 60)
         assertEquals("Nothing turns while the finger is down", 0, next.get())
         screenshot("during-swipe")
-        motion(android.view.MotionEvent.ACTION_UP, downTime, w * 0.3f, y)
+        motion(android.view.MotionEvent.ACTION_UP, downTime, w * 0.1f, y)
         rule.waitUntil(3000) { next.get() == 1 }
         rule.waitForIdle()
         assertEquals("Releasing past the threshold turns to the next attachment once", 1, next.get())
         assertEquals(0, previous.get())
         rule.onNodeWithTag("futacha-media-preview-next-page", useUnmergedTree = true).assertDoesNotExist()
         // The slide may still be settling when the turn is reported (12-4: one shard run on the x86_64 emulator); look
-        // again for up to 3 s. The colour condition is unchanged.
+        // again for up to 3 s. Since the pager (owner report 2026-12-09) the page that slid in is the shown page, so the
+        // centred page is the next attachment (green), and it fills the screen from 20% to 80% of its width.
         fun centred(): Pair<Boolean, Int> {
             val after = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            val centre = after.getPixel(after.width / 2, after.height / 2)
-            return (android.graphics.Color.red(centre) > 200 && android.graphics.Color.green(centre) < 60) to centre
+            val y = after.height / 2
+            val pixels = listOf(after.getPixel(after.width / 2, y), after.getPixel((w * 0.2f).toInt(), y),
+                after.getPixel((w * 0.8f).toInt(), y))
+            fun green(pixel: Int) = android.graphics.Color.green(pixel) > 100 && android.graphics.Color.red(pixel) < 60
+            return pixels.all(::green) to (pixels.firstOrNull { !green(it) } ?: pixels.first())
         }
         val settleDeadline = android.os.SystemClock.uptimeMillis() + 3_000
         var seen = centred()
@@ -98,10 +108,17 @@ class FutachaViewerSwipeTransitionInstrumentedTest {
         screenshot("after-swipe")
     }
 
-    @Test fun aShortDragSpringsBack() {
+    @Test fun aShortSlowDragSpringsBack() {
         show()
         val page = rule.onNodeWithTag("futacha-media-preview-page", useUnmergedTree = true)
-        page.performTouchInput { down(center); moveBy(Offset(60f, 0f)); moveBy(Offset(-50f, 0f)); up() }
+        // Since the pager's own fling (owner 2026-12-09: standard components) a quick flick turns the page, so the drag
+        // here is short and slow: 60px right in 6 steps of 100ms, then held still before the release.
+        page.performTouchInput {
+            down(center)
+            repeat(6) { moveBy(Offset(10f, 0f), delayMillis = 100) }
+            moveBy(Offset.Zero, delayMillis = 300)
+            up()
+        }
         rule.waitForIdle()
         assertEquals(0, next.get() + previous.get())
         rule.onNodeWithTag("futacha-media-preview-previous-page", useUnmergedTree = true).assertDoesNotExist()

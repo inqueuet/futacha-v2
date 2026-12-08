@@ -66,8 +66,9 @@ class ThreadFeedbackInstrumentedTest {
     @Test fun fullImagePreviewOffersReturnToTheResponseAndAnExternalBrowser() {
         var returned = false
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            ImagePreviewDialog(MediaPreviewEntry("https://www.example.com/b/src/100.jpg", MediaType.Image, "96", "画像"),
-                currentIndex = 0, totalCount = 1, onDismiss = {}, onNavigateNext = {}, onNavigatePrevious = {},
+            val entry = MediaPreviewEntry("https://www.example.com/b/src/100.jpg", MediaType.Image, "96", "画像")
+            ThreadMediaPreviewDialog(ThreadMediaPreviewDialogState(entry, 0, 1, isSaveEnabled = false, isSaveInProgress = false),
+                entries = listOf(entry), onDismiss = {}, onNavigateNext = {}, onNavigatePrevious = {}, onSave = null,
                 onShowPost = { returned = true })
         } } }
         rule.onNodeWithText("ブラウザで開く").assertIsDisplayed()
@@ -273,6 +274,42 @@ class ThreadFeedbackInstrumentedTest {
         rule.runOnIdle { preferences.value = mapOf("compat.control.controlPostTapBehavior" to "legacy") }
         rule.onNodeWithText("BODY TARGET").performTouchInput { click() }
         assertEquals(1, related)
+    }
+
+    /**
+     * タッチでスクロール used to fire only between posts: the posts' own tap detectors took every tap on them. Since the
+     * owner's standard-components work (2026-12-09) it comes through the post's tap, so a tap on a post body scrolls.
+     */
+    @Test fun touchScrollWorksOnAPostBody() {
+        val preferences = mutableStateOf(mapOf("compat.control.controlTouchScroll" to "ON"))
+        val posts = (1..40).map { n ->
+            Post("$n", author = null, subject = null, timestamp = "", messageHtml = "BODY $n<br>line two<br>line three",
+                imageUrl = null, thumbnailUrl = null)
+        }
+        lateinit var list: androidx.compose.foundation.lazy.LazyListState
+        rule.setContent { MaterialTheme {
+            val features = remember { FutachaSharedFeatures(store, preferences, null, null, null, null, "1", {}) }
+            list = androidx.compose.foundation.lazy.rememberLazyListState()
+            CompositionLocalProvider(LocalFutachaSharedFeatures provides features, LocalFutachaImageLoader provides loader,
+                LocalFutachaCatalogImageLoader provides loader) {
+                ThreadContent(page = ThreadPage("1", null, null, null, posts), embeddedHtml = emptyList(), summaryState = null,
+                    listState = list, saidaneOverrides = emptyMap(), searchHighlightRanges = emptyMap(),
+                    onPostLongPress = {}, onQuoteRequestedForPost = {}, onSaidaneClick = {}, onUrlClick = {}, onRefresh = {},
+                    isRefreshing = false)
+            }
+        } }
+        rule.waitForIdle()
+        val lowerBody = rule.onAllNodesWithText("BODY", substring = true).fetchSemanticsNodes()
+            .last { it.boundsInRoot.top > 0f }
+        val listBounds = rule.onNodeWithTag("thread-content-list").fetchSemanticsNode().boundsInRoot
+        assertTrue("a post body must lie in the lower part of the list", lowerBody.boundsInRoot.center.y > listBounds.center.y)
+        val before = rule.runOnIdle { list.firstVisibleItemIndex }
+        rule.onNodeWithTag("thread-content-list").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(lowerBody.boundsInRoot.left + 20f - listBounds.left,
+                lowerBody.boundsInRoot.center.y - listBounds.top))
+        }
+        rule.waitForIdle()
+        assertTrue("a tap on a lower post body scrolls down", rule.runOnIdle { list.firstVisibleItemIndex } > before)
     }
 
     @Test fun packagedTutorialImageDecodesWithoutANetworkFetcher() = runBlocking {

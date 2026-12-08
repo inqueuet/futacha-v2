@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
@@ -38,13 +39,22 @@ internal fun futaberSwipeIsVertical(dx: Float, dy: Float, slopPx: Float): Boolea
 /**
  * Watches the drags of what it is put on without taking them: taps, long presses and the list's vertical scroll work
  * as before. Only a swipe that [futaberSwipeDecision] accepts is taken (and the rest of that touch with it).
+ *
+ * [yieldToChildren] (ふたちゃ only, owner 2026-12-09: standard components): the moves are read after the children, in
+ * the normal order, and a move a child already used (a horizontal scroller, a drag) ends the watch, as Compose's own
+ * drag detectors do. Off (ふたばー風) every move is read before the children, as before.
  */
 @Suppress("ModifierFactoryExtensionFunction") // Remembers gesture state; a Modifier.Node rewrite is a Phase 12 candidate.
 @Composable
-internal fun rememberFutaberSwipeModifier(enabled: Boolean, onSwipe: (FutaberSwipe) -> Unit): Modifier {
+internal fun rememberFutaberSwipeModifier(
+    enabled: Boolean,
+    yieldToChildren: Boolean = false,
+    onSwipe: (FutaberSwipe) -> Unit
+): Modifier {
     if (!enabled) return Modifier
     val latest by rememberUpdatedState(onSwipe)
-    return Modifier.pointerInput(Unit) {
+    val movePass = if (yieldToChildren) PointerEventPass.Main else PointerEventPass.Initial
+    return Modifier.pointerInput(yieldToChildren) {
         val edgePx = FUTABER_SWIPE_EDGE_DP.dp.toPx()
         val triggerPx = FUTABER_SWIPE_TRIGGER_DP.dp.toPx()
         awaitEachGesture {
@@ -52,11 +62,14 @@ internal fun rememberFutaberSwipeModifier(enabled: Boolean, onSwipe: (FutaberSwi
             var dx = 0f
             var dy = 0f
             while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val event = awaitPointerEvent(movePass)
                 // A second finger is a pinch, not a swipe.
                 if (event.changes.count { it.pressed } > 1) return@awaitEachGesture
                 val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                 if (!change.pressed) return@awaitEachGesture
+                // Only a used move counts: the first event read here is the touch-down's own Main pass, which a tap
+                // detector below has consumed.
+                if (yieldToChildren && event.type == PointerEventType.Move && change.isConsumed) return@awaitEachGesture
                 val delta = change.positionChange()
                 dx += delta.x
                 dy += delta.y

@@ -345,11 +345,22 @@ internal fun FutachaThreadFeatureHost(
         if (!automatic || threadGone) { automatic = false; return@LaunchedEffect }
         if (!isForeground) return@LaunchedEffect
         var reloadedFrom: ThreadUiState? = null
+        // Owner 2026-12-09 (standard components): one step a frame, at the setting's speed (scrollPixels every
+        // scrollDelay ms), instead of a jump every scrollDelay ms.
+        var lastFrameNanos = 0L
         while (isActive) {
-            delay(scrollDelay)
-            if (Clock.System.now().toEpochMilliseconds() - touchedAt < 5_000 || listState.isScrollInProgress) continue
-            if (listState.canScrollForward) listState.scrollBy(scrollPixels)
-            else { delay(12_000); if (isActive && Clock.System.now().toEpochMilliseconds() - touchedAt >= 5_000) {
+            if (Clock.System.now().toEpochMilliseconds() - touchedAt < 5_000 || listState.isScrollInProgress) {
+                lastFrameNanos = 0L
+                delay(scrollDelay)
+                continue
+            }
+            val frameNanos = withFrameNanos { it }
+            val elapsedMillis = if (lastFrameNanos == 0L) 0f else (frameNanos - lastFrameNanos) / 1_000_000f
+            lastFrameNanos = frameNanos
+            if (listState.canScrollForward) {
+                listState.scrollBy(futachaAutoScrollStep(scrollPixels, scrollDelay, elapsedMillis))
+            }
+            else { lastFrameNanos = 0L; delay(12_000); if (isActive && Clock.System.now().toEpochMilliseconds() - touchedAt >= 5_000) {
                 val shown = latestState
                 if (futachaAutoReloadConfirmsGone(reloadedFrom, shown) { repository.probeThreadGone(sourceUrl) }) {
                     goneConfirmedFor = shown
@@ -559,3 +570,7 @@ internal fun FutachaThreadFeatureHost(
 internal val LocalFutachaStaticThreadView = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 internal const val FUTACHA_CLOSE_WHILE_SENDING_NOTICE = "返信を送信中です。終わってから閉じてください"
+
+/** The auto-scroll's step for one frame: [pixels] every [delayMillis], spread over [elapsedMillis] (a frame's length). */
+internal fun futachaAutoScrollStep(pixels: Float, delayMillis: Long, elapsedMillis: Float): Float =
+    if (delayMillis <= 0L || elapsedMillis <= 0f) 0f else pixels * (elapsedMillis.coerceAtMost(100f) / delayMillis)

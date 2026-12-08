@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -58,20 +59,32 @@ internal suspend fun relatedCompatPosts(postNo: String, posts: List<CompatPostSn
     }.distinctBy { it.postNo }
 }
 
-/** Does not consume taps, links, media gestures or scrolling. */
+/**
+ * Does not consume taps, links, media gestures or scrolling. Owner 2026-12-09 (standard components): the press is an
+ * interaction source's PressInteraction, drawn by Material's ripple in [color], as a clickable's would be; the touch is
+ * only watched, because the post's own tap and long press (and its links) keep it.
+ */
 internal fun Modifier.postPressFeedback(identity: String, color: Color): Modifier = composed {
-    var pressed by remember(identity) { mutableStateOf(false) }
-    this.background(if (pressed) color else Color.Transparent).pointerInput(identity) {
+    val interactionSource = remember(identity) { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    this.indication(interactionSource, androidx.compose.material3.ripple(color = color)).pointerInput(identity) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false,
                 pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-            pressed = true
+            val press = androidx.compose.foundation.interaction.PressInteraction.Press(down.position)
+            interactionSource.tryEmit(press)
+            var released = false
             try {
                 do {
                     val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    if (event.changes.any { (it.position - down.position).getDistance() > viewConfiguration.touchSlop }) pressed = false
-                } while (event.changes.any { it.pressed })
-            } finally { pressed = false }
+                    if (event.changes.any { (it.position - down.position).getDistance() > viewConfiguration.touchSlop }) break
+                    released = event.changes.none { it.pressed }
+                } while (!released)
+            } finally {
+                interactionSource.tryEmit(
+                    if (released) androidx.compose.foundation.interaction.PressInteraction.Release(press)
+                    else androidx.compose.foundation.interaction.PressInteraction.Cancel(press)
+                )
+            }
         }
     }
 }

@@ -99,4 +99,15 @@ class ThreadDrawerBackAnimationCallbackTest {
             assertEquals(1, backs)
         } finally { CompatBackGestureBus.unregister(owner) }
     }
+
+    @Test
+    fun onlyFutachaReleasesTheHookWhenNoThreadIsRegistered() {
+        com.valoser.futacha.shared.compat.ExperienceProfile.entries.forEach { profile ->
+            assertEquals(true, isCompatBackAnimationCallbackWanted(profile, threadRegistered = true))
+            assertEquals(
+                profile != com.valoser.futacha.shared.compat.ExperienceProfile.FUTACHA,
+                isCompatBackAnimationCallbackWanted(profile, threadRegistered = false)
+            )
+        }
+    }
 }

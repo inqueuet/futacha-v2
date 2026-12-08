@@ -46,4 +46,24 @@ class CompatBackGestureBusTest {
             CompatBackGestureBus.unregister(second)
         }
     }
+
+    @Test
+    fun registeredFollowsTheCurrentOwnerOnly() {
+        val first = Any()
+        val second = Any()
+        try {
+            assertFalse(CompatBackGestureBus.registered.value)
+            CompatBackGestureBus.register(first) { true }
+            assertTrue(CompatBackGestureBus.registered.value)
+            CompatBackGestureBus.register(second) { true }
+            // An old screen's disposal after its successor registered keeps the successor.
+            CompatBackGestureBus.unregister(first)
+            assertTrue(CompatBackGestureBus.registered.value)
+            CompatBackGestureBus.unregister(second)
+            assertFalse(CompatBackGestureBus.registered.value)
+        } finally {
+            CompatBackGestureBus.unregister(first)
+            CompatBackGestureBus.unregister(second)
+        }
+    }
 }

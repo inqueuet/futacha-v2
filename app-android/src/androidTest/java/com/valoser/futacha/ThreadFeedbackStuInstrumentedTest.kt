@@ -51,7 +51,7 @@ class ThreadFeedbackStuInstrumentedTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.3f)) {
                 MaterialTheme { Box(Modifier.fillMaxWidth().then(if (compact) Modifier.height(600.dp) else Modifier.fillMaxHeight()).testTag("board-viewport")) {
                     when (mode) {
-                        "futacha" -> BoardManagementBoardList(shown, false, false, false, {},
+                        "futacha" -> BoardManagementBoardList(shown, false, false,
                             BoardManagementBoardListCallbacks({}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }),
                             modifier = Modifier.fillMaxSize().navigationBarsPadding().testTag("board-list"), bottomAligned = bottom)
                         "toshiaki" -> CompatibilityProfileTheme(null) {

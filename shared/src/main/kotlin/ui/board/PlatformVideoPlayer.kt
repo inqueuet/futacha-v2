@@ -15,7 +15,12 @@ data class VideoPlaybackOptions(
     /** How long the playing video's control panel stays before hiding; 0 keeps it, null is the platform's own (Android). */
     val controlsAutoHideMillis: Int? = null,
     /** The panel's own show/hide is reported through onControlsVisibilityChanged, so the screen's bars follow it (Android). */
-    val controlsFollowChrome: Boolean = false
+    val controlsFollowChrome: Boolean = false,
+    /**
+     * Android, ふたちゃ only (owner 2026-12-09: standard components): how far the native panel's seekbar top is above
+     * the player's bottom edge, in pixels, reported after each layout of the shown panel.
+     */
+    val onControllerExtentKnown: ((Int) -> Unit)? = null
 )
 
 val LocalVideoPlaybackOptions = staticCompositionLocalOf<VideoPlaybackOptions?> { null }

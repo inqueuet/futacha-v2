@@ -359,8 +359,6 @@ internal fun BoardManagementBoardList(
     boards: List<BoardSummary>,
     isDeleteMode: Boolean,
     isReorderMode: Boolean,
-    isDrawerOpen: Boolean,
-    onDismissDrawerTap: () -> Unit,
     boardListCallbacks: BoardManagementBoardListCallbacks,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(vertical = 12.dp),
@@ -384,13 +382,7 @@ internal fun BoardManagementBoardList(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.pointerInput(isDrawerOpen) {
-            if (!isDrawerOpen) return@pointerInput
-            awaitPointerEventScope {
-                awaitFirstDown()
-                onDismissDrawerTap()
-            }
-        },
+        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp,
             if (bottomAligned) Alignment.Bottom else Alignment.Top),
         contentPadding = contentPadding
@@ -568,7 +560,7 @@ internal fun BoardManagementScaffold(
     ) {
         Scaffold(
             modifier = modifier,
-            snackbarHost = { SnackbarHost(bindings.snackbarHostState) },
+            snackbarHost = { FutachaScreenSnackbarHost(bindings.snackbarHostState) },
             topBar = {
                 BoardManagementTopBar(
                     chromeState = bindings.chromeState,
@@ -584,8 +576,6 @@ internal fun BoardManagementScaffold(
                 boards = bindings.boards,
                 isDeleteMode = bindings.isDeleteMode,
                 isReorderMode = bindings.isReorderMode,
-                isDrawerOpen = bindings.isDrawerOpen,
-                onDismissDrawerTap = bindings.onDismissDrawerTap,
                 boardListCallbacks = bindings.boardListCallbacks,
                 modifier = Modifier
                     .fillMaxSize()

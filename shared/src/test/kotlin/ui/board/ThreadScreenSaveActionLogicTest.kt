@@ -75,9 +75,6 @@ class ThreadScreenSaveActionLogicTest {
                 totalCount = 2,
                 isSaveEnabled = true,
                 isSaveInProgress = false
-            ,
-                previousEntry = entries[0],
-                nextEntry = entries[0]
             ),
             resolveThreadMediaPreviewDialogState(
                 state = opened,
@@ -146,9 +143,6 @@ class ThreadScreenSaveActionLogicTest {
                 totalCount = 2,
                 isSaveEnabled = false,
                 isSaveInProgress = true
-            ,
-                previousEntry = entries[0],
-                nextEntry = entries[0]
             ),
             resolveThreadMediaPreviewDialogState(
                 state = opened,

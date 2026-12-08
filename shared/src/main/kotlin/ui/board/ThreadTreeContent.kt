@@ -212,11 +212,6 @@ internal fun ThreadTreeContent(
         itemsBeforePosts = itemsBeforePosts,
         listState = listState
     )
-    val edgeSwipeRefreshBinding = rememberEdgeSwipeRefreshBinding(
-        listState = listState,
-        isRefreshing = isRefreshing,
-        animationLabel = "threadTreeOverscroll"
-    )
     val showQuotePreview = buildThreadScreenQuotePreviewPresenter(
         isScrolling = { listState.isScrollInProgress },
         posterIdLabels = posterIdLabels,
@@ -224,22 +219,19 @@ internal fun ThreadTreeContent(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        val touchScroll = rememberFutachaTouchScroll(listState)
+        androidx.compose.runtime.CompositionLocalProvider(LocalFutachaTouchScrollTap provides touchScroll?.let { it::onPostTap }) {
+        FutachaPullRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            isAtBottom = { !listState.canScrollForward },
+            modifier = Modifier.fillMaxSize()
+        ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("thread-content-list")
-                    .futachaTouchScroll(listState)
-                    .offset { IntOffset(0, edgeSwipeRefreshBinding.visualState.overscrollOffset.value.toInt()) }
-                    .edgeSwipeRefresh(
-                        isRefreshing = isRefreshing,
-                        isAtTop = edgeSwipeRefreshBinding.edgeState.isAtTop,
-                        isAtBottom = edgeSwipeRefreshBinding.edgeState.isAtBottom,
-                        maxOverscrollPx = edgeSwipeRefreshBinding.metrics.maxOverscrollPx,
-                        refreshTriggerPx = edgeSwipeRefreshBinding.metrics.refreshTriggerPx,
-                        onOverscrollTargetChanged = edgeSwipeRefreshBinding.visualState::onOverscrollTargetChanged,
-                        onRefresh = onRefresh
-                    ),
+                    .then(touchScroll?.modifier ?: Modifier),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(0.dp),
                 contentPadding = PaddingValues(
@@ -394,6 +386,7 @@ internal fun ThreadTreeContent(
                     .align(Alignment.CenterEnd)
                     .padding(vertical = 12.dp, horizontal = 4.dp)
             )
+        }
         }
     }
     quotePreviewState?.let { state ->

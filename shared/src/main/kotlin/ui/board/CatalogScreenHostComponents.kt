@@ -65,7 +65,7 @@ internal fun CatalogScreenScaffold(
     ) {
         Scaffold(
             modifier = modifier,
-            snackbarHost = { SnackbarHost(bindings.snackbarHostState) },
+            snackbarHost = { FutachaScreenSnackbarHost(bindings.snackbarHostState) },
             topBar = {
                 CatalogTopBar(
                     board = bindings.board,
@@ -94,13 +94,6 @@ internal fun CatalogScreenScaffold(
             val contentModifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .pointerInput(bindings.isDrawerOpen) {
-                    if (!bindings.isDrawerOpen) return@pointerInput
-                    awaitPointerEventScope {
-                        awaitFirstDown()
-                        bindings.coroutineScope.launch { bindings.drawerState.close() }
-                    }
-                }
             when (val state = bindings.uiState) {
                 CatalogUiState.Loading -> LoadingCatalog(modifier = contentModifier)
                 is CatalogUiState.Error -> CatalogError(message = state.message, modifier = contentModifier)

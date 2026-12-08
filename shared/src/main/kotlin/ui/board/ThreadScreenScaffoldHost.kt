@@ -74,8 +74,11 @@ internal fun ThreadScreenScaffoldHost(
     // as in ふたばー風. The left edge still opens the history. Default ON.
     val swipeToCatalog = LocalFutachaSharedFeatures.current
         ?.value("control", com.valoser.futacha.shared.ui.compat.FUTACHA_SWIPE_TO_CATALOG_PREFERENCE_KEY) != "OFF"
+    // Owner 2026-12-09 (standard components): only the content area watches for it, after its children, so a sideways
+    // scroll or a tab drag in the tab strip or the action bar is never taken as going back.
     val swipeModifier = com.valoser.futacha.shared.ui.futaber.rememberFutaberSwipeModifier(
-        enabled = swipeToCatalog && !bindings.isDrawerOpen() && !bindings.isSearchActive
+        enabled = swipeToCatalog && !bindings.isDrawerOpen() && !bindings.isSearchActive,
+        yieldToChildren = true
     ) { swipe ->
         when (swipe) {
             com.valoser.futacha.shared.ui.futaber.FutaberSwipe.EdgeRight -> bindings.topBarCallbacks.onOpenHistory()
@@ -109,8 +112,8 @@ internal fun ThreadScreenScaffoldHost(
             }
         ) {
             Scaffold(
-                modifier = bindings.modifier.then(swipeModifier),
-                snackbarHost = { SnackbarHost(bindings.snackbarHostState) },
+                modifier = bindings.modifier,
+                snackbarHost = { FutachaScreenSnackbarHost(bindings.snackbarHostState) },
                 topBar = {
                     MaterialTheme(
                         colorScheme = bindings.appColorScheme,
@@ -165,13 +168,7 @@ internal fun ThreadScreenScaffoldHost(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .testTag("futacha-thread-content")
-                    .pointerInput(bindings.isDrawerOpen()) {
-                        if (!bindings.isDrawerOpen()) return@pointerInput
-                        awaitPointerEventScope {
-                            awaitFirstDown()
-                            bindings.onDismissDrawerTap()
-                        }
-                    }
+                    .then(swipeModifier)
                     .background(MaterialTheme.colorScheme.background)
 
                 Box(modifier = contentModifier) {

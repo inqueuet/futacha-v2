@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -38,23 +39,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import androidx.compose.ui.window.Dialog
@@ -102,64 +114,61 @@ internal fun ThreadMediaPreviewBottomActions(
 @Composable
 internal fun ThreadMediaPreviewDialog(
     state: ThreadMediaPreviewDialogState,
+    entries: List<MediaPreviewEntry>,
     onDismiss: () -> Unit,
     onNavigateNext: () -> Unit,
     onNavigatePrevious: () -> Unit,
-    onSave: (MediaPreviewEntry) -> Unit,
+    onSave: ((MediaPreviewEntry) -> Unit)?,
     onImageSearch: ((MediaPreviewEntry) -> Unit)? = null,
     onShowPost: ((MediaPreviewEntry) -> Unit)? = null,
     onCopyImage: ((MediaPreviewEntry) -> Unit)? = null
 ) {
-    val trackedDismiss = {
-        onDismiss()
-    }
-    val trackedNext = {
-        onNavigateNext()
-    }
-    val trackedPrevious = {
-        onNavigatePrevious()
-    }
-    // Remembered here, above the image and video dialogs, so turning to a video keeps a copy in progress and its notice
-    // (re-audit M26: the image dialog left, and the copy stopped without a word).
-    val copyImage: (() -> Unit)? = onCopyImage
-        ?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(state.entry.url) }
-        ?.let { copy -> { copy(state.entry) } }
-    when (state.entry.mediaType) {
-        MediaType.Image -> {
-            val displayTitle by rememberMediaPreviewDisplayTitle(state.entry)
-            ImagePreviewDialog(
-                entry = state.entry,
-                displayTitle = displayTitle,
-                currentIndex = state.currentIndex,
-                totalCount = state.totalCount,
-                onDismiss = trackedDismiss,
-                onNavigateNext = trackedNext,
-                onNavigatePrevious = trackedPrevious,
-                onSave = { onSave(state.entry) },
-                onShowPost = onShowPost?.let { show -> { show(state.entry) } },
-                onImageSearch = onImageSearch?.let { search -> { search(state.entry) } },
-                isSaveEnabled = state.isSaveEnabled,
-                isSaveInProgress = state.isSaveInProgress,
-                copyImage = copyImage,
-                previousEntry = state.previousEntry,
-                nextEntry = state.nextEntry
+    // One Dialog hosts every attachment in a HorizontalPager, as in the other modes (owner report 2026-12-09). The copy in
+    // progress and its notice live above this dialog, so turning to a video does not stop them (re-audit M26).
+    ThreadMediaPreviewPager(
+        pageCount = entries.size,
+        currentIndex = state.currentIndex,
+        onDismiss = onDismiss,
+        onNavigateNext = onNavigateNext,
+        onNavigatePrevious = onNavigatePrevious
+    ) { page, isSettled, previewSize, turn ->
+        val entry = entries.getOrNull(page.index) ?: return@ThreadMediaPreviewPager
+        val isSaveEnabled = isThreadMediaPreviewSaveEnabled(entry, state.isSaveInProgress)
+        when (entry.mediaType) {
+            MediaType.Image -> {
+                val displayTitle by rememberMediaPreviewDisplayTitle(entry)
+                ImagePreviewPage(
+                    entry = entry,
+                    displayTitle = displayTitle,
+                    currentIndex = page.index,
+                    totalCount = entries.size,
+                    page = page,
+                    previewSize = previewSize,
+                    onDismiss = onDismiss,
+                    onSave = onSave?.let { save -> { save(entry) } },
+                    onShowPost = onShowPost?.let { show -> { show(entry) } },
+                    onImageSearch = onImageSearch?.let { search -> { search(entry) } },
+                    isSaveEnabled = isSaveEnabled,
+                    isSaveInProgress = state.isSaveInProgress,
+                    copyImage = onCopyImage
+                        ?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(entry.url) }
+                        ?.let { copy -> { copy(entry) } }
+                )
+            }
+
+            MediaType.Video -> VideoPreviewPage(
+                entry = entry,
+                isActive = isSettled,
+                page = page,
+                previewSize = previewSize,
+                turn = turn,
+                onDismiss = onDismiss,
+                onSave = onSave?.let { save -> { save(entry) } },
+                onShowPost = onShowPost?.let { show -> { show(entry) } },
+                isSaveEnabled = isSaveEnabled,
+                isSaveInProgress = state.isSaveInProgress
             )
         }
-
-        MediaType.Video -> VideoPreviewDialog(
-            entry = state.entry,
-            currentIndex = state.currentIndex,
-            totalCount = state.totalCount,
-            onDismiss = trackedDismiss,
-            onNavigateNext = trackedNext,
-            onNavigatePrevious = trackedPrevious,
-            onSave = { onSave(state.entry) },
-                onShowPost = onShowPost?.let { show -> { show(state.entry) } },
-            isSaveEnabled = state.isSaveEnabled,
-            isSaveInProgress = state.isSaveInProgress,
-            previousEntry = state.previousEntry,
-            nextEntry = state.nextEntry
-        )
     }
 }
 
@@ -176,25 +185,39 @@ private fun rememberMediaPreviewDisplayTitle(entry: MediaPreviewEntry) =
         }
     }
 
+/** What one page tells the pager. Its content sets these; the pager reads the shown page's. */
+@androidx.compose.runtime.Stable
+internal class ThreadMediaPreviewPage(val index: Int) {
+    /** A pinch-zoomed image pans instead of paging, and its edge taps are off. */
+    var isZoomed by mutableStateOf(false)
+
+    /** A swipe starting this close to the bottom (the buttons, the seekbar, the volume slider) neither pages nor closes. */
+    var swipeBottomPadding by mutableStateOf(0.dp)
+
+    /** The invisible edge taps. Off over a video: a 72dp strip must never cover the native player's controls. */
+    var isEdgeTapEnabled by mutableStateOf(true)
+}
+
+/**
+ * ふたちゃ's viewer: one Dialog with a HorizontalPager over the attachments (owner report 2026-12-09: the old hand-made
+ * page turner dropped a swipe over a playing video). The pages wrap round, as the index always did: the pager has
+ * [THREAD_MEDIA_PREVIEW_WRAP_LAPS] laps of the attachments and starts in the middle one. A settled page reports the turn
+ * through [onNavigateNext]/[onNavigatePrevious]; a [currentIndex] changed from outside moves the pager without a report.
+ */
 @Composable
-internal fun ThreadMediaPreviewDialogFrame(
-    navigationKey: String,
+internal fun ThreadMediaPreviewPager(
+    pageCount: Int,
+    currentIndex: Int,
     onDismiss: () -> Unit,
     onNavigateNext: () -> Unit,
     onNavigatePrevious: () -> Unit,
     modifier: Modifier = Modifier,
-    isSwipeNavigationEnabled: Boolean = true,
-    isTapNavigationEnabled: Boolean = true,
-    isEdgeTapNavigationEnabled: Boolean = true,
-    isNavigationOverlayVisible: Boolean = true,
-    navigationOverlayPadding: PaddingValues = PaddingValues(horizontal = 8.dp),
-    swipeNavigationPadding: PaddingValues = PaddingValues(),
-    /** False when there is only one attachment: a swipe springs back instead of turning the page. */
-    canNavigate: Boolean = true,
-    /** What slides in from the left/right while the page follows the finger (as in としあき(仮)'s viewer). */
-    previousPreview: (@Composable () -> Unit)? = null,
-    nextPreview: (@Composable () -> Unit)? = null,
-    content: @Composable BoxScope.(IntSize) -> Unit
+    pageContent: @Composable BoxScope.(
+        page: ThreadMediaPreviewPage,
+        isSettled: Boolean,
+        previewSize: IntSize,
+        turn: (direction: Int) -> Unit
+    ) -> Unit
 ) {
     val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     var previewSize by remember(windowSize) { mutableStateOf(windowSize) }
@@ -204,27 +227,10 @@ internal fun ThreadMediaPreviewDialogFrame(
             "control", "controlViewerSwipeClose", "下にスワイプして閉じる", "縦にスワイプして閉じる"
         )
     )
-    val density = LocalDensity.current
-    val layoutDirection = LocalLayoutDirection.current
-    val swipeStartPaddingPx = remember(density, layoutDirection, swipeNavigationPadding) {
-        with(density) { swipeNavigationPadding.calculateLeftPadding(layoutDirection).toPx() }
-    }
-    val swipeTopPaddingPx = remember(density, swipeNavigationPadding) {
-        with(density) { swipeNavigationPadding.calculateTopPadding().toPx() }
-    }
-    val swipeEndPaddingPx = remember(density, layoutDirection, swipeNavigationPadding) {
-        with(density) { swipeNavigationPadding.calculateRightPadding(layoutDirection).toPx() }
-    }
-    val swipeBottomPaddingPx = remember(density, swipeNavigationPadding) {
-        with(density) { swipeNavigationPadding.calculateBottomPadding().toPx() }
-    }
-    val touchSlopPx = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
-    val pager = remember { ThreadMediaPreviewPageTurner() }
-    pager.scope = rememberCoroutineScope()
-    pager.width = previewSize.width.toFloat()
-    pager.onNext = onNavigateNext
-    pager.onPrevious = onNavigatePrevious
-    val navigationEnabled = canNavigate && (isSwipeNavigationEnabled || isTapNavigationEnabled)
+    val latestNext by rememberUpdatedState(onNavigateNext)
+    val latestPrevious by rememberUpdatedState(onNavigatePrevious)
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val canNavigate = pageCount > 1
 
     FutachaAppLockAwareWindow { Dialog(
         onDismissRequest = {
@@ -235,187 +241,201 @@ internal fun ThreadMediaPreviewDialogFrame(
             dismissOnBackPress = true,
             dismissOnClickOutside = true
         )
-    ) {
+    ) { key(pageCount) {
+        val pagerState = rememberPagerState(
+            initialPage = threadMediaPreviewInitialPage(currentIndex, pageCount)
+        ) { threadMediaPreviewVirtualPageCount(pageCount) }
+        val scope = rememberCoroutineScope()
+        val pages = remember { mutableStateMapOf<Int, ThreadMediaPreviewPage>() }
+        val startGuard = remember { ThreadMediaPreviewSwipeStartGuard() }
+        val lastSettled = remember { intArrayOf(pagerState.settledPage) }
+        LaunchedEffect(pagerState) {
+            snapshotFlow { pagerState.settledPage }.collect { settled ->
+                val delta = settled - lastSettled[0]
+                lastSettled[0] = settled
+                repeat(abs(delta)) { if (delta > 0) latestNext() else latestPrevious() }
+            }
+        }
+        LaunchedEffect(pagerState, currentIndex) {
+            if (canNavigate && threadMediaPreviewIndexOfPage(pagerState.currentPage, pageCount) != currentIndex &&
+                !pagerState.isScrollInProgress
+            ) {
+                val target = threadMediaPreviewPageNearest(pagerState.currentPage, currentIndex, pageCount)
+                lastSettled[0] = target
+                pagerState.scrollToPage(target)
+            }
+        }
+        val turn: (Int) -> Unit = { direction ->
+            if (canNavigate && !pagerState.isScrollInProgress) {
+                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + direction) }
+            }
+        }
+        val shownPage = pages[pagerState.currentPage]
+        var closeOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        var closeSettle by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+        val closeFlingPx = with(LocalDensity.current) { THREAD_MEDIA_PREVIEW_CLOSE_FLING_DP.dp.toPx() }
+        val closeDragState = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
+            if (!startGuard.blocked) closeOffset = (closeOffset + delta).coerceAtLeast(0f)
+        }
+        val closeFraction = if (previewSize.height > 0) (closeOffset / previewSize.height).coerceIn(0f, 1f) else 0f
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .privacyWindowFilter()
-                .background(Color.Black)
+                .background(Color.Black.copy(alpha = 1f - closeFraction * 0.8f))
                 .onSizeChanged { previewSize = it }
                 .semantics {
-                    if (navigationEnabled) {
+                    if (canNavigate) {
                         customActions = listOf(
-                            CustomAccessibilityAction("前の添付へ移動") { pager.turn(-1); true },
-                            CustomAccessibilityAction("次の添付へ移動") { pager.turn(1); true }
+                            CustomAccessibilityAction("前の添付へ移動") { turn(-1); true },
+                            CustomAccessibilityAction("次の添付へ移動") { turn(1); true }
                         )
                     }
                 }
-                .pointerInput(navigationKey, isSwipeNavigationEnabled, swipeNavigationPadding, swipeDownToClose, canNavigate) {
-                    if (!isSwipeNavigationEnabled) return@pointerInput
+                .pointerInput(pagerState) {
                     awaitEachGesture {
+                        // Before the pager and the pages see it: a touch starting in the shown page's bottom controls
+                        // area must not page (the guard eats the pager's scroll) nor close.
                         val down = awaitFirstDown(
                             requireUnconsumed = false,
-                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Final
+                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
                         )
-                        if (!isSwipeNavigationStartWithinBounds(
-                                position = down.position,
-                                containerSize = previewSize,
-                                startPaddingPx = swipeStartPaddingPx,
-                                topPaddingPx = swipeTopPaddingPx,
-                                endPaddingPx = swipeEndPaddingPx,
-                                bottomPaddingPx = swipeBottomPaddingPx
-                            )
-                        ) {
-                            return@awaitEachGesture
-                        }
-                        val pointerId = down.id
-                        var totalDx = 0f
-                        var totalDy = 0f
-                        var cancelled = false
-                        var following = false
-                        var locked = false
-
-                        while (true) {
-                            val event = awaitPointerEvent(
-                                pass = androidx.compose.ui.input.pointer.PointerEventPass.Final
-                            )
-                            // Observe after children/native interop. A seekbar, slider,
-                            // zoom surface or other control owns the whole gesture once
-                            // it consumes any change; it must never page on release.
-                            if (event.changes.any { it.isConsumed } || event.changes.count { it.pressed } > 1) {
-                                cancelled = true
-                                break
-                            }
-                            val change = event.changes.firstOrNull { it.id == pointerId }
-                                ?: event.changes.firstOrNull()
-                                ?: continue
-                            if (!change.pressed || event.changes.none { it.pressed }) {
-                                break
-                            }
-                            val delta = change.positionChange()
-                            totalDx += delta.x
-                            totalDy += delta.y
-                            if (!locked && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
-                                locked = true
-                                // The page follows the finger only for a horizontal drag.
-                                following = canNavigate && abs(totalDx) > abs(totalDy)
-                                if (following) pager.grab()
-                            }
-                            if (following) pager.follow(totalDx)
-                        }
-                        if (cancelled) {
-                            if (following) pager.settle(0)
-                            return@awaitEachGesture
-                        }
-                        when (resolveSwipeNavigationAction(totalDx, totalDy, swipeThresholdPx, swipeDownToClose)) {
-                            SwipeNavigationAction.Close -> { pager.settle(0); onDismiss() }
-                            SwipeNavigationAction.Next -> if (canNavigate) pager.turn(1) else pager.settle(0)
-                            SwipeNavigationAction.Previous -> if (canNavigate) pager.turn(-1) else pager.settle(0)
-                            SwipeNavigationAction.None -> pager.settle(0)
-                        }
+                        val bottomPaddingPx = pages[pagerState.currentPage]?.swipeBottomPadding?.toPx() ?: 0f
+                        startGuard.blocked = !isSwipeNavigationStartWithinBounds(
+                            position = down.position,
+                            containerSize = size,
+                            startPaddingPx = 0f,
+                            topPaddingPx = 0f,
+                            endPaddingPx = 0f,
+                            bottomPaddingPx = bottomPaddingPx
+                        )
                     }
                 }
+                // Swipe down to close (owner 2026-12-09: standard components): a vertical draggable, so the page follows
+                // the finger and fades, then closes past 56dp or on a downward flick, or slides back. The pager, a
+                // seekbar, a slider or a zoomed image keeps a drag it took first.
+                .draggable(
+                    state = closeDragState,
+                    orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+                    enabled = swipeDownToClose,
+                    onDragStarted = { closeSettle?.cancel() },
+                    onDragStopped = { velocity ->
+                        if (!startGuard.blocked && isThreadMediaPreviewCloseRelease(closeOffset, velocity, swipeThresholdPx, closeFlingPx)) {
+                            latestDismiss()
+                        } else {
+                            closeSettle = scope.launch {
+                                androidx.compose.animation.core.animate(closeOffset, 0f) { value, _ -> closeOffset = value }
+                            }
+                        }
+                    }
+                )
                 .then(modifier)
         ) {
-            val offset = pager.offset
-            Box(
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .testTag("futacha-media-preview-page")
-                    .graphicsLayer { translationX = pager.offset }
-            ) {
-                content(previewSize)
-            }
-            if (offset != 0f) {
-                previousPreview?.let { preview ->
-                    Box(
-                        Modifier.fillMaxSize().clipToBounds()
-                            .testTag("futacha-media-preview-previous-page")
-                            .graphicsLayer { translationX = pager.offset - previewSize.width }
-                            .background(Color.Black)
-                    ) { preview() }
+                    .graphicsLayer {
+                        translationY = closeOffset
+                        alpha = 1f - closeFraction * 0.5f
+                    }
+                    .nestedScroll(startGuard),
+                userScrollEnabled = canNavigate && shownPage?.isZoomed != true,
+                // The pager's own fling (owner 2026-12-09: standard components): a quick flick turns the page, and a slow
+                // drag turns it once past half the page, as in the other modes.
+                flingBehavior = PagerDefaults.flingBehavior(state = pagerState),
+                key = { it }
+            ) { virtualPage ->
+                val index = threadMediaPreviewIndexOfPage(virtualPage, pageCount)
+                val page = remember(index) { ThreadMediaPreviewPage(index) }
+                DisposableEffect(virtualPage, page) {
+                    pages[virtualPage] = page
+                    onDispose { if (pages[virtualPage] === page) pages.remove(virtualPage) }
                 }
-                nextPreview?.let { preview ->
-                    Box(
-                        Modifier.fillMaxSize().clipToBounds()
-                            .testTag("futacha-media-preview-next-page")
-                            .graphicsLayer { translationX = pager.offset + previewSize.width }
-                            .background(Color.Black)
-                    ) { preview() }
+                val settledPage = pagerState.settledPage
+                val isVisible = virtualPage == settledPage ||
+                    pagerState.layoutInfo.visiblePagesInfo.any { it.index == virtualPage }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .testTag(
+                            when {
+                                virtualPage == settledPage -> "futacha-media-preview-page"
+                                isVisible && virtualPage > settledPage -> "futacha-media-preview-next-page"
+                                isVisible -> "futacha-media-preview-previous-page"
+                                else -> "futacha-media-preview-offscreen-page"
+                            }
+                        )
+                ) {
+                    pageContent(page, virtualPage == settledPage, previewSize, turn)
+                    if (canNavigate && virtualPage == settledPage && page.isEdgeTapEnabled && !page.isZoomed) {
+                        ThreadMediaPreviewNavigationOverlay(
+                            navigationKey = "preview-$virtualPage",
+                            onNavigateNext = { turn(1) },
+                            onNavigatePrevious = { turn(-1) },
+                            paddingValues = PaddingValues(
+                                start = 8.dp,
+                                top = 72.dp,
+                                end = 8.dp,
+                                bottom = page.swipeBottomPadding
+                            )
+                        )
+                    }
                 }
-            }
-            if (isNavigationOverlayVisible && isTapNavigationEnabled && isEdgeTapNavigationEnabled && canNavigate) {
-                ThreadMediaPreviewNavigationOverlay(
-                    navigationKey = navigationKey,
-                    onNavigateNext = { pager.turn(1) },
-                    onNavigatePrevious = { pager.turn(-1) },
-                    paddingValues = navigationOverlayPadding
-                )
             }
         }
-    } }
+    } } }
 }
 
 /**
- * Drives the horizontal page offset of the ふたちゃ viewer: the page follows the finger, then slides out while the
- * neighbour slides in, and only then is the index changed (so one Dialog hosts every page and no two windows animate).
+ * Eats the pager's drag, and its fling, when the touch started in the bottom controls area (the buttons, the seekbar,
+ * the volume slider). Any other touch pages with the pager's own fling.
  */
-@androidx.compose.runtime.Stable
-internal class ThreadMediaPreviewPageTurner {
-    var offset by mutableFloatStateOf(0f)
-        private set
-    var scope: kotlinx.coroutines.CoroutineScope? = null
-    var width: Float = 0f
-    var onNext: () -> Unit = {}
-    var onPrevious: () -> Unit = {}
-    private var job: kotlinx.coroutines.Job? = null
-    private var turning = false
+private class ThreadMediaPreviewSwipeStartGuard : NestedScrollConnection {
+    var blocked = false
 
-    fun grab() {
-        if (turning) return
-        job?.cancel()
-    }
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+        if (blocked && source == NestedScrollSource.UserInput) available else Offset.Zero
 
-    fun follow(dx: Float) {
-        if (turning) return
-        offset = if (width > 0f) dx.coerceIn(-width, width) else dx
-    }
-
-    fun settle(target: Int) {
-        if (turning) return
-        job?.cancel()
-        val start = offset
-        if (start == 0f) return
-        job = scope?.launch {
-            androidx.compose.animation.core.animate(start, 0f, animationSpec = tween(180)) { value, _ -> offset = value }
-        } ?: run { offset = 0f; null }
-    }
-
-    /** [direction] 1 = next, -1 = previous. */
-    fun turn(direction: Int) {
-        if (turning) return
-        job?.cancel()
-        val launchScope = scope
-        if (launchScope == null || width <= 0f) {
-            offset = 0f
-            if (direction > 0) onNext() else onPrevious()
-            return
-        }
-        turning = true
-        val start = offset
-        val target = -direction * width
-        job = launchScope.launch {
-            try {
-                androidx.compose.animation.core.animate(start, target, animationSpec = tween(220)) { value, _ -> offset = value }
-            } finally {
-                // Change the page and recentre in the same frame: the neighbour that slid in becomes the page.
-                if (direction > 0) onNext() else onPrevious()
-                offset = 0f
-                turning = false
-            }
-        }
-    }
+    override suspend fun onPreFling(available: Velocity): Velocity = if (blocked) available else Velocity.Zero
 }
+
+/** A downward flick this fast (dp per second) closes the viewer even before 56dp. */
+internal const val THREAD_MEDIA_PREVIEW_CLOSE_FLING_DP = 1_000f
+
+/** Swipe down to close: released past [thresholdPx] down, or flicked down at [flingPx] per second. */
+internal fun isThreadMediaPreviewCloseRelease(offsetPx: Float, velocityY: Float, thresholdPx: Float, flingPx: Float): Boolean =
+    offsetPx >= thresholdPx || (offsetPx > 0f && velocityY >= flingPx)
+
+/** Laps of the attachments in the pager, so a swipe past the last one shows the first (the index always wrapped). */
+internal const val THREAD_MEDIA_PREVIEW_WRAP_LAPS = 1000
+
+internal fun threadMediaPreviewVirtualPageCount(pageCount: Int): Int =
+    if (pageCount > 1) pageCount * THREAD_MEDIA_PREVIEW_WRAP_LAPS else pageCount.coerceAtLeast(0)
+
+internal fun threadMediaPreviewInitialPage(currentIndex: Int, pageCount: Int): Int =
+    if (pageCount > 1) {
+        (THREAD_MEDIA_PREVIEW_WRAP_LAPS / 2) * pageCount + currentIndex.coerceIn(0, pageCount - 1)
+    } else {
+        0
+    }
+
+internal fun threadMediaPreviewIndexOfPage(virtualPage: Int, pageCount: Int): Int =
+    if (pageCount > 0) virtualPage.mod(pageCount) else 0
+
+/** The pager page nearest [fromPage] that shows attachment [index]. */
+internal fun threadMediaPreviewPageNearest(fromPage: Int, index: Int, pageCount: Int): Int {
+    if (pageCount <= 1) return 0
+    val lapStart = fromPage - fromPage.mod(pageCount)
+    val last = threadMediaPreviewVirtualPageCount(pageCount) - 1
+    return listOf(lapStart + index - pageCount, lapStart + index, lapStart + index + pageCount)
+        .filter { it in 0..last }
+        .minBy { abs(it - fromPage) }
+}
+
+internal fun isThreadMediaPreviewSaveEnabled(entry: MediaPreviewEntry, isSaveInProgress: Boolean): Boolean =
+    com.valoser.futacha.shared.util.isSupportedMediaSaveSource(entry.url) && !isSaveInProgress
 
 @Composable
 private fun BoxScope.ThreadMediaPreviewNavigationOverlay(
@@ -444,20 +464,21 @@ private fun ThreadMediaPreviewNavigationZone(
     onNavigate: () -> Unit,
     tag: String
 ) {
+    val latestNavigate by rememberUpdatedState(onNavigate)
     Box(
         modifier = Modifier
             .width(72.dp)
             .fillMaxHeight()
             .testTag(tag)
             .pointerInput(navigationKey) {
-                detectTapGestures(onTap = { onNavigate() })
+                detectTapGestures(onTap = { latestNavigate() })
             }
     )
 }
 
-/** The neighbour shown sliding in during a swipe: its thumbnail (or the image itself), fitted on black. */
+/** A video page that is not the settled one: its thumbnail fitted on black, and no player. */
 @Composable
-internal fun ThreadMediaNeighborPreview(entry: MediaPreviewEntry) {
+internal fun ThreadMediaPreviewPoster(entry: MediaPreviewEntry) {
     val url = entry.previewUrl?.takeIf { it.isNotBlank() }
         ?: entry.url.takeIf { entry.mediaType == MediaType.Image }
         ?: return

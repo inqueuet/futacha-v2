@@ -179,7 +179,7 @@ internal fun GlobalSettingsScaffold(
                 )
             )
         },
-        snackbarHost = { SnackbarHost(bindings.snackbarHostState) }
+        snackbarHost = { FutachaScreenSnackbarHost(bindings.snackbarHostState) }
     ) { innerPadding ->
         var displayExpanded by rememberSaveable { mutableStateOf(false) }
         val displayItems = globalSettingsDisplaySectionItems(

@@ -9,6 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -248,7 +252,8 @@ class FutachaBatch23InstrumentedTest {
         var features: FutachaSharedFeatures? = null
         host {
             features = LocalFutachaSharedFeatures.current
-            ThreadMediaPreviewDialogFrame("preview", onDismiss = { dismissed++ }, onNavigateNext = {}, onNavigatePrevious = {}) {
+            ThreadMediaPreviewPager(pageCount = 1, currentIndex = 0, onDismiss = { dismissed++ }, onNavigateNext = {},
+                onNavigatePrevious = {}) { _, _, _, _ ->
                 Box(Modifier.fillMaxSize().testTag("batch23-preview-body"))
             }
         }
@@ -266,6 +271,62 @@ class FutachaBatch23InstrumentedTest {
     @Test fun previewKeepsOpenOnSwipeDownWhenTheSettingIsOff() { assertEquals(0, swipeDownDismissCount("OFF")) }
 
     @Test fun previewClosesOnSwipeDownWhenTheSettingIsExplicitlyOn() { assertEquals(1, swipeDownDismissCount("ON")) }
+
+    /** Owner 2026-12-09 (standard components): the page follows the finger down, and a short drag slides back. */
+    @Test fun previewFollowsTheFingerDownAndAShortDragSlidesBack() {
+        runBlocking { store.savePreference("compat.control.controlViewerSwipeClose", "ON") }
+        var dismissed = 0
+        var features: FutachaSharedFeatures? = null
+        host {
+            features = LocalFutachaSharedFeatures.current
+            ThreadMediaPreviewPager(pageCount = 1, currentIndex = 0, onDismiss = { dismissed++ }, onNavigateNext = {},
+                onNavigatePrevious = {}) { _, _, _, _ ->
+                Box(Modifier.fillMaxSize().testTag("batch23-preview-body"))
+            }
+        }
+        rule.waitUntil(10_000) { features?.preferences?.get("compat.control.controlViewerSwipeClose") == "ON" }
+        rule.waitForIdle()
+        val body = rule.onNodeWithTag("batch23-preview-body", useUnmergedTree = true)
+        val top = body.fetchSemanticsNode().boundsInRoot.top
+        val density = rule.activity.resources.displayMetrics.density
+        body.performTouchInput {
+            down(center)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, 3f * density), delayMillis = 30) }
+        }
+        rule.waitForIdle()
+        val moved = body.fetchSemanticsNode().boundsInRoot.top - top
+        assertTrue("The page follows the finger down (moved $moved px)", moved > 20f * density)
+        body.performTouchInput { moveBy(androidx.compose.ui.geometry.Offset.Zero, delayMillis = 300); up() }
+        rule.waitForIdle()
+        assertEquals("30dp is short of 56dp: no close", 0, dismissed)
+        rule.waitUntil(3_000) { body.fetchSemanticsNode().boundsInRoot.top - top < 1f }
+    }
+
+    /**
+     * Owner 2026-12-09 (standard components): a shared notice is shown once, in the screen's own Scaffold snackbar
+     * slot (not over its bottom bar), and hides by itself.
+     */
+    @Test fun aSharedNoticeShowsOnceInTheScreensSnackbarSlotAndHidesByItself() {
+        var features: FutachaSharedFeatures? = null
+        host {
+            features = LocalFutachaSharedFeatures.current
+            val screenState = remember { androidx.compose.material3.SnackbarHostState() }
+            androidx.compose.material3.Scaffold(
+                snackbarHost = { FutachaScreenSnackbarHost(screenState) },
+                bottomBar = { Box(Modifier.fillMaxWidth().height(120.dp).testTag("batch23-bottom-bar")) }
+            ) { padding -> Box(Modifier.padding(padding).fillMaxSize()) }
+        }
+        rule.waitUntil(10_000) { features != null }
+        val notify = features!!.notify
+        rule.runOnUiThread { notify.invoke("共有の通知テスト") }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("共有の通知テスト").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, rule.onAllNodesWithText("共有の通知テスト").fetchSemanticsNodes().size)
+        val notice = rule.onNodeWithText("共有の通知テスト").fetchSemanticsNode().boundsInRoot
+        val bar = rule.onNodeWithTag("batch23-bottom-bar").fetchSemanticsNode().boundsInRoot
+        assertTrue("The notice sits above the bottom bar ($notice, $bar)", notice.bottom <= bar.top + 1f)
+        // SnackbarDuration.Long: 10 s (longer when accessibility services ask for it).
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("共有の通知テスト").fetchSemanticsNodes().isEmpty() }
+    }
 
     private fun tab(no: String, favorite: Boolean = false): CompatTab {
         val url = "${boardUrl}res/$no.htm"

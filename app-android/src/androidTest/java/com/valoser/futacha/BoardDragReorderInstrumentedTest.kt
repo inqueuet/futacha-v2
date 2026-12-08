@@ -99,7 +99,7 @@ class BoardDragReorderInstrumentedTest {
         var boards by mutableStateOf(names.mapIndexed { i, n -> BoardSummary("b$i", n, "", "https://may.2chan.net/$n/", "") })
         rule.setContent {
             MaterialTheme { Box(Modifier.fillMaxWidth().height(700.dp)) {
-                BoardManagementBoardList(boards, false, true, false, {},
+                BoardManagementBoardList(boards, false, true,
                     BoardManagementBoardListCallbacks({}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, onReorder = { boards = it }),
                     modifier = Modifier.fillMaxSize().testTag("board-list"))
             } }

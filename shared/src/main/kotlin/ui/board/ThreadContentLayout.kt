@@ -135,11 +135,6 @@ internal fun ThreadContent(
         itemsBeforePosts = itemsBeforePosts,
         listState = listState
     )
-    val edgeSwipeRefreshBinding = rememberEdgeSwipeRefreshBinding(
-        listState = listState,
-        isRefreshing = isRefreshing,
-        animationLabel = "threadOverscroll"
-    )
     val showQuotePreview = buildThreadScreenQuotePreviewPresenter(
         isScrolling = { listState.isScrollInProgress },
         posterIdLabels = posterIdLabels,
@@ -147,22 +142,19 @@ internal fun ThreadContent(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        val touchScroll = rememberFutachaTouchScroll(listState)
+        androidx.compose.runtime.CompositionLocalProvider(LocalFutachaTouchScrollTap provides touchScroll?.let { it::onPostTap }) {
+        FutachaPullRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            isAtBottom = { !listState.canScrollForward },
+            modifier = Modifier.fillMaxSize()
+        ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("thread-content-list")
-                    .futachaTouchScroll(listState)
-                    .offset { IntOffset(0, edgeSwipeRefreshBinding.visualState.overscrollOffset.value.toInt()) }
-                    .edgeSwipeRefresh(
-                        isRefreshing = isRefreshing,
-                        isAtTop = edgeSwipeRefreshBinding.edgeState.isAtTop,
-                        isAtBottom = edgeSwipeRefreshBinding.edgeState.isAtBottom,
-                        maxOverscrollPx = edgeSwipeRefreshBinding.metrics.maxOverscrollPx,
-                        refreshTriggerPx = edgeSwipeRefreshBinding.metrics.refreshTriggerPx,
-                        onOverscrollTargetChanged = edgeSwipeRefreshBinding.visualState::onOverscrollTargetChanged,
-                        onRefresh = onRefresh
-                    ),
+                    .then(touchScroll?.modifier ?: Modifier),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(0.dp),
                 contentPadding = PaddingValues(
@@ -311,6 +303,7 @@ internal fun ThreadContent(
                     .align(Alignment.CenterEnd)
                     .padding(vertical = 12.dp, horizontal = 4.dp)
             )
+        }
         }
     }
     quotePreviewState?.let { state ->

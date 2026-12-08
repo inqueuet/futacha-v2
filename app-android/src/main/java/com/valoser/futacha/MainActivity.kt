@@ -74,7 +74,9 @@ class MainActivity : FragmentActivity() {
     private var pendingThreadBoardRegistrationApproved by mutableStateOf(false)
     private var isFlexibleUpdateDownloaded by mutableStateOf(false)
     private var didFlexibleUpdateCompletionFail by mutableStateOf(false)
-    private var compatBackAnimationCallback: OnBackAnimationCallback? = null
+    @androidx.annotation.VisibleForTesting
+    internal var compatBackAnimationCallback: OnBackAnimationCallback? = null
+        private set
     private lateinit var inAppUpdateController: AndroidInAppUpdateController
 
     // ComponentActivity exposes this override through an androidx.core restricted
@@ -944,16 +946,45 @@ class MainActivity : FragmentActivity() {
         super.onDestroy()
     }
 
+    /**
+     * The other modes keep the callback for the Activity's whole life, as before. ふたちゃ (owner 2026-12-09: standard
+     * components) hooks Back only while a thread is registered on [CompatBackGestureBus] (shown, drawer closed, no
+     * search): everywhere else Back goes straight to Compose's handlers, and the system's predictive back (the
+     * back-to-home preview, the drawer's own back animation) works.
+     */
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun registerCompatBackAnimationCallback() {
-        val callback = ThreadDrawerBackAnimationCallback {
-            onBackPressedDispatcher.onBackPressed()
+        val profileStore = (application as? FutachaApplication)?.experienceProfileStore
+        if (profileStore == null) {
+            setCompatBackAnimationCallbackRegistered(true)
+            return
         }
-        compatBackAnimationCallback = callback
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(
-            OnBackInvokedDispatcher.PRIORITY_OVERLAY,
-            callback
-        )
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(
+                profileStore.activeProfile,
+                com.valoser.futacha.shared.compat.CompatBackGestureBus.registered
+            ) { profile, threadRegistered ->
+                isCompatBackAnimationCallbackWanted(profile, threadRegistered)
+            }.collect(::setCompatBackAnimationCallbackRegistered)
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun setCompatBackAnimationCallbackRegistered(wanted: Boolean) {
+        val current = compatBackAnimationCallback
+        if (wanted && current == null) {
+            val callback = ThreadDrawerBackAnimationCallback {
+                onBackPressedDispatcher.onBackPressed()
+            }
+            compatBackAnimationCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                callback
+            )
+        } else if (!wanted && current != null) {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(current)
+            compatBackAnimationCallback = null
+        }
     }
 
     private var incomingAttachmentJob: kotlinx.coroutines.Job? = null

@@ -126,7 +126,8 @@ internal fun ThreadPostCard(
         mutableStateOf(sharedShowDeleted)
     }
     val relatedTap = features?.value("control", POST_TAP_BEHAVIOR_KEY) == "related" && onRelatedClick != null
-    val onPostTap = if (relatedTap) onRelatedClick else LocalFutachaPostTap.current
+    // タッチでスクロール comes after タップでドロワー (owner 2026-12-09: standard components; it used to work only between posts).
+    val onPostTap = if (relatedTap) onRelatedClick else LocalFutachaPostTap.current ?: LocalFutachaTouchScrollTap.current
     val latestLongPress = androidx.compose.runtime.rememberUpdatedState(onLongPress)
     val latestPostTap = androidx.compose.runtime.rememberUpdatedState(onPostTap)
     val cardModifier = if (onLongPress != null || onPostTap != null) {

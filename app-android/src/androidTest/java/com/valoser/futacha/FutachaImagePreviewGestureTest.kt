@@ -9,13 +9,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.pinch
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
-import com.valoser.futacha.shared.ui.board.ImagePreviewDialog
+import com.valoser.futacha.shared.ui.board.ThreadMediaPreviewDialog
+import com.valoser.futacha.shared.ui.board.ThreadMediaPreviewDialogState
 import com.valoser.futacha.shared.ui.board.MediaPreviewEntry
 import com.valoser.futacha.shared.ui.board.MediaType
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -37,10 +39,11 @@ class FutachaImagePreviewGestureTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    ImagePreviewDialog(
-                        entry = MediaPreviewEntry("https://image.invalid/green.png", MediaType.Image, "123", "ズーム検証"),
-                        currentIndex = 0, totalCount = 1,
-                        onDismiss = {}, onNavigateNext = {}, onNavigatePrevious = {}
+                    val entry = MediaPreviewEntry("https://image.invalid/green.png", MediaType.Image, "123", "ズーム検証")
+                    ThreadMediaPreviewDialog(
+                        state = ThreadMediaPreviewDialogState(entry, 0, 1, isSaveEnabled = false, isSaveInProgress = false),
+                        entries = listOf(entry),
+                        onDismiss = {}, onNavigateNext = {}, onNavigatePrevious = {}, onSave = null
                     )
                 }
             }
@@ -88,5 +91,24 @@ class FutachaImagePreviewGestureTest {
         rule.waitForIdle()
         assertTrue("Bitmap must remain visible after pan release", centerIsGreen())
         zoom(0.20f, 0.15f)
+    }
+
+    private fun pixelIsGreen(xFraction: Float, yFraction: Float): Boolean {
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return false
+        return try {
+            val pixel = bitmap.getPixel((bitmap.width * xFraction).toInt(), (bitmap.height * yFraction).toInt())
+            Color.green(pixel) > 200 && Color.red(pixel) < 50 && Color.blue(pixel) < 50
+        } finally { bitmap.recycle() }
+    }
+
+    /** Owner 2026-12-09 (standard components): a double tap zooms in (the square picture then fills the height) and out. */
+    @Test fun doubleTapZoomsInAndBackOut() {
+        open()
+        assertTrue("Fitted, the square picture leaves black above it", !pixelIsGreen(0.5f, 0.12f))
+        rule.onNodeWithContentDescription("プレビュー画像").performTouchInput { doubleClick(center) }
+        rule.waitUntil(5_000) { pixelIsGreen(0.5f, 0.12f) }
+        rule.onNodeWithContentDescription("プレビュー画像").performTouchInput { doubleClick(center) }
+        rule.waitUntil(5_000) { !pixelIsGreen(0.5f, 0.12f) }
+        assertTrue(centerIsGreen())
     }
 }

@@ -125,7 +125,7 @@ fun CookieManagementScreen(
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { FutachaScreenSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         when (val contentState = resolveCookieManagementContentState(isLoading, cookies)) {
             CookieManagementContentState.Loading -> {

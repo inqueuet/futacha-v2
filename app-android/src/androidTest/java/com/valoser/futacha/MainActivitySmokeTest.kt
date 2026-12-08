@@ -287,4 +287,43 @@ class MainActivitySmokeTest {
         rule.onNodeWithTag("history-drawer").assertIsDisplayed()
         rule.onNodeWithContentDescription("返信").fetchSemanticsNode()
     }
+
+    /**
+     * Owner 2026-12-09 (standard components): ふたちゃ hooks Back above Compose only while a thread with its drawer
+     * closed is shown, so the system's predictive back works on the other screens and over the open drawer.
+     */
+    @Test
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun backIsHookedOnlyWhileAThreadWithItsDrawerClosedIsShown() {
+        rule.waitForIdle()
+        rule.onNodeWithText("ふたば").assertIsDisplayed()
+        assertEquals(null, rule.activity.compatBackAnimationCallback)
+        openSeededThread()
+        rule.waitUntil(5_000L) { rule.activity.compatBackAnimationCallback != null }
+        rule.onNodeWithContentDescription("履歴を開く").performClick()
+        rule.onNodeWithTag("history-drawer").assertIsDisplayed()
+        rule.waitUntil(5_000L) { rule.activity.compatBackAnimationCallback == null }
+    }
+
+    /**
+     * Owner 2026-12-09 (standard components): the swipe back to the catalog is watched by the content area only, so a
+     * right swipe over the bottom action bar stays on the thread; the same swipe over the posts goes back.
+     */
+    @Test
+    fun threadRightSwipeGoesBackOnlyFromThePostsNotFromTheActionBar() {
+        openSeededThread()
+        rule.onNodeWithContentDescription("返信").performTouchInput {
+            swipe(start = center, end = Offset(center.x + 400f, center.y), durationMillis = 250)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("返信").assertIsDisplayed()
+
+        rule.onNodeWithTag("futacha-thread-content").performTouchInput {
+            val y = visibleSize.height / 2f
+            swipe(start = Offset(visibleSize.width * 0.3f, y), end = Offset(visibleSize.width * 0.9f, y), durationMillis = 250)
+        }
+        rule.waitUntil(10_000L) {
+            rule.onAllNodesWithContentDescription("返信").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
+        }
+    }
 }

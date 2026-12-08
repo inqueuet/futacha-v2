@@ -151,10 +151,7 @@ internal data class ThreadMediaPreviewDialogState(
     val currentIndex: Int,
     val totalCount: Int,
     val isSaveEnabled: Boolean,
-    val isSaveInProgress: Boolean,
-    /** Neighbours that slide in while swiping (null with a single attachment). */
-    val previousEntry: MediaPreviewEntry? = null,
-    val nextEntry: MediaPreviewEntry? = null
+    val isSaveInProgress: Boolean
 )
 
 internal fun resolveThreadMediaPreviewDialogState(
@@ -167,12 +164,8 @@ internal fun resolveThreadMediaPreviewDialogState(
         entry = entry,
         currentIndex = state.previewMediaIndex ?: 0,
         totalCount = entries.size,
-        isSaveEnabled = com.valoser.futacha.shared.util.isSupportedMediaSaveSource(entry.url) && !isSaveInProgress,
-        isSaveInProgress = isSaveInProgress,
-        previousEntry = previousMediaPreviewIndex(state.previewMediaIndex, entries.size)
-            ?.takeIf { entries.size > 1 }?.let(entries::getOrNull),
-        nextEntry = nextMediaPreviewIndex(state.previewMediaIndex, entries.size)
-            ?.takeIf { entries.size > 1 }?.let(entries::getOrNull)
+        isSaveEnabled = isThreadMediaPreviewSaveEnabled(entry, isSaveInProgress),
+        isSaveInProgress = isSaveInProgress
     )
 }
 

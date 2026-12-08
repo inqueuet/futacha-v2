@@ -62,8 +62,9 @@ class M57VideoSeekNavigationInstrumentedTest {
     @Test fun futachaSeekDragDoesNotMoveToAnotherAttachment() {
         val url = localVideo()
         rule.setContent { MaterialTheme {
-            ThreadMediaPreviewDialogFrame(url, {}, { next.incrementAndGet() }, { previous.incrementAndGet() }) {
-                PlatformVideoPlayer(url, Modifier.fillMaxSize(), volume = 0f, isMuted = true)
+            // The bare pager (no bottom area kept from swiping): only the timebar itself may keep the drag from paging.
+            ThreadMediaPreviewPager(2, 0, {}, { next.incrementAndGet() }, { previous.incrementAndGet() }) { page, isSettled, _, _ ->
+                if (page.index == 0 && isSettled) PlatformVideoPlayer(url, Modifier.fillMaxSize(), volume = 0f, isMuted = true)
             }
         } }
         val native = readyPlayer()
@@ -78,8 +79,7 @@ class M57VideoSeekNavigationInstrumentedTest {
         val url = localVideo()
         loader = ImageLoader.Builder(rule.activity).build()
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader!!) {
-            VideoPreviewDialog(MediaPreviewEntry(url, MediaType.Video, "57", "M57"), 0, 2,
-                onDismiss = {}, onNavigateNext = { next.incrementAndGet() }, onNavigatePrevious = { previous.incrementAndGet() })
+            videoViewer(url)
         } } }
         val native = readyPlayer()
         val bar = timeBarBounds(native)
@@ -156,18 +156,83 @@ class M57VideoSeekNavigationInstrumentedTest {
         rule.waitUntil(5000) { rule.onAllNodesWithText("2/2").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /**
+     * Owner report 2026-12-09: in ふたちゃ, a swipe over the video picture sprang back instead of turning to the next
+     * attachment (the other modes' pagers turned). The drag starts on the picture, above the controller.
+     */
+    @Test fun futachaSwipeOnTheVideoPictureMovesToTheNextAttachment() {
+        val url = localVideo()
+        loader = ImageLoader.Builder(rule.activity).build()
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader!!) {
+            videoViewer(url)
+        } } }
+        val native = readyPlayer()
+        val area = screenBounds(native)
+        val y = area.top + area.height() * .4f
+        touch(area.left + area.width() * .85f, y, area.left + area.width() * .15f, y)
+        rule.waitUntil(5000) { next.get() == 1 }
+        assertEquals(0, previous.get())
+    }
+
+    /** Owner 2026-12-09 (standard components): the native panel is the only one, and a tap on it hidden reaches it. */
+    @Test fun futachaFirstTapOnTheHiddenControlsShowsThem() {
+        val url = localVideo()
+        loader = ImageLoader.Builder(rule.activity).build()
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader!!) {
+            videoViewer(url)
+        } } }
+        val native = readyPlayer()
+        hideControls(native)
+        val area = screenBounds(native)
+        touch(area.exactCenterX(), area.top + area.height() * .4f, area.exactCenterX(), area.top + area.height() * .4f)
+        rule.waitUntil(5000) { controlsShown(native) }
+        assertEquals(0, next.get() + previous.get())
+    }
+
+    @Test fun futachaDoubleTapOnTheHiddenControlsSeeks() {
+        val url = localVideo()
+        loader = ImageLoader.Builder(rule.activity).build()
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader!!) {
+            videoViewer(url)
+        } } }
+        val native = readyPlayer()
+        hideControls(native)
+        val area = screenBounds(native)
+        val x = area.left + area.width() * .75f
+        val y = area.top + area.height() * .4f
+        touch(x, y, x, y)
+        SystemClock.sleep(80)
+        touch(x, y, x, y)
+        // The right half seeks forward 10 s (at most to the end of the short fixture).
+        assertSeekPosition(native, .5f)
+        assertEquals(0, next.get() + previous.get())
+    }
+
+    @Test fun futachaSeekDragInTheViewerKeepsTheAttachment() {
+        val url = localVideo()
+        loader = ImageLoader.Builder(rule.activity).build()
+        rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader!!) {
+            videoViewer(url)
+        } } }
+        val native = readyPlayer()
+        seek(native, .2f, .8f)
+        assertTrue("Fixture touch must reach the real native timebar", scrubStarts.get() > 0)
+        assertEquals(0, next.get() + previous.get())
+        assertSeekPosition(native, .5f)
+    }
+
     @Test fun imageBackgroundSwipeAndEdgeTapStillNavigate() {
         rule.setContent { MaterialTheme {
-            ThreadMediaPreviewDialogFrame("image", {}, { next.incrementAndGet() }, { previous.incrementAndGet() }) {
+            ThreadMediaPreviewPager(2, 0, {}, { next.incrementAndGet() }, { previous.incrementAndGet() }) { _, _, _, _ ->
                 Box(Modifier.fillMaxSize().testTag("m57-image"))
             }
         } }
-        rule.onNodeWithTag("m57-image").performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("futacha-media-preview-page", useUnmergedTree = true).performTouchInput { swipeLeft() }
         // The page slides out before the index changes (ふたちゃ viewer animation).
         rule.waitUntil(3000) { next.get() == 1 }
         assertEquals(1, next.get())
         val edgeX = 16f * rule.activity.resources.displayMetrics.density
-        rule.onNodeWithTag("m57-image").performTouchInput { click(androidx.compose.ui.geometry.Offset(edgeX, height * .5f)) }
+        rule.onNodeWithTag("futacha-media-preview-page", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(edgeX, height * .5f)) }
         rule.waitUntil(3000) { previous.get() == 1 }
         assertEquals(1, previous.get())
     }
@@ -176,6 +241,16 @@ class M57VideoSeekNavigationInstrumentedTest {
         val file = File(rule.activity.cacheDir, "m57-${System.nanoTime()}.mp4").also(files::add)
         file.writeBytes(VideoEditFixtures.bytes("landscape"))
         return Uri.fromFile(file).toString()
+    }
+
+    /** ふたちゃ's viewer with the video and one more attachment (the pager hosts both since the owner report 2026-12-09). */
+    @androidx.compose.runtime.Composable
+    private fun videoViewer(url: String) {
+        val video = MediaPreviewEntry(url, MediaType.Video, "57", "M57")
+        ThreadMediaPreviewDialog(ThreadMediaPreviewDialogState(video, 0, 2, isSaveEnabled = false, isSaveInProgress = false),
+            entries = listOf(video, MediaPreviewEntry("$url#second", MediaType.Video, "58", "M58")),
+            onDismiss = {}, onNavigateNext = { next.incrementAndGet() }, onNavigatePrevious = { previous.incrementAndGet() },
+            onSave = null)
     }
 
     private fun readyPlayer(): View {
@@ -218,6 +293,14 @@ class M57VideoSeekNavigationInstrumentedTest {
         }
     }
 
+    private fun hideControls(view: View) {
+        rule.runOnIdle { view.javaClass.getMethod("hideController").invoke(view) }
+        rule.waitUntil(5000) { !controlsShown(view) }
+        rule.waitForIdle()
+    }
+    private fun controlsShown(view: View): Boolean = rule.runOnIdle {
+        view.javaClass.getMethod("isControllerFullyVisible").invoke(view) as Boolean
+    }
     private fun timeBar(view: View): View? {
         if (view.javaClass.name == "androidx.media3.ui.DefaultTimeBar") return view
         if (view is ViewGroup) repeat(view.childCount) { index -> timeBar(view.getChildAt(index))?.let { return it } }

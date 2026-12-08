@@ -32,25 +32,50 @@ internal fun FutachaBottomBar(content: @Composable () -> Unit) {
 internal fun FutachaSharedFeatures.intValue(path: String, key: String, range: IntRange): Int? =
     value(path, key)?.filter(Char::isDigit)?.toIntOrNull()?.coerceIn(range)
 
-internal fun Modifier.futachaTouchScroll(listState: LazyListState): Modifier = composed {
-    if (LocalFutachaSharedFeatures.current?.value("control", "controlTouchScroll") != "ON") return@composed this
-    val scope = rememberCoroutineScope()
-    pointerInput(listState) {
+/**
+ * タッチでスクロール (controlTouchScroll): a short tap in the upper or lower part of the list scrolls it by 82% of its
+ * height. Owner 2026-12-09 (standard components): a tap on a post comes through the post's own tap
+ * ([LocalFutachaTouchScrollTap], read by the post card and its body text, which take every tap that is not on a link
+ * or button); [modifier] only notes where the touch went down and keeps the taps on the gaps between posts.
+ */
+internal class FutachaTouchScroll(
+    private val listState: LazyListState,
+    private val scope: kotlinx.coroutines.CoroutineScope
+) {
+    private var lastDownY = Float.NaN
+    private var listHeight = 0
+
+    /** Scrolls for the tap that just ended (the post's tap): by where its touch went down. */
+    fun onPostTap() {
+        scrollFor(lastDownY)
+    }
+
+    private fun scrollFor(downY: Float) {
+        if (downY.isNaN() || listHeight <= 0) return
+        val direction = when (compatTouchScrollAction(downY, listHeight.toFloat())) {
+            CompatTouchScrollAction.PAGE_UP -> -1
+            CompatTouchScrollAction.PAGE_DOWN -> 1
+            CompatTouchScrollAction.NONE -> 0
+        }
+        if (direction != 0) scope.launch { listState.scrollBy(direction * listHeight * 0.82f) }
+    }
+
+    val modifier: Modifier = Modifier.pointerInput(Unit) {
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            lastDownY = down.position.y
+            listHeight = size.height
             var moved = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Final)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
                 if (!change.pressed) {
-                    if (!moved && !change.isConsumed && change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
-                        val direction = when (compatTouchScrollAction(down.position.y, size.height.toFloat())) {
-                            CompatTouchScrollAction.PAGE_UP -> -1
-                            CompatTouchScrollAction.PAGE_DOWN -> 1
-                            CompatTouchScrollAction.NONE -> 0
-                        }
-                        if (direction != 0) scope.launch { listState.scrollBy(direction * size.height * 0.82f) }
+                    // Nothing took this tap: it fell between posts.
+                    if (!moved && !change.isConsumed &&
+                        change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
+                    ) {
+                        scrollFor(down.position.y)
                     }
                     break
                 }
@@ -58,6 +83,17 @@ internal fun Modifier.futachaTouchScroll(listState: LazyListState): Modifier = c
         }
     }
 }
+
+/** Null unless タッチでスクロール is ON. */
+@Composable
+internal fun rememberFutachaTouchScroll(listState: LazyListState): FutachaTouchScroll? {
+    if (LocalFutachaSharedFeatures.current?.value("control", "controlTouchScroll") != "ON") return null
+    val scope = rememberCoroutineScope()
+    return remember(listState, scope) { FutachaTouchScroll(listState, scope) }
+}
+
+/** The post's tap when タッチでスクロール is ON (see [FutachaTouchScroll]). */
+internal val LocalFutachaTouchScrollTap = compositionLocalOf<(() -> Unit)?> { null }
 
 /** Lets other packages read a shared catalog column count (audit 2026-11-17 L11). */
 internal object FutachaSharedDisplayAccess {

@@ -150,7 +150,7 @@ fun SavedThreadsScreen(
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { FutachaScreenSnackbarHost(snackbarHostState) },
         modifier = modifier
     ) { paddingValues ->
         Column(

@@ -41,3 +41,12 @@ internal class ThreadDrawerBackAnimationCallback(private val onBack: () -> Unit)
         }
     }
 }
+
+/**
+ * Whether the Activity hooks Back with [ThreadDrawerBackAnimationCallback]: always in the other modes, as before; in
+ * ふたちゃ only while a thread is registered (owner 2026-12-09: standard components).
+ */
+internal fun isCompatBackAnimationCallbackWanted(
+    profile: com.valoser.futacha.shared.compat.ExperienceProfile,
+    threadRegistered: Boolean
+): Boolean = profile != com.valoser.futacha.shared.compat.ExperienceProfile.FUTACHA || threadRegistered

@@ -160,6 +160,7 @@ internal fun ThreadScreenOverlayHost(
     mediaPreviewDialogState?.let { dialogState ->
         ThreadMediaPreviewDialog(
             state = dialogState,
+            entries = bindings.mediaPreviewEntries,
             onDismiss = bindings.uiBindings.mediaPreviewDialogCallbacks.onDismiss,
             onNavigateNext = bindings.uiBindings.mediaPreviewDialogCallbacks.onNavigateNext,
             onNavigatePrevious = bindings.uiBindings.mediaPreviewDialogCallbacks.onNavigatePrevious,

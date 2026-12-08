@@ -52,68 +52,60 @@ internal fun CatalogGrid(
             boardIdentityAt = mixEntries?.let { rows -> { index: Int -> rows.getOrNull(index)?.board?.id.orEmpty() } }
         )
     }
-    val edgeSwipeRefreshBinding = rememberEdgeSwipeRefreshBinding(
-        gridState = gridState,
-        isRefreshing = isRefreshing,
-        animationLabel = "catalogGridOverscroll"
-    )
     com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems(items, grid = gridState)
-    LazyVerticalGrid(
-        state = gridState,
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 8.dp)
-            .offset { IntOffset(0, edgeSwipeRefreshBinding.visualState.overscrollOffset.value.toInt()) }
-            .edgeSwipeRefresh(
-                isRefreshing = isRefreshing,
-                isAtTop = edgeSwipeRefreshBinding.edgeState.isAtTop,
-                isAtBottom = edgeSwipeRefreshBinding.edgeState.isAtBottom,
-                maxOverscrollPx = edgeSwipeRefreshBinding.metrics.maxOverscrollPx,
-                refreshTriggerPx = edgeSwipeRefreshBinding.metrics.refreshTriggerPx,
-                onOverscrollTargetChanged = edgeSwipeRefreshBinding.visualState::onOverscrollTargetChanged,
-                onRefresh = onRefresh
-            ),
-        columns = GridCells.Fixed(catalogGridColumnsShown(gridColumns, mix = mixEntries != null)),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+    FutachaPullRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        isAtBottom = { !gridState.canScrollForward },
+        modifier = modifier.fillMaxSize()
     ) {
-        if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }) {
-            item(
-                key = "catalog-embedded-html-header",
-                span = { GridItemSpan(maxLineSpan) }
-            ) {
-                EmbeddedHtmlSection(
-                    snippets = embeddedHtml,
-                    placement = EmbeddedHtmlPlacement.Header,
-                    modifier = Modifier.fillMaxWidth()
+        LazyVerticalGrid(
+            state = gridState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            columns = GridCells.Fixed(catalogGridColumnsShown(gridColumns, mix = mixEntries != null)),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }) {
+                item(
+                    key = "catalog-embedded-html-header",
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    EmbeddedHtmlSection(
+                        snippets = embeddedHtml,
+                        placement = EmbeddedHtmlPlacement.Header,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            gridItemsIndexed(items = items, key = { index, _ -> lazyItemKeys[index] }) { index, catalogItem ->
+                val mixEntry = mixEntries?.getOrNull(index)
+                val rowWords = if (mixEntry != null) mixWatchWordsOf(mixEntry) else watchWords
+                CatalogCard(
+                    item = catalogItem,
+                    boardUrl = mixEntry?.board?.url ?: board?.url,
+                    resolvedDisplayTitle = resolvedHeadTitles[mixEntry?.key?.asString() ?: catalogItem.id],
+                    resolveHeadMetadata = resolveHeadMetadata,
+                    matchedWatchWords = remember(catalogItem.title, rowWords) { catalogItem.matchedWatchWords(rowWords) },
+                    onClick = { stableSelection(catalogItem) },
+                    cellLabel = mixEntry?.let { com.valoser.futacha.shared.mix.mixCellLabel(it, mixNowMillis) },
+                    countOverride = mixEntry?.let { com.valoser.futacha.shared.mix.mixCountOverride(it) }
                 )
             }
-        }
-        gridItemsIndexed(items = items, key = { index, _ -> lazyItemKeys[index] }) { index, catalogItem ->
-            val mixEntry = mixEntries?.getOrNull(index)
-            val rowWords = if (mixEntry != null) mixWatchWordsOf(mixEntry) else watchWords
-            CatalogCard(
-                item = catalogItem,
-                boardUrl = mixEntry?.board?.url ?: board?.url,
-                resolvedDisplayTitle = resolvedHeadTitles[mixEntry?.key?.asString() ?: catalogItem.id],
-                resolveHeadMetadata = resolveHeadMetadata,
-                matchedWatchWords = remember(catalogItem.title, rowWords) { catalogItem.matchedWatchWords(rowWords) },
-                onClick = { stableSelection(catalogItem) },
-                cellLabel = mixEntry?.let { com.valoser.futacha.shared.mix.mixCellLabel(it, mixNowMillis) },
-                countOverride = mixEntry?.let { com.valoser.futacha.shared.mix.mixCountOverride(it) }
-            )
-        }
-        if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Footer }) {
-            item(
-                key = "catalog-embedded-html-footer",
-                span = { GridItemSpan(maxLineSpan) }
-            ) {
-                EmbeddedHtmlSection(
-                    snippets = embeddedHtml,
-                    placement = EmbeddedHtmlPlacement.Footer,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Footer }) {
+                item(
+                    key = "catalog-embedded-html-footer",
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    EmbeddedHtmlSection(
+                        snippets = embeddedHtml,
+                        placement = EmbeddedHtmlPlacement.Footer,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -147,59 +139,51 @@ internal fun CatalogList(
             boardIdentityAt = mixEntries?.let { rows -> { index: Int -> rows.getOrNull(index)?.board?.id.orEmpty() } }
         )
     }
-    val edgeSwipeRefreshBinding = rememberEdgeSwipeRefreshBinding(
-        listState = listState,
-        isRefreshing = isRefreshing,
-        animationLabel = "catalogListOverscroll"
-    )
     com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems(items, list = listState)
-    LazyColumn(
-        state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .offset { IntOffset(0, edgeSwipeRefreshBinding.visualState.overscrollOffset.value.toInt()) }
-            .edgeSwipeRefresh(
-                isRefreshing = isRefreshing,
-                isAtTop = edgeSwipeRefreshBinding.edgeState.isAtTop,
-                isAtBottom = edgeSwipeRefreshBinding.edgeState.isAtBottom,
-                maxOverscrollPx = edgeSwipeRefreshBinding.metrics.maxOverscrollPx,
-                refreshTriggerPx = edgeSwipeRefreshBinding.metrics.refreshTriggerPx,
-                onOverscrollTargetChanged = edgeSwipeRefreshBinding.visualState::onOverscrollTargetChanged,
-                onRefresh = onRefresh
-            ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+    FutachaPullRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        isAtBottom = { !listState.canScrollForward },
+        modifier = modifier.fillMaxSize()
     ) {
-        if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }) {
-            item(key = "catalog-embedded-html-header") {
-                EmbeddedHtmlSection(
-                    snippets = embeddedHtml,
-                    placement = EmbeddedHtmlPlacement.Header,
-                    modifier = Modifier.fillMaxWidth()
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }) {
+                item(key = "catalog-embedded-html-header") {
+                    EmbeddedHtmlSection(
+                        snippets = embeddedHtml,
+                        placement = EmbeddedHtmlPlacement.Header,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            itemsIndexed(items = items, key = { index, _ -> lazyItemKeys[index] }) { index, catalogItem ->
+                val mixEntry = mixEntries?.getOrNull(index)
+                val rowWords = if (mixEntry != null) mixWatchWordsOf(mixEntry) else watchWords
+                CatalogListItem(
+                    item = catalogItem,
+                    boardUrl = mixEntry?.board?.url ?: board?.url,
+                    resolvedDisplayTitle = resolvedHeadTitles[mixEntry?.key?.asString() ?: catalogItem.id],
+                    resolveHeadMetadata = resolveHeadMetadata,
+                    matchedWatchWords = remember(catalogItem.title, rowWords) { catalogItem.matchedWatchWords(rowWords) },
+                    onClick = { stableSelection(catalogItem) },
+                    cellLabel = mixEntry?.let { com.valoser.futacha.shared.mix.mixCellLabel(it, mixNowMillis) },
+                    countOverride = mixEntry?.let { com.valoser.futacha.shared.mix.mixCountOverride(it) }
                 )
             }
-        }
-        itemsIndexed(items = items, key = { index, _ -> lazyItemKeys[index] }) { index, catalogItem ->
-            val mixEntry = mixEntries?.getOrNull(index)
-            val rowWords = if (mixEntry != null) mixWatchWordsOf(mixEntry) else watchWords
-            CatalogListItem(
-                item = catalogItem,
-                boardUrl = mixEntry?.board?.url ?: board?.url,
-                resolvedDisplayTitle = resolvedHeadTitles[mixEntry?.key?.asString() ?: catalogItem.id],
-                resolveHeadMetadata = resolveHeadMetadata,
-                matchedWatchWords = remember(catalogItem.title, rowWords) { catalogItem.matchedWatchWords(rowWords) },
-                onClick = { stableSelection(catalogItem) },
-                cellLabel = mixEntry?.let { com.valoser.futacha.shared.mix.mixCellLabel(it, mixNowMillis) },
-                countOverride = mixEntry?.let { com.valoser.futacha.shared.mix.mixCountOverride(it) }
-            )
-        }
-        if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Footer }) {
-            item(key = "catalog-embedded-html-footer") {
-                EmbeddedHtmlSection(
-                    snippets = embeddedHtml,
-                    placement = EmbeddedHtmlPlacement.Footer,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Footer }) {
+                item(key = "catalog-embedded-html-footer") {
+                    EmbeddedHtmlSection(
+                        snippets = embeddedHtml,
+                        placement = EmbeddedHtmlPlacement.Footer,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

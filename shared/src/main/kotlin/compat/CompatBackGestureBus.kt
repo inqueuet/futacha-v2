@@ -8,13 +8,24 @@ package com.valoser.futacha.shared.compat
 object CompatBackGestureBus {
     private class Registration(val owner: Any, val openDrawer: () -> Boolean)
     private var registration: Registration? = null
+    private val registeredState = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /**
+     * Whether a thread is registered now. ふたちゃ's Android host hooks Back only while it is (owner 2026-12-09:
+     * standard components), so the system's predictive back works everywhere else.
+     */
+    val registered: kotlinx.coroutines.flow.StateFlow<Boolean> = registeredState
 
     fun register(owner: Any, openDrawer: () -> Boolean) {
         registration = Registration(owner, openDrawer)
+        registeredState.value = true
     }
 
     fun unregister(owner: Any) {
-        if (registration?.owner === owner) registration = null
+        if (registration?.owner === owner) {
+            registration = null
+            registeredState.value = false
+        }
     }
 
     /** Capture at gesture start, invoke only on commit, discard on cancellation. */

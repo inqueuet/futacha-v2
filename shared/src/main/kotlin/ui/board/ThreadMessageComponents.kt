@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -11,8 +13,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -195,74 +199,62 @@ internal fun ThreadMessageText(
     }
     val textLayoutResult = remember { ThreadMessageTextLayoutHolder() }
     val showUrlMenu = com.valoser.futacha.shared.ui.rememberBodyUrlMenu(onUrlClick)
+    val latestUrlClick = rememberUpdatedState(onUrlClick)
+    val latestQuoteClick = rememberUpdatedState(onQuoteClick)
+    val latestRevealed = rememberUpdatedState(revealedSpoilers)
+    // Owner 2026-12-09 (standard components): URLs, quotes and spoilers are LinkAnnotations, so a tap opens one only on
+    // its own characters (not in the blank space beside its line) and TalkBack lists each link.
+    val linked = remember(annotated, quoteReferences) {
+        annotated.withThreadMessageLinks(
+            quoteReferences = quoteReferences,
+            onUrl = { url -> latestUrlClick.value(url) },
+            onQuote = { quote -> latestQuoteClick.value(quote) },
+            onSpoiler = { index -> revealedSpoilers = toggleAimogeSpoiler(latestRevealed.value, index) }
+        )
+    }
     Text(
-        modifier = modifier.pointerInput(annotated, quoteReferences, onUrlClick, quoteLongPressOpensMenu) {
-            detectTapGestures(
-                onLongPress = { position ->
-                    val linkOffset = textLayoutResult.value?.getOffsetForPosition(position)
-                    val bodyUrl = linkOffset?.let { offset ->
-                        annotated.getStringAnnotations(URL_ANNOTATION_TAG, offset, offset).firstOrNull()?.item
+        modifier = modifier
+            .pointerInput(annotated, quoteReferences, quoteLongPressOpensMenu) {
+                // The long press is watched before the links (they take the touch-down, and LinkAnnotation has no long
+                // press), so a long press on a URL still opens its menu and one on a quote still opens the quote.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                .firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed || change.isConsumed ||
+                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                            ) {
+                                break
+                            }
+                        }
                     }
-                    if (bodyUrl != null) {
-                        showUrlMenu(bodyUrl)
-                        return@detectTapGestures
-                    }
-                    if (quoteLongPressOpensMenu) {
-                        latestPlainLongPress.value?.invoke()
-                        return@detectTapGestures
-                    }
-                    val layout = textLayoutResult.value
-                    val offset = layout?.getOffsetForPosition(position)
+                    if (endedEarly != null) return@awaitEachGesture
+                    val offset = textLayoutResult.value?.threadMessageCharacterOffsetAt(down.position)
+                    val bodyUrl = offset?.let { annotated.getStringAnnotations(URL_ANNOTATION_TAG, it, it).firstOrNull()?.item }
                     val quote = offset?.let {
-                        annotated
-                            .getStringAnnotations(QUOTE_ANNOTATION_TAG, offset, offset)
-                            .firstOrNull()
-                            ?.item
-                            ?.toIntOrNull()
+                        annotated.getStringAnnotations(QUOTE_ANNOTATION_TAG, it, it).firstOrNull()?.item?.toIntOrNull()
+                    }?.let { index -> quoteReferences.getOrNull(index) }?.takeIf { it.targetPostIds.isNotEmpty() }
+                    when {
+                        bodyUrl != null -> showUrlMenu(bodyUrl)
+                        quote != null && !quoteLongPressOpensMenu -> onQuoteClick(quote)
+                        else -> latestPlainLongPress.value?.invoke()
                     }
-                        ?.let { index -> quoteReferences.getOrNull(index) }
-                        ?.takeIf { it.targetPostIds.isNotEmpty() }
-                    if (quote != null) {
-                        onQuoteClick(quote)
-                    } else {
-                        latestPlainLongPress.value?.invoke()
-                    }
-                },
-                onTap = { position ->
-                    val layout = textLayoutResult.value
-                    if (layout == null) {
-                        latestPlainTap.value?.invoke()
-                        return@detectTapGestures
-                    }
-                    val offset = layout.getOffsetForPosition(position)
-                    annotated.aimogeSpoilerAt(offset)?.let { index ->
-                        revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, index)
-                        return@detectTapGestures
-                    }
-                    val url = annotated
-                        .getStringAnnotations(URL_ANNOTATION_TAG, offset, offset)
-                        .firstOrNull()
-                        ?.item
-                    if (url != null) {
-                        onUrlClick(url)
-                        return@detectTapGestures
-                    }
-                    val quote = annotated
-                        .getStringAnnotations(QUOTE_ANNOTATION_TAG, offset, offset)
-                        .firstOrNull()
-                        ?.item
-                        ?.toIntOrNull()
-                        ?.let { index -> quoteReferences.getOrNull(index) }
-                        ?.takeIf { it.targetPostIds.isNotEmpty() }
-                    if (quote != null) {
-                        onQuoteClick(quote)
-                    } else {
-                        latestPlainTap.value?.invoke()
+                    // The release belongs to the long press: neither a link nor the plain tap takes it.
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                        if (event.changes.none { it.pressed }) break
                     }
                 }
-            )
-        },
-        text = annotated,
+            }
+            .pointerInput(Unit) {
+                // A tap off the links: the post's own tap (the links take theirs first). This also keeps the post card's
+                // detector from seeing presses over the text.
+                detectTapGestures(onTap = { latestPlainTap.value?.invoke() })
+            },
+        text = linked,
         style = baseTextStyle.copy(
             color = textColor,
             fontSize = textSizeTokens.fontSize,
@@ -270,6 +262,49 @@ internal fun ThreadMessageText(
         ),
         onTextLayout = { textLayoutResult.value = it }
     )
+}
+
+/** The character under [position], or null when it is beside or below the text of its line. */
+internal fun TextLayoutResult.threadMessageCharacterOffsetAt(position: androidx.compose.ui.geometry.Offset): Int? {
+    if (position.y < 0f || position.y > size.height) return null
+    val line = getLineForVerticalPosition(position.y)
+    if (position.x < getLineLeft(line) || position.x > getLineRight(line)) return null
+    return getOffsetForPosition(position)
+}
+
+/**
+ * The body's links as LinkAnnotation.Clickable: spoilers first, then URLs, then quotes with a target (as the old tap
+ * order); a range that overlaps one already linked is left as plain text.
+ */
+internal fun AnnotatedString.withThreadMessageLinks(
+    quoteReferences: List<QuoteReference>,
+    onUrl: (String) -> Unit,
+    onQuote: (QuoteReference) -> Unit,
+    onSpoiler: (Int) -> Unit
+): AnnotatedString {
+    val links = mutableListOf<Pair<IntRange, LinkAnnotation.Clickable>>()
+    fun add(start: Int, end: Int, tag: String, action: () -> Unit) {
+        if (start >= end) return
+        val range = start until end
+        if (links.any { (taken, _) -> taken.first < range.last + 1 && range.first < taken.last + 1 }) return
+        links += range to LinkAnnotation.Clickable(tag) { action() }
+    }
+    getStringAnnotations(AIMOGE_SPOILER_TAG, 0, length).forEach { annotation ->
+        val index = annotation.item.toIntOrNull() ?: return@forEach
+        add(annotation.start, annotation.end, "spoiler:$index") { onSpoiler(index) }
+    }
+    getStringAnnotations(URL_ANNOTATION_TAG, 0, length).forEach { annotation ->
+        add(annotation.start, annotation.end, "url:${annotation.item}") { onUrl(annotation.item) }
+    }
+    getStringAnnotations(QUOTE_ANNOTATION_TAG, 0, length).forEach { annotation ->
+        val quote = annotation.item.toIntOrNull()?.let { quoteReferences.getOrNull(it) }
+            ?.takeIf { it.targetPostIds.isNotEmpty() } ?: return@forEach
+        add(annotation.start, annotation.end, "quote:${annotation.item}") { onQuote(quote) }
+    }
+    if (links.isEmpty()) return this
+    return AnnotatedString.Builder(this).apply {
+        links.forEach { (range, link) -> addLink(link, range.first, range.last + 1) }
+    }.toAnnotatedString()
 }
 
 internal data class ThreadTextSizeTokens(
