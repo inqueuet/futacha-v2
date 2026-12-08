@@ -63,15 +63,10 @@ internal fun FtutterDesignSettings(
 ) {
     val colors = LocalFtutterColors.current
     val design = parseFtutterDesign(preferences)
-    val legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)
     // 原作の並び：テーマ（メインカラー・明るさ・個別設定）／フォント／プライバシーモード／アニメーション。
     FtutterSettingsPage("デザイン", "ftutter-settings-page-design", onBack) {
         ftutterSection("テーマ")
-        item {
-            if (legacy) Column(Modifier.padding(16.dp)) {
-                FtutterMainColorCircles(design.mainColor, size = 40, columns = 7) { save(FtutterKeys.MAIN_COLOR, it.toString()) }
-            } else FtutterMainColorSetting(design.mainColor, save)
-        }
+        item { FtutterMainColorSetting(design.mainColor, save) }
         item {
             FtutterChoiceSetting("明るさ", FtutterKeys.THEME_MODE,
                 listOf(0 to "ライトモード", 1 to "ダークモード", 2 to "ダークモード（＋背景真っ黒）"), 0, preferences, save, plainRows = true)
@@ -104,9 +99,7 @@ internal fun FtutterDesignSettings(
             }
         }
         ftutterSection("プライバシーモード")
-        if (legacy) FTUTTER_PRIVACY_ROWS.forEach { (label, key) ->
-            item(key = key) { FtutterSliderSetting(label, key, 0.0, 1.0, 0.05, 0.8, preferences, save, integer = false) }
-        } else item { FtutterPrivacySetting(preferences, save) }
+        item { FtutterPrivacySetting(preferences, save) }
         ftutterSection("アニメーション")
         item { FtutterCheckSetting("スクロール時のアニメーションを無効化", FtutterKeys.DISABLE_STRETCH_ANIMATION, true, preferences, save) }
     }
@@ -125,7 +118,7 @@ internal fun FtutterColorSettingsPage(preferences: Map<String, String>, save: (S
     }) {
         ftutterColorRows(colors).forEach { (section, rows) ->
             ftutterSection(section)
-            rows.forEach { (label, pair) -> item(key = "color-${pair.first}") { FtutterColorSetting(label, pair.first, pair.second, preferences, save) } }
+            rows.forEach { (label, pair) -> item(key = "color-${pair.first}") { FtutterColorSetting(label, pair.first, pair.second, save) } }
         }
     }
     if (confirmReset) {
@@ -199,12 +192,6 @@ internal fun FtutterCatalogSettingsPage(preferences: Map<String, String>, save: 
         item { FtutterCheckSetting("カタログを引っ張って更新（下部）", FtutterKeys.CATALOG_PULL_BOTTOM, true, preferences, save) }
         ftutterSection("ツールバー編集")
         item { FtutterNavRow("ツールバー編集", "ftutter-settings-catalog-toolbar", onClick = onEditToolbar) }
-        if (preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)) {
-            item { FtutterSliderSetting("ボタンの幅", FtutterKeys.CATALOG_ICON_WIDTH, 40.0, 80.0, 1.0, 45.0, preferences, save) }
-            item { FtutterSliderSetting("ボタンの高さ", FtutterKeys.CATALOG_ICON_HEIGHT, 30.0, 80.0, 1.0, 45.0, preferences, save) }
-            item { FtutterSliderSetting("スペース（左端）", FtutterKeys.CATALOG_TOOLBAR_LEFT, 0.0, 100.0, 5.0, 5.0, preferences, save) }
-            item { FtutterSliderSetting("スペース（右端）", FtutterKeys.CATALOG_TOOLBAR_RIGHT, 0.0, 100.0, 5.0, 5.0, preferences, save) }
-        }
     }
 }
 
@@ -214,20 +201,12 @@ internal fun FtutterThreadSettingsPage(
 ) {
     FtutterSettingsPage("スレッド", "ftutter-settings-page-thread", onBack) {
         // M52・M80：原作の並びと名前（スレッド／レス／画像／あぷ小／スクロールバー／引っ張って更新／更新時の表示／人気レスの閾値／履歴）。
-        val legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)
         ftutterSection("スレッド")
         item { FtutterCheckSetting("削除されたレスを常に表示する", FtutterKeys.SHOW_DELETED, false, preferences, save) }
         item { FtutterCheckSetting("連鎖削除", FtutterKeys.DELETED_CHAIN, false, preferences, save, note = "削除されたレスを引用するレスを全て連鎖非表示にする") }
         item { FtutterCheckSetting("引用省略", FtutterKeys.QUOTE_SHORTEN, false, preferences, save, note = "ツリー時に単純な引用を省略して表示する") }
         ftutterSection("レス")
-        if (legacy) {
-            FTUTTER_POST_LAYOUT_ROWS.forEach { row ->
-                val label = if (row.dialogLabel == row.rowLabel) "余白（${row.rowLabel}）" else row.rowLabel
-                item(key = row.key) { FtutterSliderSetting(label, row.key, 0.0, 30.0, 1.0, row.default.toDouble(), preferences, save) }
-            }
-        } else {
-            item(key = "post-layout") { FtutterPostLayoutSetting(preferences, save) }
-        }
+        item(key = "post-layout") { FtutterPostLayoutSetting(preferences, save) }
         ftutterSection("画像")
         item { FtutterChoiceSetting("スレ画の画質設定", FtutterKeys.OP_IMAGE_HIGH_RES, HIGH_RES_OPTIONS, 1, preferences, save) }
         item { FtutterSliderSetting("スレ画の最大高さ", FtutterKeys.OP_IMAGE_MAX_HEIGHT, 0.0, 1000.0, 20.0, 500.0, preferences, save) }
@@ -271,12 +250,6 @@ internal fun FtutterThreadSettingsPage(
         ftutterSection("ツールバー・メニュー編集")
         item { FtutterNavRow("ツールバー編集", "ftutter-settings-thread-toolbar", onClick = onEditToolbar) }
         item { FtutterNavRow("レス長押しメニュー編集", "ftutter-settings-post-menu", onClick = onEditPostMenu) }
-        if (legacy) {
-            item { FtutterSliderSetting("ボタンの幅", FtutterKeys.THREAD_ICON_WIDTH, 40.0, 80.0, 1.0, 45.0, preferences, save) }
-            item { FtutterSliderSetting("ボタンの高さ", FtutterKeys.THREAD_ICON_HEIGHT, 30.0, 80.0, 1.0, 45.0, preferences, save) }
-            item { FtutterSliderSetting("スペース（左端）", FtutterKeys.THREAD_TOOLBAR_LEFT, 0.0, 100.0, 5.0, 5.0, preferences, save) }
-            item { FtutterSliderSetting("スペース（右端）", FtutterKeys.THREAD_TOOLBAR_RIGHT, 0.0, 100.0, 5.0, 5.0, preferences, save) }
-        }
     }
 }
 
@@ -347,7 +320,7 @@ internal fun FtutterNgSettingsPage(
         ) { chosen -> save(FtutterKeys.PICKUP_ORDER_MODES, encodeFtutterPickupOrders(chosen.map { orders[it] }.toSet())) }
     }
     FtutterSettingsPage(FtutterSettingsPage.NG.title, "ftutter-settings-page-ng", onBack) {
-        if (ngCounts == null || onOpenNgType == null || preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)) {
+        if (ngCounts == null || onOpenNgType == null) {
             item { FtutterNavRow("NG・ピックアップの一覧", "ftutter-settings-ng-list", detail = "$ngCount", onClick = onOpenNgList) }
             item { FtutterNavRow("非表示にしたスレ", "ftutter-settings-hidden", detail = "$hiddenCount", onClick = onOpenHidden) }
             item { FtutterCheckSetting("連鎖NG", FtutterKeys.NG_CHAIN, false, preferences, save) }
@@ -384,8 +357,8 @@ internal fun FtutterNetworkSettingsPage(
 ) {
     var keyOpen by remember { mutableStateOf(false) }
     var cookieConfirm by remember { mutableStateOf(false) }
-    // M48：原作は設定の行でも削除キーを伏せずに見せる。従来の書き込みのダイアログの時は伏せたまま。
-    val keyDetail = if (ftutterLegacyPostDialog(preferences)) "●".repeat(deleteKey.length) else deleteKey
+    // M48：原作は設定の行でも削除キーを伏せずに見せる。
+    val keyDetail = deleteKey
     FtutterSettingsPage(FtutterSettingsPage.NETWORK.title, "ftutter-settings-page-network", onBack) {
         // 原作の節（M77）：ネットワーク／書き込み。原作の「https版のサイトにアクセスする」は置かない（常にHTTPS、その他の機能に書く）。
         ftutterSection("ネットワーク")
@@ -413,7 +386,7 @@ internal fun FtutterNetworkSettingsPage(
         ) }
     }
     if (keyOpen) {
-        FtutterDeleteKeyDialog(deleteKey, original = !ftutterLegacyPostDialog(preferences), onDismiss = { keyOpen = false }) { keyOpen = false; save(FtutterKeys.DELETE_KEY, it) }
+        FtutterDeleteKeyDialog(deleteKey, onDismiss = { keyOpen = false }) { keyOpen = false; save(FtutterKeys.DELETE_KEY, it) }
     }
 }
 

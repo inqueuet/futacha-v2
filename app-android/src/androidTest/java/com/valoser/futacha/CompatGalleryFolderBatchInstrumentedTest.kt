@@ -2,6 +2,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -14,7 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.model.SaveLocation
@@ -23,9 +25,6 @@ import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -41,10 +40,12 @@ class CompatGalleryFolderBatchInstrumentedTest {
     private val db = "audit_m23_gallery.db"
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var fs: RecordingFs
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
+    private val released = CompletableDeferred<Unit>()
     private lateinit var loader: ImageLoader
     private lateinit var payload: ByteArray
     private val failSecond = AtomicBoolean(false)
+    private val failEverySave = AtomicBoolean(false)
     private val blockSecond = AtomicBoolean(false)
     private val secondEntered = CompletableDeferred<Unit>()
     private val requests = AtomicInteger()
@@ -69,36 +70,39 @@ class CompatGalleryFolderBatchInstrumentedTest {
                 compress(Bitmap.CompressFormat.JPEG, 85, out); recycle()
             }
         }.toByteArray()
-        client = HttpClient(MockEngine { request ->
+        client = FakeHttp(HttpStack.OkHttp) { request ->
             requests.incrementAndGet()
-            val number = request.url.encodedPath.substringAfterLast('/').substringBefore('.').toIntOrNull() ?: 0
+            val number = request.encodedPath.substringAfterLast('/').substringBefore('.').toIntOrNull() ?: 0
             if (number == 2 && blockSecond.get() && fs.tokens.isNotEmpty()) {
-                secondEntered.complete(Unit); awaitCancellation()
+                secondEntered.complete(Unit); released.await()
             }
-            if (number == 2 && failSecond.get()) respond("fixture failure", HttpStatusCode.InternalServerError)
-            else respond(payload, headers = headersOf(HttpHeaders.ContentType to listOf("image/jpeg"), HttpHeaders.ContentLength to listOf(payload.size.toString())))
-        })
+            if (failEverySave.get() && fs.batches.get() > 0) respond("fixture failure", status = 500)
+            else if (number == 2 && failSecond.get()) respond("fixture failure", status = 500)
+            else respond(payload, headers = mapOf("Content-Type" to "image/jpeg", "Content-Length" to payload.size.toString()))
+        }
         // All image-loader requests use the same local mock engine as saving.
         loader = ImageLoader.Builder(context).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
     }
     @After fun cleanup() {
         rule.runOnUiThread { rule.activity.setContent {} }
-        scope.cancel(); loader.shutdown(); client.close()
+        scope.cancel(); loader.shutdown(); released.complete(Unit); client.close()
         runBlocking { store.closeForTest() }
         rule.activity.deleteDatabase(db)
         rule.activity.contentResolver.call(control, "seed", "0", null)
     }
-    private fun open() {
-        val snapshot = CompatThreadSnapshot(tab.key, 1, 1, posts = (1..3).map {
+    private fun open(count: Int = 3, fontScale: Float? = null) {
+        val snapshot = CompatThreadSnapshot(tab.key, 1, 1, posts = (1..count).map {
             CompatPostSnapshot(it, it.toString(), timestamp = "", messageHtml = "本文", imageUrl = "https://img.2chan.net/b/src/$it.jpg")
         })
         val prefs = mapOf(compatPreferenceStorageKey("storage", "dummyDownloadDir") to location.toRawString())
         val markers = CompatApngMarkerCache(scope)
         rule.setContent {
-            MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatGalleryScreen(tab = tab, store = store, preferences = prefs, ngRules = emptyList(), httpClient = client,
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale ?: density.fontScale)) {
+                CompatGalleryScreen(tab = tab, store = store, preferences = prefs, ngRules = emptyList(), httpClient = client?.http,
                     apngMarkerCache = markers, fileSystem = fs, preparedSnapshot = snapshot,
                     onOpenViewer = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
             } }
@@ -148,6 +152,19 @@ class CompatGalleryFolderBatchInstrumentedTest {
         assertEquals(2, fs.batches.get()); assertEquals(3, fs.tokens.size)
         assertNotNull(fs.tokens.last()); assertNotSame(previous, fs.tokens.last())
     }
+    /**
+     * 監査4 (R-1c at font scale 1.3): when many media fail, the message lists ten names, 「ほか…件」 and 「保存先」.
+     * That is taller than the dialog, so the text must scroll instead of being cut off above 「失敗分を再試行」.
+     */
+    @Test fun aLongFailedListScrollsAtLargeFontScaleAndKeepsTheRetry() {
+        failEverySave.set(true)
+        open(count = 30, fontScale = 1.3f); saveSelected(); awaitMessage("保存できなかったメディア")
+        rule.onNodeWithText("失敗分を再試行").assertIsDisplayed()
+        val text = rule.onNode(hasText("保存できなかったメディア", substring = true) and hasText("保存先", substring = true))
+        text.assert(hasScrollAction())
+        text.performTouchInput { swipeUp() }
+        rule.onNodeWithText("失敗分を再試行").assertIsDisplayed()
+    }
     /** L142: a save while another runs is told as such, with nothing to retry and nothing fetched. */
     @Test fun aSaveWhileAnotherRunsIsToldAsBusyWithoutARetry() {
         val holding = CompletableDeferred<Unit>()
@@ -170,16 +187,17 @@ class CompatGalleryFolderBatchInstrumentedTest {
             runBlocking { other.join() }
         }
     }
-    @Test fun cancellationKeepsTheCompletedFileAndItsCount() {
+    /** R-1a: after the first file, the rest download side by side, so 3.jpg lands while 2.jpg is held. */
+    @Test fun cancellationKeepsTheCompletedFilesAndTheirCount() {
         open(); blockSecond.set(true); saveSelected()
         rule.waitUntil(15_000) {
-            secondEntered.isCompleted && rule.onAllNodesWithText("2.jpg", substring = true).fetchSemanticsNodes().isNotEmpty()
+            secondEntered.isCompleted && runBlocking { fs.exists(location, "$folder/3.jpg") }
         }
         rule.onNodeWithText("キャンセル").performClick()
-        awaitMessage("1件のメディアをここまで保存しました")
-        assertArrayEquals(payload, saved(1))
-        runBlocking { assertFalse(fs.exists(location, "$folder/2.jpg")); assertFalse(fs.exists(location, "$folder/3.jpg")) }
-        assertOneBatch(1)
+        awaitMessage("2件のメディアをここまで保存しました")
+        assertArrayEquals(payload, saved(1)); assertArrayEquals(payload, saved(3))
+        runBlocking { assertFalse(fs.exists(location, "$folder/2.jpg")) }
+        assertOneBatch(2)
     }
     @Test fun inaccessibleFolderShowsHowToReselectItWithoutDownloadingTheSelection() {
         open()

@@ -21,6 +21,11 @@ class ConcurrentThreadSaveInstrumentedTest {
     @Test fun finishingTheLatestSaveKeepsTheEarlierSaveProtected() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // A fresh device has not granted POST_NOTIFICATIONS (API 33+), so no notification would be shown to find.
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         ActivityScenario.launch(MainActivity::class.java).use {
             val first = AndroidProtectedThreadSaveRegistry.register(AndroidProtectedThreadSave("audit-save-A", MutableStateFlow<SaveProgress?>(null), Job()))
             val second = AndroidProtectedThreadSaveRegistry.register(AndroidProtectedThreadSave("audit-save-B", MutableStateFlow<SaveProgress?>(null), Job()))

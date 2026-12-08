@@ -75,7 +75,7 @@ object VideoAnalysisContract {
         check(reopened == 2)
     }
 
-    suspend fun featureOffCancelsOwnedDecoderAndNeverRemovesDeviceOriginal(path: String, root: String, context: Any? = null) {
+    suspend fun featureOffCancelsOwnedDecoderAndNeverRemovesDeviceOriginal(path: String, root: String, context: android.content.Context? = null) {
         val fs = createFileSystem(context)
         val enabled = MediaFeatureSettings(videoEditorEnabled = true)
         val gate = MediaFeatureGate().apply { update(enabled) }

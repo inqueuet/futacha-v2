@@ -3,16 +3,13 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
 import com.valoser.futacha.shared.model.BoardSummary
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.ResponseException
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.headers
-import io.ktor.client.request.parameter
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Url
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.RetryOwner
+import com.valoser.futacha.shared.network.http.urlWithQuery
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -238,7 +235,7 @@ internal var aimogeArchiveSearcher: suspend (String, String, Int, (String) -> Un
     }
 
 suspend fun searchInqueuetArchiveThreads(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     archiveSearchJson: Json,
     query: String,
     scope: ArchiveSearchScope?,
@@ -286,7 +283,7 @@ suspend fun searchInqueuetArchiveThreads(
 }
 
 private suspend fun searchInqueuetArchiveThreadsOnly(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     archiveSearchJson: Json,
     normalized: String,
     scope: ArchiveSearchScope?,
@@ -310,18 +307,19 @@ private suspend fun searchInqueuetArchiveThreadsOnly(
         // Streamed: get() buffered the whole response before the bounded reader ran.
         // The platform's GET retries stay enabled (a stale keep-alive socket
         // recovers at once); the deadline above bounds them.
-        httpClient.prepareGet("$searchBase/search") {
-            parameter("q", normalized)
-            scope?.server?.trim()?.takeIf { it.isNotBlank() }?.let { parameter("server", it) }
-            scope?.board?.trim()?.takeIf { it.isNotBlank() }?.let { parameter("board", it) }
-            parameter("limit", safeLimit)
-        }.execute { response ->
+        httpClient.execute(HttpRequestSpec(HttpMethodName.GET, urlWithQuery(
+            "$searchBase/search",
+            "q" to normalized,
+            "server" to scope?.server?.trim()?.takeIf { it.isNotBlank() },
+            "board" to scope?.board?.trim()?.takeIf { it.isNotBlank() },
+            "limit" to safeLimit,
+        ))) { response ->
             val text = readBoundedHttpResponseText(response, ARCHIVE_SEARCH_RESPONSE_MAX_BYTES)
-            if (!response.status.isSuccess()) {
+            if (response.status !in 200..299) {
                 val detail = if (text.isBlank()) "" else ": ${text.take(120)}"
                 throw NetworkException(
-                    "過去ログ検索に失敗しました (HTTP ${response.status.value}$detail)",
-                    response.status.value
+                    "過去ログ検索に失敗しました (HTTP ${response.status}$detail)",
+                    response.status
                 )
             }
             text
@@ -515,7 +513,7 @@ private fun normalizeArchiveResourceUrl(
 }
 
 private suspend fun enrichAvailableArchiveSearchItems(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     items: List<ArchiveSearchItem>
 ): List<ArchiveSearchItem> = coroutineScope {
     val semaphore = Semaphore(ARCHIVE_SEARCH_PROBE_CONCURRENCY)
@@ -550,24 +548,27 @@ private fun isMissingArchiveThreadStatus(statusCode: Int?): Boolean {
 }
 
 private suspend fun fetchArchiveThreadProbe(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     threadUrl: String
 ): ArchiveThreadProbe {
     if (threadUrl.isBlank()) return ArchiveThreadProbe(statusCode = null, thumbnailUrl = null)
-    var response: HttpResponse? = null
     return try {
         // Streamed and ranged: only the first lines are needed for the thumbnail,
         // and a plain get() received the whole thread for every search result.
-        httpClient.prepareGet(threadUrl) {
+        // The port closes the body when the block ends (Ktor: the channel was cancelled in finally).
+        httpClient.execute(HttpRequestSpec(
+            HttpMethodName.GET,
+            threadUrl,
+            headers = listOf(
+                HttpHeaders.Referrer to threadUrl.substringBeforeLast('/', threadUrl),
+                HttpHeaders.Range to "bytes=0-${ARCHIVE_THUMBNAIL_HEAD_MAX_BYTES - 1}",
+            ),
             // A failed probe only drops the thumbnail/availability hint; the
             // client's own retries (up to 3 x 75 s) would hold the search.
-            attributes.put(HigherLayerRetryManaged, true)
-            headers[HttpHeaders.Referrer] = threadUrl.substringBeforeLast('/', threadUrl)
-            headers[HttpHeaders.Range] = "bytes=0-${ARCHIVE_THUMBNAIL_HEAD_MAX_BYTES - 1}"
-        }.execute { streamed ->
-        response = streamed
-        val statusCode = streamed.status.value
-        if (!streamed.status.isSuccess()) {
+            retry = RetryOwner.Caller,
+        )) { streamed ->
+        val statusCode = streamed.status
+        if (statusCode !in 200..299) {
             return@execute ArchiveThreadProbe(statusCode = statusCode, thumbnailUrl = null)
         }
         val headHtml = readHttpBoardApiResponseHeadAsString(
@@ -590,13 +591,9 @@ private suspend fun fetchArchiveThreadProbe(
         // timeout surfacing as a cancellation is just a failed probe.
         currentCoroutineContext().ensureActive()
         ArchiveThreadProbe(statusCode = null, thumbnailUrl = null)
-    } catch (e: ResponseException) {
-        ArchiveThreadProbe(statusCode = e.response.status.value, thumbnailUrl = null)
     } catch (e: NetworkException) {
         ArchiveThreadProbe(statusCode = e.statusCode, thumbnailUrl = null)
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
         ArchiveThreadProbe(statusCode = null, thumbnailUrl = null)
-    } finally {
-        response?.let { runCatching { it.bodyAsChannel().cancel(null) } }
     }
 }

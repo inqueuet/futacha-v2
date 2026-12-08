@@ -124,8 +124,8 @@ internal fun CompatToolbarArtworkIcon(
     artwork: CompatToolbarArtwork,
     contentDescription: String?,
     tint: Color,
-    preserveResourceColors: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    preserveResourceColors: Boolean = true
 ) {
     when (artwork) {
         is CompatToolbarArtwork.Resource -> Icon(

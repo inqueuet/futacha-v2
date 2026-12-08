@@ -9,13 +9,13 @@ private const val COMPAT_NETWORK_STATE_CACHE_MILLIS = 1_000L
 private var lastCompatNetworkCheckAt = Long.MIN_VALUE
 private var lastCompatWifiConnected = false
 
-internal fun isCompatWifiConnected(platformContext: Any?): Boolean {
+internal fun isCompatWifiConnected(platformContext: Context?): Boolean {
     val now = SystemClock.elapsedRealtime()
     val cachedAge = now - lastCompatNetworkCheckAt
     if (cachedAge >= 0L && cachedAge < COMPAT_NETWORK_STATE_CACHE_MILLIS) {
         return lastCompatWifiConnected
     }
-    val context = platformContext as? Context ?: return false
+    val context = platformContext ?: return false
     val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         ?: return false
     val network = manager.activeNetwork

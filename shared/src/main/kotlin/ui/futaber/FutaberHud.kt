@@ -38,7 +38,7 @@ internal fun futaberHudDescription(label: String): String =
  * what is under it (another row, Back cancel the load). Drawn by the caller in a layer over the screen it covers.
  */
 @Composable
-internal fun FutaberHud(label: String = FUTABER_HUD_LABEL, modifier: Modifier = Modifier) {
+internal fun FutaberHud( modifier: Modifier = Modifier,label: String = FUTABER_HUD_LABEL) {
     val colors = LocalFutaberColors.current
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(

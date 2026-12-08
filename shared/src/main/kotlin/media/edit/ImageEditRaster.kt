@@ -40,18 +40,20 @@ internal suspend fun renderImageEdit(original: EditRaster, document: ImageEditDo
             }
         }
     }
-    fun sample(x: Int, y: Int, fraction: Float): Int {
-        val block = (min(w, h) * fraction).roundToInt().coerceAtLeast(1)
+    // 11-12: the block size depends only on the fraction, so it is worked out once per pass, not for every pixel.
+    fun blockFor(fraction: Float): Int = (min(w, h) * fraction).roundToInt().coerceAtLeast(1)
+    fun sample(x: Int, y: Int, block: Int): Int {
         val sx = (x / block * block + block / 2).coerceAtMost(w - 1)
         val sy = (y / block * block + block / 2).coerceAtMost(h - 1)
         return opaqueOnWhite(original.argb[sy * w + sx])
     }
+    val brushBlock = blockFor(document.brushBlockFraction)
     for (y in 0 until h) {
         if (y % 32 == 0) context.ensureActive()
         for (x in 0 until w) {
             val i = y * w + x
             output[i] = opaqueOnWhite(output[i])
-            if (mask[i].toInt() != 0) output[i] = blend(output[i], sample(x, y, document.brushBlockFraction), document.brushOpacity)
+            if (mask[i].toInt() != 0) output[i] = blend(output[i], sample(x, y, brushBlock), document.brushOpacity)
         }
     }
     fun visit(region: EditRegion, edit: (Int, Int, Int) -> Int) {
@@ -72,7 +74,10 @@ internal suspend fun renderImageEdit(original: EditRaster, document: ImageEditDo
         }
     }
     for (region in document.regions.sortedBy { it.blockFraction }) {
-        if (region.style == EditStyle.MOSAIC) visit(region) { x, y, _ -> sample(x, y, region.blockFraction) }
+        if (region.style == EditStyle.MOSAIC) {
+            val block = blockFor(region.blockFraction)
+            visit(region) { x, y, _ -> sample(x, y, block) }
+        }
     }
     // Apply covers last: a lighter overlapping mosaic must never uncover black paint.
     for (region in document.regions) {
@@ -83,7 +88,10 @@ internal suspend fun renderImageEdit(original: EditRaster, document: ImageEditDo
     return EditRaster(w, h, output)
 }
 
-private fun opaqueOnWhite(argb: Int): Int = blend(0xffffffff.toInt(), argb, ((argb ushr 24) and 255) / 255f)
+// 11-12: an opaque pixel (nearly every photo pixel) is already what the blend returns at alpha 1, so it skips the
+// float maths; the result is the same bit for bit (ImageEditRenderEquivalenceTest).
+private fun opaqueOnWhite(argb: Int): Int =
+    if (argb ushr 24 == 255) argb else blend(0xffffffff.toInt(), argb, ((argb ushr 24) and 255) / 255f)
 private fun blend(from: Int, to: Int, alpha: Float): Int {
     fun channel(shift: Int): Int = ((((from ushr shift) and 255) * (1 - alpha) + ((to ushr shift) and 255) * alpha).roundToInt()).coerceIn(0, 255)
     return (255 shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)

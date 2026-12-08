@@ -34,7 +34,7 @@ object AimogePrompts {
     private val hosts: Int get() = hostCount.load()
 
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-    fun attachHost() { hostCount.addAndFetch(1) }
+    fun attachHost() { val _ = hostCount.addAndFetch(1) }
 
     @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
     fun detachHost() {

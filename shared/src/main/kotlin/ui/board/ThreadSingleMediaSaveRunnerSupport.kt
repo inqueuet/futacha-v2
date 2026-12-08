@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.service.SavedMediaFile
 import com.valoser.futacha.shared.service.SingleMediaSaveService
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 
 internal data class ThreadSingleMediaSaveRunnerConfig(
@@ -44,7 +44,7 @@ internal data class ThreadSingleMediaSaveRunnerCallbacks(
 )
 
 internal fun buildThreadSingleMediaSaveRunnerCallbacks(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     fileSystem: FileSystem,
     flatSave: () -> Boolean = { false }
 ): ThreadSingleMediaSaveRunnerCallbacks {

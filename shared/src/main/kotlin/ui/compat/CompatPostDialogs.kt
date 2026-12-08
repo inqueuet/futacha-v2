@@ -152,7 +152,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -336,7 +335,6 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.buildImportedHistoryRepository
 import com.valoser.futacha.shared.ui.clearHistory
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.compat.compatPostActionCandidates
 import com.valoser.futacha.shared.compat.compatReferencePostContextLabels
 import com.valoser.futacha.shared.compat.compatQuickQuoteText
@@ -437,8 +435,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.ui.util.ThreadDrawerBackGestureHandler
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.VideoThumbnailRequestPriority
@@ -449,10 +446,9 @@ import com.valoser.futacha.shared.ui.board.buildCatalogItemLazyKeys
 import com.valoser.futacha.shared.ui.util.platformSystemGestureExclusion
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.util.isLegacyCompatImeBackBehavior
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -712,16 +708,10 @@ fun CompatPostContextDialog(
     markControls: @Composable () -> Unit = {},
     menuScalePercent: Int = 100
 ) {
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
     val screenWidthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value }
     val size = compatPostMenuSize(menuScalePercent, screenWidthDp)
     val actions = listOf(onWeb, onExtract, onNg, onDel, onDelete, onSaidane, onQuick, onReply, onCopy)
-    val labels = compatReferencePostContextLabels().flatten().toMutableList().apply {
-        if (reviewComplianceEnabled) {
-            this[2] = "ブロック"
-            this[3] = "通報"
-        }
-    }
+    val labels = compatReferencePostContextLabels().flatten()
     val rows = labels.zip(actions).chunked(3)
     // Keep the familiar action grid and outside-tap dismissal, with the
     // selected body above it so the target is clear before any action.
@@ -764,50 +754,23 @@ internal fun CompatPostNgDialog(
     onDismiss: () -> Unit,
     onRegister: (CompatNgKind, String, Boolean) -> Unit
 ) {
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
-    var onlyThisThread by remember(post.postNo, reviewComplianceEnabled) {
-        mutableStateOf(!reviewComplianceEnabled)
+    var onlyThisThread by remember(post.postNo) {
+        mutableStateOf(true)
     }
-    val candidates = if (reviewComplianceEnabled) {
-        buildList {
-            post.author?.takeIf { it.isNotBlank() && it !in setOf("としあき", "名無し") }
-                ?.let { add(CompatNgKind.THREAD_REFUSE to ("名前: $it" to it)) }
-            parseCompatPosterIdentity(post.posterId)?.let { identity ->
-                add(CompatNgKind.THREAD_POSTER_ID to ("${identity.kind.name}: ${identity.value}" to identity.display))
-            }
-            compatAppIpTokenRegex.find(post.timestamp)?.value
-                ?.let(::parseCompatPosterIdentity)
-                ?.takeUnless { parseCompatPosterIdentity(post.posterId)?.kind == CompatHeaderExtractionKind.IP }
-                ?.let { identity -> add(CompatNgKind.THREAD_REFUSE to (identity.display to identity.display)) }
-        }
-    } else {
-        compatReferenceThreadNgCandidates(post).map { candidate ->
-            candidate.kind to (candidate.value to candidate.value)
-        }
+    val candidates = compatReferenceThreadNgCandidates(post).map { candidate ->
+        candidate.kind to (candidate.value to candidate.value)
     }.ifEmpty {
         // Anonymous posts without a stable ID/IP/name can still be hidden.
         listOf(CompatNgKind.THREAD_POST_NO to ("この投稿 No.${post.postNo}" to post.postNo))
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,
-        title = if (reviewComplianceEnabled) {
-            { Text("この利用者をブロック") }
-        } else null,
+        title = null,
         text = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = onlyThisThread, onCheckedChange = { onlyThisThread = it })
-                    Text(
-                        if (reviewComplianceEnabled) "このスレッド内だけブロック"
-                        else "このスレッドのみ"
-                    )
-                }
-                if (reviewComplianceEnabled) {
-                    Text(
-                        "ブロックするID・IP・名前を選んでください。以後、一致する投稿を端末内で非表示にします。",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("このスレッドのみ")
                 }
                 candidates.forEach { (kind, item) ->
                     TextButton(
@@ -818,10 +781,6 @@ internal fun CompatPostNgDialog(
             }
         },
         confirmButton = {},
-        dismissButton = if (reviewComplianceEnabled) {
-            { TextButton(onClick = onDismiss) { Text("キャンセル") } }
-        } else {
-            {}
-        }
+        dismissButton = {}
     ) }
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import androidx.core.content.edit
 import android.app.Activity
 import androidx.activity.ComponentActivity
 import com.google.android.play.core.appupdate.AppUpdateInfo
@@ -136,7 +137,14 @@ internal class AndroidInAppUpdateController(
         appUpdateManager.registerListener(installStateListener)
     }
 
+    /**
+     * Set by [unregister] (onDestroy). Play's Task callbacks are not tied to the Activity, so one still in flight must
+     * not start a flow on the dead Activity or clear the record the next Activity relies on (audit 54).
+     */
+    private var destroyed = false
+
     fun unregister() {
+        destroyed = true
         appUpdateManager.unregisterListener(installStateListener)
     }
 
@@ -162,6 +170,7 @@ internal class AndroidInAppUpdateController(
     }
 
     private fun onUpdateFlowResult(resultCode: Int) {
+        if (destroyed) return
         if (resultCode != Activity.RESULT_OK) {
             flowInFlight = false
             clearFlowRecord()
@@ -170,13 +179,13 @@ internal class AndroidInAppUpdateController(
     }
 
     private fun recordFlow(kind: AndroidInAppUpdateKind, info: AppUpdateInfo) {
-        flowRecordPreferences.edit()
-            .putString(KEY_STARTED_FLOW, encodeInAppUpdateFlowRecord(kind, info.availableVersionCode()))
-            .apply()
+        flowRecordPreferences.edit {
+            putString(KEY_STARTED_FLOW, encodeInAppUpdateFlowRecord(kind, info.availableVersionCode()))
+        }
     }
 
     private fun clearFlowRecord() {
-        flowRecordPreferences.edit().remove(KEY_STARTED_FLOW).apply()
+        flowRecordPreferences.edit { remove(KEY_STARTED_FLOW) }
     }
 
     fun completeFlexibleUpdate() {
@@ -191,11 +200,12 @@ internal class AndroidInAppUpdateController(
         allowStartingNewUpdate: Boolean,
         allowOptionalUpdate: Boolean
     ) {
-        if (updateCheckInFlight || flowInFlight) return
+        if (destroyed || updateCheckInFlight || flowInFlight) return
         updateCheckInFlight = true
         appUpdateManager.appUpdateInfo
             .addOnSuccessListener { info ->
                 updateCheckInFlight = false
+                if (destroyed) return@addOnSuccessListener
                 val installStatus = info.installStatus()
                 if (installStatus == InstallStatus.CANCELED || installStatus == InstallStatus.FAILED) {
                     clearFlowRecord()
@@ -224,6 +234,7 @@ internal class AndroidInAppUpdateController(
             }
             .addOnFailureListener { error ->
                 updateCheckInFlight = false
+                if (destroyed) return@addOnFailureListener
                 // This is expected for sideloaded/debug builds and devices without Play.
                 Logger.w(TAG, "Google Play in-app update check unavailable: ${error.message}")
                 runPendingNewUpdateCheck()
@@ -286,6 +297,7 @@ internal class AndroidInAppUpdateController(
                 .addOnSuccessListener(::onUpdateFlowResult)
                 .addOnFailureListener { error ->
                     flowInFlight = false
+                    if (destroyed) return@addOnFailureListener
                     clearFlowRecord()
                     Logger.w(TAG, "$kind in-app update failed: ${error.message}")
                 }

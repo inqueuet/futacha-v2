@@ -48,6 +48,9 @@ internal class FutaberMhtPart private constructor(
 
     val isHtml: Boolean get() = contentType.startsWith("text/html", ignoreCase = true)
     val isImage: Boolean get() = contentType.startsWith("image/", ignoreCase = true)
+    val isVideo: Boolean get() = contentType.startsWith("video/", ignoreCase = true)
+    /** A picture or a video of a post: both are kept by address when a file is opened. */
+    val isMedia: Boolean get() = isImage || isVideo
 
     /**
      * The bytes of the part. A part taken out of a file is decoded each time it is asked for, so that a file with
@@ -394,28 +397,23 @@ internal object FutaberMhtReader {
     }
 
     /** The next delimiter that stands at the start of a line and ends its line like one. */
+    /**
+     * The first `--boundary` at the start of a line ([from] counts as one). SEC-06 (Gemini 12-07 whole-code audit): only
+     * line starts are tried, and a boundary has no line break, so a comparison never runs past its line: linear in the
+     * file, where trying every byte was O(file x boundary) for a crafted file (a boundary of ~190 KB).
+     */
     private fun indexOfDelimiterLine(bytes: ByteArray, delimiter: ByteArray, from: Int, end: Int): Int {
-        var at = indexOf(bytes, delimiter, from, end)
-        while (at >= 0) {
-            if ((at == from || bytes[at - 1] == '\n'.code.toByte()) &&
-                delimiterKind(bytes, at + delimiter.size, end) != DELIMITER_NONE
-            ) return at
-            at = indexOf(bytes, delimiter, at + 1, end)
-        }
-        return -1
-    }
-
-    private fun indexOf(bytes: ByteArray, pattern: ByteArray, from: Int, end: Int): Int {
-        if (pattern.isEmpty()) return -1
-        val last = end - pattern.size
-        var i = from
-        while (i <= last) {
-            if (bytes[i] == pattern[0]) {
-                var j = 1
-                while (j < pattern.size && bytes[i + j] == pattern[j]) j++
-                if (j == pattern.size) return i
-            }
-            i++
+        if (delimiter.isEmpty()) return -1
+        val last = end - delimiter.size
+        var at = from
+        while (at in from..last) {
+            var j = 0
+            while (j < delimiter.size && bytes[at + j] == delimiter[j]) j++
+            if (j == delimiter.size && delimiterKind(bytes, at + delimiter.size, end) != DELIMITER_NONE) return at
+            // The next line: past this line's end.
+            var next = at + j
+            while (next < end && bytes[next] != '\n'.code.toByte()) next++
+            at = next + 1
         }
         return -1
     }

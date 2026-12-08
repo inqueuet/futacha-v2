@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.util.ImageData
-import com.valoser.futacha.shared.util.normalizePickedImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
+import com.valoser.futacha.shared.util.normalizePickedAttachment
 
 internal fun buildDeletePasswordRequiredMessage(): String = "削除キーを入力してください"
 
@@ -13,7 +14,13 @@ internal data class ThreadReplyDraft(
     val subject: String = "",
     val comment: String = "",
     val password: String = "",
-    val imageData: ImageData? = null
+    /** The attachment the form processed (SanitizedAttachment step 5). */
+    val imageData: SanitizedAttachment? = null,
+    /**
+     * A picture read back from the stored draft, not processed yet (design 4-2): the open form takes it, removes its
+     * place and moves it to [imageData]. Shown as the attachment meanwhile; the post is not sent while it is here.
+     */
+    val pendingInput: ImageData? = null
 )
 
 internal data class ThreadReplyDialogState(
@@ -32,13 +39,15 @@ internal fun buildThreadReplyDraftBinding(
     currentSubject: () -> String,
     currentComment: () -> String,
     currentPassword: () -> String,
-    currentImageData: () -> ImageData?,
+    currentImageData: () -> SanitizedAttachment?,
+    currentPendingInput: () -> ImageData?,
     setName: (String) -> Unit,
     setEmail: (String) -> Unit,
     setSubject: (String) -> Unit,
     setComment: (String) -> Unit,
     setPassword: (String) -> Unit,
-    setImageData: (ImageData?) -> Unit
+    setImageData: (SanitizedAttachment?) -> Unit,
+    setPendingInput: (ImageData?) -> Unit
 ): ThreadReplyDraftBinding {
     return ThreadReplyDraftBinding(
         currentDraft = {
@@ -48,7 +57,8 @@ internal fun buildThreadReplyDraftBinding(
                 subject = currentSubject(),
                 comment = currentComment(),
                 password = currentPassword(),
-                imageData = currentImageData()
+                imageData = currentImageData(),
+                pendingInput = currentPendingInput()
             )
         },
         setDraft = { draft ->
@@ -58,6 +68,7 @@ internal fun buildThreadReplyDraftBinding(
             setComment(draft.comment)
             setPassword(draft.password)
             setImageData(draft.imageData)
+            setPendingInput(draft.pendingInput)
         }
     )
 }
@@ -92,7 +103,9 @@ internal data class ThreadReplyDialogCallbacks(
     val onEmailChange: (String) -> Unit,
     val onSubjectChange: (String) -> Unit,
     val onPasswordChange: (String) -> Unit,
-    val onImageSelected: (ImageData?) -> Unit,
+    val onImageSelected: (SanitizedAttachment?) -> Unit,
+    /** Design 4-2 (a)-(c): the form took the restored picture (or it failed, or another one was picked). */
+    val onPendingInputChange: (ImageData?) -> Unit,
     val onDismiss: () -> Unit,
     val onClear: () -> Unit
 )
@@ -123,6 +136,9 @@ internal fun buildThreadReplyDialogCallbacks(
         },
         onImageSelected = { value ->
             setState(updateThreadReplyDialogImage(currentState(), value))
+        },
+        onPendingInputChange = { value ->
+            setState(updateThreadReplyDialogDraft(currentState()) { it.copy(pendingInput = value) })
         },
         onDismiss = {
             setState(dismissThreadReplyDialog(currentState()))
@@ -207,9 +223,9 @@ internal fun updateThreadReplyDialogPassword(
 
 internal fun updateThreadReplyDialogImage(
     state: ThreadReplyDialogState,
-    value: ImageData?
+    value: SanitizedAttachment?
 ): ThreadReplyDialogState {
-    return updateThreadReplyDialogField(state) { copy(imageData = normalizePickedImageData(value)) }
+    return updateThreadReplyDialogField(state) { copy(imageData = normalizePickedAttachment(value)) }
 }
 
 internal fun clearThreadReplyDialog(
@@ -223,7 +239,8 @@ internal fun clearThreadReplyDraftAfterSubmit(draft: ThreadReplyDraft): ThreadRe
         subject = "",
         comment = "",
         password = "",
-        imageData = null
+        imageData = null,
+        pendingInput = null
     )
 }
 
@@ -256,7 +273,7 @@ internal fun threadReplyStateAfterSuccess(
 ): ThreadReplyDialogState? {
     // What was sent is the text and the picture; the name, mail and key are kept by the clearing anyway. The picture is
     // compared by what it is, not by object (the form may hold another copy of the same picture).
-    fun sameAttachment(a: com.valoser.futacha.shared.util.ImageData?, b: com.valoser.futacha.shared.util.ImageData?) =
+    fun sameAttachment(a: SanitizedAttachment?, b: SanitizedAttachment?) =
         if (a == null || b == null) a == null && b == null
         else a.fileName == b.fileName && a.bytes.size == b.bytes.size
     val untouched = current.draft.subject == sentDraft.subject && current.draft.comment == sentDraft.comment &&

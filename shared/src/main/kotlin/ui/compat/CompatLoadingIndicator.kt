@@ -149,7 +149,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -333,7 +332,6 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.buildImportedHistoryRepository
 import com.valoser.futacha.shared.ui.clearHistory
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.compat.compatPostActionCandidates
 import com.valoser.futacha.shared.compat.compatReferencePostContextLabels
 import com.valoser.futacha.shared.compat.compatQuickQuoteText
@@ -434,8 +432,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.ui.util.ThreadDrawerBackGestureHandler
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.VideoThumbnailRequestPriority
@@ -446,10 +443,9 @@ import com.valoser.futacha.shared.ui.board.buildCatalogItemLazyKeys
 import com.valoser.futacha.shared.ui.util.platformSystemGestureExclusion
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.util.isLegacyCompatImeBackBehavior
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged

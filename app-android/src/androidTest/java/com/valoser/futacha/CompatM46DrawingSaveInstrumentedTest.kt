@@ -178,9 +178,36 @@ class CompatM46DrawingSaveInstrumentedTest {
         rule.onNodeWithTag("compat-toolbar-command-post").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("手書き").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("keep text", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        waitForTheKeyboardToSettle("手書き")
         rule.onNodeWithContentDescription("手書き").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-drawing-canvas").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("compat-drawing-canvas").performTouchInput {
             swipe(Offset(width * 0.25f, height * 0.3f), Offset(width * 0.75f, height * 0.7f), 200)
+        }
+    }
+
+    /**
+     * 11-1: the post screen focuses the comment and the keyboard rises over most of the landscape screen, moving the
+     * buttons. A click sent while it rose landed where the comment field had moved to (the log shows a second
+     * keyboard request from a text-field tap instead of the drawing screen; 1 of 20 alone on emulator-5580). Wait
+     * until the keyboard is up and [description]'s button has stayed in place for 300 ms.
+     */
+    private fun waitForTheKeyboardToSettle(description: String) {
+        rule.waitUntil(10_000) {
+            var shown = false
+            rule.runOnUiThread {
+                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            shown
+        }
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        rule.waitUntil(10_000) {
+            val bounds = rule.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInWindow
+            val now = android.os.SystemClock.uptimeMillis()
+            if (bounds != last) { last = bounds; since = now }
+            now - since >= 300
         }
     }
 

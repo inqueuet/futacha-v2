@@ -1,16 +1,17 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.ai.*
 
 /** An injected service is owned and closed by its provider. */
 val LocalFutachaAiService = staticCompositionLocalOf<OnDeviceAiService?> { null }
 
 @Composable
-internal fun rememberSelectedAiService(context: Any?): OnDeviceAiService {
+internal fun rememberSelectedAiService(context: android.content.Context?): OnDeviceAiService {
     LocalFutachaAiService.current?.let { return it }
     val store = remember(context) { getAiConnectionStore(context) }
-    val connection by store.state.collectAsState()
+    val connection by store.state.collectAsStateWithLifecycle()
     LaunchedEffect(store) { store.load() }
     // The revision changes only with the effective connection; key renames/reordering are read
     // live by the store and must not recreate (and cancel) the services.

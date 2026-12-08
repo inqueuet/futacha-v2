@@ -25,7 +25,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary
@@ -143,7 +142,6 @@ internal fun FutachaThreadFeatureHost(
     val tabs by features.store.tabs.collectAsState(emptyList())
     val ngRules by features.store.ngRules.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
     val openUrl = rememberUrlLauncher()
     var previous by remember(tabKey) { mutableStateOf<ThreadUiState.Success?>(null) }
     var latest by remember(tabKey) { mutableStateOf<ThreadUiState.Success?>(null) }
@@ -427,8 +425,7 @@ internal fun FutachaThreadFeatureHost(
                         try {
                             message = sendReportAndOptionalNg(true,
                                 send = { repository.requestDeletion(effectiveBoardUrl, threadId, post.id, DEFAULT_DEL_REASON_CODE) },
-                                registerNg = { registerReportedPostNg(features.store, tabKey, post.id) },
-                                reviewCompliance = reviewComplianceEnabled)
+                                registerNg = { registerReportedPostNg(features.store, tabKey, post.id) })
                         } finally {
                             setActionInProgress(false)
                         }
@@ -524,11 +521,11 @@ internal fun FutachaThreadFeatureHost(
             cacheSearchOpen = false
         }) }
     if (urlsOpen) {
-        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
         val share = rememberCompatShareLauncher()
         FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { urlsOpen = false }, title = { Text("URL・アーカイブ") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(sourceUrl)); urlsOpen = false }) { Text("URLをコピー") }
+                TextButton(onClick = { clipboard.setText(sourceUrl); urlsOpen = false }) { Text("URLをコピー") }
                 TextButton(onClick = { share(sourceUrl, "text/plain", null) }) { Text("URLを共有") }
                 TextButton(onClick = { openUrl(buildCompatFtbucketUrl(sourceUrl)) }) { Text("FTBucketに登録") }
                 TextButton(onClick = { launchAction {

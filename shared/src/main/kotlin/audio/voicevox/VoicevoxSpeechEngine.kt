@@ -59,7 +59,20 @@ internal class VoicevoxSpeechEngine(
         check(!closed.value)
     }
 
-    override suspend fun speak(text: String) = coroutineScope {
+    override suspend fun speak(text: String) {
+        // MED-04: the reading session (the caller), as the system voice takes it. Headphones unplugged or the focus
+        // lost between replies end the reading, instead of the next reply being spoken from the speaker.
+        val session = currentCoroutineContext()[Job]
+        // P12-07: the player registers its stop callback once per held playback protection, and skip/seek/pause keep
+        // the protection: the callback goes through audioStopTarget, so it ends the session reading now, not the first.
+        audioStopTarget = { session?.cancel(CancellationException("読み上げを停止しました")); stop() }
+        speakIn(text, audioStop)
+    }
+
+    @Volatile private var audioStopTarget: (() -> Unit)? = null
+    private val audioStop: () -> Unit = { audioStopTarget?.invoke() }
+
+    private suspend fun speakIn(text: String, onAudioStop: () -> Unit) = coroutineScope {
         check(!closed.value)
         val call = Utterance(currentCoroutineContext()[Job]!!)
         active.exchange(call)?.job?.cancel()
@@ -74,7 +87,7 @@ internal class VoicevoxSpeechEngine(
                         val output = requireNotNull(player.value)
                         var completed = false
                         try {
-                            output.prepare(::stop)
+                            output.prepare(onAudioStop)
                             if (resources?.generation != run) {
                                 releaseResources()
                                 val pack = acquirePack()

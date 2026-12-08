@@ -42,7 +42,7 @@ internal class VoiceAssetStore(
     private val directory: () -> Path,
     private val availableBytes: () -> Long?,
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
-    private val downloader: () -> AssetDownloader = { KtorAssetDownloader() }
+    private val downloader: () -> AssetDownloader = { HttpAssetDownloader() }
 ) {
     private val mutableState = MutableStateFlow(VoiceAssetState())
     val state = mutableState.asStateFlow()
@@ -95,7 +95,7 @@ internal class VoiceAssetStore(
     }
 
     suspend fun install() = withContext(AppDispatchers.io) {
-        try { directory() }
+        try { val _ = directory() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
             mutableState.value = VoiceAssetState(VoiceAssetStage.FAILED, message = VOICE_ASSET_LOCATION_FAILURE)
@@ -161,8 +161,10 @@ internal class VoiceAssetStore(
                     // With a fixed pack version, an invalid former installation is
                     // removed only after the complete replacement has been checked.
                     promoteVerifiedVoicePack(fileSystem, model, stage, current)
-                    clearInvalid()
-                    fileSystem.delete(dictionary, mustExist = false)
+                    // The pack is installed; the cleanup below cannot turn that into a failure (audit 35).
+                    runCatching { clearInvalid() }.onFailure { com.valoser.futacha.shared.util.Logger.w("VoiceAssetStore", "Failed to clear the invalid-pack mark") }
+                    runCatching { fileSystem.delete(dictionary, mustExist = false) }
+                        .onFailure { com.valoser.futacha.shared.util.Logger.w("VoiceAssetStore", "Failed to delete the downloaded dictionary archive") }
                     mutableState.value = VoiceAssetState(VoiceAssetStage.READY, VoiceAssetManifest.DOWNLOAD_BYTES)
                 } finally { (activeTransport as? AutoCloseable)?.close() }
             } catch (cancelled: CancellationException) {

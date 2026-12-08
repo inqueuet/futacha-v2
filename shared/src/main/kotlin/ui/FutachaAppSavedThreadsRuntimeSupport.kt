@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
@@ -26,7 +27,7 @@ internal fun buildFutachaSavedThreadsRepositories(
     inputs: FutachaSavedThreadsRepositoryInputs
 ): FutachaSavedThreadsRepositories {
     val currentRepository = inputs.fileSystem?.let { fs ->
-        SavedThreadRepository(
+        StoreFactory.savedThreadRepository(
             fs,
             baseDirectory = inputs.manualSaveDirectory,
             baseSaveLocation = inputs.manualSaveLocation
@@ -38,7 +39,7 @@ internal fun buildFutachaSavedThreadsRepositories(
     val legacyRepository = if (!shouldUseLegacyFallback) {
         null
     } else {
-        SavedThreadRepository(
+        StoreFactory.savedThreadRepository(
             inputs.fileSystem,
             baseDirectory = DEFAULT_MANUAL_SAVE_ROOT,
             baseSaveLocation = SaveLocation.Path(DEFAULT_MANUAL_SAVE_ROOT)

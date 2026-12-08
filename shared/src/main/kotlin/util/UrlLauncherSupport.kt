@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.util
 
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 
 internal enum class UrlLaunchTarget {
     Browser,

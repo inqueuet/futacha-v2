@@ -19,6 +19,15 @@ fun androidCompatibilityStore(
     val root = fileSystem.resolveAbsolutePath("")
     val name = "compat-" + root.hashCode().toUInt().toString(16) + ".db"
     return AndroidCompatibilityStore(context, fileSystem, name, nowMillis)
+        // 12-S6 §8-1: the table route is on Room only, and the log compares the helper's statements (a) with Room's (b):
+        // the tests on the table are pinned by their expectations and BoardPassOnTableEquivalenceTest, not by a log.
+        // 12-S7 §8-1: likewise for としあき(仮)'s history on history_entry's rows (taken as imported before the first read).
+        .also { store -> if (com.valoser.futacha.shared.compat.shared.HistoryRouteForTest.onTable) store.takeHistoryAsOnTableForTest() }
+        .also { store ->
+            if (!com.valoser.futacha.shared.compat.shared.BoardRouteForTest.onTable && !com.valoser.futacha.shared.compat.shared.HistoryRouteForTest.onTable) {
+                CompatSqlLogForTest.attach(store, context, name)
+            }
+        }
 }
 
 /** The desktop store's synchronous close(), for the tests that reopen a store. */

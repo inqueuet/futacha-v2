@@ -26,7 +26,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 
@@ -53,8 +52,7 @@ internal fun GlobalSettingsSaveSection(
     val text = state.text
     val manualSaveInputState = rememberStableTextInputState(
         text = state.manualSaveInput,
-        onTextChange = callbacks.onManualSaveInputChanged,
-        analyticsFieldLabel = "手動保存先"
+        onTextChange = callbacks.onManualSaveInputChanged
     )
 
     SettingsSection(
@@ -62,8 +60,7 @@ internal fun GlobalSettingsSaveSection(
         icon = Icons.Rounded.Folder,
         description = text.sectionDescription
     ) {
-        // Desktop has no file-manager picker (its dialog is empty), so the row would do nothing.
-        if (shouldShowPreferredFileManagerRow(isDesktopPlatform = com.valoser.futacha.shared.util.isDesktop())) {
+        run {
             ListItem(
                 headlineContent = { Text(text.preferredAppTitle) },
                 supportingContent = {
@@ -84,14 +81,12 @@ internal fun GlobalSettingsSaveSection(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
-                                AnalyticsTracker.uiControl("storage_settings", "優先ファイラーを選択")
                                 callbacks.onOpenFileManagerPicker()
                             }) {
                                 Text(text.preferredAppButtonLabel)
                             }
                             if (state.preferredFileManagerState.isConfigured) {
                                 OutlinedButton(onClick = {
-                                    AnalyticsTracker.uiControl("storage_settings", "優先ファイラーを解除")
                                     callbacks.onClearPreferredFileManager?.invoke()
                                 }) {
                                     Text("クリア")
@@ -121,10 +116,6 @@ internal fun GlobalSettingsSaveSection(
                             FilterChip(
                                 selected = state.effectiveSaveDirectorySelection == selection,
                                 onClick = {
-                                    AnalyticsTracker.uiControl(
-                                        "storage_settings",
-                                        if (selection == SaveDirectorySelection.MANUAL_INPUT) "スレ保存先を手入力に変更" else "スレ保存先をフォルダ選択に変更"
-                                    )
                                     callbacks.onSaveDirectorySelectionChanged(selection)
                                 },
                                 label = {
@@ -199,13 +190,11 @@ internal fun GlobalSettingsSaveSection(
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TextButton(onClick = {
-                                    AnalyticsTracker.uiControl("storage_settings", "手動保存先を初期値へ戻す")
                                     callbacks.onResetManualSaveDirectory()
                                 }) {
                                     Text(text.resetManualSaveButtonLabel)
                                 }
                                 Button(onClick = {
-                                    AnalyticsTracker.uiControl("storage_settings", "手入力の保存先を適用")
                                     callbacks.onUpdateManualSaveDirectory()
                                 }) {
                                     Text(text.updateManualSaveButtonLabel)
@@ -226,7 +215,6 @@ internal fun GlobalSettingsSaveSection(
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Button(
                                     onClick = {
-                                        AnalyticsTracker.uiControl("storage_settings", "保存先フォルダ選択を開く")
                                         callbacks.onOpenSaveDirectoryPicker?.invoke()
                                     },
                                     enabled = state.saveDirectoryPickerState.isPickerButtonEnabled
@@ -235,7 +223,6 @@ internal fun GlobalSettingsSaveSection(
                                 }
                                 if (state.saveDirectoryPickerState.showManualInputFallbackButton) {
                                     OutlinedButton(onClick = {
-                                        AnalyticsTracker.uiControl("storage_settings", "保存先を手入力へ戻す")
                                         callbacks.onFallbackToManualInput()
                                     }) {
                                         Text(text.pickerFallbackButtonLabel)
@@ -274,7 +261,6 @@ internal fun GlobalSettingsCacheSection(
             trailingContent = {
                 Button(
                     onClick = {
-                        AnalyticsTracker.uiControl("storage_settings", "画像キャッシュを削除")
                         cacheCallbacks.clearImageCache()
                     },
                     enabled = !cacheCallbacks.isCleanupInProgress()
@@ -298,7 +284,6 @@ internal fun GlobalSettingsCacheSection(
             trailingContent = {
                 OutlinedButton(
                     onClick = {
-                        AnalyticsTracker.uiControl("storage_settings", "一時キャッシュを削除")
                         cacheCallbacks.clearTemporaryCache()
                     },
                     enabled = !cacheCallbacks.isCleanupInProgress()
@@ -361,7 +346,6 @@ internal fun GlobalSettingsStorageSection(
             },
             trailingContent = {
                 OutlinedButton(onClick = {
-                    AnalyticsTracker.uiControl("storage_settings", "保存容量を再計算")
                     onRefreshStorageStats()
                 }) {
                     Text("更新")

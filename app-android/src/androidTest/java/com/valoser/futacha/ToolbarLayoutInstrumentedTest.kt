@@ -54,7 +54,7 @@ class ToolbarLayoutInstrumentedTest {
         java.io.File(dir, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun ftutterExistingAllOnSettingsKeepFortyDpButtonsAndTheLastButtonReachable() {
+    @Test fun ftutterExistingAllOnSettingsKeepIconWidthButtonsAndTheLastButtonReachable() {
         var clicked = false
         rule.setContent {
             MaterialTheme {
@@ -73,7 +73,9 @@ class ToolbarLayoutInstrumentedTest {
             }
         }
         val first = rule.onNodeWithTag("probe-drawer").fetchSemanticsNode().size
-        assertTrue("button width ${first.width}", first.width / rule.density.density >= 39.9f)
+        // M20: a crowded toolbar shrinks its buttons down to FTUTTER_TOOLBAR_MIN_BUTTON_WIDTH (28dp, the icon still fits)
+        // and scrolls beyond that. (Whether 48dp touch targets are needed is a Phase 11 accessibility item.)
+        assertTrue("button width ${first.width}", first.width / rule.density.density >= FTUTTER_TOOLBAR_MIN_BUTTON_WIDTH - 0.1f)
         // Drag on the scroll viewport (not on the navigation-bar inset) to check real touch scrolling.
         repeat(6) { rule.onNode(hasScrollAction()).performTouchInput { swipeLeft() } }
         rule.onNodeWithTag("probe-menu").assertIsDisplayed().performClick()
@@ -264,7 +266,9 @@ class ToolbarLayoutInstrumentedTest {
         saveShot("toshiaki-thread-all-on")
         assertTrue(rule.onNodeWithTag("compat-toolbar-command-other").fetchSemanticsNode().size.width / rule.density.density >= 23.9f)
         rule.onNodeWithTag("compat-toolbar-command-post").performScrollTo().assertIsDisplayed()
-        assertEquals(19, runBlocking { storage.loadToolbar(CompatToolbarSurface.THREAD).count { it.active } })
+        // Every command of the master list stays on (the list has grown since this test was written: 19 -> 20).
+        assertEquals(compatToolbarMaster(CompatToolbarSurface.THREAD).size,
+            runBlocking { storage.loadToolbar(CompatToolbarSurface.THREAD).count { it.active } })
     }
 
 }

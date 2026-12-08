@@ -22,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,7 +106,7 @@ internal fun FtutterGestureSettingsScreen(
     var resetting by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(colors.background).testTag("ftutter-gesture-settings")) {
         FtutterTopBar(title = "ジェスチャー", onBack = onBack)
-        LazyColumn(Modifier.fillMaxSize().testTag("ftutter-gesture-settings-list")) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding().testTag("ftutter-gesture-settings-list")) {
             item {
                 FtutterSectionTitle("ジェスチャー")
                 FtutterCheckRow("ジェスチャーを有効にする", settings.enabled, "ftutter-gesture-enabled") {
@@ -185,7 +186,7 @@ internal fun FtutterTabletSettingsScreen(
     val settings = remember(preferences) { parseFtutterTabletSettings(preferences) }
     Column(Modifier.fillMaxSize().background(colors.background).testTag("ftutter-tablet-settings")) {
         FtutterTopBar(title = FTUTTER_SETTINGS_TABLET_TITLE, onBack = onBack)
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
             item {
                 FtutterCheckRow("二画面を有効にする", settings.enabled, "ftutter-tablet-enabled") {
                     savePreference(FtutterKeys.USE_TABLET, it.toString())
@@ -194,14 +195,14 @@ internal fun FtutterTabletSettingsScreen(
                     savePreference(FtutterKeys.THREAD_ON_LEFT, it.toString())
                 }
                 FtutterSectionTitle("画面の幅が ${settings.minWidth} より広い時に二画面にする")
-                var width by remember(settings.minWidth) { mutableStateOf(settings.minWidth.toFloat()) }
+                var width by remember(settings.minWidth) { mutableFloatStateOf(settings.minWidth.toFloat()) }
                 Slider(
                     value = width, onValueChange = { width = it }, valueRange = 0f..2000f, steps = 199,
                     onValueChangeFinished = { savePreference(FtutterKeys.TABLET_MIN_WIDTH, ((width / 10).toInt() * 10).toString()) },
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("ftutter-tablet-width")
                 )
                 FtutterSectionTitle("左右の割合（左 ${settings.leftPercent}%）")
-                var ratio by remember(settings.leftPercent) { mutableStateOf(settings.leftPercent.toFloat()) }
+                var ratio by remember(settings.leftPercent) { mutableFloatStateOf(settings.leftPercent.toFloat()) }
                 Slider(
                     value = ratio, onValueChange = { ratio = it },
                     valueRange = FTUTTER_TABLET_PERCENT_RANGE.first.toFloat()..FTUTTER_TABLET_PERCENT_RANGE.last.toFloat(),

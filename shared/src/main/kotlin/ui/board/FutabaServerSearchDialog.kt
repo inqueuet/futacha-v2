@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.network.aimogePostSearchSlug
 import com.valoser.futacha.shared.network.aimoge.AimogePostSearchRow
 import com.valoser.futacha.shared.network.aimoge.searchAimogePostRowsWithOwnClient
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
@@ -26,7 +26,7 @@ internal var aimogePostSearcher: suspend (slug: String, query: String) -> List<A
     { slug, query -> searchAimogePostRowsWithOwnClient(slug, query) }
 
 @Composable
-internal fun FutabaServerSearchDialog(client: HttpClient, boardUrl: String, onDismiss: () -> Unit, onOpen: (CatalogItem) -> Unit) {
+internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onDismiss: () -> Unit, onOpen: (CatalogItem) -> Unit) {
     val jumpState = LocalThreadSearchJumpState.current
     val aimogeSlug = remember(boardUrl) { aimogePostSearchSlug(boardUrl) }
     val maxChars = if (aimogeSlug != null) com.valoser.futacha.shared.network.aimoge.AIMOGE_SEARCH_QUERY_MAX_CHARS else 200

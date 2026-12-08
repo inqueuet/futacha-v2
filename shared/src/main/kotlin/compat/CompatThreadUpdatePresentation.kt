@@ -48,7 +48,13 @@ internal suspend fun runCompatAutoScroll(
                 awaitForeground()
                 if (isAutoScrolling() && !canScrollForward()) withAimogeAutomaticFetch { reload() }
             }
-            CompatAutoScrollAction.STOP_DEAD -> stopDead()
+            CompatAutoScrollAction.STOP_DEAD -> {
+                // Return here: the futaber caller's isAutoScrolling reads a captured value that stays true, and the
+                // compat caller's state write is not seen without a suspension, so the loop spun without suspending
+                // (audit 2026-12-08 S04-06).
+                stopDead()
+                return
+            }
         }
     }
 }

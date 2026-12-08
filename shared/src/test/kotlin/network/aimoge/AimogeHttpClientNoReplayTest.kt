@@ -1,12 +1,16 @@
 package com.valoser.futacha.shared.network.aimoge
 
-import io.ktor.client.request.request
-import io.ktor.client.request.setBody
-import io.ktor.http.HttpMethod
-import java.net.ServerSocket
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.thread
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -19,41 +23,34 @@ class AimogeHttpClientNoReplayTest {
     @Test
     fun aDroppedConnectionIsNotRetriedForAnyWriteShape() = runBlocking {
         val shapes = listOf(
-            HttpMethod.Post to "/threads/x/posts",        // a reply
-            HttpMethod.Post to "/uploads/presign",        // presign
-            HttpMethod.Delete to "/posts/x",              // self-delete
-            HttpMethod.Put to "/posts/x/reactions/up",    // そうだね
-            HttpMethod.Put to "/posts/x/del",             // del
+            HttpMethodName.POST to "/threads/x/posts",        // a reply
+            HttpMethodName.POST to "/uploads/presign",        // presign
+            HttpMethodName.DELETE to "/posts/x",              // self-delete
+            HttpMethodName.PUT to "/posts/x/reactions/up",    // そうだね
+            HttpMethodName.PUT to "/posts/x/del",             // del
         )
         for ((method, path) in shapes) {
             val received = AtomicInteger()
-            val server = ServerSocket(0)
-            val acceptor = thread(isDaemon = true) {
-                while (!server.isClosed) {
-                    val socket = runCatching { server.accept() }.getOrNull() ?: break
-                    socket.use {
-                        val input = it.getInputStream().bufferedReader()
-                        val first = input.readLine()
-                        if (!first.isNullOrEmpty()) received.incrementAndGet()
-                        // Read the headers, then drop the line with no answer.
-                        while (true) { val line = input.readLine() ?: break; if (line.isEmpty()) break }
-                    }
+            val server = MockWebServer()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    received.incrementAndGet()
+                    // Read the request, then drop the line with no answer.
+                    return MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build()
                 }
             }
-            val client = createAimogeHttpClient("test")
+            server.start(InetAddress.getByName("127.0.0.1"), 0)
+            val client = createAimogeFutachaHttp("test")
             try {
                 val failed = runCatching {
-                    client.request("http://127.0.0.1:${server.localPort}$path") {
-                        this.method = method
-                        setBody("{\"requestId\":\"r\"}")
-                    }
+                    client.execute(
+                        HttpRequestSpec(method, "http://127.0.0.1:${server.port}$path", body = HttpBodySpec.Text("{\"requestId\":\"r\"}")),
+                    ) { it.status }
                 }.isFailure
                 assertTrue(failed, "$method $path should fail")
                 assertEquals(1, received.get(), "$method $path reached the server ${received.get()} times")
             } finally {
-                client.close()
                 server.close()
-                acceptor.join(2_000)
             }
         }
     }

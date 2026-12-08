@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.repository
 
 import com.valoser.futacha.shared.model.SaveLocation
+import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.model.SavedThreadMetadata
@@ -10,6 +11,10 @@ import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.service.AUTO_SAVE_EVICTION_RECENT_GRACE_MILLIS
 import com.valoser.futacha.shared.service.AUTO_SAVE_MAX_TOTAL_BYTES
 import com.valoser.futacha.shared.service.AutoSaveRetentionRegistry
+import com.valoser.futacha.shared.service.AutoSaveHistoryRegistry
+import com.valoser.futacha.shared.service.withMediaEvicted
+import com.valoser.futacha.shared.service.EVICTABLE_SAVED_MEDIA_FOLDERS
+import com.valoser.futacha.shared.service.withoutEvictableSavedMedia
 import com.valoser.futacha.shared.service.autoSaveRetentionKey
 import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -28,6 +33,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.state.room.savedthread.RoomSavedThreadIndex
+import com.valoser.futacha.shared.state.room.savedthread.SavedThreadFolderIdentities
 
 /**
  * 保存済みスレッドリポジトリ
@@ -63,6 +70,24 @@ class SavedThreadRepository(
     /** The app-private history auto-save root, which may drop its oldest saves to stay bounded. */
     internal val isAutoSaveRepository =
         !useSaveLocationApi && baseDirectory.trim().trimEnd('/') == AUTO_SAVE_DIRECTORY
+    /**
+     * 12-S2 (design part 2, 4-1): where the index is kept - the auto-save index tables or index.json - is decided on
+     * the first use, after the user's database opened (SavedThreadIndexRouting), and then kept by this instance.
+     */
+    private val indexChooser: SavedThreadIndexChooser? =
+        SavedThreadIndexRouting.chooserFor(fileSystem, baseDirectory, useSaveLocationApi, isAutoSaveRepository)
+    @Volatile private var indexRouteResolved = indexChooser == null
+    private val indexRouteMutex = Mutex()
+    /** The tables the index is kept in once decided; null: index.json. Read and written under the index lock. */
+    @Volatile internal var roomIndex: RoomSavedThreadIndex? = null
+    /** The tables' index as last read and as repaired for the callers (the reader's repair, as for index.json). */
+    internal var roomIndexReadRaw: SavedThreadIndex? = null
+    internal var roomIndexReadRepaired: SavedThreadIndex? = null
+    /**
+     * Design 4-3: run inside the next write's transaction on the tables, before its rows; throws to turn the write
+     * down. Set only with the purge state's Mutex held (lock order: index lock, that Mutex, the transaction).
+     */
+    internal var pendingIndexTransactionCheck: (() -> Unit)? = null
     internal var isBaseDirectoryPrepared = false
     /** Index limits; the reader and writer use the same values. Lowered only by tests. */
     internal var indexEntryLimit = MAX_SAVED_THREAD_INDEX_ENTRIES
@@ -82,6 +107,8 @@ class SavedThreadRepository(
     // one entry take seconds; a folder's identity never changes, so each is read once.
     private val storageIdentityCache = HashMap<String, String>()
     private val orphanScanMutex = Mutex()
+    /** 12-S2 (design 4-5): the identities kept in the tables, once this instance's index is on them; under [orphanScanMutex]. */
+    private var folderIdentities: SavedThreadFolderIdentities? = null
 
     companion object {
         private const val INDEX_LOCK_WAIT_TIMEOUT_MILLIS = 30_000L
@@ -229,6 +256,7 @@ class SavedThreadRepository(
     suspend fun addThreadToIndex(thread: SavedThread): Result<Unit> = runSuspendCatchingNonCancellation {
         var lastException: Throwable? = null
         val replacedStorageIds = linkedSetOf<String>()
+        val mediaEvictedStorageIds = linkedSetOf<String>()
         repeat(3) { attempt ->
             try {
                 // Taken before the index lock: saves in flight are never evicted for size.
@@ -237,6 +265,7 @@ class SavedThreadRepository(
                 } else {
                     emptySet()
                 }
+                val historyIdentities = if (isAutoSaveRepository) AutoSaveHistoryRegistry.identities(fileSystem) else emptySet()
                 mutationMutex.withLock {
                     val storageId = resolveSavedThreadStorageId(thread)
                     val identityKey = purgeIdentityKey(thread.threadId, thread.boardId)
@@ -244,11 +273,15 @@ class SavedThreadRepository(
                     // purge through another instance is either seen here or deletes the
                     // entry after it is written.
                     val discarded = withIndexLock {
-                        if (thread.savedAt <= purgeCutoffMillis(identityKey)) return@withIndexLock true
+                        // 12-S2 (design 4-3): on the tables the check is made inside the add's transaction instead.
+                        if (roomIndex == null && thread.savedAt <= purgeCutoffMillis(identityKey)) return@withIndexLock true
                         replacedStorageIds.clear()
-                        val evicted = this@SavedThreadRepository.mutateIndexThreadsReturningEvictedUnlocked { threads ->
+                        mediaEvictedStorageIds.clear()
+                        val evicted = withPurgeCheckInIndexTransaction({ cutoff -> thread.savedAt <= cutoff(identityKey) }) {
+                            this@SavedThreadRepository.mutateIndexThreadsReturningEvictedUnlocked { threads ->
                             val newStorageId = resolveSavedThreadStorageId(thread)
                             replacedStorageIds.clear()
+                            mediaEvictedStorageIds.clear()
                             threads
                                 .filter { isSameSavedThreadIdentity(it, thread.threadId, thread.boardId) }
                                 .mapTo(replacedStorageIds) { resolveSavedThreadStorageId(it) }
@@ -261,26 +294,35 @@ class SavedThreadRepository(
                                 updated
                             } else {
                                 val nowMillis = Clock.System.now().toEpochMilliseconds()
-                                val overLimit = selectSavedThreadsOverSizeLimit(
+                                val overLimit = selectAutoSaveEviction(
                                     threads = updated,
-                                    maxTotalBytes = autoSaveTotalByteLimit
-                                ) { candidate ->
-                                    isSameSavedThreadIdentity(candidate, thread.threadId, thread.boardId) ||
-                                        purgeIdentityKey(candidate.threadId, candidate.boardId) in retainedIdentities ||
-                                        candidate.savedAt in
-                                        (nowMillis - AUTO_SAVE_EVICTION_RECENT_GRACE_MILLIS)..nowMillis
-                                }
-                                if (overLimit.isNotEmpty()) {
+                                    maxTotalBytes = autoSaveTotalByteLimit,
+                                    isProtected = { candidate ->
+                                        isSameSavedThreadIdentity(candidate, thread.threadId, thread.boardId) ||
+                                            purgeIdentityKey(candidate.threadId, candidate.boardId) in retainedIdentities ||
+                                            candidate.savedAt in
+                                            (nowMillis - AUTO_SAVE_EVICTION_RECENT_GRACE_MILLIS)..nowMillis
+                                    },
+                                    isInHistory = { candidate ->
+                                        purgeIdentityKey(candidate.threadId, candidate.boardId) in historyIdentities
+                                    }
+                                )
+                                if (!overLimit.isEmpty()) {
                                     Logger.i(
                                         "SavedThreadRepository",
-                                        "Evicting ${overLimit.size} oldest auto-saves beyond the $autoSaveTotalByteLimit-byte limit"
+                                        "Evicting ${overLimit.removed.size} oldest auto-saves and the media of " +
+                                            "${overLimit.mediaOnly.size} in the history beyond the $autoSaveTotalByteLimit-byte limit"
                                     )
-                                    overLimit.mapTo(replacedStorageIds) { resolveSavedThreadStorageId(it) }
+                                    overLimit.removed.mapTo(replacedStorageIds) { resolveSavedThreadStorageId(it) }
                                     replacedStorageIds.remove(newStorageId)
+                                    overLimit.mediaOnly.mapTo(mediaEvictedStorageIds) { resolveSavedThreadStorageId(it) }
                                 }
-                                updated.filterNot { it in overLimit }
+                                updated
+                                    .filterNot { it in overLimit.removed }
+                                    .map { if (it in overLimit.mediaOnly) it.withMediaEvicted() else it }
                             }
-                        }
+                            }
+                        } ?: return@withIndexLock true
                         evicted.mapTo(replacedStorageIds) { resolveSavedThreadStorageId(it) }
                         replacedStorageIds.remove(resolveSavedThreadStorageId(thread))
                         false
@@ -293,6 +335,8 @@ class SavedThreadRepository(
                     }
                 }
                 cleanupReplacedSavedThreadStorage(replacedStorageIds)
+                evictSavedThreadMedia(mediaEvictedStorageIds)
+                scheduleLeftoverMediaEviction()
                 return@runSuspendCatchingNonCancellation
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
@@ -312,30 +356,61 @@ class SavedThreadRepository(
     suspend fun addThreadSnapshotToIndex(
         thread: SavedThread,
         mutationStartedAtMillis: Long = Clock.System.now().toEpochMilliseconds(),
-        replacesArchiveStorageId: String? = null
-    ): Result<Unit> = runSuspendCatchingNonCancellation {
+        replacesArchiveStorageId: String? = null,
+        legacyArchiveStorageId: String? = null
+    ): Result<Unit> = addThreadSnapshotToIndexKeepingComplete(
+        thread, mutationStartedAtMillis, replacesArchiveStorageId, legacyArchiveStorageId, keepCompleteRevision = false
+    ).map { }
+
+    /**
+     * [addThreadSnapshotToIndex]; with [keepCompleteRevision] (a partial copy) nothing is added when a complete revision
+     * of [replacesArchiveStorageId] (or [legacyArchiveStorageId]) is already indexed, judged under the index lock: a
+     * second import running at once could add that complete copy after the caller's own look (audit 2026-12-08 G05).
+     * False when it was not added (the caller deletes what it copied).
+     */
+    internal suspend fun addThreadSnapshotToIndexKeepingComplete(
+        thread: SavedThread,
+        mutationStartedAtMillis: Long,
+        replacesArchiveStorageId: String?,
+        legacyArchiveStorageId: String?,
+        keepCompleteRevision: Boolean,
+    ): Result<Boolean> = runSuspendCatchingNonCancellation {
+        var keptComplete = false
         mutationMutex.withLock {
             val storageId = resolveSavedThreadStorageId(thread)
             val identityKey = purgeIdentityKey(thread.threadId, thread.boardId)
             // Under the shared index lock, as in addThreadToIndex.
             val evictedStorageIds = withIndexLock {
-                if (mutationStartedAtMillis <= purgeCutoffMillis(identityKey)) return@withIndexLock null
+                // 12-S2 (design 4-3): on the tables the check is made inside the add's transaction instead.
+                if (roomIndex == null && mutationStartedAtMillis <= purgeCutoffMillis(identityKey)) return@withIndexLock null
                 val newStorageId = storageId
                 val superseded = linkedSetOf<String>()
+                withPurgeCheckInIndexTransaction({ cutoff -> mutationStartedAtMillis <= cutoff(identityKey) }) {
                 this@SavedThreadRepository.mutateIndexThreadsReturningEvictedUnlocked { threads ->
+                    fun isRevisionOfThis(id: String) =
+                        (replacesArchiveStorageId != null && isImportedArchiveStorageRevision(id, replacesArchiveStorageId)) ||
+                            (legacyArchiveStorageId != null && isImportedArchiveStorageRevision(id, legacyArchiveStorageId))
+                    keptComplete = keepCompleteRevision && threads.any { existing ->
+                        val existingId = resolveSavedThreadStorageId(existing)
+                        existingId != newStorageId && existing.status == SaveStatus.COMPLETED && isRevisionOfThis(existingId)
+                    }
+                    if (keptComplete) return@mutateIndexThreadsReturningEvictedUnlocked threads
                     threads
                         .filterNot { existing ->
                             val existingId = resolveSavedThreadStorageId(existing)
                             existingId == newStorageId || (
-                                replacesArchiveStorageId != null &&
-                                    isImportedArchiveStorageRevision(existingId, replacesArchiveStorageId)
+                                (replacesArchiveStorageId != null &&
+                                    isImportedArchiveStorageRevision(existingId, replacesArchiveStorageId)) ||
+                                    (legacyArchiveStorageId != null &&
+                                        isImportedArchiveStorageRevision(existingId, legacyArchiveStorageId))
                                 ).also { if (it) superseded.add(existingId) }
                         }
                         .plus(thread)
                         .sortedByDescending { it.savedAt }
                 }
-                    .mapTo(linkedSetOf()) { resolveSavedThreadStorageId(it) }
-                    .apply { addAll(superseded); remove(newStorageId) }
+                }
+                    ?.mapTo(linkedSetOf()) { resolveSavedThreadStorageId(it) }
+                    ?.apply { addAll(superseded); remove(newStorageId) }
             }
             if (evictedStorageIds == null) {
                 ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
@@ -345,6 +420,7 @@ class SavedThreadRepository(
             }
             evictedStorageIds
         }.let { evictedStorageIds -> cleanupReplacedSavedThreadStorage(evictedStorageIds) }
+        !keptComplete
     }
 
     /**
@@ -786,6 +862,93 @@ class SavedThreadRepository(
         }
     }
 
+    /**
+     * R-2b: removes the pictures and videos of saves whose index row says they were evicted for size, keeping the
+     * text. The metadata is written first, pointing the posts at their original URLs, so a save is never left with
+     * paths to files that are gone.
+     *
+     * The row already counts the media as removed, so a removal that does not finish must be taken up again or the
+     * size limit is exceeded for good (Phase 11 audit B1): one that outlasts the caller's wait continues in the
+     * background, as a whole-thread removal does, and one cut off by the process ending is found again by
+     * [scheduleLeftoverMediaEviction].
+     */
+    private suspend fun evictSavedThreadMedia(storageIds: Set<String>) {
+        if (storageIds.isEmpty()) return
+        withContext(AppDispatchers.io) {
+            storageIds.forEach { storageId ->
+                val completed = withTimeoutOrNull(replacedStorageCleanupWaitMillis) {
+                    evictSavedThreadMediaOnIo(storageId)
+                    true
+                }
+                if (completed == null) {
+                    droppedEntryCleanupScope.launch { evictSavedThreadMediaOnIo(storageId) }
+                }
+            }
+        }
+    }
+
+    private suspend fun evictSavedThreadMediaOnIo(storageId: String) {
+        val result = runSuspendCatchingNonCancellation {
+            ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
+                val row = withIndexLock {
+                    readSavedThreadIndexUnlocked().threads.firstOrNull {
+                        resolveSavedThreadStorageId(it) == storageId && it.mediaEvicted
+                    }
+                } ?: return@withStorageLock
+                val metadata = readRecoverableSavedThreadMetadata(storageId)
+                    ?: return@withStorageLock
+                val (stripped, folders) = withoutEvictableSavedMedia(metadata)
+                val withoutMedia = stripped.copy(totalSize = minOf(metadata.totalSize, row.totalSize))
+                if (withoutMedia != metadata) {
+                    writeStringAt("$storageId/metadata.json", json.encodeToString(SavedThreadMetadata.serializer(), withoutMedia))
+                        .getOrThrow()
+                }
+                // The folders on disk too: once the metadata is rewritten it names none, and an earlier attempt may
+                // have stopped between the rewrite and the removal.
+                (folders + leftoverMediaFolders(storageId)).forEach { folder ->
+                    val deleted = deletePath("$storageId/$folder")
+                    val error = deleted.exceptionOrNull()
+                    if (error != null && !isPathAlreadyDeleted(error)) throw error
+                }
+            }
+        }
+        result.exceptionOrNull()?.let { error ->
+            Logger.w("SavedThreadRepository", "Failed to remove the media of saved thread $storageId: ${error.message}")
+        }
+    }
+
+    /** The picture and video folders still in the save's folder, relative to it: `src`, `<board>/src`, and `videos`. */
+    private suspend fun leftoverMediaFolders(storageId: String): List<String> {
+        val parents = listOf("") + runSuspendCatchingNonCancellation { fileSystem.listFiles(buildStoragePath(storageId)) }
+            .getOrDefault(emptyList())
+            .map { it.trim().trimEnd('/').substringAfterLast('/') }
+            .filter { it.isNotBlank() && it != ".." && it !in EVICTABLE_SAVED_MEDIA_FOLDERS }
+            .map { "$it/" }
+        return parents.flatMap { parent -> EVICTABLE_SAVED_MEDIA_FOLDERS.map { parent + it } }
+            .filter { folder -> fileSystem.exists(buildStoragePath("$storageId/$folder")) }
+    }
+
+    private val leftoverMediaEvictionScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Once per process: rows that say their media were removed while the folders are still there (the process ended
+     * during the removal) have them removed now. Without this nothing looks at such a row again: the size limit
+     * skips rows whose media are already counted as gone.
+     */
+    private fun scheduleLeftoverMediaEviction() {
+        if (!isAutoSaveRepository || !leftoverMediaEvictionScheduled.compareAndSet(false, true)) return
+        droppedEntryCleanupScope.launch {
+            val evicted = runSuspendCatchingNonCancellation {
+                withIndexLock { readSavedThreadIndexUnlocked().threads.filter { it.mediaEvicted } }
+            }.getOrDefault(emptyList())
+            evicted.forEach { row ->
+                yield()
+                val storageId = resolveSavedThreadStorageId(row)
+                if (leftoverMediaFolders(storageId).isNotEmpty()) evictSavedThreadMediaOnIo(storageId)
+            }
+        }
+    }
+
     private suspend fun cleanupReplacedSavedThreadStorageOnIo(storageIds: Set<String>) {
         storageIds.forEach { storageId ->
             val cleanupResult = runSuspendCatchingNonCancellation {
@@ -830,7 +993,53 @@ class SavedThreadRepository(
         }
     }
 
-    internal suspend fun <T> withIndexLock(block: suspend () -> T): T = withContext(AppDispatchers.io) {
+    internal suspend fun <T> withIndexLock(block: suspend () -> T): T {
+        resolveIndexRoute()
+        return withIndexLockUnrouted(block)
+    }
+
+    /**
+     * 12-S2: decides where the index is kept, once (outside the index lock: the choice waits for the user's database
+     * and may import index.json, which takes the lock itself). A failure decides nothing; the next use asks again.
+     */
+    private suspend fun resolveIndexRoute() {
+        if (indexRouteResolved) return
+        indexRouteMutex.withLock {
+            if (indexRouteResolved) return
+            roomIndex = checkNotNull(indexChooser).choose(this)
+            indexRouteResolved = true
+        }
+    }
+
+    /** 12-S2: index.json as today's reader returns it, for the import into the tables (under the index lock). */
+    internal suspend fun readIndexFilesForImport(): SavedThreadIndex = withIndexLockUnrouted { readSavedThreadIndexFromFilesUnlocked() }
+
+    /**
+     * 12-S2 (design 4-3): runs [block] - an add that writes the index - with the purge state's Mutex held, and on the
+     * tables makes the index write check [discarded] inside its transaction (lock order: the index lock, held by the
+     * caller, then that Mutex, then the transaction). Null when the check turned the add down. On index.json [block]
+     * runs as before (the caller checked under the index lock).
+     */
+    private suspend fun <T> withPurgeCheckInIndexTransaction(
+        discarded: ((String) -> Long) -> Boolean,
+        block: suspend () -> T,
+    ): T? {
+        if (roomIndex == null) return block()
+        val state = purgeState()
+        return state.mutex.withLock {
+            val nowCutoff: (String) -> Long = { identity -> purgeCutoffMillisLocked(state, identity) }
+            pendingIndexTransactionCheck = { if (discarded(nowCutoff)) throw SavedThreadPurgedBeforeSaveException() }
+            try {
+                block()
+            } catch (purged: SavedThreadPurgedBeforeSaveException) {
+                null
+            } finally {
+                pendingIndexTransactionCheck = null
+            }
+        }
+    }
+
+    private suspend fun <T> withIndexLockUnrouted(block: suspend () -> T): T = withContext(AppDispatchers.io) {
         val result = ThreadStorageLockRegistry.withStorageLockOrNull(
             storageId = storageLockKey(indexRelativePath),
             waitTimeoutMillis = INDEX_LOCK_WAIT_TIMEOUT_MILLIS
@@ -936,16 +1145,19 @@ class SavedThreadRepository(
 
     /** Saves of [identityKey] started at or before this were deleted and must not be indexed. */
     private suspend fun purgeCutoffMillis(identityKey: String): Long = purgeState().let { state ->
-        state.mutex.withLock {
-            val nowMillis = Clock.System.now().toEpochMilliseconds()
-            val threadCutoff = state.threadCutoffMillis[identityKey]?.let { cutoff ->
-                effectivePurgeCutoffMillis(cutoff, state.threadCutoffMarks[identityKey], nowMillis)
-            } ?: Long.MIN_VALUE
-            maxOf(
-                effectivePurgeCutoffMillis(state.rootCutoffMillis, state.rootCutoffMark, nowMillis),
-                threadCutoff
-            )
-        }
+        state.mutex.withLock { purgeCutoffMillisLocked(state, identityKey) }
+    }
+
+    /** [purgeCutoffMillis] with the state's Mutex already held. */
+    private fun purgeCutoffMillisLocked(state: SavedThreadPurgeState, identityKey: String): Long {
+        val nowMillis = Clock.System.now().toEpochMilliseconds()
+        val threadCutoff = state.threadCutoffMillis[identityKey]?.let { cutoff ->
+            effectivePurgeCutoffMillis(cutoff, state.threadCutoffMarks[identityKey], nowMillis)
+        } ?: Long.MIN_VALUE
+        return maxOf(
+            effectivePurgeCutoffMillis(state.rootCutoffMillis, state.rootCutoffMark, nowMillis),
+            threadCutoff
+        )
     }
 
     private suspend fun recordThreadPurgeCutoff(identityKey: String) {
@@ -1155,8 +1367,16 @@ class SavedThreadRepository(
                     .filter { it.isNotBlank() && !it.startsWith(indexRelativePath) }
                 // Folders deleted since the last scan leave the cache.
                 storageIdentityCache.keys.retainAll(children.toSet())
-                children.mapNotNullTo(linkedSetOf()) { storageId ->
+                // 12-S2 (design 4-5): on the tables, a folder read by an earlier process is not read again while its
+                // metadata.json keeps the time it had then.
+                val kept = roomIndex?.let { room -> folderIdentities ?: SavedThreadFolderIdentities(room.tables).also { folderIdentities = it } }
+                val found = children.mapNotNullTo(linkedSetOf()) { storageId ->
                     val identity = storageIdentityCache[storageId] ?: run {
+                        val metadataMtime = kept?.let { lastModifiedAt("$storageId/metadata.json") }
+                        kept?.identityIfUnchanged(storageId, metadataMtime)?.let { known ->
+                            if (storageIdentityCache.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES) storageIdentityCache[storageId] = known
+                            return@run known
+                        }
                         val probed = readStringAtWithLimit(
                             "$storageId/metadata.json",
                             MAX_SAVED_THREAD_METADATA_BYTES
@@ -1173,10 +1393,13 @@ class SavedThreadRepository(
                             if (storageIdentityCache.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES) {
                                 storageIdentityCache[storageId] = it
                             }
+                            kept?.learnt(storageId, it, metadataMtime)
                         }
                     }
                     storageId.takeIf { identity == targetIdentity }
                 }
+                kept?.finishScan(children.toSet(), complete = children.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES)
+                found
             }
         }
     }

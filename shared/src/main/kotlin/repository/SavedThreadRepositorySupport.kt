@@ -24,25 +24,46 @@ internal fun List<SavedThread>.safeSavedThreadTotalSize(
     return total
 }
 
+/** What the auto-save size limit removes: whole saves, and the pictures and videos alone of threads in the history. */
+internal data class AutoSaveEviction(
+    val removed: Set<SavedThread> = emptySet(),
+    val mediaOnly: Set<SavedThread> = emptySet()
+) {
+    fun isEmpty() = removed.isEmpty() && mediaOnly.isEmpty()
+}
+
 /**
- * The saves to remove so the rest fit in [maxTotalBytes]: least recently saved first,
- * skipping [isProtected] ones. Uses the sizes recorded in the index; no folder walk.
+ * R-2b (N-6 A): the saves to remove so the rest fit in [maxTotalBytes] (least recently saved first, skipping
+ * [isProtected] ones, using the sizes in the index), but a thread [isInHistory] loses only its pictures and
+ * videos ([SavedThread.mediaSize]); its text is never removed for size, even when the text alone is over the limit.
+ * Rows without a [SavedThread.mediaSize] (written before it) are removed whole, as before. Both kinds are chosen
+ * together, least recently saved first.
  */
-internal fun selectSavedThreadsOverSizeLimit(
+internal fun selectAutoSaveEviction(
     threads: List<SavedThread>,
     maxTotalBytes: Long,
-    isProtected: (SavedThread) -> Boolean
-): Set<SavedThread> {
+    isProtected: (SavedThread) -> Boolean,
+    isInHistory: (SavedThread) -> Boolean
+): AutoSaveEviction {
     var total = threads.safeSavedThreadTotalSize()
-    if (total <= maxTotalBytes) return emptySet()
-    val evicted = linkedSetOf<SavedThread>()
+    if (total <= maxTotalBytes) return AutoSaveEviction()
+    val removed = linkedSetOf<SavedThread>()
+    val mediaOnly = linkedSetOf<SavedThread>()
     for (candidate in threads.sortedBy { it.savedAt }) {
         if (total <= maxTotalBytes) break
         if (isProtected(candidate)) continue
-        evicted += candidate
-        total -= candidate.totalSize.coerceAtLeast(0L)
+        val mediaSize = candidate.mediaSize
+        if (mediaSize != null && isInHistory(candidate)) {
+            val media = mediaSize.coerceIn(0L, candidate.totalSize.coerceAtLeast(0L))
+            if (candidate.mediaEvicted || media == 0L) continue
+            mediaOnly += candidate
+            total -= media
+        } else {
+            removed += candidate
+            total -= candidate.totalSize.coerceAtLeast(0L)
+        }
     }
-    return evicted
+    return AutoSaveEviction(removed, mediaOnly)
 }
 
 internal fun buildSavedThreadIndex(
@@ -92,7 +113,7 @@ internal data class SavedThreadIndexSanitizeResult(
 private const val MAX_SAVED_THREAD_INDEX_TEXT_CHARS = 8_192
 private const val MAX_SAVED_THREAD_STORAGE_ID_CHARS = 255
 
-private fun isValidSavedThreadIndexEntry(thread: SavedThread): Boolean {
+internal fun isValidSavedThreadIndexEntry(thread: SavedThread): Boolean {
     if (thread.totalSize < 0L || thread.postCount < 0 || thread.imageCount < 0 || thread.videoCount < 0) {
         return false
     }
@@ -221,6 +242,15 @@ internal suspend fun SavedThreadRepository.mutateIndexThreadsReturningEvictedUnl
     val updatedThreads = transform(currentIndex.threads)
     val updatedTotalSize = updatedThreads.safeSavedThreadTotalSize(::logTotalSizeOverflow)
     if (updatedThreads == currentIndex.threads && updatedTotalSize == currentIndex.totalSize) {
+        // 12-S2: on the tables nothing is written; the add's deletion check still turns a deleted thread's save down
+        // (as index.json's early check does), and a copy the read had to repair is written back repaired.
+        if (roomIndex != null) {
+            pendingIndexTransactionCheck?.invoke()
+            if (currentIndex !== roomIndexReadRaw) {
+                saveSavedThreadIndexUnlocked(currentIndex.copy(lastUpdated = Clock.System.now().toEpochMilliseconds()))
+            }
+            return emptyList()
+        }
         // Known to match disk (written or verified earlier in this process): skip
         // re-reading and decoding both copies just to find nothing to repair.
         val cached = cachedIndexEntry?.takeIf { it.index === currentIndex }

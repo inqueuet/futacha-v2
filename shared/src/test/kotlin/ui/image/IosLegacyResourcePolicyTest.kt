@@ -1,18 +1,13 @@
 package com.valoser.futacha.shared.ui.image
 
-import com.valoser.futacha.shared.util.iosMemoryPerformanceProfile
+import com.valoser.futacha.shared.util.DevicePerformanceProfile
 import com.valoser.futacha.shared.util.readUnknownSizePickedFile
 import kotlinx.coroutines.*
 import kotlin.test.*
 
 class IosLegacyResourcePolicyTest {
-    @Test fun physicalRamBoundaryIncludesTwoGiBWithoutTreatingUnknownAsLow() {
-        for (ram in listOf(1024, 2047, 2048)) assertTrue(iosMemoryPerformanceProfile(ram).isLowRam)
-        for (ram in listOf(0, 2049, 3072)) assertFalse(iosMemoryPerformanceProfile(ram).isLowRam)
-    }
-
     @Test fun twoLoadersShareThirtyTwoMiBAndKeepExplicitDiskQuotas() {
-        val profile = iosMemoryPerformanceProfile(2048)
+        val profile = lowRamProfile(2048)
         fun config(directory: String) = resolveCacheConfig(false, profile,
             diskCacheBytesOverride = 123_456, parallelismOverride = 8, diskCacheDirectoryName = directory)
         val general = config(IMAGE_DISK_CACHE_DIR)
@@ -27,7 +22,7 @@ class IosLegacyResourcePolicyTest {
     }
 
     @Test fun higherRamKeepsExistingImageConfiguration() {
-        val config = resolveCacheConfig(false, iosMemoryPerformanceProfile(3072), parallelismOverride = 8)
+        val config = resolveCacheConfig(false, DevicePerformanceProfile(isLowRam = false, isLowStorage = false, totalRamMb = 3072), parallelismOverride = 8)
         assertEquals(64L * 1024 * 1024, config.memoryCacheBytes)
         assertEquals(8, config.parallelism)
     }
@@ -104,4 +99,13 @@ class IosLegacyResourcePolicyTest {
             second.cancelAndJoin(); third.cancelAndJoin()
         }
     }
+
+    /** A 2 GB device as the image code sees it: the 32 MiB budget and two parallel requests. */
+    private fun lowRamProfile(totalRamMb: Int) = DevicePerformanceProfile(
+        isLowRam = true,
+        isLowStorage = false,
+        totalRamMb = totalRamMb,
+        imageMemoryBudgetBytes = 32L * 1024 * 1024,
+        imageRequestParallelismLimit = 2
+    )
 }

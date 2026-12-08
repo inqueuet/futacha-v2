@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Static launcher shortcuts (Phase 10, 10-14). Each goes through ExternalIntentActivity like every other
+  outside entry, as futacha://shortcut/<path>; MainActivity opens the screen after the app lock.
+  Attached to all four launcher aliases, so the enabled one shows them.
+-->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_new"
+        android:shortcutShortLabel="@string/shortcut_new_short"
+        android:shortcutLongLabel="@string/shortcut_new_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="futacha://shortcut/new"
+            android:targetClass="com.valoser.futacha.ExternalIntentActivity"
+            android:targetPackage="com.valoser.futacha" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="saved"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_saved"
+        android:shortcutShortLabel="@string/shortcut_saved_short"
+        android:shortcutLongLabel="@string/shortcut_saved_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="futacha://shortcut/saved"
+            android:targetClass="com.valoser.futacha.ExternalIntentActivity"
+            android:targetPackage="com.valoser.futacha" />
+    </shortcut>
+</shortcuts>

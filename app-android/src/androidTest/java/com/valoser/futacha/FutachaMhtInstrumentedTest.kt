@@ -162,7 +162,7 @@ class FutachaMhtInstrumentedTest {
         var withMht by androidx.compose.runtime.mutableStateOf(false)
         rule.runOnUiThread { rule.activity.setContent {
             FutachaTheme(ThemeMode.Light, ThemePalette.Current) { CompositionLocalProvider(LocalFutachaImageLoader provides images) {
-                ProvideFutachaSharedFeatures(storage, io.ktor.client.HttpClient(io.ktor.client.engine.okhttp.OkHttp), FakeBoardRepository(), com.valoser.futacha.shared.util.createFileSystem(rule.activity), null, "test") {
+                ProvideFutachaSharedFeatures(storage, com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), FakeBoardRepository(), com.valoser.futacha.shared.util.createFileSystem(rule.activity), null, "test") {
                     val features = LocalFutachaSharedFeatures.current!!
                     Box { FutachaPageSaveDialog(
                         features, page, "k", board.name, board.url, "題", onDismiss = {},

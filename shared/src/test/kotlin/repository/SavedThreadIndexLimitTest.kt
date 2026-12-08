@@ -16,8 +16,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-class SavedThreadIndexLimitTest {
-    private fun thread(threadId: String, savedAt: Long, title: String = "title-$threadId") = SavedThread(
+/**
+ * 12-S2 (design part 2, 4-6): the cases of [SavedThreadIndexLimitTest] that do not write or measure index.json itself.
+ * They run on the index each subclass gives: index.json, or the auto-save index tables (SavedThreadIndexLimitRoomTest).
+ */
+abstract class SavedThreadIndexLimitCases {
+    protected fun thread(threadId: String, savedAt: Long, title: String = "title-$threadId") = SavedThread(
         threadId = threadId,
         boardId = "b",
         boardName = "board",
@@ -32,7 +36,7 @@ class SavedThreadIndexLimitTest {
         status = SaveStatus.COMPLETED
     )
 
-    private suspend fun InMemoryFileSystem.saveFolder(base: String, thread: SavedThread) {
+    internal suspend fun InMemoryFileSystem.saveFolder(base: String, thread: SavedThread) {
         writeString("$base/${thread.storageId}/metadata.json", "{}").getOrThrow()
     }
 
@@ -56,6 +60,9 @@ class SavedThreadIndexLimitTest {
         assertTrue(files.exists("$AUTO_SAVE_DIRECTORY/${newest.storageId}"))
     }
 
+}
+
+class SavedThreadIndexLimitTest : SavedThreadIndexLimitCases() {
     @Test
     fun autoSaveIndexDropsItsOldestSavesToStayReadable() = runBlocking {
         val files = InMemoryFileSystem()

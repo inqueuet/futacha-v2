@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.imageResource
 import java.util.concurrent.ConcurrentHashMap
 
@@ -23,18 +24,22 @@ import java.util.concurrent.ConcurrentHashMap
  * and only the work is shared.
  */
 private object CompatPainterCache {
-    val vectors = ConcurrentHashMap<Long, ImageVector>()
-    val bitmaps = ConcurrentHashMap<Long, ImageBitmap>()
-    fun key(id: Int, night: Int): Long = (id.toLong() shl 8) or night.toLong()
+    /** Audit 29: the density is in the key, so a density change (another display, a display-size setting) decodes again. */
+    data class Key(val id: Int, val night: Int, val densityDpi: Int)
+    val vectors = ConcurrentHashMap<Key, ImageVector>()
+    val bitmaps = ConcurrentHashMap<Key, ImageBitmap>()
 }
 
 @Composable
 internal fun compatVectorPainter(@DrawableRes id: Int): Painter {
     val context = LocalContext.current
-    val night = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
-    val vector = remember(id, night) {
-        CompatPainterCache.vectors.getOrPut(CompatPainterCache.key(id, night)) {
-            ImageVector.vectorResource(context.theme, context.resources, id)
+    val resources = LocalResources.current
+    val configuration = LocalConfiguration.current
+    val night = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    val density = configuration.densityDpi
+    val vector = remember(id, night, density, resources) {
+        CompatPainterCache.vectors.getOrPut(CompatPainterCache.Key(id, night, density)) {
+            ImageVector.vectorResource(context.theme, resources, id)
         }
     }
     return rememberVectorPainter(vector)
@@ -42,12 +47,14 @@ internal fun compatVectorPainter(@DrawableRes id: Int): Painter {
 
 @Composable
 internal fun compatBitmapPainter(@DrawableRes id: Int): Painter {
-    val context = LocalContext.current
-    val night = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
-    return remember(id, night) {
+    val resources = LocalResources.current
+    val configuration = LocalConfiguration.current
+    val night = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    val density = configuration.densityDpi
+    return remember(id, night, density, resources) {
         BitmapPainter(
-            CompatPainterCache.bitmaps.getOrPut(CompatPainterCache.key(id, night)) {
-                ImageBitmap.imageResource(context.resources, id)
+            CompatPainterCache.bitmaps.getOrPut(CompatPainterCache.Key(id, night, density)) {
+                ImageBitmap.imageResource(resources, id)
             }
         )
     }
@@ -56,10 +63,10 @@ internal fun compatBitmapPainter(@DrawableRes id: Int): Painter {
 /** [compatVectorPainter] or [compatBitmapPainter], chosen by the resource file (".xml" is a vector). */
 @Composable
 internal fun compatResourcePainter(@DrawableRes id: Int): Painter {
-    val context = LocalContext.current
-    val isVector = remember(id) {
+    val resources = LocalResources.current
+    val isVector = remember(id, resources) {
         val value = android.util.TypedValue()
-        context.resources.getValue(id, value, true)
+        resources.getValue(id, value, true)
         value.string?.endsWith(".xml") == true
     }
     return if (isVector) compatVectorPainter(id) else compatBitmapPainter(id)

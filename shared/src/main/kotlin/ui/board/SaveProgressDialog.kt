@@ -9,7 +9,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.model.SavePhase
 import com.valoser.futacha.shared.model.SaveProgress
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 internal enum class SaveProgressDismissAction {
@@ -52,8 +51,7 @@ internal fun saveProgressPhaseTitle(phase: SavePhase): String {
 fun SaveProgressDialog(
     progress: SaveProgress?,
     onDismissRequest: () -> Unit,
-    onCancelRequest: (() -> Unit)? = null,
-    trackAnalytics: Boolean = true
+    onCancelRequest: (() -> Unit)? = null
 ) {
     if (progress == null) return
 
@@ -65,11 +63,9 @@ fun SaveProgressDialog(
         onDismissRequest = {
             when (resolveSaveProgressDismissAction(progress, hasCancelRequest = onCancelRequest != null)) {
                 SaveProgressDismissAction.Dismiss -> {
-                    if (trackAnalytics) AnalyticsTracker.uiControl("save_progress", "保存完了画面を閉じる")
                     onDismissRequest()
                 }
                 SaveProgressDismissAction.Cancel -> {
-                    if (trackAnalytics) AnalyticsTracker.uiControl("save_progress", "スレッド保存をキャンセル")
                     onCancelRequest?.invoke()
                 }
                 SaveProgressDismissAction.None -> Unit
@@ -120,7 +116,6 @@ fun SaveProgressDialog(
             if (isCompleted) {
                 TextButton(
                     onClick = {
-                        if (trackAnalytics) AnalyticsTracker.uiControl("save_progress", "保存完了画面を閉じる")
                         onDismissRequest()
                     },
                     colors = buttonColors
@@ -133,7 +128,6 @@ fun SaveProgressDialog(
             if (!isCompleted && onCancelRequest != null) {
                 TextButton(
                     onClick = {
-                        if (trackAnalytics) AnalyticsTracker.uiControl("save_progress", "スレッド保存をキャンセル")
                         onCancelRequest()
                     },
                     colors = buttonColors

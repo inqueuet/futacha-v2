@@ -2,6 +2,7 @@
 package com.valoser.futacha.shared.ui.media
 
 import androidx.compose.foundation.Canvas
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -61,8 +63,8 @@ internal fun ImageEditorDialog(
     val context = LocalPlatformContext.current
     val scope = rememberCoroutineScope()
     val history = remember(input) { ImageEditHistory() }
-    val document by history.document.collectAsState()
-    val availability by history.availability.collectAsState()
+    val document by history.document.collectAsStateWithLifecycle()
+    val availability by history.availability.collectAsStateWithLifecycle()
     var session by remember(input) { mutableStateOf<ImageEditSession?>(null) }
     var loading by remember(input) { mutableStateOf(true) }
     var error by remember(input) { mutableStateOf<String?>(null) }
@@ -82,7 +84,7 @@ internal fun ImageEditorDialog(
     var analysisJob by remember { mutableStateOf<Job?>(null) }
     // Inference reports from a worker; StateFlow safely carries progress to Compose.
     val analysisProgress = remember { kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Float?>?>(null) }
-    val phase by analysisProgress.collectAsState()
+    val phase by analysisProgress.collectAsStateWithLifecycle()
     val busy = saving || analysing
     var saveJob by remember { mutableStateOf<Job?>(null) }
     var discard by remember { mutableStateOf(false) }
@@ -212,13 +214,13 @@ internal fun ImageEditorDialog(
                         Text("2本指で拡大・縮小、1本指で移動できます。位置を合わせて手描きや枠に切り替えてください。", style = MaterialTheme.typography.bodySmall)
                     } else if (tool != EditorTool.REGIONS) {
                         Text(if (tool == EditorTool.ERASE) "消す太さ（手描き部分のみ）" else "筆の太さ")
-                        Slider(brush, onValueChange = { brush = it }, valueRange = .005f.. .3f, enabled = !busy)
+                        ValueSlider(brush, onValueChange = { brush = it }, valueRange = .005f.. .3f, enabled = !busy)
                         if (tool == EditorTool.PAINT) {
                             Text("粒度")
-                            Slider(document.brushBlockFraction, { history.preview { d -> d.copy(brushBlockFraction = it) } },
+                            ValueSlider(document.brushBlockFraction, { history.preview { d -> d.copy(brushBlockFraction = it) } },
                                 valueRange = .005f.. .2f, onValueChangeFinished = history::commit, enabled = !busy)
                             Text("不透明度：${(document.brushOpacity * 100).roundToInt()}％（下げると元画像が透けます）")
-                            Slider(document.brushOpacity, { history.preview { d -> d.copy(brushOpacity = it) } },
+                            ValueSlider(document.brushOpacity, { history.preview { d -> d.copy(brushOpacity = it) } },
                                 onValueChangeFinished = history::commit, enabled = !busy)
                         }
                     } else {
@@ -252,10 +254,10 @@ internal fun ImageEditorDialog(
                             }
                             if (region.style == EditStyle.MOSAIC) {
                                 Text("枠の粒度")
-                                Slider(region.blockFraction, { value -> change({ it.copy(blockFraction = value) }, false) },
+                                ValueSlider(region.blockFraction, { value -> change({ it.copy(blockFraction = value) }, false) },
                                     valueRange = .005f.. .2f, onValueChangeFinished = history::commit, enabled = !busy)
                                 Text("黒の濃さ")
-                                Slider(region.darkness, { value -> change({ it.copy(darkness = value) }, false) },
+                                ValueSlider(region.darkness, { value -> change({ it.copy(darkness = value) }, false) },
                                     onValueChangeFinished = history::commit, enabled = !busy)
                             }
                             ImageContourControls(region, !busy, models != null, contourTool, contourBrush,
@@ -309,7 +311,7 @@ private fun EditorCanvas(
 ) {
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var camera by remember(original) { mutableStateOf(ImageEditorCamera()) }
-    val document by history.document.collectAsState()
+    val document by history.document.collectAsStateWithLifecycle()
     val latestSelected by rememberUpdatedState(selected)
     fun paintContour(from: EditPoint, to: EditPoint) {
         history.preview { it.copy(regions = it.regions.map { region ->

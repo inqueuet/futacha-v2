@@ -26,7 +26,7 @@ class FtutterPostSheetInstrumentedTest {
     private var dismisses = 0
     private var answer = CompletableDeferred<Result<String?>>()
 
-    private fun show(legacy: Boolean = false) {
+    private fun show() {
         rule.setContent {
             var visible by remember { mutableStateOf(true) }
             FtutterTheme(null, FtutterBrightness.LIGHT) {
@@ -39,7 +39,6 @@ class FtutterPostSheetInstrumentedTest {
                     onSend = { answer.await() },
                     onSent = { visible = false },
                     onDismiss = { dismisses++; visible = false },
-                    legacyDialog = legacy,
                     onFailed = { toast, _ -> failed = toast; visible = false }
                 )
             }
@@ -131,17 +130,5 @@ class FtutterPostSheetInstrumentedTest {
             assertEquals(initial, savedDrafts.last())
             assertEquals(0, dismisses)
         }
-    }
-
-    @Test fun theLegacySwitchKeepsTheCentreDialogAndItsReasons() {
-        show(legacy = true)
-        rule.onNodeWithText("閉じる").assertExists()
-        rule.onNodeWithText("返信").assertExists()
-        rule.onNodeWithTag("ftutter-post-send").performClick()
-        answer.complete(Result.failure(IllegalStateException("返信の送信に失敗しました: 理由")))
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("ftutter-post-error").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("ftutter-post-dialog").assertExists()
-        rule.runOnIdle { assertNull(failed) }
-        shot("t-b3-legacy")
     }
 }

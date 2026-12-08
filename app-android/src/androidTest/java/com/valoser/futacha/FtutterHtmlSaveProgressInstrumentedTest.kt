@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.net.Uri
 import android.app.ActivityManager
 import android.app.NotificationManager
@@ -27,9 +29,6 @@ import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
 import com.valoser.futacha.shared.ui.ftutter.FtutterHtmlSaveDialog
 import com.valoser.futacha.shared.util.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -47,7 +46,7 @@ class FtutterHtmlSaveProgressInstrumentedTest {
     private lateinit var actual: FileSystem
     private lateinit var fs: BlockingZipFs
     private lateinit var store: AndroidCompatibilityStore
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private var shown by mutableStateOf(true)
     private val dismissed = AtomicInteger()
     private val control = Uri.parse("content://${SafRenameAuditProvider.AUTHORITY}")
@@ -66,8 +65,8 @@ class FtutterHtmlSaveProgressInstrumentedTest {
         actual = createFileSystem(context); fs = BlockingZipFs(actual)
         store = AndroidCompatibilityStore(context, databaseName = db)
         runBlocking { store.initialize() }
-        client = HttpClient(MockEngine { respond("<html><body><blockquote>local thread</blockquote></body></html>",
-            headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8")) })
+        client = FakeHttp(HttpStack.OkHttp) { respond("<html><body><blockquote>local thread</blockquote></body></html>",
+            headers = mapOf("Content-Type" to "text/html; charset=UTF-8")) }
     }
     @After fun cleanup() {
         rule.runOnUiThread { rule.activity.setContent {} }
@@ -79,7 +78,7 @@ class FtutterHtmlSaveProgressInstrumentedTest {
     }
     private fun open() {
         val preferences = mapOf(compatPreferenceStorageKey("storage", "dummyDownloadDir") to location.toRawString())
-        val features = FutachaSharedFeatures(store, mutableStateOf(preferences), client,
+        val features = FutachaSharedFeatures(store, mutableStateOf(preferences), client?.http,
             repository = null, fileSystem = fs, cookieRepository = null, appVersion = "test", openSettings = {})
         val page = ThreadPage("100", null, null, null, listOf(
             Post("100", author = null, subject = null, timestamp = "", messageHtml = "local thread", imageUrl = null, thumbnailUrl = null)))
@@ -209,10 +208,23 @@ class FtutterHtmlSaveProgressInstrumentedTest {
             finally { writingZip.set(false) }
         }
         override suspend fun readBytes(base: SaveLocation, relativePath: String): Result<ByteArray> {
+            holdWhileZipping(relativePath)
+            return delegate.readBytes(base, relativePath)
+        }
+        // Audit 25 streams each saved file into the ZIP; delegated, this went to the real file system and never
+        // reached the hold above, so the ZIP finished before the test could see it running (11-1).
+        override suspend fun <T> readByteStream(
+            base: SaveLocation,
+            relativePath: String,
+            block: suspend (FileReadSource) -> T
+        ): Result<T> {
+            holdWhileZipping(relativePath)
+            return delegate.readByteStream(base, relativePath, block)
+        }
+        private suspend fun holdWhileZipping(relativePath: String) {
             if (holdZip && writingZip.get() && relativePath.endsWith("/metadata.json")) {
                 blocked.complete(Unit); awaitCancellation()
             }
-            return delegate.readBytes(base, relativePath)
         }
         override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> {
             val result = delegate.delete(base, relativePath)

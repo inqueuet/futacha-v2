@@ -1,6 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 
 internal fun buildReadAloudNoTargetMessage(): String = "読み上げ対象がありません"
@@ -147,32 +146,43 @@ internal fun buildThreadReadAloudControlCallbacks(
 ): ThreadReadAloudControlCallbacks {
     return ThreadReadAloudControlCallbacks(
         onSeek = { index ->
-            AnalyticsTracker.event("read_aloud_control_action", mapOf("action" to "seek"))
             onSeekToIndex(index, true)
         },
         onSeekToVisible = {
-            AnalyticsTracker.event("read_aloud_control_action", mapOf("action" to "seek_visible"))
             val visibleIndex = firstVisibleSegmentIndex()
             if (visibleIndex >= 0) {
                 onSeekToIndex(visibleIndex, true)
             }
         },
         onPlay = {
-            AnalyticsTracker.event("read_aloud_control_action", mapOf("action" to "play"))
             onPlay()
         },
         onPause = {
-            AnalyticsTracker.event("read_aloud_control_action", mapOf("action" to "pause"))
             onPause()
         },
         onStop = {
-            AnalyticsTracker.event("read_aloud_control_action", mapOf("action" to "stop"))
             onStop()
             onShowStoppedMessage()
         },
         onDismiss = {
-            AnalyticsTracker.event("read_aloud_control_action", mapOf("action" to "dismiss"))
             onDismiss()
         }
     )
+}
+
+/**
+ * 12-8: where the read-aloud continues after the continue-reading shortcut opened the thread at [postId]: the segment
+ * index of that post; -1 when the segments are built and the post is not among them (nothing to do); null to wait
+ * (no segments yet). A reader that already started is left alone (-1).
+ */
+internal fun resolveReadAloudContinueIndex(
+    postId: String,
+    segments: List<ReadAloudSegment>,
+    segmentsReady: Boolean,
+    status: ReadAloudStatus
+): Int? {
+    if (status !is ReadAloudStatus.Idle) return -1
+    val index = segments.indexOfFirst { it.postId == postId }
+    if (index >= 0) return index
+    return if (segmentsReady && segments.isNotEmpty()) -1 else null
 }

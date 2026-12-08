@@ -1,3 +1,10 @@
 <resources>
     <string name="app_name">ふたちゃ</string>
+    <!-- 11-8: the Play feature module that holds the AI editors' runtime. -->
+    <string name="feature_ai_title">AI の編集の部品</string>
+    <!-- Launcher shortcuts (10-14). -->
+    <string name="shortcut_new_short">新着</string>
+    <string name="shortcut_new_long">新着（板一覧・履歴）</string>
+    <string name="shortcut_saved_short">保存済み</string>
+    <string name="shortcut_saved_long">保存済みのスレ</string>
 </resources>

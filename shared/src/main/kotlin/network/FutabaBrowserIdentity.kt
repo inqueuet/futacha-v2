@@ -1,9 +1,5 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClientConfig
-import io.ktor.client.plugins.api.SendingRequest
-import io.ktor.client.plugins.api.createClientPlugin
-import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.concurrent.Volatile
@@ -35,6 +31,22 @@ internal object FutabaBrowserIdentity {
         }
     }
 
+    /**
+     * 10-4: [userAgent] for an OkHttp interceptor, which runs on an OkHttp thread and cannot suspend. The value is
+     * asked once and cached; the first ask blocks that thread while the browser answers on the main thread. On the
+     * main thread itself only the cached value is returned (waiting there would deadlock).
+     */
+    fun userAgentBlocking(): String? {
+        cached?.let { return it }
+        if (browser == null) return null
+        if (isMainThread()) return null
+        return kotlinx.coroutines.runBlocking { userAgent() }
+    }
+
+    private fun isMainThread(): Boolean = runCatching {
+        android.os.Looper.getMainLooper()?.thread === Thread.currentThread()
+    }.getOrDefault(false)
+
     internal fun resetForTest(browser: PostingBrowser? = null) {
         this.browser = browser
         cached = null
@@ -47,19 +59,3 @@ internal fun isFutabaHost(host: String): Boolean {
 }
 
 internal const val FUTABA_BROWSER_ACCEPT_LANGUAGE = "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7"
-
-private val FutabaBrowserIdentityPlugin = createClientPlugin("FutabaBrowserIdentity") {
-    // Runs for every send, redirects and retries included.
-    on(SendingRequest) { request, _ ->
-        if (!isFutabaHost(request.url.host)) return@on
-        val agent = FutabaBrowserIdentity.userAgent() ?: return@on
-        request.headers[HttpHeaders.UserAgent] = agent
-        if (request.headers[HttpHeaders.AcceptLanguage] == null) {
-            request.headers[HttpHeaders.AcceptLanguage] = FUTABA_BROWSER_ACCEPT_LANGUAGE
-        }
-    }
-}
-
-internal fun HttpClientConfig<*>.installFutabaBrowserIdentity() {
-    install(FutabaBrowserIdentityPlugin)
-}

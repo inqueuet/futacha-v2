@@ -48,19 +48,7 @@ internal class CompatThreadReturnTracker {
     var lastThreadTabKey: String? = null
 
     fun openingVisit(tabKey: String): com.valoser.futacha.shared.ui.board.ThreadOpeningVisit {
-        var parent = lastHost
-        var ownPost = false
-        if (lastThreadTabKey == tabKey) repeat(MAX_CHILD_HOST_DEPTH) {
-            parent = when (val child = parent) {
-                is CompatHost.Post -> { ownPost = child.tabKey == tabKey; null }
-                is CompatHost.PostDrawing -> child.origin
-                is CompatHost.ToolbarEditor -> child.origin
-                is CompatHost.Settings -> child.origin
-                is CompatHost.Help -> child.origin
-                else -> null
-            }
-        }
-        val retained = if (ownPost || returnsFromOwnChild(tabKey)) openingVisits[tabKey] else null
+        val retained = if (returnsWithoutOpening(tabKey)) openingVisits[tabKey] else null
         val visit = retained ?: com.valoser.futacha.shared.ui.board.ThreadOpeningVisit()
         openingVisits.remove(tabKey)
         openingVisits[tabKey] = visit
@@ -70,4 +58,27 @@ internal class CompatThreadReturnTracker {
 
     fun returnsFromOwnChild(tabKey: String): Boolean =
         compatThreadReturnsFromOwnChild(lastHost, lastThreadTabKey, tabKey)
+
+    /**
+     * Shown again only because this thread's own child screen or its own post screen closed: not an opening, so the
+     * history visit is not recorded again either (a history row deleted meanwhile stays deleted, audit2 S17A-01).
+     * Read during composition, before the SideEffect that updates [lastThreadTabKey] and [lastHost].
+     */
+    fun returnsWithoutOpening(tabKey: String): Boolean = returnsFromOwnPost(tabKey) || returnsFromOwnChild(tabKey)
+
+    private fun returnsFromOwnPost(tabKey: String): Boolean {
+        if (lastThreadTabKey != tabKey) return false
+        var parent = lastHost
+        repeat(MAX_CHILD_HOST_DEPTH) {
+            parent = when (val child = parent) {
+                is CompatHost.Post -> return child.tabKey == tabKey
+                is CompatHost.PostDrawing -> child.origin
+                is CompatHost.ToolbarEditor -> child.origin
+                is CompatHost.Settings -> child.origin
+                is CompatHost.Help -> child.origin
+                else -> return false
+            }
+        }
+        return false
+    }
 }

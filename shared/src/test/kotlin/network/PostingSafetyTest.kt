@@ -1,9 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
-import io.ktor.http.content.OutgoingContent
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.http.HopTimeoutException
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 import kotlin.io.encoding.Base64
@@ -22,24 +21,24 @@ class PostingSafetyTest {
     @Test fun unavailableOrIncompleteFormNeverSendsOnEitherBoard() = runBlocking {
         for (board in listOf("img", "may")) for (condition in listOf("404", "410", "429", "timeout", "hash", "form", "chrenc", "ptua", "pwd", "resto")) {
             var posts = 0
-            val client = HttpClient(MockEngine { request ->
-                if (request.method == HttpMethod.Post) { posts++; error("POST must never occur") }
-                if (condition == "timeout") throw io.ktor.client.plugins.HttpRequestTimeoutException(request)
+            val fake = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.method == "POST") { posts++; error("POST must never occur") }
+                if (condition == "timeout") return@FakeHttp fail(HopTimeoutException(request.url, 1))
                 val html = when(condition) {
                     "hash" -> form(hash=false)
                     "form" -> "<html>maintenance</html>"
                     "chrenc", "ptua", "pwd", "resto" -> form().replace("name=\"$condition\"", "name=\"missing\"")
                     else -> form()
                 }
-                respond(html, condition.toIntOrNull()?.let { HttpStatusCode.fromValue(it) } ?: HttpStatusCode.OK,
-                    headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
-            })
+                respond(html, condition.toIntOrNull() ?: 200,
+                    mapOf("Content-Type" to "text/html; charset=UTF-8"))
+            }
             try {
                 assertFailsWith<Exception>("$board/$condition") {
-                    HttpBoardApi(client).replyToThread("https://$board.2chan.net/b/", "123", "", "", "", "draft", "key", null, null, true)
+                    HttpBoardApi(fake.http).replyToThread("https://$board.2chan.net/b/", "123", "", "", "", "draft", "key", null, true)
                 }
                 assertEquals(0, posts, "$board/$condition")
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 
@@ -68,16 +67,16 @@ class PostingSafetyTest {
         }
         for (drawing in listOf(false,true)) {
             var wire = ""
-            val client = HttpClient(MockEngine { req ->
-                if(req.method == HttpMethod.Get) respond(form(upload=!drawing), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType,"text/html; charset=UTF-8"))
+            val fake = FakeHttp(HttpStack.OkHttp) { req ->
+                if(req.method == "GET") respond(form(upload=!drawing), status = 200, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
                 else {
-                    wire=(req.body as OutgoingContent).toByteArray().decodeToString()
-                    respond("""{"status":"ok","thisno":124}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType,"application/json"))
+                    wire=req.bodyText
+                    respond("""{"status":"ok","thisno":124}""", status = 200, headers = mapOf("Content-Type" to "application/json"))
                 }
-            })
+            }
             try {
                 // Text-only must ignore a retained attachment, including its board-specific size limit.
-                HttpBoardApi(client).replyToThread("https://img.2chan.net/b/","123","ignored","","ignored","draft","key",if(drawing) png else ByteArray(3_072_001),"drawing.png",!drawing,handwriting=drawing)
+                HttpBoardApi(fake.http).replyToThread("https://img.2chan.net/b/","123","ignored","","ignored","draft","key",com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(if(drawing) png else ByteArray(3_072_001), "drawing.png", isHandwriting = drawing)),!drawing)
                 val dispositions = wire.lineSequence().filter { it.startsWith("Content-Disposition:") }.toList()
                 assertTrue(dispositions.isNotEmpty())
                 assertTrue(dispositions.all { it.split("form-data").size == 2 && it.split("name=").size <= 3 })
@@ -87,19 +86,19 @@ class PostingSafetyTest {
                     assertFalse(wire.contains("name=\"upfile\""))
                     assertFalse(wire.contains("name=\"textonly\""))
                 } else assertTrue(wire.contains("filename=\"\""))
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 
     @Test fun unsupportedReplyAttachmentIsRejectedWithoutSending() = runBlocking {
         var posts=0
-        val client=HttpClient(MockEngine { req ->
-            if(req.method==HttpMethod.Post) posts++
-            respond(form(upload=false),HttpStatusCode.OK,headersOf(HttpHeaders.ContentType,"text/html; charset=UTF-8"))
-        })
+        val fake = FakeHttp(HttpStack.OkHttp) { req ->
+            if(req.method == "POST") posts++
+            respond(form(upload=false), status = 200, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+        }
         try {
-            assertFailsWith<NetworkException> { HttpBoardApi(client).replyToThread("https://img.2chan.net/b/","123","","","","draft","key",byteArrayOf(1),"image.png",false) }
+            assertFailsWith<NetworkException> { HttpBoardApi(fake.http).replyToThread("https://img.2chan.net/b/","123","","","","draft","key",com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(byteArrayOf(1), "image.png")),false) }
             assertEquals(0,posts)
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 }

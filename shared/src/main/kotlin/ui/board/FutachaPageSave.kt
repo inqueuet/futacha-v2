@@ -1,6 +1,9 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.model.ThreadPage
@@ -20,6 +23,14 @@ internal fun ThreadPage.postsForFutachaSave(mode: FutachaPageSaveMode) = posts.m
         thumbnailUrl = post.thumbnailUrl.takeIf { mode != FutachaPageSaveMode.HTML },
         attachments = post.attachments.takeIf { mode != FutachaPageSaveMode.HTML }.orEmpty())
 }
+
+/** R-1c: what 「失敗分を再試行」 saves again: the failed media, into the same place, as the [attempt]-th retry. */
+internal data class FutachaMediaOnlyRetry(
+    val kind: FutachaMediaOnlySaveKind,
+    val location: com.valoser.futacha.shared.model.SaveLocation?,
+    val urls: List<String>,
+    val attempt: Int
+)
 
 @Composable
 internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: ThreadPage,
@@ -45,6 +56,33 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
     var mediaOnlyRunning by remember { mutableStateOf(false) }
     val destination = rememberCompatManualSaveDestinationLauncher(features.store, features.preferences) {
         message = it.message ?: "保存先を記録できませんでした"
+    }
+    // R-1c: the media of the last media-only save that failed, offered to 「失敗分を再試行」 with the message.
+    var mediaOnlyRetry by remember { mutableStateOf<FutachaMediaOnlyRetry?>(null) }
+    fun startMediaOnly(kind: FutachaMediaOnlySaveKind, location: com.valoser.futacha.shared.model.SaveLocation?,
+        retry: FutachaMediaOnlyRetry?) {
+        mediaOnlyProgressFlow.value = null
+        mediaOnlyRunning = true
+        mediaOnlyRetry = null
+        var savedSoFar = 0
+        job = scope.launch {
+            try {
+                val outcome = runFutachaMediaOnlySave(kind, page, boardKey, boardName, title, location,
+                    client, fs, mediaOnlyProgressFlow, onSaved = { savedSoFar = it },
+                    includeNewsImages = com.valoser.futacha.shared.compat.isAimogeNewsBoard(boardUrl),
+                    onlyUrls = retry?.urls, retryAttempt = retry?.attempt)
+                message = outcome.message
+                mediaOnlyRetry = outcome.failedUrls.takeIf { it.isNotEmpty() }?.let {
+                    FutachaMediaOnlyRetry(kind, location, it, (retry?.attempt ?: 0) + 1)
+                }
+            } catch (cancelled: CancellationException) {
+                // As としあき(仮) says it: what was saved before the cancel stays, and is counted (L74).
+                message = com.valoser.futacha.shared.ui.compat.compatThreadSaveCancellationMessage(savedSoFar)
+                throw cancelled
+            }
+            catch (failure: Exception) { message = failure.message ?: "保存できませんでした" }
+            finally { job = null; mediaOnlyRunning = false }
+        }
     }
     if (job == null && message == null) FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("保存形式") }, text = {
         Column { FutachaPageSaveMode.entries.forEach { mode -> TextButton(onClick = {
@@ -72,24 +110,7 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
             } }
         }) { Text(mode.label) } }
             if (offerMediaOnly) FutachaMediaOnlySaveKind.entries.forEach { kind -> TextButton(onClick = {
-                destination { location ->
-                    mediaOnlyProgressFlow.value = null
-                    mediaOnlyRunning = true
-                    var savedSoFar = 0
-                    job = scope.launch {
-                        try {
-                            message = runFutachaMediaOnlySave(kind, page, boardKey, boardName, title, location,
-                                client, fs, mediaOnlyProgressFlow, onSaved = { savedSoFar = it },
-                                includeNewsImages = com.valoser.futacha.shared.compat.isAimogeNewsBoard(boardUrl))
-                        } catch (cancelled: CancellationException) {
-                            // As としあき(仮) says it: what was saved before the cancel stays, and is counted (L74).
-                            message = com.valoser.futacha.shared.ui.compat.compatThreadSaveCancellationMessage(savedSoFar)
-                            throw cancelled
-                        }
-                        catch (failure: Exception) { message = failure.message ?: "保存できませんでした" }
-                        finally { job = null; mediaOnlyRunning = false }
-                    }
-                }
+                destination { location -> startMediaOnly(kind, location, null) }
             }) { Text(kind.label) } }
             if (onSaveMht != null) {
                 TextButton(onClick = { onSaveMht(false) }) { Text("MHT（1ファイル・サムネイル）") }
@@ -100,6 +121,13 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
     if (job != null) FutachaAppLockAwareWindow {
         SaveProgressDialog(if (mediaOnlyRunning) mediaOnlyProgress else progress, onDismissRequest = {}, onCancelRequest = { job?.cancel() })
     }
-    message?.let { text -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, text = { Text(text) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } }) } }
+    message?.let { text -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss,
+        text = { Text(text, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
+        dismissButton = mediaOnlyRetry?.let { retry -> {
+            TextButton(onClick = {
+                message = null
+                startMediaOnly(retry.kind, retry.location, retry)
+            }) { Text("失敗分を再試行") }
+        } }) } }
 }

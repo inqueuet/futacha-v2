@@ -167,10 +167,8 @@ interface BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean = false
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String?
 
     suspend fun createThread(
@@ -180,10 +178,8 @@ interface BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean = false
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String?
 
     /**
@@ -617,10 +613,8 @@ class DefaultBoardRepository(
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? {
         // Post operations are sensitive, maybe don't auto-retry if side effects occurred?
         // For now, we'll use standard init check but not full retry loop to avoid double-posting risk
@@ -630,7 +624,7 @@ class DefaultBoardRepository(
                 cookieRepository = cookieRepository,
                 ensureCookiesInitialized = ::ensureCookiesInitialized
             ) {
-                api.replyToThread(board, threadId, name, email, subject, comment, password, imageFile, imageFileName, textOnly, handwriting)
+                api.replyToThread(board, threadId, name, email, subject, comment, password, attachment, textOnly)
             }
         }
     }
@@ -642,10 +636,8 @@ class DefaultBoardRepository(
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? {
         return withContext(AppDispatchers.io) {
             runDefaultBoardRepositoryPostingWithInitializedCookies(
@@ -653,7 +645,7 @@ class DefaultBoardRepository(
                 cookieRepository = cookieRepository,
                 ensureCookiesInitialized = ::ensureCookiesInitialized
             ) {
-                api.createThread(board, name, email, subject, comment, password, imageFile, imageFileName, textOnly, handwriting)
+                api.createThread(board, name, email, subject, comment, password, attachment, textOnly)
             }
         }
     }

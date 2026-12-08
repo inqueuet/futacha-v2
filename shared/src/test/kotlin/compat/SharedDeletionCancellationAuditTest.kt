@@ -13,7 +13,7 @@ import java.nio.file.Files
 import kotlin.test.*
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class SharedDeletionCancellationAuditTest {
+open class SharedDeletionCancellationAuditTest {
     @Test fun modeSwitchDuringClearMustNotLeaveOtherModesHistory() = runBlocking {
         val root = Files.createTempDirectory("history-clear-audit").toFile()
         val desktop = androidCompatibilityStore(JvmFileSystem(root))

@@ -1,13 +1,9 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,15 +14,13 @@ import kotlin.test.assertTrue
 class HttpRequestUrlGuardTest {
     private val requestedHosts = mutableListOf<String>()
 
-    private fun guardedClient() = HttpClient(MockEngine(MockEngineConfig().apply {
-        addHandler { request ->
-            requestedHosts += request.url.host
-            respond("ok", HttpStatusCode.OK)
-        }
-    })) {
-        installPostRedirectFollowingAndReadRetry { delayMillis { 1L } }
-        installAmbiguousRequestUrlGuard()
+    /** The app's port on OkHttp: it refuses an ambiguous URL itself before the call is made. */
+    private fun guardedClient() = FakeHttp(HttpStack.OkHttp) { request ->
+        requestedHosts += request.host
+        respond("ok", status = 200)
     }
+
+    private suspend fun FakeHttp.get(url: String): String = http.get(url) { it.body.readUtf8() }
 
     @Test fun ktorSendsTheBackslashBypassToTheHostBeforeTheBackslash() {
         // Documents why the string checks must refuse `\`: the request host is evil.com.
@@ -51,7 +45,7 @@ class HttpRequestUrlGuardTest {
             ).forEach { url ->
                 assertFailsWith<AmbiguousRequestUrlException>(url) { client.get(url) }
             }
-            // Ktor's own parser already refuses whitespace in a host.
+            // The URL parser already refuses whitespace in a host.
             assertFailsWith<Exception> { client.get("https://evil.com\t.2chan.net/b/res/1.htm") }
             assertTrue(requestedHosts.isEmpty(), "requested=$requestedHosts")
         } finally { client.close() }
@@ -60,9 +54,9 @@ class HttpRequestUrlGuardTest {
     @Test fun ordinaryRequestUrlsStillLoad() = runBlocking {
         val client = guardedClient()
         try {
-            assertEquals("ok", client.get("https://may.2chan.net/b/res/1.htm").bodyAsText())
-            assertEquals("ok", client.get("https://may.2chan.net/b/futaba.php?mode=cat&q=a%5Cb%40c").bodyAsText())
-            assertEquals("ok", client.get("https://example.com:8443/test/futaba.php").bodyAsText())
+            assertEquals("ok", client.get("https://may.2chan.net/b/res/1.htm"))
+            assertEquals("ok", client.get("https://may.2chan.net/b/futaba.php?mode=cat&q=a%5Cb%40c"))
+            assertEquals("ok", client.get("https://example.com:8443/test/futaba.php"))
             assertEquals(listOf("may.2chan.net", "may.2chan.net", "example.com"), requestedHosts)
         } finally { client.close() }
     }

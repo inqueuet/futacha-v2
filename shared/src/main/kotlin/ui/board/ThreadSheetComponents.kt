@@ -24,12 +24,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
 import com.valoser.futacha.shared.model.ThreadMenuEntryId
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -53,13 +53,12 @@ internal fun ThreadSettingsSheet(
     menuEntries: List<ThreadMenuEntryConfig>,
     onAction: (ThreadMenuEntryId) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val visibleItems = remember(menuEntries) {
         resolveThreadSettingsMenuEntries(menuEntries)
     }
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("thread_settings_sheet_dismiss", "スレッド設定メニューを閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -84,11 +83,6 @@ internal fun ThreadSettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            AnalyticsTracker.uiControl(
-                                "thread_settings_menu_action",
-                                "スレッド設定項目を選択",
-                                mapOf("entry" to menuItem.id.name.lowercase(), "entry_label" to meta.label)
-                            )
                             onAction(menuItem.id)
                         }
                 )
@@ -120,16 +114,14 @@ internal fun ThreadFilterSheet(
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scrollState = rememberScrollState()
     val keywordInputState = rememberStableTextInputState(
         text = keyword,
-        onTextChange = onKeywordChange,
-        analyticsFieldLabel = "レスフィルターキーワード"
+        onTextChange = onKeywordChange
     )
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("thread_filter_dismiss", "レスフィルターを閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -191,11 +183,6 @@ internal fun ThreadFilterSheet(
                                 }
                             )
                             .clickable {
-                                AnalyticsTracker.uiControl(
-                                    "thread_filter_option",
-                                    "レスフィルター条件を切替",
-                                    mapOf("option" to option.name.lowercase(), "option_label" to option.label)
-                                )
                                 onOptionToggle(option)
                             }
                     )
@@ -206,15 +193,6 @@ internal fun ThreadFilterSheet(
                         OutlinedTextField(
                             value = keywordInputState.value,
                             onValueChange = { nextValue ->
-                                val wasFilled = keywordInputState.value.text.isNotBlank()
-                                val isFilled = nextValue.text.isNotBlank()
-                                if (wasFilled != isFilled) {
-                                    AnalyticsTracker.uiControl(
-                                        "thread_filter_keyword_state",
-                                        if (isFilled) "レスフィルターのキーワード入力を開始" else "レスフィルターのキーワードを消去",
-                                        mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                                    )
-                                }
                                 keywordInputState.onValueChange(nextValue)
                             },
                             label = { Text("キーワード") },
@@ -233,14 +211,12 @@ internal fun ThreadFilterSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TextButton(onClick = {
-                    AnalyticsTracker.uiControl("thread_filter_clear", "レスフィルターをクリア")
                     onClear()
                 }) {
                     Text("フィルターをクリア")
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 TextButton(onClick = {
-                    AnalyticsTracker.uiControl("thread_filter_close", "レスフィルターを閉じる")
                     onDismiss()
                 }) {
                     Text("閉じる")
@@ -283,9 +259,14 @@ internal fun ReadAloudControlSheet(
     onPlay: () -> Unit,
     onPause: () -> Unit,
     onStop: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /**
+     * B-3 (b): the screen's message host. Its messages (「読み上げに失敗しました」 when the device has no speech engine)
+     * appeared behind this sheet, so 再生 seemed to do nothing; they are shown inside it as well.
+     */
+    snackbarHostState: androidx.compose.material3.SnackbarHostState? = null
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val controlState = remember(segments, currentIndex, visibleSegmentIndex, status) {
         resolveReadAloudControlState(
             segments = segments,
@@ -303,7 +284,6 @@ internal fun ReadAloudControlSheet(
 
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("read_aloud_sheet", "読み上げプレーヤーを閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -318,6 +298,12 @@ internal fun ReadAloudControlSheet(
                 text = "読み上げプレーヤー",
                 style = MaterialTheme.typography.titleMedium
             )
+            snackbarHostState?.currentSnackbarData?.let { data ->
+                Text(
+                    text = data.visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             if (controlState.totalSegments > 0) {
                 Text(
                     text = "進捗 ${controlState.completedSegments} / ${controlState.totalSegments}",
@@ -329,18 +315,13 @@ internal fun ReadAloudControlSheet(
                 )
                 if (controlState.canSeek) {
                     val maxIndex = (controlState.totalSegments - 1).coerceAtLeast(0)
-                    Slider(
+                    ValueSlider(
                         value = sliderValue.coerceIn(0f, maxIndex.toFloat()),
                         onValueChange = {
                             sliderDragging = true
                             sliderValue = it
                         },
                         onValueChangeFinished = {
-                            AnalyticsTracker.uiControl(
-                                "read_aloud_seek",
-                                "読み上げ位置を変更",
-                                mapOf("target_index_bucket" to sliderValue.roundToInt().toString())
-                            )
                             sliderDragging = false
                             onSeek(sliderValue.roundToInt())
                         },
@@ -361,7 +342,6 @@ internal fun ReadAloudControlSheet(
                         val visibleLabel = controlState.visiblePostId
                         if (controlState.canSeekToVisible && visibleLabel != null) {
                             TextButton(onClick = {
-                                AnalyticsTracker.uiControl("read_aloud_seek", "表示中の投稿から読み上げ")
                                 onSeekToVisible()
                             }) {
                                 Text("表示位置 (No.$visibleLabel) へ移動")
@@ -388,7 +368,6 @@ internal fun ReadAloudControlSheet(
             ) {
                 Button(
                     onClick = {
-                        AnalyticsTracker.uiControl("read_aloud_control", "読み上げを開始・再開")
                         onPlay()
                     },
                     enabled = controlState.isPlayEnabled,
@@ -398,7 +377,6 @@ internal fun ReadAloudControlSheet(
                 }
                 OutlinedButton(
                     onClick = {
-                        AnalyticsTracker.uiControl("read_aloud_control", "読み上げを一時停止")
                         onPause()
                     },
                     enabled = controlState.isPauseEnabled,
@@ -408,7 +386,6 @@ internal fun ReadAloudControlSheet(
                 }
                 OutlinedButton(
                     onClick = {
-                        AnalyticsTracker.uiControl("read_aloud_control", "読み上げを停止")
                         onStop()
                     },
                     enabled = controlState.isStopEnabled,

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.compat.buildCompatThreadNgRuleIndex
 import com.valoser.futacha.shared.compat.matchesCompatThreadNg
 import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
@@ -11,14 +13,6 @@ import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
 import com.valoser.futacha.shared.ui.compat.DEFAULT_COMPAT_ASCII2D_ENDPOINT
 import com.valoser.futacha.shared.ui.compat.compatCommonNgFilterRules
 import com.valoser.futacha.shared.ui.ftutter.ftutterCommonNgPosts
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.forms.FormDataContent
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -292,28 +286,31 @@ class FutaberSheetOrderTest {
 
     /** 二次元画像詳細検索 sends the picture's address to ascii2d's form; GoogleLens検索 only builds Lens's address. */
     @Test fun theDirectSearchesAskTheRightServiceOnlyWhenRun() = runBlocking {
-        val requests = mutableListOf<HttpRequestData>()
-        val client = HttpClient(MockEngine { request ->
+        val requests = java.util.Collections.synchronizedList(mutableListOf<com.valoser.futacha.shared.network.http.testing.FakeRequest>())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
             requests += request
-            respond("""<a href="https://ascii2d.net/search/color/abc123">r</a>""", HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, "text/html"))
-        })
+            respond("""<a href="https://ascii2d.net/search/color/abc123">r</a>""", 200,
+                mapOf("Content-Type" to "text/html"))
+        }
         try {
             val url = "https://may.2chan.net/b/src/1792153182260.jpg"
             val ascii2d = futaberAscii2dSearch(url)
             assertEquals(CompatImageSearchTarget.ASCII2D_URL, ascii2d.target)
             assertTrue(requests.isEmpty(), "nothing is sent before the search runs")
-            val found = assertIs<CompatImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client, ascii2d, emptyMap()).getOrThrow())
+            val found = assertIs<CompatImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client.http, ascii2d, emptyMap()).getOrThrow())
             assertEquals("https://ascii2d.net/search/color/abc123", found.url)
             assertEquals(1, requests.size)
-            assertEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT, requests.single().url.toString())
-            assertEquals(url, assertIs<FormDataContent>(requests.single().body).formData["uri"])
+            assertEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT, requests.single().url)
+            // The form body (was assertIs<FormDataContent>): urlencoded on the wire, its "uri" field the picture's address.
+            assertTrue(requests.single().header("Content-Type").orEmpty().startsWith("application/x-www-form-urlencoded"))
+            assertEquals(url, requests.single().bodyText.split('&').map { it.split('=', limit = 2) }
+                .single { it[0] == "uri" }[1].let { java.net.URLDecoder.decode(it, "UTF-8") })
             // Lens: its address with the picture's, and no request.
-            val lens = assertIs<CompatImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client, futaberLensSearch(url), emptyMap()).getOrThrow())
+            val lens = assertIs<CompatImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client.http, futaberLensSearch(url), emptyMap()).getOrThrow())
             assertEquals("https://lens.google.com/uploadbyurl?url=https%3A%2F%2Fmay.2chan.net%2Fb%2Fsrc%2F1792153182260.jpg", lens.url)
             assertEquals(1, requests.size)
             // ascii2d cannot take a GIF: told why, nothing sent.
-            val gif = futaberRunDirectImageSearch(client, futaberAscii2dSearch("https://may.2chan.net/b/src/1.gif"), emptyMap())
+            val gif = futaberRunDirectImageSearch(client.http, futaberAscii2dSearch("https://may.2chan.net/b/src/1.gif"), emptyMap())
             assertEquals("GIF・WebM・MP4は検索できません", gif.exceptionOrNull()?.message)
             assertEquals(1, requests.size)
         } finally {

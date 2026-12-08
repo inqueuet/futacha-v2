@@ -51,7 +51,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.GlobalSettingsModeSection
 import com.valoser.futacha.shared.ui.board.statusCodeOrNull
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.ui.futaber.FutaberAiInbox
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
 import kotlinx.coroutines.delay
@@ -256,8 +256,7 @@ internal fun FtutterApp(
     // B4: the shown tab is held from the shared tab trim while this mode is on screen.
     DisposableEffect(tabStore, heldOpening) {
         val store = tabStore
-        val key = com.valoser.futacha.shared.compat.canonicalizeThreadUrl(heldOpening)
-            ?.let { com.valoser.futacha.shared.compat.compatTabKey(it.canonicalUrl) }
+        val key = ftutterHeldTabKey(heldOpening)
         store?.setScreenHeldTabs(com.valoser.futacha.shared.compat.ExperienceProfile.FTUTTER, setOfNotNull(key))
         onDispose { store?.setScreenHeldTabs(com.valoser.futacha.shared.compat.ExperienceProfile.FTUTTER, emptySet()) }
     }
@@ -307,9 +306,8 @@ internal fun FtutterApp(
         // Two panes with this board's open tab beside the catalog: the catalog opening would put that same thread back
         // at once (M21), so the thread pane is kept instead of being closed and built again (audit C8).
         val shown = screen
-        if (shown is FtutterScreen.Thread && ftutterTwoPaneKeepsThread(twoPaneNow,
-                preferences.ftutterBool(FTUTTER_LEGACY_TWO_PANE_EMPTY_KEY, false), shown.boardId, board.id,
-                ftutterTwoPaneReopenId(tabState.opening, tabState.urls, board, legacy = false), shown.ref.threadId)) {
+        if (shown is FtutterScreen.Thread && ftutterTwoPaneKeepsThread(twoPaneNow, shown.boardId, board.id,
+                ftutterTwoPaneReopenId(tabState.opening, tabState.urls, board), shown.ref.threadId)) {
             lastCatalogBoardId = board.id
             return
         }
@@ -396,16 +394,13 @@ internal fun FtutterApp(
     // Key only by the request: later preference/board/history updates must not reopen it.
     LaunchedEffect(initialThreadDeepLink) {
         val raw = initialThreadDeepLink ?: return@LaunchedEffect
-        val parsed = com.valoser.futacha.shared.compat.canonicalizeThreadUrl(raw)
-        val target = parsed?.let { link ->
-            boards.firstOrNull { com.valoser.futacha.shared.compat.canonicalizeBoardUrl(it.url) == link.canonicalBoardUrl }
-        }
-        when {
-            parsed == null -> notice = "スレッドURLを解釈できませんでした"
-            target == null -> notice = "登録していない板です"
-            else -> {
+        when (val link = ftutterResolveThreadLink(raw, boards)) {
+            FtutterThreadLink.Unparsed -> notice = "スレッドURLを解釈できませんでした"
+            FtutterThreadLink.UnknownBoard -> notice = "登録していない板です"
+            is FtutterThreadLink.Open -> {
+                val target = link.board
                 openCatalog(target)
-                openThread(target, FtutterThreadRef(target.id, parsed.threadNo, title = ""), FtutterScreen.Catalog(target.id))
+                openThread(target, FtutterThreadRef(target.id, link.threadId, title = ""), FtutterScreen.Catalog(target.id))
             }
         }
         onThreadDeepLinkConsumed(raw)
@@ -469,8 +464,8 @@ internal fun FtutterApp(
     }
     var postRequest by remember { mutableStateOf<Pair<FtutterPostTarget, String?>?>(null) }
     // シートで送信に失敗した時の添付（下書きにはファイルが残らないので、次に同じ所へ開いた時に戻す。T-B3）。
-    var failedAttachment by remember { mutableStateOf<Pair<String, com.valoser.futacha.shared.util.ImageData>?>(null) }
-    var threadRefreshSignal by remember { mutableStateOf(0) }
+    var failedAttachment by remember { mutableStateOf<Pair<String, com.valoser.futacha.shared.util.SanitizedAttachment>?>(null) }
+    var threadRefreshSignal by remember { mutableIntStateOf(0) }
     val pickerPreference by stateStore.attachmentPickerPreference.collectAsState(com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA)
     val preferredFileManager by stateStore.getPreferredFileManager().collectAsState(null)
     fun repositoryFor(board: BoardSummary) = if (board.isMockBoard()) mockRepository else repository
@@ -506,8 +501,7 @@ internal fun FtutterApp(
                 repo.createThread(
                     board = board.url, name = input.draft.name, email = input.draft.mail,
                     subject = input.draft.title, comment = input.draft.comment, password = password,
-                    imageFile = input.image?.bytes, imageFileName = input.image?.fileName,
-                    textOnly = input.image == null, handwriting = input.image?.isHandwriting == true
+                    attachment = input.image, textOnly = input.image == null
                 )
             }
         }
@@ -594,10 +588,15 @@ internal fun FtutterApp(
                     })
                 } else {
                     val values = fitted.preferences.toMutableMap()
+                    val store = mediaServices?.store
+                    suspend fun storedNow(key: String): String? = if (store != null) store.loadPreference(key) else preferences[key]
                     if (plan.importedDrafts.isNotEmpty()) {
-                        val store = mediaServices?.store
-                        val stored = if (store != null) store.loadPreference(FtutterKeys.DRAFTS) else preferences[FtutterKeys.DRAFTS]
-                        values[FtutterKeys.DRAFTS] = mergeDrafts(stored)
+                        values[FtutterKeys.DRAFTS] = mergeDrafts(storedNow(FtutterKeys.DRAFTS))
+                    }
+                    // As the importer does (external review 12-07: this path wrote the plan's counts over what was stored).
+                    values[FtutterKeys.READ_COUNTS]?.let { planned ->
+                        val importedUrls = plan.history.mapTo(HashSet()) { it.boardUrl }
+                        values[FtutterKeys.READ_COUNTS] = ftutterMergeImportedReadCounts(planned, storedNow(FtutterKeys.READ_COUNTS), importedUrls)
                     }
                     mediaServices?.store?.savePreferences(values) ?: values.forEach { (k, v) -> savePreference(k, v) }
                 }
@@ -692,7 +691,7 @@ internal fun FtutterApp(
         afterClose(before)
     }
     // The record of closed tabs is shared and kept 24 hours (plan B6): this mode brings back what it closed or showed.
-    var closedTabCount by remember { mutableStateOf(0) }
+    var closedTabCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(tabStore, sharedTabs, tabState.settledWrites) {
         closedTabCount = try {
             (tabStore?.countClosedTabBatches(FTUTTER_TAB_PROFILE, kotlin.time.Clock.System.now().toEpochMilliseconds()) ?: 0) +
@@ -714,7 +713,7 @@ internal fun FtutterApp(
             val tab = restored.tab
             if (historyByUrl[url] == null && tab != null) {
                 // 履歴に無ければ履歴にも戻す（原作どおり）。題名・サムネイルは閉じた時のタブから。
-                launchLasting { runCatching { stateStore.prependOrReplaceHistoryEntry(
+                launchLasting { val _ = runCatching { stateStore.prependOrReplaceHistoryEntry(
                     tab.toFtutterHistoryEntry().copy(lastVisitedEpochMillis = kotlin.time.Clock.System.now().toEpochMilliseconds())
                 ) } }
             }
@@ -849,7 +848,6 @@ internal fun FtutterApp(
                 opening = currentThreadUrl,
                 listState = tabStripState,
                 showStatus = FtutterExtension.TAB_STATUS in extensions,
-                legacyLook = ftutterLegacyThreadLook(preferences),
                 settings = tabSettings,
                 design = design,
                 onOpen = ::openTabUrl,
@@ -975,8 +973,8 @@ internal fun FtutterApp(
             onOpenUrl = { url ->
                 val target = ftutterBoardForUrl(boards, url)
                 when {
-                    target != null && !url.contains("/res/") -> openCatalog(target)
-                    target != null || ftutterLegacyBoards(preferences) -> openThreadUrl(url, current)
+                    target != null && ftutterUrlOpensCatalog(url) -> openCatalog(target)
+                    target != null -> openThreadUrl(url, current)
                     // M63：原作は登録していない板のURLならその板を板一覧に足して開き、ふたばでないURLは知らせるだけ。
                     else -> when (val kind = ftutterOpenUrlBoard(url, boards)) {
                         null -> notice = "URLが対応していない形式です"
@@ -1109,7 +1107,6 @@ internal fun FtutterApp(
         fontFamily = LocalFtutterFont.current, preferences = preferences) {
         val colors = LocalFtutterColors.current
         // iOSのホームバーの帯（Composeが描かない下端）を、下のツールバーと同じ色にする（ふたばー風と同じ仕組み。iOS以外は何もしない）。
-        com.valoser.futacha.shared.ui.futaber.ApplyFutaberHostBackground(colors.toolBar)
         val historyUrls = remember(historyByUrl, tabState.protected, historyLimit) {
             ftutterLimitedHistoryUrls(historyByUrl.keys.toList(), tabState.protected, historyLimit)
         }
@@ -1232,7 +1229,6 @@ internal fun FtutterApp(
                             }
                         }
                     } else null,
-                    legacy = ftutterLegacyBoards(preferences),
                     boardsFromBottom = com.valoser.futacha.shared.ui.board.boardsFromBottom(preferences),
                     boards = boards,
                     httpClient = httpClient,
@@ -1258,11 +1254,10 @@ internal fun FtutterApp(
                         val thread = current as? FtutterScreen.Thread
                         val catalogBoard = if (thread == null) board else boards.firstOrNull { it.id == lastCatalogBoardId } ?: board
                         val catalogScreen = current as? FtutterScreen.Catalog ?: FtutterScreen.Catalog(catalogBoard.id)
-                        PlatformBackHandler(enabled = true) { handleBack(true) { screen = FtutterScreen.Boards } }
+                        BackHandler(enabled = true) { handleBack(true) { screen = FtutterScreen.Boards } }
                         if (thread == null) {
                             // 原作：二画面でカタログを開くと、最後に開いたスレッドを反対側に出す（M21）。
-                            val reopenId = ftutterTwoPaneReopenId(tabState.opening, tabState.urls, board,
-                                preferences.ftutterBool(FTUTTER_LEGACY_TWO_PANE_EMPTY_KEY, false))
+                            val reopenId = ftutterTwoPaneReopenId(tabState.opening, tabState.urls, board)
                             LaunchedEffect(board.id, reopenId) {
                                 val id = reopenId ?: return@LaunchedEffect
                                 if (screen != current) return@LaunchedEffect
@@ -1278,14 +1273,14 @@ internal fun FtutterApp(
                             tabStrip = tabStrip
                         )
                     } else if (current is FtutterScreen.Catalog) {
-                        PlatformBackHandler(enabled = true) { handleBack(false) { screen = FtutterScreen.Boards } }
+                        BackHandler(enabled = true) { handleBack(false) { screen = FtutterScreen.Boards } }
                         CatalogPane(board, current, null, tabStrip)
                     } else {
                         ThreadPane(board, current as FtutterScreen.Thread, tabStrip, false)
                     }
                 }
                 is FtutterScreen.HiddenAndNg -> {
-                    PlatformBackHandler(enabled = true) { screen = current.back }
+                    BackHandler(enabled = true) { screen = current.back }
                     FtutterHiddenAndNgScreen(preferences, editPreference, onBack = { screen = current.back }, ngRemoved = catalogHolder.ngRemoved, ngReasons = catalogHolder.ngReasons)
                 }
                 is FtutterScreen.Settings -> {
@@ -1330,8 +1325,7 @@ internal fun FtutterApp(
                     contentColor = colors.text
                 ) { Text("タブを更新しています $done/$total") }
             }
-            val centred = !ftutterLegacyThreadLook(preferences)
-            notice?.takeIf { centred }?.let { text ->
+            notice?.let { text ->
                 // M7：原作の新着の知らせは、画面の中央やや下の濃い青のカプセル。may 1447424787：ほかの知らせも同じ所・同じ形に
                 // まとめる（下に出るのと真ん中に出るのとがばらばらだった）。新着だけ青、ほかはポップアップの色。
                 val newCount = ftutterIsNewCountNotice(text)
@@ -1346,20 +1340,11 @@ internal fun FtutterApp(
                         .padding(horizontal = 20.dp, vertical = 8.dp).testTag("ftutter-notice")
                 )
             }
-            notice?.takeIf { !centred }?.let { text ->
-                // 従来の見た目：原作のトーストと同じく下寄せだが、下部のツールバー（最大80dp）を覆って押せなくしないよう、その上に出す。
-                Snackbar(
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 96.dp).testTag("ftutter-notice"),
-                    containerColor = colors.popUp,
-                    contentColor = colors.text
-                ) { Text(text) }
-            }
         }
         }
         // ドロワーが開いている間の戻るは、ドロワーを閉じる。開いた時に登録し直すので、先に置いたカタログ・スレッドの
         // 戻るより先に受ける（ふたばー風の2026-10-07監査A10と同じ直し方。以前は最初に1度だけ登録していて負けていた）。
-        if (drawerShowing) PlatformBackHandler(enabled = true) { scope.launch { drawerState.close() } }
+        if (drawerShowing) BackHandler(enabled = true) { scope.launch { drawerState.close() } }
         tabDialog?.let { (url, fromDrawer) ->
             FtutterTabDialog(
                 protected = url in tabState.protected,
@@ -1431,11 +1416,10 @@ internal fun FtutterApp(
                 boards = boards,
                 existing = ngRules,
                 onDismiss = { historyNgDraft = null },
-                legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false),
                 onRejected = { notice = it },
                 onSave = { rule ->
                     historyNgDraft = null
-                    saveNgRules({ it + rule }, if (preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)) "登録しました" else null)
+                    saveNgRules({ it + rule }, null)
                 }
             )
         }
@@ -1487,7 +1471,6 @@ internal fun FtutterApp(
                 postRequest = null
             } else {
                 val draftKey = ftutterDraftKey(target, board.url)
-                val legacyPostDialog = ftutterLegacyPostDialog(preferences)
                 val drafts = remember(draftKey) { parseFtutterDrafts(preferences[FtutterKeys.DRAFTS]) }
                 var capabilities by remember(draftKey) { mutableStateOf(com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(board.url)) }
                 LaunchedEffect(draftKey) {
@@ -1513,8 +1496,7 @@ internal fun FtutterApp(
                     preferredFileManagerPackage = preferredFileManager?.packageName,
                     deviceInfo = {
                         val platform = com.valoser.futacha.shared.ui.compat.compatPostDeviceInfo(appVersion)
-                        if (legacyPostDialog) com.valoser.futacha.shared.ui.futaber.futaberDeviceInfoText(platform)
-                        else ftutterDeviceInfoText(appVersion, platform)
+                        ftutterDeviceInfoText(appVersion, platform)
                     },
                     uploadUps = httpClient?.let { client ->
                         { image, key -> com.valoser.futacha.shared.ui.compat.uploadCompatUps(client, image, "", key, appVersion) }
@@ -1550,7 +1532,6 @@ internal fun FtutterApp(
                         }
                     },
                     onDismiss = { postRequest = null; failedAttachment = null },
-                    legacyDialog = legacyPostDialog,
                     initialImage = failedAttachment?.takeIf { it.first == draftKey }?.second,
                     onFailed = { toast, image ->
                         failedAttachment = image?.let { draftKey to it }
@@ -1565,7 +1546,6 @@ internal fun FtutterApp(
                         }
                     },
                     handwritingEnabled = FtutterExtension.HANDWRITING in extensions,
-                    legacyMenus = ftutterLegacyMenus(preferences),
                     onHandwritingSaved = { image ->
                         // 失敗の文は書き込み画面の中に出す（L22。アプリの知らせはダイアログの背面に隠れ、4秒で消えていた）。
                         // コピーはこのモードのスコープで書き、書き込み画面が先に閉じても最後まで書く。その時の失敗はアプリの知らせ（L39）。
@@ -1671,7 +1651,7 @@ private fun FtutterThreadHost(
     onPageSnapshot: (com.valoser.futacha.shared.model.ThreadPage) -> Unit,
     onThreadPageRead: suspend (String, FtutterTabSeed) -> Unit,
     repository: BoardRepository,
-    httpClient: io.ktor.client.HttpClient?,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
     stateStore: AppStateStore,
     history: List<ThreadHistoryEntry>,
     preferences: Map<String, String>,
@@ -1741,10 +1721,19 @@ private fun FtutterThreadHost(
         if (client != null && fs != null) com.valoser.futacha.shared.service.SingleMediaSaveService(client, fs) else null
     }
     val currentPreferencesForSave by rememberUpdatedState(preferences)
+    // The viewer's save button offers "写真に保存" too (API 29+), like the other modes; batches stay in the folder.
+    val choosePhotoSaveDestination = com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination(
+        mediaServices?.httpClient, mediaServices?.fileSystem
+    ) { onNotice(it) }
+    val copyImage = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(mediaServices?.httpClient) { onNotice(it) }
     val mediaTools = FtutterMediaSaveTools(
         destinationLabel = ftutterDestinationLabel(com.valoser.futacha.shared.ui.compat.parseCompatSaveLocation(preferences[destinationKey])),
         chooseDestination = chooseDestination,
-        saveOne = { url -> saver?.saveOrShare(url, shareAfterSave = false) ?: onNotice("保存機能を初期化できませんでした") },
+        saveOne = { url ->
+            choosePhotoSaveDestination(url) {
+                saver?.saveOrShare(url, shareAfterSave = false) ?: onNotice("保存機能を初期化できませんでした")
+            }
+        },
         saveMany = { urls, onProgress ->
             val service = saveService
             val fs = mediaServices?.fileSystem
@@ -1753,7 +1742,8 @@ private fun FtutterThreadHost(
                 ftutterSaveMediaBatch(service, fs, urls, mediaTab.boardKey, mediaTab.key, location, mediaTab.title, onProgress)
             }
         },
-        isSaving = saver?.isSaving == true
+        isSaving = saver?.isSaving == true,
+        copyImage = copyImage
     )
     var searchUrl by remember { mutableStateOf<String?>(null) }
     var searchStart by remember { mutableStateOf<com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget?>(null) }
@@ -1854,7 +1844,7 @@ private fun FtutterThreadHost(
                 modifier = Modifier.testTag("ftutter-mht-choice")
             ) }
         } else {
-            val mhtClient = mediaServices?.httpClient
+            val mhtClient = mediaServices.httpClient
             val library = remember(mhtFileSystem, mhtClient) {
                 com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(mhtFileSystem, mhtClient)
             }
@@ -1889,7 +1879,7 @@ private fun FtutterThreadHost(
     }
     openingVisit.initialize(storedRead,
         ftutterReadBoundaryId(preferences[FTUTTER_READ_BOUNDARIES_KEY], threadUrl, storedRead)
-            ?: openedEntry?.lastViewedSnapshot?.lastPostId?.takeIf { openedEntry.lastViewedSnapshot?.postCount == storedRead })
+            ?: openedEntry?.lastViewedSnapshot?.lastPostId?.takeIf { openedEntry.lastViewedSnapshot.postCount == storedRead })
     val selfIds = remember(selfPostMap, board.id, ref.threadId) {
         com.valoser.futacha.shared.ui.board.buildSelfPostIdentifierSet(
             com.valoser.futacha.shared.ui.board.buildPersistedSelfPostIdentifiers(

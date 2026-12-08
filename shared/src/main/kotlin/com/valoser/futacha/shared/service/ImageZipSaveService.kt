@@ -7,8 +7,15 @@ import com.valoser.futacha.shared.util.isSupportedMediaSaveSource
 import com.valoser.futacha.shared.util.withMediaSaveSource
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.util.MEDIA_BATCH_CONCURRENCY
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -32,7 +39,7 @@ data class ImageZipSaveResult(
  * the data uncompressed and the archive streamable.
  */
 class ImageZipSaveService(
-    private val httpClient: HttpClient,
+    private val httpClient: FutachaHttp,
     private val fileSystem: FileSystem,
     private val originalMediaSource: OriginalMediaSource? = httpClient.originalMediaSourceOrNull()
 ) {
@@ -54,6 +61,7 @@ class ImageZipSaveService(
     ): Result<ImageZipSaveResult> = withContext(AppDispatchers.io) {
         try {
             sweepStaleZipStagingFiles(fileSystem)
+            sweepStaleZipResumeFolders(fileSystem)
             val urls = mediaUrls.map(String::trim)
                 .filter(::isSupportedMediaSaveSource)
                 .distinct()
@@ -69,6 +77,10 @@ class ImageZipSaveService(
                 "元のファイルとZIP保存先が同じです"
             }
             val relativePath = fileName
+            // R-1d: one save of this ZIP at a time; its downloaded media are kept until the archive is written.
+            val resumeKey = fileName.removeSuffix(".zip")
+            ZipResumeLocks.lock(resumeKey).withLock {
+            val resume = ZipResumeSession.open(fileSystem, resumeKey, zipResumeListHash(urls, useResponseMediaType))
             var savedItems = 0
             var failedItems = 0
             val failedUrls = mutableListOf<String>()
@@ -76,68 +88,79 @@ class ImageZipSaveService(
             val writer: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit = { sink ->
                 val zip = StreamingStoredZipWriter(sink)
                 val usedNames = mutableSetOf<String>()
-                urls.forEachIndexed { index, url ->
-                    coroutineContext.ensureActive()
-                    val requestedName = safeMediaName(url, index)
-                    onProgress(index, urls.size, requestedName, 0L, 0L)
-                    var storedName = requestedName
-                    var entryStarted = false
-                    val stagingPath = ZipStaging.newPath(index)
-                    try {
-                        var declaredSize = 0L
-                        var currentBytes = 0L
-                        // Validate a complete source before emitting its ZIP local header.
-                        fileSystem.createDirectory(ZIP_STAGING_DIRECTORY).getOrThrow()
-                        withMediaSaveSource(httpClient, fileSystem, url, originalMediaSource) { source ->
-                            if (useResponseMediaType) {
-                                val extension = requireNotNull(resolveNewsSavedMediaExtension(url, source.contentType))
-                                storedName = "${requestedName.substringBeforeLast('.', requestedName)}.$extension"
+                val completed = java.util.concurrent.atomic.AtomicInteger(0)
+                // R-1a: up to MEDIA_BATCH_CONCURRENCY downloads run ahead into their own staging files while the
+                // archive takes the finished ones strictly in list order. A permit is taken in list order and
+                // given back only once that entry is in the archive, so at most that many staging files exist.
+                val launched = java.util.Collections.synchronizedList(mutableListOf<Deferred<StagedZipItem>>())
+                var consumed = 0
+                try {
+                    coroutineScope {
+                        val permits = Semaphore(MEDIA_BATCH_CONCURRENCY)
+                        val pending = Channel<Deferred<StagedZipItem>>(Channel.UNLIMITED)
+                        launch {
+                            urls.forEachIndexed { index, url ->
+                                permits.acquire()
+                                val deferred = async { stageZipItem(index, url, urls.size, useResponseMediaType, completed, resume, onProgress) }
+                                launched += deferred
+                                pending.send(deferred)
                             }
-                            require(source.declaredSize <= MAX_ZIP_ENTRY_BYTES) { "ファイルが大きすぎます" }
-                            declaredSize = source.declaredSize
-                            fileSystem.writeByteStream(stagingPath) { staged ->
-                                val buffer = ByteArray(512 * 1024)
-                                while (true) {
-                                    val read = withTimeoutOrNull(READ_IDLE_TIMEOUT_MILLIS) { source.read(buffer) }
-                                        ?: error("メディアの読み込みがタイムアウトしました")
-                                    if (read < 0) break
-                                    if (read == 0) continue
-                                    require(read.toLong() <= MAX_ZIP_ENTRY_BYTES - currentBytes) { "ファイルが大きすぎます" }
-                                    staged.write(buffer, 0, read)
-                                    currentBytes += read
-                                    onProgress(index, urls.size, requestedName, currentBytes, declaredSize)
-                                }
-                                check(currentBytes > 0) { "メディアが空です" }
-                                check(declaredSize <= 0 || currentBytes == declaredSize) {
-                                    "ファイルを最後まで読み込めませんでした"
-                                }
-                            }.getOrThrow()
+                            pending.close()
                         }
-                        val entryName = uniqueName(storedName, usedNames)
-                        entryStarted = true
-                        fileSystem.readByteStream(stagingPath) { source ->
-                            zip.writeEntry(entryName, MAX_ZIP_ENTRY_BYTES, verify = {
-                                check(it == currentBytes) { "ファイルを最後まで読み込めませんでした" }
-                            }) {
-                                source.read(it, 0, it.size)
+                        for (index in urls.indices) {
+                            val staged = pending.receive().await()
+                            try {
+                                when (staged) {
+                                    is StagedZipItem.Failed -> {
+                                        failedItems += 1
+                                        failedUrls += staged.url
+                                    }
+                                    is StagedZipItem.Ready -> {
+                                        // Once a validated entry starts, any local/sink failure aborts
+                                        // the replacement archive; a truncated local entry is never published.
+                                        val entryName = uniqueName(staged.storedName, usedNames)
+                                        val written = fileSystem.readByteStream(staged.stagingPath) { source ->
+                                            zip.writeEntry(entryName, MAX_ZIP_ENTRY_BYTES, verify = { size, crc32 ->
+                                                check(size == staged.byteCount) { "ファイルを最後まで読み込めませんでした" }
+                                                // A kept file is trusted by its content, not only its length: after a
+                                                // crash with unsynced data the length can be right and the bytes not.
+                                                val expected = staged.resumed?.crc32
+                                                if (expected != null && expected != crc32) throw ZipKeptMediaChangedException()
+                                            }) {
+                                                source.read(it, 0, it.size)
+                                            }
+                                        }
+                                        val changed = generateSequence(written.exceptionOrNull()) { it.cause }
+                                            .any { it is ZipKeptMediaChangedException }
+                                        if (changed) {
+                                            // Removed, so the next save downloads it again instead of failing the same way.
+                                            withContext(kotlinx.coroutines.NonCancellable) {
+                                                fileSystem.delete(staged.stagingPath)
+                                                staged.resumed?.let { resume.forget(it) }
+                                            }
+                                        }
+                                        val _ = written.getOrThrow()
+                                        savedItems += 1
+                                    }
+                                }
+                            } finally {
+                                if (staged is StagedZipItem.Ready && !staged.kept) {
+                                    withContext(kotlinx.coroutines.NonCancellable) { releaseStaging(staged.stagingPath) }
+                                }
+                                consumed = index + 1
+                                permits.release()
                             }
-                        }.getOrThrow()
-                        savedItems += 1
-                        onProgress(index + 1, urls.size, requestedName, currentBytes, declaredSize)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Throwable) {
-                        // Once a validated entry starts, any local/sink failure aborts
-                        // the replacement archive; a truncated local entry is never published.
-                        if (entryStarted) throw failure
-                        failedItems += 1
-                        failedUrls += url
-                    } finally {
-                        withContext(kotlinx.coroutines.NonCancellable) {
-                            fileSystem.delete(stagingPath)
-                            ZipStaging.release(stagingPath)
                         }
                     }
+                } catch (failure: Throwable) {
+                    // Entries staged ahead of a failed archive are not in it; remove their staging files now.
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        launched.toList().drop(consumed).forEach { deferred ->
+                            val ready = runCatching { deferred.await() }.getOrNull() as? StagedZipItem.Ready
+                            if (ready != null && !ready.kept) releaseStaging(ready.stagingPath)
+                        }
+                    }
+                    throw failure
                 }
                 require(savedItems > 0) { "メディアを保存できませんでした" }
                 byteSize = zip.finish()
@@ -147,12 +170,116 @@ class ImageZipSaveService(
             }
             // The file name is fixed per thread, so a re-save must not destroy the
             // previous archive when this one fails or is cancelled midway.
-            val savedPath = fileSystem.writeByteStreamReplacing(location, relativePath, writer).getOrThrow()
+            val savedPath = try {
+                fileSystem.writeByteStreamReplacing(location, relativePath, writer).getOrThrow()
+            } catch (failure: Throwable) {
+                // Cut off or failed: what was downloaded and not yet noted in the manifest is noted now.
+                withContext(kotlinx.coroutines.NonCancellable) { resume.flush() }
+                throw failure
+            }
+            withContext(kotlinx.coroutines.NonCancellable) { resume.clear() }
             Result.success(ImageZipSaveResult(savedPath, savedItems, failedItems, byteSize, failedUrls))
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
             Result.failure(failure)
+        }
+    }
+
+    private sealed interface StagedZipItem {
+        /** [kept]: the file stays for a later save (R-1d) instead of being removed once in the archive. */
+        class Ready(
+            val stagingPath: String,
+            val storedName: String,
+            val byteCount: Long,
+            val kept: Boolean = false,
+            /** A file kept by an earlier save, with what it recorded about it. */
+            val resumed: ZipResumeItem? = null
+        ) : StagedZipItem
+        class Failed(val url: String) : StagedZipItem
+    }
+
+    private suspend fun releaseStaging(path: String) {
+        fileSystem.delete(path)
+        ZipStaging.release(path)
+    }
+
+    /**
+     * Downloads one media into its own staging file and checks it is complete. A source failure becomes
+     * [StagedZipItem.Failed]; cancellation removes the staging file and propagates.
+     */
+    private suspend fun stageZipItem(
+        index: Int,
+        url: String,
+        total: Int,
+        useResponseMediaType: Boolean,
+        completed: java.util.concurrent.atomic.AtomicInteger,
+        resume: ZipResumeSession,
+        onProgress: (Int, Int, String, Long, Long) -> Unit
+    ): StagedZipItem {
+        coroutineContext.ensureActive()
+        val requestedName = safeMediaName(url, index)
+        resume.finished(url)?.let { done ->
+            // Downloaded by an earlier save that was cut off.
+            onProgress(completed.incrementAndGet(), total, requestedName, done.byteCount, done.byteCount)
+            return StagedZipItem.Ready(done.file, done.storedName, done.byteCount, kept = true, resumed = done)
+        }
+        onProgress(completed.get(), total, requestedName, 0L, 0L)
+        var storedName = requestedName
+        val keptPath = resume.keptPath(index)
+        val stagingPath = keptPath ?: ZipStaging.newPath(index)
+        var currentBytes = 0L
+        var declaredSize = 0L
+        val checksum = java.util.zip.CRC32()
+        return try {
+            if (keptPath == null) fileSystem.createDirectory(ZIP_STAGING_DIRECTORY).getOrThrow()
+            withMediaSaveSource(httpClient, fileSystem, url, originalMediaSource) { source ->
+                if (useResponseMediaType) {
+                    val extension = requireNotNull(resolveNewsSavedMediaExtension(url, source.contentType))
+                    storedName = "${requestedName.substringBeforeLast('.', requestedName)}.$extension"
+                }
+                require(source.declaredSize <= MAX_ZIP_ENTRY_BYTES) { "ファイルが大きすぎます" }
+                declaredSize = source.declaredSize
+                fileSystem.writeByteStream(stagingPath) { staged ->
+                    val buffer = ByteArray(512 * 1024)
+                    while (true) {
+                        val read = withTimeoutOrNull(READ_IDLE_TIMEOUT_MILLIS) { source.read(buffer) }
+                            ?: error("メディアの読み込みがタイムアウトしました")
+                        if (read < 0) break
+                        if (read == 0) continue
+                        require(read.toLong() <= MAX_ZIP_ENTRY_BYTES - currentBytes) { "ファイルが大きすぎます" }
+                        staged.write(buffer, 0, read)
+                        checksum.update(buffer, 0, read)
+                        currentBytes += read
+                        onProgress(completed.get(), total, requestedName, currentBytes, declaredSize)
+                    }
+                    check(currentBytes > 0) { "メディアが空です" }
+                    check(declaredSize <= 0 || currentBytes == declaredSize) {
+                        "ファイルを最後まで読み込めませんでした"
+                    }
+                }.getOrThrow()
+            }
+            // A manifest that cannot be written (private storage full) must not throw away a download that succeeded
+            // (Phase 11 audit): the file is used for this archive and only not kept for a later one.
+            val kept = keptPath != null && try {
+                resume.record(ZipResumeItem(url, storedName, currentBytes, keptPath, checksum.value))
+                true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                false
+            }
+            onProgress(completed.incrementAndGet(), total, requestedName, currentBytes, declaredSize)
+            StagedZipItem.Ready(stagingPath, storedName, currentBytes, kept = kept)
+        } catch (cancelled: CancellationException) {
+            withContext(kotlinx.coroutines.NonCancellable) { releaseStaging(stagingPath) }
+            throw cancelled
+        } catch (failure: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { releaseStaging(stagingPath) }
+            // Report the failure's completion too: with overlapping downloads no later callback may carry it.
+            onProgress(completed.incrementAndGet(), total, requestedName, currentBytes, declaredSize)
+            StagedZipItem.Failed(url)
         }
     }
 
@@ -272,7 +399,7 @@ internal class StreamingStoredZipWriter(
     suspend fun writeEntry(
         name: String,
         maxEntryBytes: Long,
-        verify: (size: Long) -> Unit = {},
+        verify: (size: Long, crc32: Long) -> Unit = { _, _ -> },
         read: suspend (ByteArray) -> Int
     ): Long {
         val nameBytes = name.encodeToByteArray()
@@ -321,7 +448,7 @@ internal class StreamingStoredZipWriter(
         writeInt(compressedSize)
         writeInt(size)
         if (failure == null) {
-            failure = runCatching { verify(size) }.exceptionOrNull()
+            failure = runCatching { verify(size, finalCrc) }.exceptionOrNull()
         }
         failure?.let { throw ZipEntrySkippedException(it) }
         entries += StoredZipEntry(nameBytes, finalCrc, compressedSize, size, offset)

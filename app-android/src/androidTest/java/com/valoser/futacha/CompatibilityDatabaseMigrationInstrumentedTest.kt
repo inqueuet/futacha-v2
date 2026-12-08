@@ -8,6 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.compat.CompatibilityDatabaseSchema
+import com.valoser.futacha.shared.state.room.compat.CompatDatabaseStoppedException
+import com.valoser.futacha.shared.state.room.compat.CompatDatabases
+import com.valoser.futacha.shared.state.room.compat.FutachaDatabase
 import com.valoser.futacha.shared.compat.CompatBoard
 import com.valoser.futacha.shared.compat.CompatBuildDraft
 import com.valoser.futacha.shared.compat.CompatCatalogPreference
@@ -122,7 +125,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(expectedBytes, db.scalarInt("SELECT byte_count FROM compat_thread_snapshot WHERE tab_key='tab12'"))
         }
     }
@@ -160,7 +163,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         val reloaded = store.tabs.first().single()
         assertTrue(reloaded.isDeleted)
         assertTrue(reloaded.refreshOnActivation)
-        assertEquals(14, context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { it.version })
+        assertEquals(FutachaDatabase.VERSION, context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { it.version })
     }
 
     @Test
@@ -220,7 +223,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         store.closeForTest()
         openStore = null
         context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             // Both tables exist and are empty; a tab view goes with its tab (ON DELETE CASCADE).
             db.rawQuery("SELECT COUNT(*) FROM compat_tab_view", null).use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
             db.rawQuery("SELECT COUNT(*) FROM compat_draft", null).use { c -> c.moveToFirst(); assertEquals(0, c.getInt(0)) }
@@ -300,7 +303,16 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         extraDatabaseName = exportedDatabaseName
         context.openOrCreateDatabase(exportedDatabaseName, Context.MODE_PRIVATE, null).use { db ->
             exportedStatements.forEach(db::execSQL)
+            assertEquals(14, db.version)
+            assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_workspace WHERE singleton_id=1"))
         }
+        // 12-S1: a new file is made at 14 by today's helper and taken to 15 before Room opens it (design part 2,
+        // 1-2), so the file the app makes new is compared with 14.sql taken the same way to 15.
+        val exported = AndroidCompatibilityStore(context, databaseName = exportedDatabaseName)
+        openStore = exported
+        exported.initialize()
+        exported.closeForTest()
+        openStore = null
 
         val productionSignature = SQLiteDatabase.openDatabase(
             context.getDatabasePath(databaseName).absolutePath,
@@ -312,7 +324,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_workspace WHERE singleton_id=1"))
             db.schemaSignature()
         }
@@ -344,7 +356,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(
                 1,
                 db.scalarInt(
@@ -383,7 +395,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         openStore = store
         store.initialize()
 
-        assertEquals(14, context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { it.version })
+        assertEquals(FutachaDatabase.VERSION, context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { it.version })
         val migrated = store.loadCatalogPreference("may-b")
         assertEquals(false, migrated.replyPriorityEnabled)
         assertEquals(true, migrated.showNonPriority)
@@ -403,81 +415,118 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         assertEquals(9, saved.fewRepliesDelay)
     }
 
+    /**
+     * Design part 2, 2-4 (the owner's decision, chapter 3 item 18 A). Until 12-S1 a newer build's additive schema was
+     * accepted as 14 (the data kept, the newer version recorded so a re-upgrade skipped its migrations). Version 15 is
+     * Room's now: a version-15, 16 or 17 file this build's migration did not make stops the open (the stop screen), and
+     * so does 18 and up; the file is left exactly as it was in both cases. acceptCompatibilityDatabaseDowngrade keeps its own
+     * unit test (CompatibilityDatabaseDowngradeTest); CompatibilityDatabaseOpenSourceTest checks the app never calls it.
+     */
     @Test
-    fun newerAdditiveSchema_downgradeKeepsDataAndReupgradeSkipsAppliedMigrations() = runBlocking {
+    fun newerAdditiveSchema_stopsAndIsLeftAsItWas() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val threadUrl = "${boardUrl}res/88.htm"
-        context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { db ->
-            CompatibilityDatabaseSchema.createStatements.forEach(db::execSQL)
-            db.execSQL(CompatibilityDatabaseSchema.initialWorkspaceStatement)
-            // What a newer build may add: a column with a default and a new table.
-            db.execSQL("ALTER TABLE compat_tab ADD COLUMN future_flag INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("CREATE TABLE compat_future(id TEXT PRIMARY KEY NOT NULL)")
-            db.execSQL("INSERT INTO compat_board VALUES(?, ?, ?, ?, ?)", arrayOf<Any?>("may-b", "虹裏", boardUrl, boardUrl, 0))
-            db.execSQL(
-                "INSERT INTO compat_tab(tab_key, canonical_url, original_url, board_key, board_name, thread_no, title, " +
-                    "thumbnail_url, reply_count, checked_reply_count, is_dead, is_isolated, is_exploded, is_old, favorite, " +
-                    "inserted_at, content_updated_at, scroll_anchor_json, snapshot_revision) " +
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                arrayOf<Any?>("tab88", threadUrl, threadUrl, "may-b", "虹裏", "88", "newer", null, 3, 1, 0, 0, 0, 0, 1, 10L, 20L, "{}", 0L)
-            )
-            db.version = 15
+        listOf(15, 16, 17, 18).forEach { version ->
+            val name = "${databaseName.removeSuffix(".db")}_v$version.db"
+            context.deleteDatabase(name)
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+                CompatibilityDatabaseSchema.createStatements.forEach(db::execSQL)
+                db.execSQL(CompatibilityDatabaseSchema.initialWorkspaceStatement)
+                // What a newer build may add: a column with a default and a new table.
+                db.execSQL("ALTER TABLE compat_tab ADD COLUMN future_flag INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE TABLE compat_future(id TEXT PRIMARY KEY NOT NULL)")
+                db.execSQL("INSERT INTO compat_board VALUES(?, ?, ?, ?, ?)", arrayOf<Any?>("may-b", "虹裏", boardUrl, boardUrl, 0))
+                db.execSQL(
+                    "INSERT INTO compat_tab(tab_key, canonical_url, original_url, board_key, board_name, thread_no, title, " +
+                        "thumbnail_url, reply_count, checked_reply_count, is_dead, is_isolated, is_exploded, is_old, favorite, " +
+                        "inserted_at, content_updated_at, scroll_anchor_json, snapshot_revision) " +
+                        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("tab88", threadUrl, threadUrl, "may-b", "虹裏", "88", "newer", null, 3, 1, 0, 0, 0, 0, 1, 10L, 20L, "{}", 0L)
+                )
+                db.version = version
+            }
+            val file = context.getDatabasePath(name)
+            val bytes = file.readBytes()
+            try {
+                val store = AndroidCompatibilityStore(context, databaseName = name)
+                val failure = runCatching { store.initialize() }.exceptionOrNull()
+                assertTrue("v$version: $failure", failure is CompatDatabaseStoppedException)
+                assertTrue("v$version: the loading failure is reported", store.loadFailed.value)
+                val status = CompatDatabases.status(context, name).value
+                assertTrue("v$version: $status", status is CompatDatabases.Status.Stopped)
+                assertEquals(null, (status as CompatDatabases.Status.Stopped).setAsidePath)
+                store.closeForTest()
+                assertTrue("v$version: the file is left as it was", bytes.contentEquals(file.readBytes()))
+                SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    assertEquals(version, db.version)
+                    assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_tab WHERE tab_key='tab88'"))
+                }
+            } finally {
+                context.deleteDatabase(name)
+            }
         }
-        var store = AndroidCompatibilityStore(context, databaseName = databaseName)
-        openStore = store
-        store.initialize()
-        assertEquals("tab88", store.tabs.first().single().key)
-        store.closeForTest()
-        openStore = null
-        context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { db ->
-            assertEquals(14, db.version)
-            assertEquals(
-                1,
-                db.scalarInt("SELECT COUNT(*) FROM compat_metadata WHERE key='schema.appliedVersion' AND value='15'")
-            )
-            // Re-running 11 -> 12 here would fail on the duplicate byte_count column.
-            db.version = 11
-        }
-        store = AndroidCompatibilityStore(context, databaseName = databaseName)
-        openStore = store
-        store.initialize()
-        assertEquals("tab88", store.tabs.first().single().key)
-        store.closeForTest()
-        openStore = null
-        assertEquals(14, context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { it.version })
     }
 
+    /**
+     * Design part 2, 2-4 (chapter 3 item 18 A). Until 12-S1 an incompatible newer file was set aside under a
+     * `.newer-v<N>-` name and an empty database opened in its place. Now 18 and up is not touched at all: the open
+     * stops (the stop screen), nothing is set aside, and no empty database replaces it.
+     */
     @Test
-    fun incompatibleNewerSchema_isSetAsideAndAFreshDatabaseOpens() = runBlocking {
+    fun incompatibleNewerSchema_stopsAndLeavesTheFileUntouched() = runBlocking {
         context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { db ->
             CompatibilityDatabaseSchema.createStatements.forEach(db::execSQL)
             db.execSQL(CompatibilityDatabaseSchema.initialWorkspaceStatement)
             db.execSQL("DROP TABLE compat_watch_rule")
-            db.version = 15
+            db.version = 18
         }
         val databaseFile = context.getDatabasePath(databaseName)
+        val bytes = databaseFile.readBytes()
+        val store = AndroidCompatibilityStore(context, databaseName = databaseName)
+        openStore = store
+        val failure = runCatching { store.initialize() }.exceptionOrNull()
+        assertTrue("$failure", failure is CompatDatabaseStoppedException)
+        val status = CompatDatabases.status(context, databaseName).value
+        assertTrue("$status", status is CompatDatabases.Status.Stopped)
+        assertEquals(null, (status as CompatDatabases.Status.Stopped).setAsidePath)
+        store.closeForTest()
+        openStore = null
+        assertTrue("the file is left as it was", bytes.contentEquals(databaseFile.readBytes()))
+        assertEquals(
+            emptyList<String>(),
+            databaseFile.parentFile!!.list().orEmpty().filter { it.startsWith("${databaseFile.name}.newer-v") }
+        )
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            assertEquals(18, db.version)
+            assertEquals(0, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE name='compat_watch_rule'"))
+        }
+    }
+
+    /**
+     * Design part 2, 2-4 (no test before: Android's default handler deleted a corrupt file). A corrupt file is set
+     * aside, never deleted, no empty database is left at its path, and the open stops (the stop screen).
+     */
+    @Test
+    fun corruptFile_isSetAsideAndStopsWithoutAnEmptyDatabaseInItsPlace() = runBlocking {
+        val garbage = ByteArray(8192) { (it * 31 + 7).toByte() }
+        val databaseFile = context.getDatabasePath(databaseName).also { it.parentFile!!.mkdirs(); it.writeBytes(garbage) }
+        val store = AndroidCompatibilityStore(context, databaseName = databaseName)
+        openStore = store
+        val failure = runCatching { store.initialize() }.exceptionOrNull()
+        assertTrue("$failure", failure is CompatDatabaseStoppedException)
+        val setAside = (failure as CompatDatabaseStoppedException).setAside
+        assertNotNull(setAside)
         try {
-            val store = AndroidCompatibilityStore(context, databaseName = databaseName)
-            openStore = store
-            store.initialize()
-            assertTrue(store.tabs.first().isEmpty())
+            assertTrue(garbage.contentEquals(setAside!!.readBytes()))
+            assertTrue("no database at the original path", !databaseFile.exists())
+            val status = CompatDatabases.status(context, databaseName).value
+            assertTrue("$status", status is CompatDatabases.Status.Stopped)
+            assertEquals(setAside.path, (status as CompatDatabases.Status.Stopped).setAsidePath)
             store.closeForTest()
             openStore = null
-            val backups = databaseFile.parentFile!!.listFiles { file ->
-                file.name.startsWith("${databaseFile.name}.newer-v15-") && !file.name.endsWith("-wal") &&
-                    !file.name.endsWith("-shm") && !file.name.endsWith("-journal")
-            }.orEmpty()
-            assertEquals(1, backups.size)
-            SQLiteDatabase.openDatabase(backups.single().path, null, SQLiteDatabase.OPEN_READWRITE).use { backup ->
-                assertEquals(15, backup.version)
-            }
-            context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { db ->
-                assertEquals(14, db.version)
-                assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE name='compat_watch_rule'"))
-            }
+            assertTrue("still nothing at the original path", !databaseFile.exists())
         } finally {
-            databaseFile.parentFile?.listFiles { file -> file.name.startsWith("${databaseFile.name}.newer-v") }
-                ?.forEach { it.delete() }
+            setAside?.delete()
         }
     }
 
@@ -559,7 +608,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_thread_snapshot WHERE tab_key='$tabKey'"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_post WHERE tab_key='$tabKey'"))
             assertEquals(0, db.scalarInt("SELECT COUNT(*) FROM compat_reply_draft WHERE tab_key='$tabKey'"))
@@ -613,7 +662,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='compat_closed_batch'"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='compat_closed_batch_expires_idx'"))
             assertEquals(0, db.foreignKeyViolationCount())
@@ -714,7 +763,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='compat_closed_batch'"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='compat_closed_batch_expires_idx'"))
             assertEquals(0, db.foreignKeyViolationCount())
@@ -764,7 +813,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_build_draft WHERE board_key='$boardKey'"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='archive_report_outbox'"))
             assertEquals(0, db.foreignKeyViolationCount())
@@ -828,7 +877,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM archive_report_outbox"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_archive_report_outbox_due'"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_archive_report_outbox_batch'"))
@@ -909,7 +958,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM compat_catalog_dropped"))
             assertEquals(1, db.scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='compat_catalog_dropped_recent_idx'"))
             assertEquals(0, db.foreignKeyViolationCount())
@@ -971,7 +1020,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             null,
             SQLiteDatabase.OPEN_READONLY
         ).use { db ->
-            assertEquals(14, db.version)
+            assertEquals(FutachaDatabase.VERSION, db.version)
             assertEquals(3, db.scalarInt("SELECT COUNT(*) FROM pragma_table_info('compat_catalog_dropped') WHERE name IN ('last_seen_at','drop_class','inserted_at')"))
             assertEquals(12_345, db.scalarInt("SELECT last_seen_at FROM compat_catalog_dropped WHERE thread_id='123'"))
             assertEquals(12_345, db.scalarInt("SELECT inserted_at FROM compat_catalog_dropped WHERE thread_id='123'"))

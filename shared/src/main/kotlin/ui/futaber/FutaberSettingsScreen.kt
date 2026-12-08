@@ -20,7 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +50,7 @@ import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
 import com.valoser.futacha.shared.ui.compat.CompatLicenseScreen
 import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
 import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 
 internal enum class FutaberSettingsRoute(val title: String) {
     Root("設定"), Theme("テーマ"), Catalog("カタログ"), Thread("スレッド"), Gesture("ジェスチャー"), Mode("モード"),
@@ -171,7 +171,7 @@ internal fun FutaberSettingsScreen(
     /** C11: puts this mode's boards into the shared store the patrol reads (the 新規スレッド通知 page lists its boards). */
     onShareBoardsWithPatrol: () -> Unit = {}
 ) {
-    val boardPlacementPreferences = mediaServices?.store?.preferences?.collectAsState(emptyMap<String, String>())?.value.orEmpty()
+    val boardPlacementPreferences = mediaServices?.store?.preferences?.collectAsStateWithLifecycle(emptyMap<String, String>())?.value.orEmpty()
     var route by rememberSaveable { mutableStateOf(if (startAtNg) FutaberSettingsRoute.Ng else FutaberSettingsRoute.Root) }
     // The page the screen was opened at: its 「完了」 and Back close the screen.
     val home = if (startAtNg) FutaberSettingsRoute.Ng else FutaberSettingsRoute.Root
@@ -208,7 +208,7 @@ internal fun FutaberSettingsScreen(
     }
     val openList: (FutaberNgListKind) -> Unit = { kind -> ngKind = kind; goTo(FutaberSettingsRoute.NgList) }
     // G35: futaber's settings close only with 「完了」; an iPhone's edge swipe goes back from a page but does not close them.
-    FutaberBackHandler(onBack = { if (route == home) onClose() else goBack() }, iosEdgeGestureEnabled = route != home)
+    FutaberBackHandler(onBack = { if (route == home) onClose() else goBack() })
     FutaberTablePageBand()
 
     // The screen takes every touch itself: the header's empty parts and the gaps between rows would otherwise let a touch
@@ -308,7 +308,7 @@ internal fun FutaberSettingsScreen(
         FutaberPreferredFileManagerDialog(stateStore, scope, onNotice) { fileManagerDialog = false }
     }
     if (lockDialog) {
-        val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsState(null)
+        val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsStateWithLifecycle(null)
         FutaberAppLockDialog(
             enabled = !lockHash.isNullOrBlank(),
             onSetPassword = { password -> store { it.setAppLockPassword(password) } },
@@ -373,8 +373,8 @@ private fun ColumnScope.FutaberSettingsRootPage(
         stateStore = stateStore != null,
         cookies = mediaServices?.cookieRepository != null,
         watchWordsEditor = hasWatchWordsEditor,
-        fileManager = com.valoser.futacha.shared.util.isAndroid(),
-        archiveReport = !com.valoser.futacha.shared.util.isDesktop()
+        fileManager = true,
+        archiveReport = true
     )
     val values = rememberFutaberSettingsStoreValues(stateStore)
     val open: (FutaberSettingsRow) -> Unit = { row ->
@@ -427,6 +427,18 @@ private fun ColumnScope.FutaberSettingsRootPage(
         }
     }
     val fileManagerLabel = if (available.fileManager && stateStore != null) rememberFutaberPreferredFileManagerLabel(stateStore) else null
+    // 12-S1 (design part 2, 1-3): one row at the top while the data has not been moved.
+    com.valoser.futacha.shared.ui.board.rememberDataMigrationNotice()?.let { migration ->
+        FutaberTableSection(title = null, tag = null) {
+            FutaberTableNavRow(
+                migration.notice.title + "\n" + migration.notice.summary,
+                com.valoser.futacha.shared.ui.board.DATA_MIGRATION_ROW_TAG,
+                detail = if (migration.notice.canRetry) com.valoser.futacha.shared.ui.board.DATA_MIGRATION_RETRY_LABEL else null,
+                last = true,
+                onClick = migration.retry
+            )
+        }
+    }
     val groups = futaberSettingsTopGroups(available) + futaberSettingsTopExtras(available)
     var firstExtra = true
     groups.forEach { group ->
@@ -464,13 +476,13 @@ internal data class FutaberSettingsStoreValues(
 
 @Composable
 private fun rememberFutaberSettingsStoreValues(stateStore: AppStateStore?): FutaberSettingsStoreValues {
-    val updateCheck by (stateStore?.isUpdateCheckEnabled ?: kotlinx.coroutines.flow.flowOf(true)).collectAsState(true)
-    val backgroundRefresh by (stateStore?.isBackgroundRefreshEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsState(false)
-    val watchAlert by (stateStore?.isWatchAlertEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsState(false)
-    val lightweight by (stateStore?.isLightweightModeEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsState(false)
-    val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsState(null)
+    val updateCheck by (stateStore?.isUpdateCheckEnabled ?: kotlinx.coroutines.flow.flowOf(true)).collectAsStateWithLifecycle(true)
+    val backgroundRefresh by (stateStore?.isBackgroundRefreshEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsStateWithLifecycle(false)
+    val watchAlert by (stateStore?.isWatchAlertEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsStateWithLifecycle(false)
+    val lightweight by (stateStore?.isLightweightModeEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsStateWithLifecycle(false)
+    val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsStateWithLifecycle(null)
     val appIcon by (stateStore?.appIconVariant ?: kotlinx.coroutines.flow.flowOf(com.valoser.futacha.shared.model.AppIconVariant.Current))
-        .collectAsState(com.valoser.futacha.shared.model.AppIconVariant.Current)
+        .collectAsStateWithLifecycle(com.valoser.futacha.shared.model.AppIconVariant.Current)
     return FutaberSettingsStoreValues(updateCheck, backgroundRefresh, watchAlert, lightweight, !lockHash.isNullOrBlank(), appIcon.label)
 }
 
@@ -519,7 +531,7 @@ private fun FutaberSettingsTopRowItem(
 @Composable
 private fun FutaberSettingsAppIconPage(stateStore: AppStateStore?, store: (suspend (AppStateStore) -> Unit) -> Unit) {
     val appIcon by (stateStore?.appIconVariant ?: kotlinx.coroutines.flow.flowOf(com.valoser.futacha.shared.model.AppIconVariant.Current))
-        .collectAsState(com.valoser.futacha.shared.model.AppIconVariant.Current)
+        .collectAsStateWithLifecycle(com.valoser.futacha.shared.model.AppIconVariant.Current)
     SettingsSection("アプリアイコン") {
         // "ミッドナイト" is not offered: the store turns it back into the default when saved (as ふたちゃ's list shows two).
         val variants = listOf(
@@ -651,16 +663,14 @@ private fun FutaberSettingsExtrasPage(
         SwitchRow("IDをタップして同じIDのレスを表示", "ext-id-tap", settings.extIdTap) {
             onSettingChange(FutaberSettingKeys.EXT_ID_TAP, if (it) "ON" else "OFF")
         }
-        if (!com.valoser.futacha.shared.ui.isIosReviewPlatform()) {
-            SwitchRow("ボリュームキーで1画面スクロール", "ext-volume-keys", settings.extVolumeKeys) {
-                onSettingChange(FutaberSettingKeys.EXT_VOLUME_KEYS, if (it) "ON" else "OFF")
-            }
-            if (settings.extVolumeKeys) {
-                // What the keys do; the first is what they did before there was a choice.
-                FutaberVolumeKeyMode.entries.forEach { mode ->
-                    CheckRow("　${mode.label}", "volume-key-${mode.persistedValue}", settings.volumeKeyMode == mode) {
-                        onSettingChange(FutaberSettingKeys.EXT_VOLUME_KEY_MODE, mode.persistedValue)
-                    }
+        SwitchRow("ボリュームキーで1画面スクロール", "ext-volume-keys", settings.extVolumeKeys) {
+            onSettingChange(FutaberSettingKeys.EXT_VOLUME_KEYS, if (it) "ON" else "OFF")
+        }
+        if (settings.extVolumeKeys) {
+            // What the keys do; the first is what they did before there was a choice.
+            FutaberVolumeKeyMode.entries.forEach { mode ->
+                CheckRow("　${mode.label}", "volume-key-${mode.persistedValue}", settings.volumeKeyMode == mode) {
+                    onSettingChange(FutaberSettingKeys.EXT_VOLUME_KEY_MODE, mode.persistedValue)
                 }
             }
         }
@@ -824,14 +834,11 @@ private fun FutaberSettingsExtrasPage(
         }
     }
     SettingsSection("巡回") {
-        SwitchRow("アプリを開いている間も巡回する", "ext-foreground-patrol", settings.extForegroundPatrol,
-            last = !com.valoser.futacha.shared.util.isAndroid()) {
+        SwitchRow("アプリを開いている間も巡回する", "ext-foreground-patrol", settings.extForegroundPatrol) {
             onSettingChange(FutaberSettingKeys.EXT_FOREGROUND_PATROL, if (it) "ON" else "OFF")
         }
-        if (com.valoser.futacha.shared.util.isAndroid()) {
-            SwitchRow("外部のにじろぐと連携", "ext-external-watcher", settings.extExternalWatcher, last = true) {
-                onSettingChange(FutaberSettingKeys.EXT_EXTERNAL_WATCHER, if (it) "ON" else "OFF")
-            }
+        SwitchRow("外部のにじろぐと連携", "ext-external-watcher", settings.extExternalWatcher, last = true) {
+            onSettingChange(FutaberSettingKeys.EXT_EXTERNAL_WATCHER, if (it) "ON" else "OFF")
         }
     }
     SettingsSection("保存・表示") {
@@ -847,7 +854,7 @@ private fun FutaberSettingsExtrasPage(
         }
         if (fontRow) {
             NavRow("　フォントを選ぶ", "custom-font", last = true,
-                detail = mediaServices?.let { rememberFutaberCustomFontName(it.store) } ?: "未選択") { onPickFont() }
+                detail = mediaServices.let { rememberFutaberCustomFontName(it.store) } ?: "未選択") { onPickFont() }
         }
     }
     SettingsSection("画像ビューア") {
@@ -1354,14 +1361,14 @@ internal fun FutaberSharedSettingsHost(
 ) {
     val colors = LocalFutaberColors.current
     val palette = remember(colors) { futaberMediaPalette(colors) }
-    val preferences by services.store.preferences.collectAsState(emptyMap<String, String>())
+    val preferences by services.store.preferences.collectAsStateWithLifecycle(emptyMap<String, String>())
     var paths by remember { mutableStateOf(listOf(startPath)) }
     val back = { if (paths.size > 1) paths = paths.dropLast(1) else onClose() }
     FutachaAppLockAwareWindow {
         Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             CompositionLocalProvider(LocalCompatibilityPalette provides palette) {
                 Surface(Modifier.fillMaxSize().testTag("futaber-viewer-settings"), color = colors.background) {
-                    PlatformBackHandler(onBack = back)
+                    BackHandler(onBack = back)
                     when (val path = paths.last()) {
                         "help" -> CompatHelpScreen(appVersion = appVersion, onBack = back, onOpenChangeLog = { paths = paths + "changelog" })
                         "changelog" -> CompatChangeLogScreen(

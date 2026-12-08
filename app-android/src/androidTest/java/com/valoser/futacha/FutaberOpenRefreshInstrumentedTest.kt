@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,10 +57,6 @@ import com.valoser.futacha.shared.ui.futaber.FutaberThreadScreen
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -80,7 +78,7 @@ import org.junit.Test
  * thread for its fallbacks), the pull at the end refreshes once (not a fling), 「新着 N」 follows a refresh and a tab's
  * opening, a tap on the lower third pages down without any setting, reopening comes back to where reading stopped, and
  * the search bubble closes on a refresh. The board has may's address but every page comes from a local fake repository
- * (and MockEngine answers 404 to anything else), so nothing reaches a server.
+ * (and FakeHttp answers 404 to anything else), so nothing reaches a server.
  */
 class FutaberOpenRefreshInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -89,7 +87,7 @@ class FutaberOpenRefreshInstrumentedTest {
     private lateinit var loader: ImageLoader
     private val database = "futaber_open_refresh_ui_test.db"
     private val may = BoardSummary("may", "may/b", "", "https://may.2chan.net/b/futaba.php", "")
-    private val client = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+    private val client = FakeHttp(HttpStack.OkHttp) { respond("", status = 404) }
 
     /** Every fetch of a thread, in order; the gate holds them while closed; a thread in [failing] fails once. */
     private val fetches: MutableList<String> = Collections.synchronizedList(mutableListOf())
@@ -149,7 +147,7 @@ class FutaberOpenRefreshInstrumentedTest {
             store.savePreferences(preferences + ("compat.futaber.lastBoardId" to "may") + ("compat.futaber.theme" to theme) +
                 ("compat.futaber.catalog.displayStyle" to "row1"))
         }
-        val services = FutaberMediaServices(store, client, createFileSystem(rule.activity), null)
+        val services = FutaberMediaServices(store, client?.http, createFileSystem(rule.activity), null)
         rule.setContent {
             val boards by appState.boards.collectAsState(emptyList())
             val history by appState.history.collectAsState(emptyList())

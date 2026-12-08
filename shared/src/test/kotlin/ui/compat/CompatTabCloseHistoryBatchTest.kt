@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /** Audit 2026-11-11 P2-M1: closing many tabs with the link on deletes their history in one pass and one write. */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class CompatTabCloseHistoryBatchTest {
+open class CompatTabCloseHistoryBatchTest {
     private fun entry(n: Int) = ThreadHistoryEntry(
         threadId = "$n", boardId = "b", title = "スレ$n", titleImageUrl = "", boardName = "b",
         boardUrl = "https://may.2chan.net/b/res/$n.htm", lastVisitedEpochMillis = 1L, replyCount = 3

@@ -10,9 +10,6 @@ import com.android.build.api.instrumentation.InstrumentationContext;
 import com.android.build.api.instrumentation.InstrumentationParameters;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -59,18 +56,6 @@ public class ComposeSelectionGuardFactoryTest {
                 () -> ComposeSelectionGuardFactory.requireVerifiedFoundation("1.13.0-alpha03"));
         assertThrows(IllegalStateException.class,
                 () -> ComposeSelectionGuardFactory.requireVerifiedFoundation(""));
-    }
-
-    @Test public void phoneAndWearGuardsStayIdentical() throws IOException {
-        Path root = Path.of(System.getProperty("futacha.repositoryRoot"));
-        String guard = "src/main/java/com/valoser/futacha/text/SafeTextClassification.kt";
-        assertEquals(guardBody(root.resolve("app-android").resolve(guard)),
-                guardBody(root.resolve("app-wear").resolve(guard)));
-    }
-
-    private static String guardBody(Path file) throws IOException {
-        String text = Files.readString(file, StandardCharsets.UTF_8);
-        return text.substring(text.indexOf("object SafeTextClassification"));
     }
 
     private static byte[] pinnedClass(String className) throws IOException {

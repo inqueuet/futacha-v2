@@ -4,10 +4,11 @@ import android.content.Context
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 
 object PlatformCrashReporter {
-    private var crashlytics: FirebaseCrashlytics? = null
+    // Gemini 12-07 Low: set on the IO thread, read from any.
+    @Volatile private var crashlytics: FirebaseCrashlytics? = null
 
-    fun configure(platformContext: Any?) {
-        val context = platformContext as? Context ?: return
+    fun configure(platformContext: Context?) {
+        val context = platformContext ?: return
         ensureFirebaseInitialized(context) ?: return
         crashlytics = FirebaseCrashlytics.getInstance()
     }

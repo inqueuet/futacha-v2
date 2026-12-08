@@ -2,10 +2,6 @@ package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsEnabledValue
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.state.AppStateStore
@@ -59,18 +55,8 @@ internal fun buildCatalogScreenMutationBindings(
     fun showMutationMessage(message: String) {
         coroutineScope.launch { showSnackbar(message) }
     }
-    fun catalogAnalyticsContext(): Map<String, String> = mapOf(
-        "board_context" to analyticsSessionContextId("board", currentBoardId())
-    )
     return CatalogScreenMutationBindings(
         persistCatalogMode = { mode ->
-            AnalyticsTracker.event(
-                "catalog_mode_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "mode" to mode.name.lowercase(),
-                    "mode_label" to mode.label
-                )
-            )
             setCatalogMode(mode)
             // Written under the board's shared key (D-B1).
             val keys = currentBoardSettingKeys()
@@ -87,16 +73,6 @@ internal fun buildCatalogScreenMutationBindings(
         },
         addCatalogNgWordEntry = { value ->
             val mutation = addCatalogNgWord(currentCatalogNgWords(), value)
-            AnalyticsTracker.event(
-                "ng_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "catalog",
-                    "scope_label" to "カタログNGワード",
-                    "action" to "add",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedWords.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistenceBindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords) { latest ->
                     addCatalogNgWord(latest, value).updatedWords
@@ -106,16 +82,6 @@ internal fun buildCatalogScreenMutationBindings(
         },
         removeCatalogNgWordEntry = { entry ->
             val mutation = removeCatalogNgWord(currentCatalogNgWords(), entry)
-            AnalyticsTracker.event(
-                "ng_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "catalog",
-                    "scope_label" to "カタログNGワード",
-                    "action" to "remove",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedWords.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistenceBindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords) { latest ->
                     removeCatalogNgWord(latest, entry).updatedWords
@@ -125,29 +91,11 @@ internal fun buildCatalogScreenMutationBindings(
         },
         handleCatalogNgFilteringToggle = {
             val toggleState = toggleCatalogNgFiltering(currentCatalogNgFilteringEnabled())
-            AnalyticsTracker.event(
-                "ng_filter_toggled",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "catalog",
-                    "scope_label" to "カタログNGフィルター",
-                    "state" to analyticsEnabledValue(toggleState.isEnabled)
-                )
-            )
             setCatalogNgFilteringEnabled(toggleState.isEnabled)
             showMutationMessage(toggleState.message)
         },
         addGlobalWatchWordEntry = { value ->
             val mutation = addWatchWord(currentGlobalWatchWords(), value)
-            AnalyticsTracker.event(
-                "watch_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "global",
-                    "scope_label" to "共通監視ワード",
-                    "action" to "add",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedWords.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistenceBindings.persistGlobalWatchWords.persistListEdit(mutation.updatedWords) { latest ->
                     addWatchWord(latest, value).updatedWords
@@ -157,16 +105,6 @@ internal fun buildCatalogScreenMutationBindings(
         },
         removeGlobalWatchWordEntry = { entry ->
             val mutation = removeWatchWord(currentGlobalWatchWords(), entry)
-            AnalyticsTracker.event(
-                "watch_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "global",
-                    "scope_label" to "共通監視ワード",
-                    "action" to "remove",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedWords.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistenceBindings.persistGlobalWatchWords.persistListEdit(mutation.updatedWords) { latest ->
                     removeWatchWord(latest, entry).updatedWords
@@ -176,16 +114,6 @@ internal fun buildCatalogScreenMutationBindings(
         },
         addBoardWatchWordEntry = { value ->
             val mutation = addWatchWord(currentBoardWatchWords(), value)
-            AnalyticsTracker.event(
-                "watch_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "board",
-                    "scope_label" to "板別監視ワード",
-                    "action" to "add",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedWords.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistenceBindings.persistBoardWatchWords.persistListEdit(mutation.updatedWords) { latest ->
                     addWatchWord(latest, value).updatedWords
@@ -195,16 +123,6 @@ internal fun buildCatalogScreenMutationBindings(
         },
         removeBoardWatchWordEntry = { entry ->
             val mutation = removeWatchWord(currentBoardWatchWords(), entry)
-            AnalyticsTracker.event(
-                "watch_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "board",
-                    "scope_label" to "板別監視ワード",
-                    "action" to "remove",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedWords.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistenceBindings.persistBoardWatchWords.persistListEdit(mutation.updatedWords) { latest ->
                     removeWatchWord(latest, entry).updatedWords
@@ -213,26 +131,10 @@ internal fun buildCatalogScreenMutationBindings(
             showMutationMessage(mutation.message)
         },
         clearBoardWatchWordsOverride = {
-            AnalyticsTracker.event(
-                "watch_word_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "scope" to "board",
-                    "scope_label" to "板別監視ワード",
-                    "action" to "inherit",
-                    "result" to "accepted"
-                )
-            )
             persistenceBindings.clearBoardWatchWordsOverride()
             showMutationMessage("この板の監視ワードを共通設定に戻しました")
         },
         updateCatalogDisplayStyle = { style ->
-            AnalyticsTracker.event(
-                "catalog_display_style_changed",
-                catalogAnalyticsContext() + mapOf(
-                    "style" to style.name.lowercase(),
-                    "style_label" to style.label
-                )
-            )
             if (stateStore != null) {
                 coroutineScope.launch {
                     stateStore.setCatalogDisplayStyle(style)
@@ -243,10 +145,6 @@ internal fun buildCatalogScreenMutationBindings(
         },
         updateCatalogGridColumns = { columns ->
             val clamped = columns.coerceIn(MIN_CATALOG_GRID_COLUMNS, MAX_CATALOG_GRID_COLUMNS)
-            AnalyticsTracker.event(
-                "catalog_grid_columns_changed",
-                catalogAnalyticsContext() + mapOf("columns" to clamped.toString())
-            )
             if (stateStore != null) {
                 coroutineScope.launch {
                     stateStore.setCatalogGridColumns(clamped)
@@ -256,13 +154,6 @@ internal fun buildCatalogScreenMutationBindings(
             }
         },
         scrollCatalogToTop = {
-            AnalyticsTracker.event(
-                "catalog_scroll_to_top",
-                catalogAnalyticsContext() + mapOf(
-                    "style" to currentCatalogDisplayStyle().name.lowercase(),
-                    "style_label" to currentCatalogDisplayStyle().label
-                )
-            )
             coroutineScope.launch {
                 when (currentCatalogDisplayStyle()) {
                     CatalogDisplayStyle.Grid -> {

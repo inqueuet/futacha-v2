@@ -39,8 +39,8 @@ private val Context.dataStore by preferencesDataStore(
     )
 )
 
-internal fun createPlatformStateStorage(platformContext: Any? = null): PlatformStateStorage {
-    val context = (platformContext as? Context)?.applicationContext
+internal fun createPlatformStateStorage(platformContext: Context? = null): PlatformStateStorage {
+    val context = platformContext?.applicationContext
         ?: throw IllegalArgumentException("Android Context is required to create AppStateStore")
     return AndroidPlatformStateStorage(context)
 }
@@ -66,7 +66,9 @@ private class AndroidPlatformStateStorage(
     private val threadSummaryModeKey = booleanPreferencesKey("thread_summary_mode_enabled")
     private val aiPostFilterKey = booleanPreferencesKey("ai_post_filter_enabled")
     private val aiCommandKey = booleanPreferencesKey("ai_command_enabled")
-    private val telemetryCollectionKey = booleanPreferencesKey("telemetry_collection_enabled")
+    // Owner decision 2026-12-08: 「匿名の品質改善データ」 is gone. Old prefs and backups may still hold
+    // "telemetry_collection_enabled"; nothing reads it, so it is ignored.
+    private val appLockBiometricEnabledKey = booleanPreferencesKey(APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY)
     private val appLockPasswordHashKey = stringPreferencesKey("app_lock_password_hash")
     private val displayStyleKey = stringPreferencesKey("catalog_display_style")
     private val gridColumnsKey = stringPreferencesKey("catalog_grid_columns")
@@ -190,9 +192,6 @@ private class AndroidPlatformStateStorage(
     override val aiCommandEnabled: Flow<Boolean> =
         safeData.map { prefs -> prefs[aiCommandKey] ?: false }
 
-    override val telemetryCollectionEnabled: Flow<Boolean> =
-        safeData.map { prefs -> prefs[telemetryCollectionKey] ?: true }
-
     override val appLockPasswordHash: Flow<String?> =
         safeData.map { prefs -> prefs[appLockPasswordHashKey] }
 
@@ -288,7 +287,7 @@ private class AndroidPlatformStateStorage(
         failureMessage: String
     ) {
         try {
-            context.dataStore.edit { prefs -> prefs[key] = value }
+            withContext(Dispatchers.IO) { context.dataStore.edit { prefs -> prefs[key] = value } }
         } catch (e: Exception) {
             rethrowIfCancellation(e)
             Logger.e("AndroidPlatformStateStorage", "Failed to update $logLabel: ${e.message}")
@@ -303,7 +302,7 @@ private class AndroidPlatformStateStorage(
         failureMessage: String
     ) {
         try {
-            context.dataStore.edit { prefs -> prefs[key] = value }
+            withContext(Dispatchers.IO) { context.dataStore.edit { prefs -> prefs[key] = value } }
         } catch (e: Exception) {
             rethrowIfCancellation(e)
             Logger.e("AndroidPlatformStateStorage", "Failed to update $logLabel: ${e.message}")
@@ -320,10 +319,10 @@ private class AndroidPlatformStateStorage(
         failureMessage: String
     ) {
         try {
-            context.dataStore.edit { prefs ->
+            withContext(Dispatchers.IO) { context.dataStore.edit { prefs ->
                 prefs[firstKey] = firstValue
                 prefs[secondKey] = secondValue
-            }
+            } }
         } catch (e: Exception) {
             rethrowIfCancellation(e)
             Logger.e("AndroidPlatformStateStorage", "Failed to update $logLabel: ${e.message}")
@@ -364,7 +363,6 @@ private class AndroidPlatformStateStorage(
         seedRequiredStringPreference(manualSaveDirectoryKey, DEFAULT_MANUAL_SAVE_ROOT)
         seedRequiredBooleanPreference(postingNoticeKey, false)
         seedRequiredBooleanPreference(pastThreadSearchNoticeHiddenKey, false)
-        seedRequiredBooleanPreference(telemetryCollectionKey, true)
         seedOptionalStringPreference(ngHeadersKey, seedBundles.preferences.ngHeadersJson)
         seedOptionalStringPreference(ngWordsKey, seedBundles.preferences.ngWordsJson)
         seedOptionalStringPreference(catalogNgWordsKey, seedBundles.preferences.catalogNgWordsJson)
@@ -420,6 +418,16 @@ private class AndroidPlatformStateStorage(
 
     override suspend fun updateBoardsJson(value: String) {
         updateStringPreference(boardsKey, value, "boards", "Failed to save boards data")
+    }
+
+    override suspend fun clearBoardsJson() {
+        try {
+            withContext(Dispatchers.IO) { context.dataStore.edit { prefs -> prefs.remove(boardsKey) } }
+        } catch (e: Exception) {
+            rethrowIfCancellation(e)
+            Logger.e("AndroidPlatformStateStorage", "Failed to clear boards: ${e.message}")
+            throw StorageException("Failed to clear boards data", e)
+        }
     }
 
     override suspend fun updateHistoryJson(value: String) {
@@ -507,15 +515,6 @@ private class AndroidPlatformStateStorage(
         )
     }
 
-    override suspend fun updateTelemetryCollectionEnabled(enabled: Boolean) {
-        updateBooleanPreference(
-            telemetryCollectionKey,
-            enabled,
-            "telemetry collection",
-            "Failed to save telemetry collection state"
-        )
-    }
-
     override suspend fun updateAppLockPasswordHash(value: String) {
         updateStringPreference(
             appLockPasswordHashKey,
@@ -523,6 +522,30 @@ private class AndroidPlatformStateStorage(
             "app lock password",
             "Failed to save app lock password"
         )
+    }
+
+    override suspend fun updateAppLockBiometricEnabled(enabled: Boolean) {
+        updateBooleanPreference(
+            appLockBiometricEnabledKey,
+            enabled,
+            "app lock biometric",
+            "Failed to save app lock biometric state"
+        )
+    }
+
+    override suspend fun replaceAppLockPasswordHashIfUnchanged(expected: String, replacement: String): Boolean {
+        var replaced = false
+        try {
+            withContext(Dispatchers.IO) { context.dataStore.edit { prefs ->
+                replaced = prefs[appLockPasswordHashKey]?.trim() == expected
+                if (replaced) prefs[appLockPasswordHashKey] = replacement
+            } }
+        } catch (e: Exception) {
+            rethrowIfCancellation(e)
+            Logger.e("AndroidPlatformStateStorage", "Failed to migrate app lock password: ${e.message}")
+            throw StorageException("Failed to save app lock password", e)
+        }
+        return replaced
     }
 
     override suspend fun updateManualSaveDirectory(directory: String) {
@@ -793,7 +816,7 @@ private class AndroidPlatformStateStorage(
 
     override suspend fun seedIfEmpty(seedBundles: AppStateSeedBundles) {
         try {
-            context.dataStore.edit { prefs -> prefs.seedFrom(seedBundles) }
+            withContext(Dispatchers.IO) { context.dataStore.edit { prefs -> prefs.seedFrom(seedBundles) } }
         } catch (e: Exception) {
             rethrowIfCancellation(e)
             Logger.e("AndroidPlatformStateStorage", "Failed to seed data: ${e.message}")

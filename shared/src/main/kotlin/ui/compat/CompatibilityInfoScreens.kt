@@ -30,14 +30,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.version.isNewerVersion
@@ -45,10 +44,7 @@ import com.valoser.futacha.shared.version.isNewerVersion
 // CompatibilityStore reserves the compat.* namespace. This is the namespaced
 // equivalent of the reference SharedPreferences key commonUsedVersion.
 internal const val COMPAT_USED_VERSION_KEY = "compat.commonUsedVersion"
-internal fun compatCurrentStoreUrl(isAndroidPlatform: Boolean = isAndroid()): String =
-    if (com.valoser.futacha.shared.util.isDesktop()) "https://github.com/inqueuet/futacha/releases"
-    else if (isAndroidPlatform) "https://play.google.com/store/apps/details?id=com.valoser.futacha"
-    else "https://apps.apple.com/jp/app/id6756841201"
+internal fun compatCurrentStoreUrl(): String = "https://play.google.com/store/apps/details?id=com.valoser.futacha"
 internal const val COMPAT_REFERENCE_AUTHOR_URL = "https://twitter.com/AndosanDev"
 internal const val FUTACHA_AUTHOR_URL = "https://x.com/create_app_null"
 
@@ -189,7 +185,7 @@ internal fun CompatLicenseScreen(onBack: () -> Unit, initialAssetId: String? = n
         }
     }
     fun back() { if (selected != null) selected = null else onBack() }
-    PlatformBackHandler(onBack = ::back)
+    BackHandler(onBack = ::back)
     Scaffold(
         topBar = {
             TopAppBar(

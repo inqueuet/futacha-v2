@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
@@ -9,11 +11,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.service.SingleMediaSaveService
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -36,8 +33,8 @@ class MediaFolderSaveInstrumentedTest {
 
     @Test
     fun folderSaveProviderQueriesGrowLinearlyAndSavedBytesMatch(): Unit = runBlocking {
-        HttpClient(MockEngine { respond(payload, headers = headersOf(HttpHeaders.ContentLength, payload.size.toString())) }).use { client ->
-            val saver = SingleMediaSaveService(client, fs)
+        FakeHttp(HttpStack.OkHttp) { respond(payload, headers = mapOf("Content-Length" to payload.size.toString())) }.use { client ->
+            val saver = SingleMediaSaveService(client.http, fs)
             suspend fun measure(count: Int, batch: Boolean = true): Pair<Int, Int> {
                 val folder = "batch-$count-${System.nanoTime()}"
                 try {

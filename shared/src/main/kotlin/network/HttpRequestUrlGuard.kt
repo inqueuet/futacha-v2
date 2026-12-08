@@ -1,9 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClientConfig
-import io.ktor.client.plugins.api.createClientPlugin
-import io.ktor.http.URLBuilder
-import kotlinx.io.IOException
+import com.valoser.futacha.shared.network.web.URLBuilder
+import com.valoser.futacha.shared.network.web.takeFrom
+import java.io.IOException
 
 /** A request URL whose host other URL parsers would read differently; refused before sending. */
 internal class AmbiguousRequestUrlException(message: String) : IOException(message)
@@ -25,20 +24,23 @@ internal fun isAmbiguousRequestUrl(url: URLBuilder): Boolean =
         // that normalization, including an explicitly encoded backslash.
         url.pathSegments.any { '\\' in it }
 
+/**
+ * Phase 10-1: a redirect hop is refused when the URL it leads to, `location`
+ * resolved against the URL that answered (`from`), is ambiguous in the sense of
+ * [isAmbiguousRequestUrl] or names a non-ASCII host (a full-width dot or a
+ * look-alike IDN; no Futaba or image host needs one). Pure so the OkHttp
+ * transport (10-4) can use the same rule. An unparsable Location is refused.
+ */
+internal fun shouldRefuseRedirectHop(from: String, location: String): Boolean {
+    val next = runCatching { URLBuilder(from).takeFrom(location) }.getOrElse { return true }
+    return isAmbiguousRedirectTarget(next)
+}
+
+internal fun isAmbiguousRedirectTarget(url: URLBuilder): Boolean =
+    isAmbiguousRequestUrl(url) || url.host.any { it.code > 0x7f }
+
 // A host with `%`-escapes, whitespace or control characters is decoded or
 // split differently by the engines (`evil.com%5C%40may.2chan.net`); no request
 // host needs them.
 private fun isAmbiguousRequestHostChar(char: Char): Boolean =
     char == '%' || char == '\\' || char == '@' || char.isWhitespace() || char.isISOControl()
-
-private val RejectAmbiguousRequestUrl = createClientPlugin("FutachaRejectAmbiguousRequestUrl") {
-    onRequest { request, _ ->
-        if (isAmbiguousRequestUrl(request.url)) {
-            throw AmbiguousRequestUrlException("Refused an ambiguous request URL")
-        }
-    }
-}
-
-internal fun HttpClientConfig<*>.installAmbiguousRequestUrlGuard() {
-    install(RejectAmbiguousRequestUrl)
-}

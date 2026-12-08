@@ -93,7 +93,7 @@ class HistoryLayoutInstrumentedTest {
     }
 
     @Test fun mediaHelpOpensPackagedLicensesWithoutEnablingAnEditor() {
-        rule.runOnUiThread { rule.activity.setContent { MaterialTheme { MediaHelpButton() } } }
+        rule.setContent { MaterialTheme { MediaHelpButton() } }
         rule.onNodeWithTag("media-help-open").performClick()
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("オープンソースライセンスを読む"))
         rule.onNodeWithText("オープンソースライセンスを読む").performClick()

@@ -5,7 +5,6 @@ import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import io.ktor.client.HttpClient
 import kotlin.test.Test
 import kotlin.test.assertSame
 
@@ -31,7 +30,7 @@ class ScreenDependenciesTest {
         val stateStore = AppStateStore(FakePlatformStateStorage())
         val fileSystem = InMemoryFileSystem()
         val savedThreadRepository = SavedThreadRepository(fileSystem)
-        val httpClient = HttpClient()
+        val httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val services = ScreenServiceDependencies(
             stateStore = stateStore,
             autoSavedThreadRepository = savedThreadRepository,
@@ -57,7 +56,7 @@ class ScreenDependenciesTest {
         assertSame(savedThreadRepository, threadDependencies.autoSavedThreadRepository)
         assertSame(fileSystem, threadDependencies.fileSystem)
         assertSame(httpClient, threadDependencies.httpClient)
-        httpClient.close()
+        httpClient.client.connectionPool.evictAll()
     }
 
     @Test
@@ -68,8 +67,8 @@ class ScreenDependenciesTest {
         val updatedSavedThreadRepository = SavedThreadRepository(updatedFileSystem)
         val stateStore = AppStateStore(FakePlatformStateStorage())
         val updatedStateStore = AppStateStore(FakePlatformStateStorage())
-        val originalHttpClient = HttpClient()
-        val updatedHttpClient = HttpClient()
+        val originalHttpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
+        val updatedHttpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val originalRepository = FakeBoardRepository()
         val updatedRepository = FakeBoardRepository()
 
@@ -118,7 +117,7 @@ class ScreenDependenciesTest {
         assertSame(stateStore, thread.stateStore)
         assertSame(originalSavedThreadRepository, thread.autoSavedThreadRepository)
         assertSame(originalHttpClient, thread.httpClient)
-        originalHttpClient.close()
-        updatedHttpClient.close()
+        originalHttpClient.client.connectionPool.evictAll()
+        updatedHttpClient.client.connectionPool.evictAll()
     }
 }

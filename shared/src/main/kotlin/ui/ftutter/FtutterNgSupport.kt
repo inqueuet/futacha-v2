@@ -173,7 +173,7 @@ internal fun ftutterRegexIsTooSlow(
             val limit = stepLimitFor(length)
             val started = TimeSource.Monotonic.markNow()
             try {
-                regex.containsMatchIn(input(probe, started + limit * 4))
+                val _ = regex.containsMatchIn(input(probe, started + limit * 4))
                 started.elapsedNow() > limit
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -305,7 +305,7 @@ internal class FtutterNgMatcher(
             ftutterMarkSlowNgPattern(c.rule.text)
             false
         } finally {
-            c.spentNanos.fetchAndAdd(started.elapsedNow().inWholeNanoseconds)
+            val _ = c.spentNanos.fetchAndAdd(started.elapsedNow().inWholeNanoseconds)
         }
     }
 

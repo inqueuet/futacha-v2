@@ -1,12 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -30,10 +25,10 @@ class CompatImagePhashCollectionTest {
         ImageIO.write(image, "png", out)
     }.toByteArray()
 
-    private fun client(slowPaths: Set<String> = emptySet()) = HttpClient(MockEngine { request ->
-        if (request.url.encodedPath.substringAfterLast('/') in slowPaths) delay(5_000)
-        respond(png, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Image.PNG.toString()))
-    })
+    private fun client(slowPaths: Set<String> = emptySet()) = FakeHttp(HttpStack.OkHttp) { request ->
+        if (request.encodedPath.substringAfterLast('/') in slowPaths) delay(5_000)
+        respond(png, 200, mapOf("Content-Type" to "image/png"))
+    }
 
     /** Unique URLs per test: fetched hashes are cached process-wide by URL. */
     private fun candidates(count: Int): List<Pair<String, String>> {
@@ -53,15 +48,15 @@ class CompatImagePhashCollectionTest {
                 else -> error("Unexpected store method: ${method.name}")
             }
         } as CompatibilityStore
-        val http = HttpClient(MockEngine { request ->
-            if (request.url.toString() == urls[1].second) { secondEntered.complete(Unit); awaitCancellation() }
-            respond(png, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
-        })
+        val http = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.url == urls[1].second) { secondEntered.complete(Unit); awaitCancellation() }
+            respond(png, 200, mapOf("Content-Type" to "image/png"))
+        }
         try {
             val posts = urls.mapIndexed { index, (id, url) -> CompatPostSnapshot(index, id, timestamp = "", messageHtml = "", imageUrl = url) }
             // Sequential on purpose: with several slots the hang of the second image could be
             // entered before the first one is decoded (the concurrent case is covered below).
-            val job = launch { collectCompatThreadImagePhashes(http, store, posts, concurrency = 1) {} }
+            val job = launch { collectCompatThreadImagePhashes(http.http, store, posts, concurrency = 1) {} }
             withTimeout(10_000) { secondEntered.await() }
             job.cancelAndJoin()
             assertTrue(saved.containsKey(compatImagePhashCachePreferenceKey(urls[0].second)))
@@ -74,7 +69,7 @@ class CompatImagePhashCollectionTest {
         val partials = mutableListOf<Int>()
         val http = client()
         try {
-            val result = collectCompatImagePhashes(http, candidates(5), publishEvery = 2, onPartial = { partials += it.size })
+            val result = collectCompatImagePhashes(http.http, candidates(5), publishEvery = 2, onPartial = { partials += it.size })
 
             assertEquals(5, result.size)
             assertEquals(listOf(2, 4, 5), partials)
@@ -86,7 +81,7 @@ class CompatImagePhashCollectionTest {
         val http = client(slowPaths = setOf("3.png", "4.png", "5.png"))
         try {
             val result = withTimeout(3_000) {
-                collectCompatImagePhashes(http, candidates(5), batchTimeoutMillis = 800, requestTimeoutMillis = 10_000)
+                collectCompatImagePhashes(http.http, candidates(5), batchTimeoutMillis = 800, requestTimeoutMillis = 10_000)
             }
 
             assertEquals(setOf("1", "2"), result.keys)
@@ -100,7 +95,7 @@ class CompatImagePhashCollectionTest {
         val partials = mutableListOf<Set<String>>()
         try {
             val result = withTimeout(15_000) {
-                collectCompatImagePhashes(http, candidates(3), batchTimeoutMillis = 800, requestTimeoutMillis = 10_000,
+                collectCompatImagePhashes(http.http, candidates(3), batchTimeoutMillis = 800, requestTimeoutMillis = 10_000,
                     publishEvery = 100, continueAfterBudget = true, onPartial = { partials += it.keys })
             }
             assertEquals(setOf("1", "2", "3"), result.keys)
@@ -117,9 +112,9 @@ class CompatImagePhashCollectionTest {
             // Initialize the HTTP/decoder/hash path before measuring the mock
             // response delay. Use a different URL so the measured images still
             // go through fetching and decoding instead of the process-wide cache.
-            assertEquals(1, collectCompatImagePhashes(http, candidates(1),
+            assertEquals(1, collectCompatImagePhashes(http.http, candidates(1),
                 requestTimeoutMillis = 10_000).size)
-            val result = collectCompatImagePhashes(http, candidates(3), batchTimeoutMillis = 10_000, requestTimeoutMillis = 300)
+            val result = collectCompatImagePhashes(http.http, candidates(3), batchTimeoutMillis = 10_000, requestTimeoutMillis = 300)
 
             assertEquals(setOf("1", "3"), result.keys)
         } finally { http.close() }
@@ -140,20 +135,20 @@ class CompatImagePhashCollectionTest {
         // The engine's handlers run on several threads: the counters must be atomic.
         val inFlight = java.util.concurrent.atomic.AtomicInteger()
         val maxInFlight = java.util.concurrent.atomic.AtomicInteger()
-        val http = HttpClient(MockEngine {
+        val http = FakeHttp(HttpStack.OkHttp) {
             val now = inFlight.incrementAndGet()
             maxInFlight.accumulateAndGet(now) { a, b -> maxOf(a, b) }
             try {
                 delay(200)
-                respond(png, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+                respond(png, 200, mapOf("Content-Type" to "image/png"))
             } finally { inFlight.decrementAndGet() }
-        })
+        }
         try {
             val concurrent = candidates(6)
             val sequential = concurrent.map { (id, url) -> id to url.replace("/$id.png", "/s$id.png") }
-            val a = collectCompatImagePhashes(http, concurrent, batchTimeoutMillis = 20_000)
+            val a = collectCompatImagePhashes(http.http, concurrent, batchTimeoutMillis = 20_000)
             val concurrentMax = maxInFlight.get()
-            val b = collectCompatImagePhashes(http, sequential, batchTimeoutMillis = 20_000, concurrency = 1)
+            val b = collectCompatImagePhashes(http.http, sequential, batchTimeoutMillis = 20_000, concurrency = 1)
             assertTrue(concurrentMax in 2..COMPAT_PHASH_FETCH_CONCURRENCY, "max in flight was $concurrentMax")
             assertEquals(6, a.size)
             assertEquals(b, a)
@@ -164,15 +159,15 @@ class CompatImagePhashCollectionTest {
     fun cancellingAConcurrentBatchStillHandsOverTheResultsThatAlreadyArrived() = runBlocking {
         val urls = candidates(3)
         val secondEntered = CompletableDeferred<Unit>()
-        val http = HttpClient(MockEngine { request ->
-            if (request.url.toString() != urls[0].second) { secondEntered.complete(Unit); awaitCancellation() }
-            respond(png, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
-        })
+        val http = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.url != urls[0].second) { secondEntered.complete(Unit); awaitCancellation() }
+            respond(png, 200, mapOf("Content-Type" to "image/png"))
+        }
         try {
             // Warm the process-wide hash cache so the first image completes without a suspension.
-            assertTrue(fetchCompatImagePhash(http, urls[0].second).isSuccess)
+            assertTrue(fetchCompatImagePhash(http.http, urls[0].second).isSuccess)
             val got = linkedMapOf<String, String>()
-            val job = launch { collectCompatImagePhashes(http, urls, onComputed = { id, hash -> got[id] = hash }) }
+            val job = launch { collectCompatImagePhashes(http.http, urls, onComputed = { id, hash -> got[id] = hash }) }
             withTimeout(10_000) { secondEntered.await() }
             job.cancelAndJoin()
             assertEquals(setOf("1"), got.keys)
@@ -185,14 +180,14 @@ class CompatImagePhashCollectionTest {
         // in the calling coroutine and are saved in batches by a suspending callback.
         val inFlight = java.util.concurrent.atomic.AtomicInteger()
         val maxInFlight = java.util.concurrent.atomic.AtomicInteger()
-        val http = HttpClient(MockEngine {
+        val http = FakeHttp(HttpStack.OkHttp) {
             val now = inFlight.incrementAndGet()
             maxInFlight.accumulateAndGet(now) { a, b -> maxOf(a, b) }
             try {
                 delay(200)
-                respond(png, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+                respond(png, 200, mapOf("Content-Type" to "image/png"))
             } finally { inFlight.decrementAndGet() }
-        })
+        }
         try {
             val missing = candidates(6).map { (id, url) -> id to url.replace("/$id.png", "/c$id.png") }
             val urlById = missing.toMap()
@@ -201,7 +196,7 @@ class CompatImagePhashCollectionTest {
             val saved = linkedMapOf<String, String>()
             val progress = mutableListOf<Int>()
             collectCompatImagePhashesConcurrently(
-                httpClient = http,
+                httpClient = http.http,
                 candidates = missing,
                 batchTimeoutMillis = 20_000,
                 publishEvery = 1,
@@ -228,19 +223,19 @@ class CompatImagePhashCollectionTest {
             val posts = urls.mapIndexed { index, (id, url) ->
                 CompatPostSnapshot(index, id, timestamp = "", messageHtml = "", imageUrl = url)
             } + CompatPostSnapshot(3, "4", timestamp = "", messageHtml = "", imageUrl = urls[0].second)
-            val phash = fetchCompatImagePhash(http, urls[0].second).getOrThrow()
+            val phash = fetchCompatImagePhash(http.http, urls[0].second).getOrThrow()
             val rule = CompatNgRule(id = "r", kind = CompatNgKind.THREAD_IMAGE_PHASH, scopeKey = "",
                 normalizedValue = phash, createdAtEpochMillis = 0L)
             val saved = linkedMapOf<String, String>()
-            val hidden = compatImagePhashHiddenPostNos(http, posts, listOf(rule), 0, recordingStore(saved))
+            val hidden = compatImagePhashHiddenPostNos(http.http, posts, listOf(rule), 0, recordingStore(saved))
             assertEquals(setOf("1", "2", "3", "4"), hidden)
             assertEquals(urls.map { compatImagePhashCachePreferenceKey(it.second) }.toSet(), saved.keys)
 
             // A second pass is served from the persisted hashes: no request reaches the network.
-            val offline = HttpClient(MockEngine { error("must not fetch") })
+            val offline = FakeHttp(HttpStack.OkHttp) { error("must not fetch") }
             val stored = saved.toMap()
             val saved2 = linkedMapOf<String, String>()
-            val again = compatImagePhashHiddenPostNos(offline, posts, listOf(rule), 0, recordingStore(saved2, stored))
+            val again = compatImagePhashHiddenPostNos(offline.http, posts, listOf(rule), 0, recordingStore(saved2, stored))
             assertEquals(setOf("1", "2", "3", "4"), again)
             assertTrue(saved2.isEmpty())
             offline.close()

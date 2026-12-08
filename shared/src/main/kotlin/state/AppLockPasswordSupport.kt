@@ -8,13 +8,23 @@ private const val APP_LOCK_SALT_MAX_LENGTH = 64
 
 internal const val APP_LOCK_PASSWORD_MIN_LENGTH = 4
 
+/**
+ * Owner 2026-12-07 (external review): stored in place of the hash when a damaged settings file lost it. The lock stays
+ * set for everything that asks (snapshots, notifications, the stop screen); its screen asks for the device's screen
+ * lock and then a new password instead of the old one. No password matches it.
+ */
+internal const val APP_LOCK_DEVICE_CREDENTIAL_MARKER = "device-credential-v1:"
+
+internal fun isAppLockDeviceCredentialMarker(hash: String?): Boolean = hash?.trim() == APP_LOCK_DEVICE_CREDENTIAL_MARKER
+
 internal fun sanitizeAppLockPasswordHash(raw: String?): String? {
     if (raw == null || raw.length > APP_LOCK_PASSWORD_HASH_MAX_LENGTH) return null
     val trimmed = raw.trim()
     if (trimmed.isBlank()) return null
+    if (trimmed == APP_LOCK_DEVICE_CREDENTIAL_MARKER) return trimmed
     return trimmed.takeIf {
-        it.startsWith("$APP_LOCK_PASSWORD_HASH_PREFIX:") &&
-            it.count { character -> character == ':' } == 2
+        (it.startsWith("$APP_LOCK_PASSWORD_HASH_PREFIX:") && it.count { character -> character == ':' } == 2) ||
+            parsePbkdf2AppLockHash(it) != null
     }
 }
 
@@ -34,6 +44,8 @@ internal fun verifyAppLockPassword(
 ): Boolean {
     if (!isValidAppLockPassword(password)) return false
     val sanitized = sanitizeAppLockPasswordHash(storedHash) ?: return false
+    if (sanitized == APP_LOCK_DEVICE_CREDENTIAL_MARKER) return false
+    if (sanitized.startsWith("$APP_LOCK_PBKDF2_PREFIX:")) return verifyPbkdf2AppLockPassword(password, sanitized)
     val parts = sanitized.split(':')
     if (parts.size != 3 || parts[0] != APP_LOCK_PASSWORD_HASH_PREFIX) return false
     val salt = parts[1]
@@ -42,6 +54,9 @@ internal fun verifyAppLockPassword(
     val actualDigest = sha256Hex("$salt:$password")
     return constantTimeEquals(actualDigest, expectedDigest)
 }
+
+internal fun isLegacyAppLockPasswordHash(storedHash: String?): Boolean =
+    sanitizeAppLockPasswordHash(storedHash)?.startsWith("$APP_LOCK_PASSWORD_HASH_PREFIX:") == true
 
 internal fun isValidAppLockPassword(password: String): Boolean {
     return password.length in APP_LOCK_PASSWORD_MIN_LENGTH..APP_LOCK_PASSWORD_MAX_LENGTH

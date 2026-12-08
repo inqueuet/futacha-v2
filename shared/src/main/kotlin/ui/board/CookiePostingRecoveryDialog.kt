@@ -9,7 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -94,7 +93,6 @@ internal fun CookiePostingRecoveryDialog(
 
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("cookie_recovery", "Cookie復旧案内を閉じる")
             onDismiss()
         },
         title = { Text(guidance.title) },
@@ -102,7 +100,6 @@ internal fun CookiePostingRecoveryDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    AnalyticsTracker.uiControl("cookie_recovery", "Cookie管理を開く")
                     onOpenCookieManager()
                 },
                 enabled = state !is CookiePostingRecoveryDialogState.Loading
@@ -112,7 +109,6 @@ internal fun CookiePostingRecoveryDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("cookie_recovery", "Cookie復旧案内を閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")

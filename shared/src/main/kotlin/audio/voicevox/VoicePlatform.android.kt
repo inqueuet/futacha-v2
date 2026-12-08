@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 internal val voiceNativeDispatcher: CoroutineDispatcher by lazy {
     Executors.newSingleThreadExecutor { task -> Thread(task, "FutachaVoicevox").apply { isDaemon = true } }.asCoroutineDispatcher()
 }
-internal fun createVoicePlatform(context: Any?): VoicePlatform = AndroidVoicePlatform(requireNotNull(context as? Context).applicationContext)
+internal fun createVoicePlatform(context: Context?): VoicePlatform = AndroidVoicePlatform(requireNotNull(context).applicationContext)
 
 private class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
     override val available: Boolean get() = Build.VERSION.SDK_INT >= 29 && Process.is64Bit()

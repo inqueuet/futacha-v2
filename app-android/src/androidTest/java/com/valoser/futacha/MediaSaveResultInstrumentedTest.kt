@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,10 +18,6 @@ import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
 import com.valoser.futacha.shared.ui.board.ThreadScreen
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Rule
@@ -32,7 +30,7 @@ class MediaSaveResultInstrumentedTest {
     private val fs = createFileSystem(context)
     private val root = "private/media_save_ui_${System.nanoTime()}"
     private var loader: ImageLoader? = null
-    private var client: HttpClient? = null
+    private var client: FakeHttp? = null
 
     @After fun close() {
         rule.runOnUiThread { rule.activity.setContent {} }
@@ -61,7 +59,7 @@ class MediaSaveResultInstrumentedTest {
             override suspend fun getThreadContent(board: String, threadId: String) = ThreadPageContent(page)
             override suspend fun getThreadContentByUrl(threadUrl: String) = ThreadPageContent(page)
         }
-        val http = HttpClient(MockEngine { respond("missing", HttpStatusCode.NotFound) }).also { client = it }
+        val http = FakeHttp(HttpStack.OkHttp) { respond("missing", status = 404) }.also { client = it }
         val images = ImageLoader(context).also { loader = it }
         val destination = if (requireFolder) "Documents" else fs.resolveAbsolutePath("$root/export")
         rule.runOnUiThread {
@@ -71,7 +69,7 @@ class MediaSaveResultInstrumentedTest {
                         ThreadScreen(
                             board = BoardSummary("save-ui-test", "保存テスト", "test", "https://save-test.invalid/b/", ""),
                             history = emptyList(), threadId = "123", threadTitle = "保存テスト", initialReplyCount = 0,
-                            repository = repository, httpClient = http, fileSystem = fs,
+                            repository = repository, httpClient = http?.http, fileSystem = fs,
                             preferencesState = ScreenPreferencesState("test", manualSaveDirectory = destination,
                                 manualSaveLocation = SaveLocation.Path(destination), resolvedManualSaveDirectory = destination),
                             onBack = {}
@@ -84,6 +82,9 @@ class MediaSaveResultInstrumentedTest {
         rule.onNodeWithContentDescription("添付画像").performClick()
         rule.onNodeWithContentDescription("プレビューを閉じる").assertIsDisplayed()
         rule.onNodeWithText("保存", useUnmergedTree = true).performClick()
+        // Since 2eb2491 an image save first asks where to (photos or file); these tests save to the file destination.
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("ファイルに保存").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("ファイルに保存").performClick()
     }
 
     @Test fun firstSaveSelectsFolderAndContinuesWithoutAnotherSaveTap() {

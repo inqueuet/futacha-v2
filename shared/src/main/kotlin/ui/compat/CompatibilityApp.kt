@@ -8,7 +8,6 @@
 package com.valoser.futacha.shared.ui.compat
 
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import coil3.network.ktor3.asNetworkClient
 import com.valoser.futacha.shared.compat.compatTabProtectionKey
 import com.valoser.futacha.shared.compat.isCompatTabProtected
 import com.valoser.futacha.shared.compat.BoardSite
@@ -162,6 +161,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -180,8 +180,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -277,7 +275,7 @@ import com.valoser.futacha.shared.compat.appliesToThreadImage
 import com.valoser.futacha.shared.compat.compatThreadImageNgScopeKey
 import com.valoser.futacha.shared.compat.compatCatalogMatchedWords
 import com.valoser.futacha.shared.compat.compatCatalogManagementDisplayValue
-import com.valoser.futacha.shared.compat.compatCatalogManagementKinds
+import com.valoser.futacha.shared.compat.compatCatalogBulkDeleteIds
 import com.valoser.futacha.shared.compat.compatCatalogManagementRules
 import com.valoser.futacha.shared.compat.compatCatalogRefuseDisplayText
 import com.valoser.futacha.shared.compat.compatCatalogRulesForBoard
@@ -378,7 +376,6 @@ import com.valoser.futacha.shared.ui.clearHistory
 import com.valoser.futacha.shared.ui.dismissHistoryEntries
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
 import com.valoser.futacha.shared.ui.findModernHistoryEntriesFor
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.compat.compatPostActionCandidates
 import com.valoser.futacha.shared.compat.compatReferencePostContextLabels
 import com.valoser.futacha.shared.compat.compatQuickQuoteText
@@ -486,8 +483,8 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.ui.util.ThreadDrawerBackGestureHandler
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.addPlatformImageComponents
@@ -500,10 +497,9 @@ import com.valoser.futacha.shared.ui.board.buildCatalogItemLazyKeys
 import com.valoser.futacha.shared.ui.util.platformSystemGestureExclusion
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.util.isLegacyCompatImeBackBehavior
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -551,6 +547,11 @@ private const val COMPAT_PHASH_REQUEST_TIMEOUT_MILLIS = 3_000L
 private const val COMPAT_PHASH_BATCH_TIMEOUT_MILLIS = 15_000L
 private const val COMPAT_PHASH_SAVE_BATCH = 16
 private const val COMPAT_READ_ALOUD_TIMER_TICK_MILLIS = 5_000L
+/** How long read-aloud waits for new replies to pass the display filtering after a reload brought them. */
+private const val COMPAT_READ_ALOUD_FILTER_WAIT_MILLIS = 5_000L
+
+/** Read-aloud's reload brought replies past the last one spoken ([cursor] indexes the thread's posts). */
+internal fun compatReadAloudReloadBroughtNewPosts(loadedPostCount: Int, cursor: Int): Boolean = loadedPostCount > cursor
 private const val COMPAT_CLOSED_BATCH_DEADLINE_RECHECK_MILLIS = 1_000L
 private val COMPAT_THREAD_PLATFORM_AI_ACTIONS = setOf(
     FutachaAiAction.RefreshCurrentThread,
@@ -599,7 +600,7 @@ fun CompatibilityApp(
     repository: BoardRepository?,
     stateStore: AppStateStore? = null,
     historyAutoSavedThreadRepository: SavedThreadRepository? = null,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     fileSystem: FileSystem? = null,
     cookieRepository: CookieRepository? = null,
     savedThreadRepository: SavedThreadRepository? = null,
@@ -623,6 +624,8 @@ fun CompatibilityApp(
     onExitApplication: () -> Unit
 ) {
     val platformContext = LocalPlatformContext.current
+    // NetworkFetcher.Factory(networkClient) is the only way to route Coil through the shared client.
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
     val effectiveImageLoader = imageLoader ?: remember(platformContext, httpClient) {
         // CompatibilityApp is also used directly by host/instrumentation tests.
         // Keep that supported without requiring every caller to know about the
@@ -631,7 +634,7 @@ fun CompatibilityApp(
             .serviceLoaderEnabled(false)
             .components {
                 addPlatformImageComponents()
-                httpClient?.let { client -> add(coil3.network.NetworkFetcher.Factory(networkClient = { com.valoser.futacha.shared.ui.image.CacheOnlyAwareNetworkClient(client.asNetworkClient()) })) }
+                httpClient?.let { com.valoser.futacha.shared.network.coilNetworkClientOver(it) }?.let { client -> add(coil3.network.NetworkFetcher.Factory(networkClient = { com.valoser.futacha.shared.ui.image.CacheOnlyAwareNetworkClient(client) })) }
             }
             .build()
     }
@@ -692,7 +695,7 @@ private fun CompatibilityAppContent(
     repository: BoardRepository?,
     stateStore: AppStateStore? = null,
     historyAutoSavedThreadRepository: SavedThreadRepository? = null,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     fileSystem: FileSystem? = null,
     cookieRepository: CookieRepository? = null,
     savedThreadRepository: SavedThreadRepository? = null,
@@ -723,7 +726,9 @@ private fun CompatibilityAppContent(
     val importedHistoryRepository = remember(fileSystem) {
         buildImportedHistoryRepository(fileSystem)
     }
-    var state by remember { mutableStateOf(CompatibilityWorkspaceState()) }
+    // The workspace and the store copies live in a ViewModel owned by this screen (11-5C): one per composition, as before.
+    val workspaceModel = rememberCompatWorkspaceViewModel()
+    var state by workspaceModel::state
     val isAppUnlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
     // Command handling reads the lock outside composition: Android pauses
     // recomposition after ON_STOP, so [isAppUnlocked] stays stale (C-1).
@@ -733,13 +738,13 @@ private fun CompatibilityAppContent(
             setContentVisible(true)
         }
     }
-    var boards by remember { mutableStateOf<List<CompatBoard>>(emptyList()) }
-    var boardsLoaded by remember { mutableStateOf(false) }
-    var histories by remember { mutableStateOf<List<CompatHistoryEntry>>(emptyList()) }
-    var historiesLoaded by remember { mutableStateOf(false) }
-    var workspaceLoaded by remember { mutableStateOf(false) }
-    var preferences by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var preferencesLoaded by remember { mutableStateOf(false) }
+    var boards by workspaceModel::boards
+    var boardsLoaded by workspaceModel::boardsLoaded
+    var histories by workspaceModel::histories
+    var historiesLoaded by workspaceModel::historiesLoaded
+    var workspaceLoaded by workspaceModel::workspaceLoaded
+    var preferences by workspaceModel::preferences
+    var preferencesLoaded by workspaceModel::preferencesLoaded
     var changeLogChecked by remember { mutableStateOf(false) }
     // Parsed once per stored value: a fresh list on every recomposition made
     // CompatCatalogScreen/CompatThreadScreen impossible to skip.
@@ -750,8 +755,8 @@ private fun CompatibilityAppContent(
     var catalogSelectorOpen by rememberSaveable { mutableStateOf(false) }
     var catalogExplicitOpen by remember { mutableStateOf(false) }
     var threadSelectorOpen by rememberSaveable { mutableStateOf(false) }
-    var ngRules by remember { mutableStateOf<List<CompatNgRule>>(emptyList()) }
-    var toolbarRefreshToken by remember { mutableStateOf(0L) }
+    var ngRules by workspaceModel::ngRules
+    var toolbarRefreshToken by remember { mutableLongStateOf(0L) }
     // Threads created per board: a catalog placement made before one no longer applies (L37).
     var createdThreadTokens by remember { mutableStateOf(emptyMap<String, Long>()) }
     var toolbarLoad by remember(store) { mutableStateOf(CompatToolbarLoadResult()) }
@@ -772,7 +777,7 @@ private fun CompatibilityAppContent(
     val latestThreadScrollAnchors = remember { mutableMapOf<String, ScrollAnchor>() }
     var previousCompatHost by remember { mutableStateOf<CompatHost?>(null) }
     val threadReturn = remember { CompatThreadReturnTracker() }
-    var threadRefreshToken by remember { mutableStateOf(0L) }
+    var threadRefreshToken by remember { mutableLongStateOf(0L) }
     val pendingPostRefreshTabs = remember { mutableSetOf<String>() }
     var scrollToBottomRequest by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var pendingUnregisteredDeepLink by remember { mutableStateOf<CompatUnregisteredThreadRequest?>(null) }
@@ -1406,15 +1411,8 @@ private fun CompatibilityAppContent(
     // the parent before the nested search callback, which skips the reference app-style
     // IME/focus/close stages.  The thread surface installs its own fallback
     // below, after its search/quote handlers.
-    val compatibilityWorkspaceOwnsIosLeftEdge = when (state.host) {
-        CompatHost.Main,
-        is CompatHost.Catalog,
-        is CompatHost.ThreadWorkspace -> true
-        else -> false
-    }
-    PlatformBackHandler(
-        enabled = state.host !is CompatHost.ThreadWorkspace,
-        iosEdgeGestureEnabled = !compatibilityWorkspaceOwnsIosLeftEdge
+    BackHandler(
+        enabled = state.host !is CompatHost.ThreadWorkspace
     ) {
         // The toolbar editor persists each change immediately, but the screen
         // behind it must also re-read the toolbar when Android's system Back
@@ -1555,7 +1553,7 @@ private fun CompatibilityAppContent(
             store = store, repository = repository,
             onDismiss = { watcherManagerOpen = false; refreshExternalWatcher() },
             onResultsChanged = ::refreshExternalWatcher,
-            onOpenExternal = if (isAndroid()) ({ externalWatcher.openManager() }) else null,
+            onOpenExternal = { externalWatcher.openManager() },
             onOpenHelp = {
                 watcherManagerOpen = false
                 dispatch(CompatibilityEvent.OpenHost(CompatHost.Help(state.host)))
@@ -2583,7 +2581,11 @@ private fun CompatibilityAppContent(
         // A barely visible color keeps Material's dismissible Scrim in the
         // hit-test tree; fully transparent is treated as absent on Android.
         scrimColor = Color.Black.copy(alpha = 0.001f),
-        drawerContent = { renderCompatibilityDrawer() }
+        drawerContent = {
+            val drawerVisible = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open ||
+                drawerState.isAnimationRunning
+            CompositionLocalProvider(LocalCompatDrawerVisible provides drawerVisible) { renderCompatibilityDrawer() }
+        }
     ) {
         val activeToolbarSurface = when (state.host) {
             is CompatHost.Catalog -> CompatToolbarSurface.CATALOG
@@ -2711,7 +2713,8 @@ private fun CompatibilityAppContent(
                         state = state.copy(tabs = previousTabs.prependCompatTab(durableTab))
                         scope.launch {
                             try {
-                                store.openTab(durableTab, entry.takeIf { navigate })
+                                // 「タブに追加する」 keeps the tab the person is on selected (audit2 S17A-02).
+                                store.openTab(durableTab, entry.takeIf { navigate }, select = navigate)
                                 if (navigate) {
                                     dispatch(CompatibilityEvent.OpenThread(tab.key, CompatThreadOrigin.CATALOG))
                                 }
@@ -2853,8 +2856,14 @@ private fun CompatibilityAppContent(
             }
             is CompatHost.ThreadWorkspace -> {
                 val tab = state.tabs.firstOrNull { it.key == state.activeTabKey }
+                // Back from this thread's own viewer, gallery, settings, help, editor or post screen: not a visit.
+                // Recording it again lifted a history deletion made meanwhile (audit2 S17A-01). Taken here, during
+                // composition: inside the effect the SideEffect below has already moved the tracker on.
+                val visitRecordSuppressed = remember(tab?.key) {
+                    tab != null && threadReturn.returnsWithoutOpening(tab.key)
+                }
                 LaunchedEffect(tab?.key) {
-                    tab?.let { visibleTab ->
+                    tab?.takeUnless { visitRecordSuppressed }?.let { visibleTab ->
                         val visit = visibleTab.toVisitedHistoryEntry(Clock.System.now().toEpochMilliseconds())
                         persistStoreSafely("history visit") {
                             // Opened again here: the AppState modes forget its deletion as well (plan 1-5), whatever
@@ -3556,18 +3565,7 @@ private fun CompatibilityAppContent(
                         } ?: Result.failure(IllegalStateException("通信エラー"))
                         boardUpdateNotice = result.fold(
                             onSuccess = { "更新しました" },
-                            onFailure = { failure ->
-                                failure.message
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?.let { message ->
-                                        if (message.contains("timeout", ignoreCase = true)) {
-                                            "通信タイムアウト"
-                                        } else {
-                                            message
-                                        }
-                                    }
-                                    ?: "通信エラー"
-                            }
+                            onFailure = ::compatBoardMenuUpdateFailureNotice
                         )
                     }
                 }
@@ -3971,7 +3969,7 @@ private fun CompatCatalogScreen(
     tabs: List<CompatTab>,
     activeTabKey: String?,
     repository: BoardRepository?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     archiveBaseUrl: String?,
     archiveSearchHistory: List<String>,
     archiveSearchNoticeHidden: Boolean,
@@ -4039,7 +4037,7 @@ private fun CompatCatalogScreen(
     var layoutSwitchLoading by remember(board.key) { mutableStateOf(false) }
     var layoutSwitchGeneration by remember(board.key) { mutableIntStateOf(0) }
     var lastUpdatedAtEpochMillis by remember(board.key) { mutableStateOf<Long?>(null) }
-    var lastSnapshotRevision by remember(board.key) { mutableStateOf(0L) }
+    var lastSnapshotRevision by remember(board.key) { mutableLongStateOf(0L) }
     var catalogHistoryGeneration by remember(board.key) { mutableIntStateOf(0) }
     var catalogRefreshGeneration by remember(board.key) { mutableIntStateOf(0) }
     var error by remember(board.key) { mutableStateOf<String?>(null) }
@@ -4914,7 +4912,7 @@ private fun CompatCatalogScreen(
         onPlatformAiCommandConsumed(command)
     }
     // An open drawer takes the back first; the app's Back closes it (L63: the search was closed first).
-    PlatformBackHandler(enabled = searchActive && !isDrawerOpen, iosEdgeGestureEnabled = false) {
+    BackHandler(enabled = searchActive && !isDrawerOpen) {
         searchActive = false
         searchQuery = ""
     }
@@ -5007,7 +5005,7 @@ private fun CompatCatalogScreen(
         CompatToolbarCommand("drawer", compatToolbarArtwork(CompatToolbarSurface.CATALOG, "drawer"), "ドロワーを開く", onClick = onOpenDrawer)
     )
     droppedDialogItems?.let { dropped ->
-        PlatformBackHandler { droppedDialogItems = null }
+        BackHandler { droppedDialogItems = null }
         CompatDroppedCatalogScreen(
             boardName = board.name,
             entries = dropped,
@@ -5116,6 +5114,9 @@ private fun CompatCatalogScreen(
                 buildCatalogItemLazyKeys(board.key, displayedItems)
             }
             val volumeKeyOwner = remember(board.key) { Any() }
+            // Read when the key is pressed: the handler outlives the list it was registered with (audit2 S17B-02: it held
+            // the first, empty list, so every press went back to the top).
+            val latestDisplayedCount by rememberUpdatedState(displayedItems.size)
             DisposableEffect(catalogVolumeKeyAction, catalogLayout, board.key) {
                 CompatVolumeKeyBus.register(volumeKeyOwner) { key ->
                     if (catalogVolumeKeyAction !in setOf("スクロール", "1画面分スクロール", "screen")) {
@@ -5124,14 +5125,20 @@ private fun CompatCatalogScreen(
                         scope.launch {
                             val upward = key == CompatVolumeKey.UP
                             if (catalogLayout == CompatCatalogLayout.GRID) {
-                                val page = catalogGridState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-                                val target = (catalogGridState.firstVisibleItemIndex + if (upward) -page else page)
-                                    .coerceIn(0, (displayedItems.size - 1).coerceAtLeast(0))
+                                val target = compatVolumeKeyScrollTarget(
+                                    catalogGridState.firstVisibleItemIndex,
+                                    catalogGridState.layoutInfo.visibleItemsInfo.size,
+                                    upward,
+                                    latestDisplayedCount
+                                )
                                 catalogGridState.animateScrollToItem(target)
                             } else {
-                                val page = catalogListState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-                                val target = (catalogListState.firstVisibleItemIndex + if (upward) -page else page)
-                                    .coerceIn(0, (displayedItems.size - 1).coerceAtLeast(0))
+                                val target = compatVolumeKeyScrollTarget(
+                                    catalogListState.firstVisibleItemIndex,
+                                    catalogListState.layoutInfo.visibleItemsInfo.size,
+                                    upward,
+                                    latestDisplayedCount
+                                )
                                 catalogListState.animateScrollToItem(target)
                             }
                         }
@@ -5451,7 +5458,6 @@ private fun CompatCatalogScreen(
                 else -> catalogRules.filter { it.kind == kind }
             }
         }
-        val managedKinds = compatCatalogManagementKinds(kind)
         CompatNgRuleManagementDialog(
             title = when (kind) {
                 CompatNgKind.CATALOG_THREAD -> "NGスレッド"
@@ -5481,12 +5487,14 @@ private fun CompatCatalogScreen(
             },
             onDeleteAll = { rulesToDelete ->
                 launchCatalogStoreSafely("catalog NG bulk deletion") {
-                    val deleteTargets = if (referenceKind != null) {
-                        ngRules.filter { it.kind in managedKinds }
+                    // Only what the dialog listed: selecting every rule of the kind also removed other
+                    // boards' rules that were never shown (audit2 S17B-01).
+                    val deleteIds = if (referenceKind != null) {
+                        compatCatalogBulkDeleteIds(rulesToDelete, board.key, kind)
                     } else {
-                        rulesToDelete
+                        rulesToDelete.map(CompatNgRule::id)
                     }
-                    store.deleteNgRules(deleteTargets.map(CompatNgRule::id))
+                    store.deleteNgRules(deleteIds)
                 }
             },
             onEdit = { rule, value, allBoards, memo, isRegex ->
@@ -5872,7 +5880,7 @@ private fun CompatThreadScreen(
     isDrawerOpen: Boolean = false,
     onDrawerGestureAvailabilityChanged: (Boolean) -> Unit,
     repository: BoardRepository?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     cookieRepository: CookieRepository?,
     toolbarRefreshToken: Long = 0L,
     initialToolbarItems: List<CompatToolbarItem>? = null,
@@ -5929,7 +5937,6 @@ private fun CompatThreadScreen(
     val deleteKeyBoardUrl = com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrl(tab.canonicalUrl)?.canonicalBoardUrl.orEmpty()
     val storedPostDeleteKey = rememberCompatPostDeleteKey(preferences, stateStore, deleteKeyBoardUrl)
     val scope = rememberCoroutineScope()
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
     // Do not seed LazyListState from the persisted anchor while the thread is
     // still empty. Compose clamps that provisional index to zero when the
     // first snapshot arrives, which made restoration intermittent. The
@@ -5942,7 +5949,7 @@ private fun CompatThreadScreen(
     val pagerOffset = remember(tab.key) { Animatable(0f) }
     var pagerDragUpdateJob by remember(tab.key) { mutableStateOf<Job?>(null) }
     val tapPager = remember(tab.key) { CompatTapPager() }
-    var pagerWidthPx by remember(tab.key) { mutableStateOf(0) }
+    var pagerWidthPx by remember(tab.key) { mutableIntStateOf(0) }
     val tabIndex = tabs.indexOfFirst { it.key == tab.key }
     val previousTab = tabs.getOrNull(tabIndex - 1)
     val nextTab = tabs.getOrNull(tabIndex + 1)
@@ -6063,9 +6070,6 @@ private fun CompatThreadScreen(
         ?.filter(Char::isDigit)?.toIntOrNull()?.coerceIn(1, 30) ?: 5
     val autoScrollSpeedMillis = preferences.compatPreferenceValue("thread", "autoScrollSpeed", "自動スクロール速度")
         ?.filter(Char::isDigit)?.toLongOrNull()?.coerceIn(10L, 200L) ?: 50L
-    val manualSaveLocation = parseCompatSaveLocation(
-        preferences.compatPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
-    )
     val manuallyMarkedNos = remember(preferences[com.valoser.futacha.shared.compat.MANUAL_POST_MARKS_KEY], tab.canonicalUrl) {
         com.valoser.futacha.shared.compat.decodeManualPostMarks(preferences[com.valoser.futacha.shared.compat.MANUAL_POST_MARKS_KEY])
             .filter { it.threadUrl == com.valoser.futacha.shared.compat.manualMarkThreadUrl(tab.canonicalUrl) }.mapTo(mutableSetOf()) { it.postNo }
@@ -6113,7 +6117,7 @@ private fun CompatThreadScreen(
         boardUrl = BoardUrlResolver.resolveBoardBaseUrl(tab.originalUrl)
     )
     var openingNotice by remember(tab.key) { mutableStateOf<String?>(null) }
-    var aiRetry by remember(tab.key) { mutableStateOf(0) }
+    var aiRetry by remember(tab.key) { mutableIntStateOf(0) }
     var visiblePosts by remember(tab.key) {
         mutableStateOf<List<CompatPostSnapshot>>(emptyList())
     }
@@ -6144,29 +6148,29 @@ private fun CompatThreadScreen(
     LaunchedEffect(openingNotice, openingNoticeShown) {
         if (openingNoticeShown) { delay(5000); openingNotice = null }
     }
+    // audit2 S17C-02: 削除, del, そうだね and NG registration outlive this screen (they ran in its scope, so Back right
+    // after 送信 cancelled them part way); their result goes to this screen while it is shown, else to a notice.
+    val outlivingWork = remember(tab.key, longRunningScope) {
+        CompatThreadOutlivingWork(longRunningScope, showOnScreen = { error = it }, showNotice = { onSaveNotice(it) })
+    }
+    DisposableEffect(outlivingWork) {
+        outlivingWork.screenShown = true
+        onDispose { outlivingWork.screenShown = false }
+    }
     fun launchThreadStoreSafely(
         operation: String,
         userMessage: String = COMPAT_THREAD_STORE_FAILURE_MESSAGE,
         block: suspend () -> Unit
     ) {
-        scope.launch {
-            try {
-                block()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                Logger.e("CompatibilityThread", "$operation failed", failure)
-                error = "$userMessage: ${failure.message.orEmpty()}"
-            }
-        }
+        outlivingWork.launchStore(operation, userMessage, block)
     }
     val searchActiveState = rememberSaveable(tab.key) { mutableStateOf(false) }
     var searchActive by searchActiveState
     var searchQuery by rememberSaveable(tab.key) { mutableStateOf("") }
-    var searchMatchIndex by rememberSaveable(tab.key) { mutableStateOf(0) }
+    var searchMatchIndex by rememberSaveable(tab.key) { mutableIntStateOf(0) }
     // Not saved, so a restored screen jumps to its saved hit once.
     val searchJumpTracker = remember(tab.key) { CompatSearchJumpTracker() }
-    val searchBackDismissStagesState = rememberSaveable(tab.key) { mutableStateOf(2) }
+    val searchBackDismissStagesState = rememberSaveable(tab.key) { mutableIntStateOf(2) }
     var searchBackDismissStages by searchBackDismissStagesState
     // These are observations of the current IME window, not user state.  Do
     // not restore them with the search query: after state restoration the old
@@ -6183,16 +6187,14 @@ private fun CompatThreadScreen(
     // must not become a new navigation level or alter the tab history.
     val replyPopupPostsState = remember(tab.key) { mutableStateOf<List<CompatPostSnapshot>>(emptyList()) }
     var replyPopupPosts by replyPopupPostsState
-    val replyPopupAnchorYState = remember(tab.key) { mutableStateOf(0) }
+    val replyPopupAnchorYState = remember(tab.key) { mutableIntStateOf(0) }
     var replyPopupAnchorY by replyPopupAnchorYState
     // LazyListInfo offsets are viewport-relative; PopupWindow coordinates are
     // window-relative in the reference app. Keep the Scaffold content inset.
-    val threadContentTopPxState = remember(tab.key) { mutableStateOf(0) }
+    val threadContentTopPxState = remember(tab.key) { mutableIntStateOf(0) }
     var threadContentTopPx by threadContentTopPxState
     val contextPostState = remember(tab.key) { mutableStateOf<CompatPostSnapshot?>(null) }
     var contextPost by contextPostState
-    val reportPostState = remember(tab.key) { mutableStateOf<CompatPostSnapshot?>(null) }
-    var reportPost by reportPostState
     val delPostState = remember(tab.key) { mutableStateOf<CompatPostSnapshot?>(null) }
     var delPost by delPostState
     val selectionStateHolder = remember(tab.key) { mutableStateOf<CompatPostSelectionState?>(null) }
@@ -6268,7 +6270,7 @@ private fun CompatThreadScreen(
     val autoScrollingState = remember(tab.key) { mutableStateOf(false) }
     var autoScrolling by autoScrollingState
     var autoScrollTouchGeneration by remember(tab.key) { mutableIntStateOf(0) }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val openExternalUrl = rememberUrlLauncher()
@@ -6280,29 +6282,28 @@ private fun CompatThreadScreen(
     val compatWifiConnected = isCompatWifiConnected(platformContext)
 
     fun sendPostReport(post: CompatPostSnapshot, alsoNg: Boolean = false) {
-        scope.launch {
+        outlivingWork.launch {
             if (alsoNg) {
-                error = com.valoser.futacha.shared.ui.board.sendReportAndOptionalNg(true,
+                com.valoser.futacha.shared.ui.board.sendReportAndOptionalNg(true,
                     send = {
                         checkNotNull(repository) { "通信機能を初期化できませんでした" }
                             .requestDeletion(tab.originalUrl, tab.threadNo, post.postNo, "110")
                     },
-                    registerNg = { com.valoser.futacha.shared.ui.board.registerReportedPostNg(store, tab.key, post.postNo) },
-                    reviewCompliance = reviewComplianceEnabled)
+                    registerNg = { com.valoser.futacha.shared.ui.board.registerReportedPostNg(store, tab.key, post.postNo) })
+                    .let(outlivingWork::report)
                 return@launch
             }
-            if (repository == null) error = "通信機能を初期化できませんでした"
+            if (repository == null) outlivingWork.report("通信機能を初期化できませんでした")
             else runSuspendCatchingPreservingCancellation {
                 repository.requestDeletion(tab.originalUrl, tab.threadNo, post.postNo, "110")
             }
                 .onSuccess {
-                    error = if (reviewComplianceEnabled) "通報を送信しました" else "送信しました"
+                    outlivingWork.report("送信しました")
                 }
                 .onFailure {
-                    error = it.toCompatUserMessage(
-                        if (reviewComplianceEnabled) "通報を送信できませんでした"
-                        else "削除依頼を送信できませんでした"
-                    )
+                    outlivingWork.report(it.toCompatUserMessage(
+                        "削除依頼を送信できませんでした"
+                    ))
                 }
         }
     }
@@ -6896,7 +6897,7 @@ private fun CompatThreadScreen(
                         }
                             .onSuccess { queued ->
                                 if (queued.inserted || queued.sendableCount > 0) {
-                                    onArchiveReportEnqueued(queued.sendableCount)
+                                    onArchiveReportEnqueued(queued.dueCount)
                                 }
                             }
                     }
@@ -7077,7 +7078,15 @@ private fun CompatThreadScreen(
                         readAloudStatus = stoppedMessage
                         break
                     }
-                    if (speechSnapshot.posts.size <= readAloudCursor) {
+                    // Whether the reload brought new replies is read from the loaded snapshot: the speech snapshot is
+                    // replaced by another effect and still held the old count here, so every reload waited 30 s
+                    // before reading what had arrived (audit2 S17B-03). With new replies, wait (bounded) for the
+                    // display filtering to hand them over instead of reloading again.
+                    if (compatReadAloudReloadBroughtNewPosts(snapshot?.posts?.size ?: 0, readAloudCursor)) {
+                        withTimeoutOrNull(COMPAT_READ_ALOUD_FILTER_WAIT_MILLIS) {
+                            snapshotFlow { speechSnapshot.posts.size }.first { it > readAloudCursor }
+                        }
+                    } else {
                         for (remainingSeconds in 30 downTo 5 step 5) {
                             readAloudStatus = compatReadAloudReloadTimer(remainingSeconds)
                             delay(COMPAT_READ_ALOUD_TIMER_TICK_MILLIS)
@@ -7142,6 +7151,32 @@ private fun CompatThreadScreen(
         readAloudStatus = "一時停止中"
         readAloudDialogOpen = true
     }
+    // 9-4: the media session's buttons reach this thread while it reads or is paused.
+    com.valoser.futacha.shared.ui.ReadAloudMediaControlEffect(
+        key = tab.key,
+        state = {
+            val playing = when {
+                readingAloud -> true
+                readAloudStatus == "一時停止中" -> false
+                else -> null
+            }
+            playing?.let {
+                com.valoser.futacha.shared.audio.ReadAloudMediaControl.State(
+                    title = tab.title.takeIf { title -> title.isNotBlank() } ?: "読み上げ",
+                    boardName = tab.boardName,
+                    isPlaying = it,
+                    index = readAloudCursor,
+                    total = speechSnapshot.posts.size,
+                    threadUrl = tab.originalUrl.ifBlank { tab.canonicalUrl }.takeIf { url -> url.isNotBlank() }
+                )
+            }
+        },
+        onPlay = { if (!readingAloud) startReadAloud() },
+        onPause = { if (readingAloud) pauseReadAloud() },
+        onStop = { stopReadAloudByUser() },
+        onNext = { moveReadAloudCursor(1) },
+        onPrevious = { moveReadAloudCursor(-1) }
+    )
     val appUnlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
     LaunchedEffect(appUnlocked) { if (!appUnlocked) stopReadAloud() }
     val speechAppLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
@@ -7394,17 +7429,11 @@ private fun CompatThreadScreen(
             offset >= width * 0.25f -> latestPreviousTab.value
             else -> null
         }
-        val returnToCatalog = com.valoser.futacha.shared.ui.isIosReviewPlatform() &&
-            latestPreviousTab.value == null && offset >= width * 0.25f
         scope.launch {
             pagerDragUpdateJob?.cancel()
             pagerDragUpdateJob = null
             pagerOffset.snapTo(offset)
-            if (returnToCatalog) {
-                pagerOffset.animateTo(width, animationSpec = tween(180))
-                onBack()
-                pagerOffset.snapTo(0f)
-            } else if (target != null) {
+            if (target != null) {
                 pagerOffset.animateTo(
                     if (offset < 0f) -width else width,
                     animationSpec = tween(180)
@@ -7718,8 +7747,7 @@ private fun CompatThreadScreen(
         when (val target = compatHeaderTapTarget(compatHeaderText(post))) {
             is CompatHeaderTapTarget.Url -> openUrl(target.value)
             is CompatHeaderTapTarget.Email -> {
-                clipboard.setText(AnnotatedString(target.value))
-                error = "メールをコピーしました\n${target.value}"
+                clipboard.setText(target.value) { error = "メールをコピーしました\n${target.value}" }
             }
             null -> Unit
         }
@@ -7925,16 +7953,15 @@ private fun CompatThreadScreen(
     }
     // An open drawer takes the back first: these give way to the last handler, whose Back closes it (L63: the search
     // was closed first, and the drawer stayed).
-    PlatformBackHandler(
-        enabled = replyPopupPosts.isNotEmpty() && !isDrawerOpen,
-        iosEdgeGestureEnabled = false
+    BackHandler(
+        enabled = replyPopupPosts.isNotEmpty() && !isDrawerOpen
     ) {
         replyPopupPosts = emptyList()
     }
-    PlatformBackHandler(enabled = quoteStack.isNotEmpty() && !isDrawerOpen, iosEdgeGestureEnabled = false) {
+    BackHandler(enabled = quoteStack.isNotEmpty() && !isDrawerOpen) {
         quoteStack = quoteStack.dropLast(1)
     }
-    PlatformBackHandler(enabled = searchActive && !isDrawerOpen, iosEdgeGestureEnabled = false) {
+    BackHandler(enabled = searchActive && !isDrawerOpen) {
         when (searchBackDismissStages) {
             2 -> {
                 // API 26/29 can consume the first BACK in the platform IME without
@@ -7969,9 +7996,8 @@ private fun CompatThreadScreen(
             }
         }
     }
-    PlatformBackHandler(
-        enabled = (!searchActive && quoteStack.isEmpty()) || isDrawerOpen,
-        iosEdgeGestureEnabled = edgeSwipeGoesBack && !isDrawerOpen
+    BackHandler(
+        enabled = (!searchActive && quoteStack.isEmpty()) || isDrawerOpen
     ) {
         onBack()
     }
@@ -8264,7 +8290,7 @@ private fun CompatThreadScreen(
                                     val hasAdjacent = if (totalDx < 0f) {
                                         latestNextTab.value != null
                                     } else {
-                                        latestPreviousTab.value != null || com.valoser.futacha.shared.ui.isIosReviewPlatform()
+                                        latestPreviousTab.value != null
                                     }
                                     val resistance = if (hasAdjacent) 1f else 0.22f
                                     val width = pagerWidthPx.toFloat().coerceAtLeast(1f)
@@ -8776,7 +8802,6 @@ private fun CompatThreadScreen(
         saidaneExtractThreshold = saidaneExtractThreshold,
         threadPrivacyEnabled = threadPrivacyEnabled,
         threadPrivacyAlpha = threadPrivacyAlpha,
-        reviewComplianceEnabled = reviewComplianceEnabled,
         preferences = preferences,
         storedPostDeleteKey = storedPostDeleteKey,
         openUrl = openUrl,
@@ -8794,7 +8819,6 @@ private fun CompatThreadScreen(
         errorState = errorState,
         contextPostState = contextPostState,
         mediaContextPostState = mediaContextPostState,
-        reportPostState = reportPostState,
         delPostState = delPostState,
         deletePostState = deletePostState,
         deletePasswordState = deletePasswordState,
@@ -8807,16 +8831,13 @@ private fun CompatThreadScreen(
             repository = repository,
             preferences = preferences,
             storedPostDeleteKey = storedPostDeleteKey,
-            reviewComplianceEnabled = reviewComplianceEnabled,
-            scope = scope,
+            outlivingWork = outlivingWork,
             onOpenPostWithText = onOpenPostWithText,
             onHeaderLongClick = ::onHeaderLongClick,
-            errorState = errorState,
             snapshotState = snapshotState,
             contextPostState = contextPostState,
             selectionStateHolder = selectionStateHolder,
             ngPostState = ngPostState,
-            reportPostState = reportPostState,
             delPostState = delPostState,
             deletePostState = deletePostState,
             deletePasswordState = deletePasswordState,
@@ -8855,31 +8876,6 @@ private fun CompatThreadScreen(
             }
         ) }
     }
-    reportPost?.let { post ->
-        var alsoNg by remember(post.postNo) { mutableStateOf(false) }
-        FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { reportPost = null },
-            title = { Text("不適切な投稿を通報") },
-            text = {
-                Column {
-                    Text("No.${post.postNo} を不適切な投稿として、ふたば☆ちゃんねるの掲示板管理者へ通報します。")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(alsoNg, { alsoNg = it })
-                        Text("このレスをNGにも登録")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    reportPost = null
-                    sendPostReport(post, alsoNg)
-                }) { Text("通報する") }
-            },
-            dismissButton = {
-                TextButton(onClick = { reportPost = null }) { Text("キャンセル") }
-            }
-        ) }
-    }
     selectionState?.let { selection ->
         CompatThreadPostSelectionDialog(
             selection = selection,
@@ -8915,7 +8911,7 @@ private fun CompatThreadScreen(
                             ) displayValue else ""
                         )
                     )
-                    if (added) error = "$displayValue\n登録しました"
+                    if (added) outlivingWork.report("$displayValue\n登録しました")
                 }
                 ngPost = null
             }
@@ -8946,7 +8942,7 @@ private fun CompatThreadScreen(
                     deletePost = null
                     launchThreadStoreSafely("post deletion", "削除処理に失敗しました") {
                         store.saveCompatPostDeleteKey(stateStore, deleteKeyBoardUrl, password)
-                        if (repository == null) error = "通信機能を初期化できませんでした"
+                        if (repository == null) outlivingWork.report("通信機能を初期化できませんでした")
                         else runSuspendCatchingPreservingCancellation {
                             repository.deleteByUser(tab.originalUrl, tab.threadNo, post.postNo, password, imageOnly)
                         }
@@ -8963,7 +8959,7 @@ private fun CompatThreadScreen(
                                     snapshot = revised
                                     store.saveThreadSnapshot(revised)
                                 }
-                                error = if (imageOnly) "画像削除を送信しました" else "削除を送信しました"
+                                outlivingWork.report(if (imageOnly) "画像削除を送信しました" else "削除を送信しました")
                                 // The reference client follows the deletion request with a
                                 // fresh response replacement. Bypass the compatibility cache
                                 // so the local optimistic replacement is reconciled with the
@@ -8973,7 +8969,7 @@ private fun CompatThreadScreen(
                                     load(manual = true, bypassCache = true)
                                 }
                             }
-                            .onFailure { error = it.toCompatUserMessage("削除できませんでした") }
+                            .onFailure { outlivingWork.report(it.toCompatUserMessage("削除できませんでした")) }
                     }
                 }) { Text("送信する") }
             },
@@ -9002,7 +8998,6 @@ private fun CompatThreadScreen(
             preferences = preferences,
             fileSystem = fileSystem,
             mediaSaver = mediaSaver,
-            manualSaveLocation = manualSaveLocation,
             withSaveDestination = withSaveDestination,
             scope = scope,
             saveCoroutineScope = longRunningScope,
@@ -9050,10 +9045,10 @@ private fun CompatThreadScreen(
                                         createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
                                     )
                                 )
-                                error = "画像pHash NGに登録しました"
+                                outlivingWork.report("画像pHash NGに登録しました")
                             }
                             .onFailure { failure ->
-                                error = failure.toCompatUserMessage("画像pHashを作成できませんでした")
+                                outlivingWork.report(failure.toCompatUserMessage("画像pHashを作成できませんでした"))
                             }
                     }
                 }
@@ -9281,7 +9276,6 @@ private fun CompatThreadQuotePopups(
     saidaneExtractThreshold: Int,
     threadPrivacyEnabled: Boolean,
     threadPrivacyAlpha: Float,
-    reviewComplianceEnabled: Boolean,
     preferences: Map<String, String>,
     storedPostDeleteKey: String,
     openUrl: (String) -> Unit,
@@ -9299,7 +9293,6 @@ private fun CompatThreadQuotePopups(
     errorState: MutableState<String?>,
     contextPostState: MutableState<CompatPostSnapshot?>,
     mediaContextPostState: MutableState<CompatPostSnapshot?>,
-    reportPostState: MutableState<CompatPostSnapshot?>,
     delPostState: MutableState<CompatPostSnapshot?>,
     deletePostState: MutableState<CompatPostSnapshot?>,
     deletePasswordState: MutableState<String>,
@@ -9316,7 +9309,6 @@ private fun CompatThreadQuotePopups(
     var error by errorState
     var contextPost by contextPostState
     var mediaContextPost by mediaContextPostState
-    var reportPost by reportPostState
     var delPost by delPostState
     var deletePost by deletePostState
     var deletePassword by deletePasswordState
@@ -9377,7 +9369,7 @@ private fun CompatThreadQuotePopups(
             onLongClick = { contextPost = it },
             onHeaderClick = onHeaderClick,
             onHeaderLongClick = onHeaderLongClick,
-            onMediaClick = { post -> openViewerFromThread(post) },
+            onMediaClick = { post -> val _ = openViewerFromThread(post) },
             onMediaLongClick = { mediaContextPost = it }
         )
     }
@@ -9412,7 +9404,7 @@ private fun CompatThreadQuotePopups(
                 if (frame.query == "extract:${CompatExtractionKind.NG.name}") {
                     when (compatNgExtractionAction(isLongClick = false)) {
                         CompatNgExtractionAction.REQUEST_DEL -> {
-                            if (reviewComplianceEnabled) reportPost = post else delPost = post
+                            delPost = post
                         }
                         CompatNgExtractionAction.REQUEST_USER_DELETE -> Unit
                     }
@@ -9436,7 +9428,7 @@ private fun CompatThreadQuotePopups(
             },
             onHeaderClick = onHeaderClick,
             onHeaderLongClick = onHeaderLongClick,
-            onMediaClick = { post -> openViewerFromThread(post) },
+            onMediaClick = { post -> val _ = openViewerFromThread(post) },
             onMediaLongClick = { mediaContextPost = it }
         )
     }
@@ -9450,16 +9442,13 @@ private fun CompatThreadPostContextDialog(
     repository: BoardRepository?,
     preferences: Map<String, String>,
     storedPostDeleteKey: String,
-    reviewComplianceEnabled: Boolean,
-    scope: CoroutineScope,
+    outlivingWork: CompatThreadOutlivingWork,
     onOpenPostWithText: (String, Boolean) -> Unit,
     onHeaderLongClick: (CompatPostSnapshot) -> Unit,
-    errorState: MutableState<String?>,
     snapshotState: MutableState<CompatThreadSnapshot?>,
     contextPostState: MutableState<CompatPostSnapshot?>,
     selectionStateHolder: MutableState<CompatPostSelectionState?>,
     ngPostState: MutableState<CompatPostSnapshot?>,
-    reportPostState: MutableState<CompatPostSnapshot?>,
     delPostState: MutableState<CompatPostSnapshot?>,
     deletePostState: MutableState<CompatPostSnapshot?>,
     deletePasswordState: MutableState<String>,
@@ -9468,12 +9457,10 @@ private fun CompatThreadPostContextDialog(
     replyPopupPostsState: MutableState<List<CompatPostSnapshot>>,
     markControls: @Composable () -> Unit = {}
 ) {
-    var error by errorState
     var snapshot by snapshotState
     var contextPost by contextPostState
     var selectionState by selectionStateHolder
     var ngPost by ngPostState
-    var reportPost by reportPostState
     var delPost by delPostState
     var deletePost by deletePostState
     var deletePassword by deletePasswordState
@@ -9502,11 +9489,7 @@ private fun CompatThreadPostContextDialog(
         onNg = { ngPost = post; contextPost = null },
         onDel = {
             contextPost = null
-            if (reviewComplianceEnabled) {
-                reportPost = post
-            } else {
-                delPost = post
-            }
+            delPost = post
         },
         onDelete = {
             deletePassword = storedPostDeleteKey
@@ -9516,8 +9499,9 @@ private fun CompatThreadPostContextDialog(
         },
         onSaidane = {
             contextPost = null
-            scope.launch {
-                if (repository == null) error = "通信機能を初期化できませんでした"
+            // In the workspace's scope: Back right after そうだね no longer cancels it (audit2 S17C-02).
+            outlivingWork.launch {
+                if (repository == null) outlivingWork.report("通信機能を初期化できませんでした")
                 else runSuspendCatchingPreservingCancellation {
                     repository.voteSaidane(tab.originalUrl, tab.threadNo, post.postNo)
                 }
@@ -9542,9 +9526,9 @@ private fun CompatThreadPostContextDialog(
                         }
                         replyPopupPostsState.value =
                             compatPostsWithSaidane(replyPopupPostsState.value, post.postNo, label)
-                        error = "そうだねx$nextCount"
+                        outlivingWork.report("そうだねx$nextCount")
                     }
-                    .onFailure { error = it.toCompatUserMessage("そうだねを送信できませんでした") }
+                    .onFailure { outlivingWork.report(it.toCompatUserMessage("そうだねを送信できませんでした")) }
             }
         },
         onQuick = { contextPost = null; onOpenPostWithText(compatQuickQuoteText(post), false) },
@@ -9570,12 +9554,11 @@ private fun CompatThreadMediaContextDialog(
     preferences: Map<String, String>,
     fileSystem: FileSystem?,
     mediaSaver: SingleMediaSaveService?,
-    manualSaveLocation: SaveLocation?,
     withSaveDestination: ((SaveLocation?) -> Unit) -> Unit,
     scope: CoroutineScope,
     saveCoroutineScope: CoroutineScope,
     onSaveResult: (String) -> Unit,
-    clipboard: ClipboardManager,
+    clipboard: com.valoser.futacha.shared.ui.PlainTextClipboard,
     openUrl: (String) -> Unit,
     share: (String, String, String?) -> Unit,
     searchGoogle: (CompatPostSnapshot, CompatGoogleImageSearchMode) -> Unit,
@@ -9629,7 +9612,7 @@ private fun CompatThreadMediaContextDialog(
             imageNgRegistration = post
             mediaContextPost = null
         },
-        onCopyUrl = { clipboard.setText(AnnotatedString(mediaUrl)); mediaContextPost = null; error = "コピーしました" },
+        onCopyUrl = { mediaContextPost = null; clipboard.setText(mediaUrl) { error = "コピーしました" } },
         onBrowser = { openUrl(mediaUrl); mediaContextPost = null },
         onShareUrl = { share(mediaUrl, "text/plain", null); mediaContextPost = null },
         onShareImage = {
@@ -9642,17 +9625,16 @@ private fun CompatThreadMediaContextDialog(
                     mediaUrl,
                     tab.boardKey,
                     tab.threadNo,
-                    baseSaveLocation = manualSaveLocation
+                    // The app's own folder, whatever the save destination: a file there can be handed to the share
+                    // target. With a destination chosen, only the URL went, typed image/* (audit2 S17C-01).
+                    baseSaveLocation = null
                 )
                     .onSuccess { saved ->
                         val mime = when (saved.mediaType.name) {
                             "VIDEO" -> "video/*"
                             else -> "image/*"
                         }
-                        val localPath = if (manualSaveLocation == null) {
-                            fs.resolveAbsolutePath("$MANUAL_SAVE_DIRECTORY/${saved.relativePath}")
-                        } else null
-                        share(mediaUrl, mime, localPath)
+                        share(mediaUrl, mime, fs.resolveAbsolutePath("$MANUAL_SAVE_DIRECTORY/${saved.relativePath}"))
                     }
                     .onFailure { error = it.toCompatUserMessage("画像を共有できませんでした") }
             }
@@ -9874,9 +9856,9 @@ private fun CompatThreadOtherMenuDialog(
     aiHiddenPostNos: Set<String>,
     preferences: Map<String, String>,
     store: CompatibilityStore,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     canUndoClose: Boolean,
-    clipboard: ClipboardManager,
+    clipboard: com.valoser.futacha.shared.ui.PlainTextClipboard,
     openUrl: (String) -> Unit,
     share: (String, String, String?) -> Unit,
     ownPostNos: Set<String>,
@@ -9980,8 +9962,7 @@ private fun CompatThreadOtherMenuDialog(
                 }
                 "url_browser" -> openUrl(tab.originalUrl)
                 "url_copy" -> {
-                    clipboard.setText(AnnotatedString(tab.originalUrl))
-                    error = "URLをコピーしました"
+                    clipboard.setText(tab.originalUrl) { error = "URLをコピーしました" }
                 }
                 "url_share" -> share(tab.originalUrl, "text/plain", null)
                 "url_ftbucket" -> openUrl(buildCompatFtbucketUrl(tab.originalUrl))
@@ -10122,7 +10103,7 @@ private fun CompatThreadOtherMenuDialog(
 @NonRestartableComposable
 private fun CompatThreadPostSelectionDialog(
     selection: CompatPostSelectionState,
-    clipboard: ClipboardManager,
+    clipboard: com.valoser.futacha.shared.ui.PlainTextClipboard,
     openUrl: (String) -> Unit,
     onOpenPostWithText: (String, Boolean) -> Unit,
     selectionStateHolder: MutableState<CompatPostSelectionState?>,
@@ -10151,9 +10132,8 @@ private fun CompatThreadPostSelectionDialog(
             val text = if (selection.mode == CompatPostSelectionMode.COPY) {
                 selection.candidates.mapIndexedNotNull { i, item -> item.value.takeIf { i in selection.selected } }.joinToString("\n")
             } else compatQuoteSelection(selection.candidates, selection.selected)
-            clipboard.setText(AnnotatedString(text))
             selectionState = null
-            error = "コピーしました"
+            clipboard.setText(text) { error = "コピーしました" }
         }
     )
 }
@@ -11059,7 +11039,7 @@ private fun CompatNavigationDrawer(
                                 }
                             }
                             CompatDrawerPage.HISTORY -> {
-                                historyToolsView?.let { view -> compatHistoryToolsHeaderItems(view) { historyTools?.settings = com.valoser.futacha.shared.ui.board.HistoryViewSettings.Default } }
+                                historyToolsView?.let { view -> compatHistoryToolsHeaderItems(view) { historyTools.settings = com.valoser.futacha.shared.ui.board.HistoryViewSettings.Default } }
                                 items((historyToolsView?.entries ?: uniqueHistories).take(100), key = { it.canonicalUrl }) { entry ->
                                     CompatDismissibleDrawerRow(
                                         itemKey = entry.canonicalUrl,
@@ -11330,7 +11310,7 @@ private fun CompatExternalWatcherMetadataRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
-            model = entry.thumbnailUrl,
+            model = entry.thumbnailUrl.takeIf { LocalCompatDrawerVisible.current },
             imageLoader = LocalFutachaImageLoader.current,
             contentDescription = null,
             fallback = noThumb,

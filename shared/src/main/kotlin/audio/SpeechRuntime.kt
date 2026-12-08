@@ -22,7 +22,7 @@ internal data class VoiceDeletionState(val removing: Boolean = false, val error:
 internal const val VOICE_DELETE_PREFERENCE_FAILURE = "読み上げ設定を保存できなかったため、音声データを削除しませんでした。再試行してください"
 internal const val VOICE_DELETE_FAILURE = "音声データを削除できませんでした"
 
-internal class SpeechRuntime(context: Any?, val platform: VoicePlatform = createVoicePlatform(context),
+internal class SpeechRuntime(context: android.content.Context?, val platform: VoicePlatform = createVoicePlatform(context),
     val assets: VoiceAssetStore = VoiceAssetStore(platform::directory, platform::availableBytes)) {
     private val closed = MutableStateFlow(false)
     // Explicit transfers belong to the app runtime, so leaving settings does not cancel them.

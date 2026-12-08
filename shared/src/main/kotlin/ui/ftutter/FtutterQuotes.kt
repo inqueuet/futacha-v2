@@ -185,27 +185,18 @@ private fun ftutterFindQuoteTarget(posts: List<Post>, texts: List<FtutterQuoteTe
     return null
 }
 
-/** 「従来の動き」：引用・返信・IDのポップアップを、前の角丸のカードで出す（既定OFF。T-B2）。 */
-internal val FTUTTER_LEGACY_POPUPS_KEY: String get() = FtutterKeys.PREFIX + "legacyPopups"
-internal const val FTUTTER_LEGACY_POPUPS_LABEL = "引用のポップアップを角丸のカードで出す"
-internal const val FTUTTER_LEGACY_POPUPS_NOTE =
-    "ONにすると、引用・返信・IDのポップアップを、押した所の近くの角丸のカードで出し、2枚目も押した所に出します。OFFは原作と同じ全幅の表示です"
-
-internal fun ftutterLegacyPopups(preferences: Map<String, String>): Boolean = preferences.ftutterBool(FTUTTER_LEGACY_POPUPS_KEY, false)
-
 /**
  * ポップアップの上端（px）。原作：1枚目は押した所のすぐ上（収まらなければ上部のバーの下）、返信数の一覧と2枚目からは
- * 上部のバーのすぐ下。従来の動き（[legacy]）は、どの1枚も押した所のすぐ上。
+ * 上部のバーのすぐ下。
  */
 internal fun ftutterPopupTop(
     level: Int,
     anchorTop: Float?,
     height: Int,
     topMargin: Float,
-    pinTop: Boolean,
-    legacy: Boolean
+    pinTop: Boolean
 ): Float {
-    if (!legacy && (level > 0 || pinTop)) return topMargin
+    if (level > 0 || pinTop) return topMargin
     val anchor = anchorTop ?: return topMargin
     val candidate = anchor - height
     return if (candidate >= topMargin) candidate else topMargin

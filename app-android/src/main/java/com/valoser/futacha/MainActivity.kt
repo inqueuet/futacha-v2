@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import androidx.core.content.edit
 import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Intent
@@ -10,11 +11,13 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedDispatcher
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.valoser.futacha.shared.state.room.compat.CompatDatabases
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import androidx.work.WorkManager
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,6 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,13 +48,9 @@ import com.valoser.futacha.shared.compat.shared.reconcileSharedBoards
 import com.valoser.futacha.shared.compat.mergeCompatibilityHistory
 import com.valoser.futacha.shared.compat.isExperienceProfileSessionCurrent
 import com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
-import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
-import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.ui.FutachaApp
-import com.valoser.futacha.shared.util.createFileSystem
 import com.valoser.futacha.shared.version.createVersionChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -56,7 +59,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+// FragmentActivity (a ComponentActivity) because BiometricPrompt needs one.
+// Hilt hands in the app-wide objects FutachaApplication already built (Phase 10, 10-11); they are the same
+// @Singleton instances the Application holds.
+@dagger.hilt.android.AndroidEntryPoint
+class MainActivity : FragmentActivity() {
+    @javax.inject.Inject internal lateinit var injectedFileSystem: com.valoser.futacha.shared.util.FileSystem
+    @javax.inject.Inject internal lateinit var injectedAppStateStore: com.valoser.futacha.shared.state.AppStateStore
+    @javax.inject.Inject internal lateinit var injectedCookieRepository: CookieRepository
+    @javax.inject.Inject @com.valoser.futacha.di.AutoSaved
+    internal lateinit var injectedAutoSavedThreadRepository: SavedThreadRepository
+    @javax.inject.Inject internal lateinit var networkServices: com.valoser.futacha.di.NetworkServices
     private var pendingDeepLinks by mutableStateOf(PendingPlatformDeepLinks())
     private var pendingThreadBoardRegistrationApproved by mutableStateOf(false)
     private var isFlexibleUpdateDownloaded by mutableStateOf(false)
@@ -82,7 +95,38 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /**
+     * After "もう一度試す" opened the database: the process starts again (the launcher's task, then this process
+     * ends), so the Application's startup work runs on the opened database as on any start.
+     */
+    private fun restartAfterDatabaseRetry() {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        if (launch != null) startActivity(launch)
+        finishAffinity()
+        android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        // 11-8: this Activity sees :feature_ai once Play has fetched it.
+        com.google.android.play.core.splitcompat.SplitCompat.installActivity(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Splash Screen API (10-14): before super.onCreate so the launch theme becomes Theme.Futacha. The splash
+        // stays only while an interrupted profile switch is being recovered, and never longer than
+        // SPLASH_MAX_HOLD_MILLIS; the network services are not waited for (their screen has its own loading state).
+        val splashStartedAt = android.os.SystemClock.uptimeMillis()
+        val splashApp = application as? FutachaApplication
+        // 12-S1 (design part 2, 1-4): a move to Room that is running keeps the splash for its first second, so a move
+        // that finishes within it shows nothing and a longer one is followed by "準備中" instead of the first screen.
+        val databaseProgress = CompatDatabases.migrationProgress(applicationContext)
+        installSplashScreen().setKeepOnScreenCondition {
+            val moving = databaseProgress.value?.let { !it.shouldShow(com.valoser.futacha.shared.state.room.compat.CompatMigrationProgress.clockMillis()) } == true
+            (splashApp != null && !splashApp.profileRecoveryComplete.value || moving) &&
+                android.os.SystemClock.uptimeMillis() - splashStartedAt < SPLASH_MAX_HOLD_MILLIS
+        }
         super.onCreate(savedInstanceState)
         // A share or link delivered to the task's root replaces the task's own intent; opened again from Recents
         // after the app was left, that old share or link would be handled again (L151). It is a plain start.
@@ -92,8 +136,12 @@ class MainActivity : ComponentActivity() {
         inAppUpdateController = AndroidInAppUpdateController(
             activity = this,
             onFlexibleUpdateDownloaded = {
-                didFlexibleUpdateCompletionFail = false
-                isFlexibleUpdateDownloaded = true
+                // After "後で" the dialog stays away until the app process restarts or the snooze ends;
+                // every resume re-checks the downloaded update and showed it again.
+                if (!UpdateDialogSnooze.isSnoozed(android.os.SystemClock.elapsedRealtime())) {
+                    didFlexibleUpdateCompletionFail = false
+                    isFlexibleUpdateDownloaded = true
+                }
             },
             onFlexibleUpdateCompletionFailed = {
                 didFlexibleUpdateCompletionFail = true
@@ -101,8 +149,19 @@ class MainActivity : ComponentActivity() {
             }
         )
         inAppUpdateController.register()
+        // 11-8 (N-5): a while after the first screen, someone with an AI editor turned on gets the runtime early.
+        if (savedInstanceState == null) lifecycleScope.launch {
+            kotlinx.coroutines.delay(AI_FEATURE_PREFETCH_DELAY_MILLIS)
+            val installer = com.valoser.futacha.shared.media.analysis.AiFeatureInstallers.current ?: return@launch
+            val settings = injectedAppStateStore.mediaFeatureSettings.first()
+            if (!settings.imageEditorEnabled && !settings.videoEditorEnabled) return@launch
+            val models = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.valoser.futacha.shared.media.analysis.hasAnalysisModelFiles(applicationContext)
+            }
+            installer.prefetch(models)
+        }
         lifecycleScope.launch {
-            val updateCheckEnabled = app?.appStateStore?.isUpdateCheckEnabled?.first() ?: true
+            val updateCheckEnabled = injectedAppStateStore.isUpdateCheckEnabled.first()
             inAppUpdateController.checkForNewUpdate(
                 allowOptionalUpdate = updateCheckEnabled
             )
@@ -110,12 +169,18 @@ class MainActivity : ComponentActivity() {
         val restoredDeepLinks = if (savedInstanceState?.getBoolean(KEY_HAS_PENDING_DEEP_LINK_SNAPSHOT) == true) {
             PendingPlatformDeepLinks(
                 ai = savedInstanceState.getString(KEY_PENDING_AI_DEEP_LINK).boundedPlatformDeepLinkOrNull(),
-                thread = savedInstanceState.getString(KEY_PENDING_THREAD_DEEP_LINK).boundedPlatformDeepLinkOrNull()
+                thread = savedInstanceState.getString(KEY_PENDING_THREAD_DEEP_LINK).boundedPlatformDeepLinkOrNull(),
+                shortcut = savedInstanceState.getString(KEY_PENDING_SHORTCUT).platformShortcutLinkOrNull(),
+                threadReadAloudPostId = com.valoser.futacha.shared.audio.readAloudContinuePostIdOrNull(
+                    savedInstanceState.getString(KEY_PENDING_THREAD_READ_ALOUD_POST_ID)
+                )
             )
         } else {
             PendingPlatformDeepLinks().withIncoming(
                 ai = incoming?.futachaAiDeepLinkOrNull(),
-                thread = incoming?.futabaThreadDeepLinkOrNull()
+                thread = incoming?.futabaThreadDeepLinkOrNull(),
+                shortcut = incoming?.dataString.platformShortcutLinkOrNull(),
+                threadReadAloudPostId = incoming?.let(::readAloudPostIdOf)
             )
         }
         if (app == null || app.profileRecoveryComplete.value) {
@@ -138,6 +203,136 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         setContent {
+            // 12-S1 (design part 2, 1-4): when the app's data cannot be opened, the stop screen comes first, in place
+            // of every mode's screens (nothing below is composed, so no mode reads a store).
+            val databaseStatus = remember { CompatDatabases.status(applicationContext) }.collectAsState().value
+            var databaseRetrying by remember { mutableStateOf(false) }
+            // P12-20: a retry or restore that ended without opening (a passing failure, or still opening after the
+            // wait) keeps the stop screen in this process; it left for the normal screens on a process that never
+            // restarted. Once the database opens after all, the process restarts as after a successful retry.
+            // Gemini 12-07 M-01: saved across a rotation, and the stop screen stays while the restart below runs - the
+            // modes' screens were composed for one frame when the database opened after a failed retry.
+            // Gemini 12-07 r2 Low: saved with the process it failed in; a process started again (the old one killed in
+            // the background) opens normally and does not restart once more for it.
+            var databaseRetryFailedIn by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+            val databaseRetryFailed = databaseRetryFailedIn == DATABASE_RETRY_PROCESS_TOKEN
+            androidx.compose.runtime.LaunchedEffect(databaseRetryFailed, databaseStatus) {
+                if (databaseRetryFailed && databaseStatus is CompatDatabases.Status.Open) restartAfterDatabaseRetry()
+            }
+            if (showsDatabaseStopScreen(databaseStatus, databaseRetrying, databaseRetryFailed)) {
+                val stopped = databaseStatus as? CompatDatabases.Status.Stopped
+                    ?: CompatDatabases.Status.Stopped(
+                        if (databaseRetrying) "確かめています" else "まだ開けませんでした。もう一度試してください",
+                        null,
+                    )
+                // What "控えから戻す" would restore from (design 1-5), looked up off the main thread for each stop.
+                val restoreSource by androidx.compose.runtime.produceState<com.valoser.futacha.shared.state.room.compat.CompatDatabaseRestore.Source?>(
+                    null, stopped, databaseRetrying,
+                ) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { CompatDatabases.restoreCandidate(applicationContext) }.getOrNull()
+                    }
+                }
+                // P12-15: with the app lock on, "控えから戻す" waits for it (the password is a preference, readable now).
+                val lockStore = remember(app) { app?.appStateStore }
+                var restoreAwaitingUnlock by remember {
+                    mutableStateOf<Pair<com.valoser.futacha.shared.state.room.compat.CompatDatabaseRestore.Source, String>?>(null)
+                }
+                val retryOpening: suspend () -> Unit = {
+                    CompatDatabases.retry(applicationContext)
+                    if (CompatDatabases.awaitOpen(applicationContext, timeoutMillis = DATABASE_RETRY_WAIT_MILLIS)) {
+                        // Every store and startup job begins again from a clean start on the opened database.
+                        restartAfterDatabaseRetry()
+                    } else {
+                        databaseRetryFailedIn = DATABASE_RETRY_PROCESS_TOKEN
+                        databaseRetrying = false
+                    }
+                }
+                val runRestore: (com.valoser.futacha.shared.state.room.compat.CompatDatabaseRestore.Source) -> Unit = { source ->
+                        databaseRetrying = true
+                        lifecycleScope.launch {
+                            val restored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching { CompatDatabases.restore(applicationContext, source) }
+                                    .onFailure { com.valoser.futacha.shared.util.Logger.e("MainActivity", "Restoring the backup failed", it) }
+                                    .isSuccess
+                            }
+                            if (restored) retryOpening() else {
+                                databaseRetrying = false
+                                android.widget.Toast.makeText(this@MainActivity, "控えから戻せませんでした", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                }
+                val awaiting = restoreAwaitingUnlock
+                if (awaiting != null && lockStore != null) {
+                    DatabaseStopLockFrame {
+                    com.valoser.futacha.shared.ui.DatabaseStopLockScreen(
+                        stateStore = lockStore,
+                        passwordHash = awaiting.second,
+                        onUnlocked = {
+                            restoreAwaitingUnlock = null
+                            runRestore(awaiting.first)
+                        },
+                        onCancel = { restoreAwaitingUnlock = null },
+                    )
+                    }
+                    return@setContent
+                }
+                // Gemini 12-07 M-02: one press at a time - a second press while the first read the password started a
+                // second restore or lock screen.
+                var restoreChecking by remember { mutableStateOf(false) }
+                DatabaseStopScreen(
+                    stopped,
+                    retrying = databaseRetrying,
+                    onRetry = {
+                        // Gemini 12-07 r2 R2-M11: not while 控えから戻す reads the lock (a retry and a restore raced).
+                        if (!restoreChecking && !databaseRetrying) {
+                            databaseRetrying = true
+                            lifecycleScope.launch { retryOpening() }
+                        }
+                    },
+                    restoreSource = restoreSource,
+                    onRestore = { source ->
+                        // Read at the press, waiting for the preference (never skipping the lock while it loads).
+                        if (!restoreChecking && !databaseRetrying) {
+                        restoreChecking = true
+                        lifecycleScope.launch {
+                            try {
+                            // A store that cannot be read, or none at all, does not restore (it could be hiding a lock).
+                            val hash = try {
+                                checkNotNull(lockStore) { "no app state store" }.appLockPasswordHash.first()
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                android.widget.Toast.makeText(this@MainActivity, "控えから戻せませんでした", android.widget.Toast.LENGTH_LONG).show()
+                                return@launch
+                            }
+                            if (!hash.isNullOrBlank()) restoreAwaitingUnlock = source to hash else runRestore(source)
+                            } finally {
+                                restoreChecking = false
+                            }
+                        }
+                        }
+                    },
+                )
+                return@setContent
+            }
+            // 12-S1 (design part 2, 1-4): a move to Room that has run longer than 1 s stands in for the first screen.
+            val migrationProgress = remember { CompatDatabases.migrationProgress(applicationContext) }.collectAsState().value
+            if (migrationProgress != null && databaseStatus is CompatDatabases.Status.Opening) {
+                var preparingShown by remember(migrationProgress.startedAtUptimeMillis) { mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(migrationProgress.startedAtUptimeMillis) {
+                    val elapsed = com.valoser.futacha.shared.state.room.compat.CompatMigrationProgress.clockMillis() - migrationProgress.startedAtUptimeMillis
+                    kotlinx.coroutines.delay((com.valoser.futacha.shared.state.room.compat.CompatMigrationProgress.SHOW_AFTER_MILLIS - elapsed).coerceAtLeast(0L))
+                    preparingShown = true
+                }
+                if (preparingShown && showsDatabasePreparing(
+                        databaseStatus, migrationProgress, com.valoser.futacha.shared.state.room.compat.CompatMigrationProgress.clockMillis(),
+                    )
+                ) {
+                    DatabasePreparingScreen(migrationProgress)
+                    return@setContent
+                }
+            }
             val profileStore = remember(app) { app?.experienceProfileStore }
             val activeProfile = if (profileStore != null) {
                 profileStore.activeProfile.collectAsState().value
@@ -159,7 +354,7 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(profileRecoveryFailure) {
                 // Startup could not finish an interrupted switch, so nothing was
                 // rolled back and commits stay refused: advise a restart (M4-1).
-                if (profileRecoveryFailure != null && app?.experienceProfileStore?.readJournal() != null) {
+                if (profileRecoveryFailure != null && app.experienceProfileStore.readJournal() != null) {
                     profileSwitchFailureNotice = profileSwitchFailureMessage(profileRecoveryFailure, rolledBack = false)
                 }
             }
@@ -170,32 +365,19 @@ class MainActivity : ComponentActivity() {
             // These dialogs sit outside FutachaApp, so they would open above its
             // lock overlay; hide (not dismiss) them until the app is unlocked (C-2).
             var isFutachaAppUnlocked by remember { mutableStateOf(false) }
-            val fileSystem = remember(app) {
-                app?.fileSystem ?: createFileSystem(applicationContext)
+            val fileSystem = injectedFileSystem
+            val stateStore = injectedAppStateStore
+            val networkServicesReady = networkServices.ready.collectAsState(initial = false).value
+            val networkServicesError = networkServices.error.collectAsState(initial = null).value
+            val httpClient = remember(networkServicesReady) {
+                if (networkServicesReady) networkServices.screenHttp else null
             }
-            val stateStore = remember(app, fileSystem) {
-                app?.appStateStore ?: createAppStateStore(applicationContext, fileSystem)
+            val cookieRepository = injectedCookieRepository
+            val versionChecker = remember(networkServicesReady) {
+                networkServices.futabaHttp?.takeIf { networkServicesReady }
+                    ?.let { createVersionChecker(applicationContext, it) }
             }
-            val cookieStorage = remember(app, fileSystem) {
-                app?.cookieStorage ?: PersistentCookieStorage(fileSystem)
-            }
-            val networkServicesReady = app?.networkServicesReady?.collectAsState(initial = false)?.value ?: true
-            val networkServicesError = app?.networkServicesError?.collectAsState(initial = null)?.value
-            val httpClient = remember(app, networkServicesReady) {
-                if (app != null && networkServicesReady) app.httpClient else null
-            }
-            val cookieRepository = remember(app, cookieStorage) {
-                app?.cookieRepository ?: CookieRepository(cookieStorage)
-            }
-            val versionChecker = remember(httpClient) {
-                httpClient?.let { createVersionChecker(applicationContext, it) }
-            }
-            val autoSavedThreadRepository = remember(app, fileSystem) {
-                app?.autoSavedThreadRepository ?: SavedThreadRepository(
-                    fileSystem,
-                    baseDirectory = AUTO_SAVE_DIRECTORY
-                )
-            }
+            val autoSavedThreadRepository = injectedAutoSavedThreadRepository
             androidx.compose.runtime.LaunchedEffect(stateStore) {
                 stateStore.appIconVariant.collect { variant ->
                     com.valoser.futacha.shared.util.applyAppIconVariant(this@MainActivity, variant)
@@ -235,13 +417,6 @@ class MainActivity : ComponentActivity() {
                         "Compatibility $operation bridge update failed",
                         failure
                     )
-                }
-            }
-            DisposableEffect(app, httpClient) {
-                onDispose {
-                    if (app == null) {
-                        runCatching { httpClient?.close() }
-                    }
                 }
             }
             // Remembered: a new instance (fresh lambdas) on every recomposition of
@@ -305,11 +480,15 @@ class MainActivity : ComponentActivity() {
                             withContext(Dispatchers.IO) {
                                 switchThreadNavigation.beforeSwitch(switchThreadUrl, target)
                             }
+                            val aliasManager = com.valoser.futacha.compat.AndroidLauncherAliasManager(applicationContext)
+                            val aliasesBefore = withContext(Dispatchers.IO) { aliasManager.enabledAliases() }
                             application.modeSwitchCoordinator.switchTo(
                                 target = target,
                                 // Read from the store now: the screen's copy is "Current" until loaded, and a switch made
                                 // right after launch saved that over the chosen icon (audit L40).
                                 preferredFutachaIcon = stateStore.appIconVariant.first(),
+                                // H-09: the icon change stays held (applyAppIconVariant above) until the app is hidden.
+                                reconcileAliases = false,
                                 quiesceOldProfile = {
                                     if (activeProfile.usesAppStateData) {
                                         withContext(Dispatchers.IO) {
@@ -321,17 +500,39 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             ).onSuccess {
-                                application.scheduleProfileRootRelaunch(
-                                    // A mode switch is a profile-root navigation.
-                                    // Do not reinterpret the other profile's
-                                    // active tab as a deep link; doing so opened
-                                    // the last compatibility thread even when
-                                    // the user was on the catalog (#44). Genuine
-                                    // incoming platform deep links remain valid.
-                                    threadDeepLink = pendingDeepLinks.thread,
-                                    expectedProfile = target
-                                )
-                                finish()
+                                // A mode switch is a profile-root navigation.
+                                // Do not reinterpret the other profile's
+                                // active tab as a deep link; doing so opened
+                                // the last compatibility thread even when
+                                // the user was on the catalog (#44). Genuine
+                                // incoming platform deep links remain valid.
+                                val aliasesAfter = withContext(Dispatchers.IO) { aliasManager.enabledAliases() }
+                                val alive = !isFinishing && !isDestroyed
+                                // H-09: only a started Activity may start the new root itself.
+                                val started = alive && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                                val thread = pendingDeepLinks.thread
+                                when {
+                                    started && aliasesAfter == aliasesBefore -> {
+                                        // B-3 (a): nothing for the launcher to settle; start from the front Activity.
+                                        application.relaunchProfileRootFrom(this@MainActivity, thread)
+                                        finish()
+                                    }
+                                    started -> {
+                                        application.scheduleProfileRootRelaunch(threadDeepLink = thread, expectedProfile = target)
+                                        finish()
+                                    }
+                                    // Gemini 12-07 r2 R2-M08: the user left meanwhile. The new root starts when they come
+                                    // back, never from the background (API 26-28 brought the app forward over them).
+                                    alive -> lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+                                        override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
+                                            owner.lifecycle.removeObserver(this)
+                                            application.relaunchProfileRootFrom(this@MainActivity, thread)
+                                            finish()
+                                        }
+                                    })
+                                    // Going away: the next start opens the new mode.
+                                    else -> Unit
+                                }
                             }.onFailure { error ->
                                 withContext(Dispatchers.IO) {
                                     // Kept when the rollback failed: the next launch completes the switch (M4-2).
@@ -368,7 +569,7 @@ class MainActivity : ComponentActivity() {
                 ) }
             // Without FutachaApp on screen there is no lock overlay to stay under.
             val isFutachaAppShown = profileSessionActive && profileRecoveryComplete &&
-                !(app != null && networkServicesError != null)
+                networkServicesError == null
             val mayShowActivityDialogs = isFutachaAppUnlocked || !isFutachaAppShown
             CompositionLocalProvider(
                 LocalExperienceProfileUiController provides profileUiController
@@ -410,21 +611,23 @@ class MainActivity : ComponentActivity() {
                                     "通知権限が許可されなかったため、監視ワード自動アラートはOFFのままです。"
                             }
                         }
-                    if (app != null && networkServicesError != null) {
+                    if (networkServicesError != null) {
                         // 再試行 builds the network services again (L125: iOS offers one;
                         // before, the only way out was restarting the app).
-                        com.valoser.futacha.shared.ui.FutachaStartupErrorScreen(
-                            message = "通信機能の初期化に失敗しました。再試行するか、アプリを再起動してください。",
-                            onRetry = app::retryNetworkServices
-                        )
+                        com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                            com.valoser.futacha.shared.ui.FutachaStartupErrorScreen(
+                                message = "通信機能の初期化に失敗しました。再試行するか、アプリを再起動してください。",
+                                onRetry = networkServices::retry
+                            )
+                        }
                     } else {
                         FutachaApp(
                             stateStore = stateStore,
                             versionChecker = versionChecker,
                             httpClient = httpClient,
-                            imageTransport = if (networkServicesReady) app?.imageTransport else null,
-                            sharedRepository = if (networkServicesReady) app?.boardRepository else null,
-                            sharedHistoryRefresher = if (networkServicesReady) app?.historyRefresher else null,
+                            imageTransport = if (networkServicesReady) networkServices.imageTransport else null,
+                            sharedRepository = if (networkServicesReady) networkServices.boardRepository else null,
+                            sharedHistoryRefresher = if (networkServicesReady) networkServices.historyRefresher else null,
                             fileSystem = fileSystem,
                             cookieRepository = cookieRepository,
                             autoSavedThreadRepository = autoSavedThreadRepository,
@@ -435,9 +638,12 @@ class MainActivity : ComponentActivity() {
                             platformThreadDeepLink = pendingDeepLinks.thread,
                             platformThreadDeepLinkPreapprovedBoardRegistration =
                                 pendingThreadBoardRegistrationApproved,
+                            platformThreadDeepLinkReadAloudPostId = pendingDeepLinks.threadReadAloudPostId,
                             onPlatformThreadDeepLinkConsumed = { consumed ->
                                 consumeThreadDeepLink(consumed)
                             },
+                            platformShortcut = pendingDeepLinks.shortcut,
+                            onPlatformShortcutConsumed = { consumed -> consumeShortcut(consumed) },
                             onWatchAlertSettingChangeRequested = { enabled ->
                                 val session = ExperienceProfileSessionToken(
                                     profile = activeProfile,
@@ -477,60 +683,75 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     pendingWatchAlertPermissionSession?.takeIf { isFutachaAppUnlocked }?.let { session ->
-                        AlertDialog(
-                            onDismissRequest = { pendingWatchAlertPermissionSession = null },
-                            title = { Text("通知を許可") },
-                            text = {
-                                Text(
-                                    "監視ワードに一致した新着スレを通知するため、Androidの通知権限が必要です。続けるとシステムの確認画面が開きます。"
-                                )
-                            },
-                            confirmButton = {
-                                TextButton(
-                                    onClick = {
-                                        pendingWatchAlertPermissionSession = null
-                                        if (isExperienceProfileSessionCurrent(session, profileUiController)) {
-                                            runCatching {
-                                                notificationPermissionLauncher.launch(
-                                                    Manifest.permission.POST_NOTIFICATIONS
-                                                )
-                                            }.onFailure {
-                                                watchAlertPermissionResultMessage =
-                                                    "通知権限の確認画面を開けませんでした。監視ワード自動アラートはOFFのままです。"
+                        com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                            AlertDialog(
+                                onDismissRequest = { pendingWatchAlertPermissionSession = null },
+                                title = { Text("通知を許可") },
+                                text = {
+                                    Text(
+                                        "監視ワードに一致した新着スレを通知するため、Androidの通知権限が必要です。続けるとシステムの確認画面が開きます。"
+                                    )
+                                },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            pendingWatchAlertPermissionSession = null
+                                            if (isExperienceProfileSessionCurrent(session, profileUiController)) {
+                                                runCatching {
+                                                    notificationPermissionLauncher.launch(
+                                                        Manifest.permission.POST_NOTIFICATIONS
+                                                    )
+                                                }.onFailure {
+                                                    watchAlertPermissionResultMessage =
+                                                        "通知権限の確認画面を開けませんでした。監視ワード自動アラートはOFFのままです。"
+                                                }
                                             }
                                         }
-                                    }
-                                ) { Text("続ける") }
-                            },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = { pendingWatchAlertPermissionSession = null }
-                                ) { Text("キャンセル") }
-                            }
-                        )
+                                    ) { Text("続ける") }
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = { pendingWatchAlertPermissionSession = null }
+                                    ) { Text("キャンセル") }
+                                }
+                            )
+                        }
                     }
                     watchAlertPermissionResultMessage?.takeIf { isFutachaAppUnlocked }?.let { message ->
-                        AlertDialog(
-                            onDismissRequest = { watchAlertPermissionResultMessage = null },
-                            title = { Text("通知は有効になっていません") },
-                            text = { Text(message) },
-                            confirmButton = {
-                                TextButton(
-                                    onClick = { watchAlertPermissionResultMessage = null }
-                                ) { Text("OK") }
-                            }
-                        )
+                        com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                            AlertDialog(
+                                onDismissRequest = { watchAlertPermissionResultMessage = null },
+                                title = { Text("通知は有効になっていません") },
+                                text = { Text(message) },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = { watchAlertPermissionResultMessage = null }
+                                    ) { Text("OK") }
+                                }
+                            )
+                        }
+                    }
+                    // An older watch app talked to this phone (Phase 9, 9-1): a banner, not a notification.
+                    val outdatedWatchNode = OutdatedWatchNotice.observe().collectAsState().value
+                    if (outdatedWatchNode != null && isFutachaAppUnlocked) {
+                        com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                            OutdatedWatchBanner(onDismiss = { OutdatedWatchNotice.dismiss(applicationContext, outdatedWatchNode) })
+                        }
                     }
                 } else {
-                    androidx.compose.foundation.layout.Box(
-                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
-                        contentAlignment = androidx.compose.ui.Alignment.Center
-                    ) {
-                        androidx.compose.foundation.layout.Column(
-                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
-                        ) {
-                            androidx.compose.material3.CircularProgressIndicator()
-                            androidx.compose.material3.Text("モードを切り替えています…")
+                    com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                        androidx.compose.material3.Surface(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                                contentAlignment = androidx.compose.ui.Alignment.Center
+                            ) {
+                                androidx.compose.foundation.layout.Column(
+                                    horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally
+                                ) {
+                                    androidx.compose.material3.CircularProgressIndicator()
+                                    androidx.compose.material3.Text("モードを切り替えています…")
+                                }
+                            }
                         }
                     }
                 }
@@ -541,49 +762,55 @@ class MainActivity : ComponentActivity() {
                     app?.acknowledgeProfileRecoveryFailure()
                     Unit
                 }
-                AlertDialog(
-                    onDismissRequest = dismissProfileSwitchFailureNotice,
-                    title = { Text("モードを切り替えられませんでした") },
-                    text = { Text(message) },
-                    confirmButton = {
-                        TextButton(onClick = dismissProfileSwitchFailureNotice) { Text("OK") }
-                    }
-                )
+                com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                    AlertDialog(
+                        onDismissRequest = dismissProfileSwitchFailureNotice,
+                        title = { Text("モードを切り替えられませんでした") },
+                        text = { Text(message) },
+                        confirmButton = {
+                            TextButton(onClick = dismissProfileSwitchFailureNotice) { Text("OK") }
+                        }
+                    )
+                }
             }
             if (isFlexibleUpdateDownloaded && mayShowActivityDialogs) {
-                AlertDialog(
-                    onDismissRequest = {
-                        isFlexibleUpdateDownloaded = false
-                        didFlexibleUpdateCompletionFail = false
-                    },
-                    title = { Text("アップデートの準備ができました") },
-                    text = {
-                        Text(
-                            if (didFlexibleUpdateCompletionFail) {
-                                "アップデートを適用できませんでした。もう一度お試しください。"
-                            } else {
-                                "新しいバージョンをダウンロードしました。再起動して更新します。"
-                            }
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                isFlexibleUpdateDownloaded = false
-                                didFlexibleUpdateCompletionFail = false
-                                inAppUpdateController.completeFlexibleUpdate()
-                            }
-                        ) { Text(if (didFlexibleUpdateCompletionFail) "再試行" else "再起動して更新") }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = {
-                                isFlexibleUpdateDownloaded = false
-                                didFlexibleUpdateCompletionFail = false
-                            }
-                        ) { Text("後で") }
-                    }
-                )
+                com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            isFlexibleUpdateDownloaded = false
+                            didFlexibleUpdateCompletionFail = false
+                            UpdateDialogSnooze.snooze(android.os.SystemClock.elapsedRealtime())
+                        },
+                        title = { Text("アップデートの準備ができました") },
+                        text = {
+                            Text(
+                                if (didFlexibleUpdateCompletionFail) {
+                                    "アップデートを適用できませんでした。もう一度お試しください。"
+                                } else {
+                                    "新しいバージョンをダウンロードしました。再起動して更新します。"
+                                }
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    isFlexibleUpdateDownloaded = false
+                                    didFlexibleUpdateCompletionFail = false
+                                    inAppUpdateController.completeFlexibleUpdate()
+                                }
+                            ) { Text(if (didFlexibleUpdateCompletionFail) "再試行" else "再起動して更新") }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    isFlexibleUpdateDownloaded = false
+                                    didFlexibleUpdateCompletionFail = false
+                                    UpdateDialogSnooze.snooze(android.os.SystemClock.elapsedRealtime())
+                                }
+                            ) { Text("後で") }
+                        }
+                    )
+                }
             }
         }
         // Register after Compose has installed its normal BackHandler so the
@@ -619,7 +846,7 @@ class MainActivity : ComponentActivity() {
         pendingDeepLinks = if (base.thread != null) {
             base
         } else {
-            base.copy(thread = durableThreadDeepLink)
+            base.copy(thread = durableThreadDeepLink, threadReadAloudPostId = null)
         }
         pendingThreadBoardRegistrationApproved = durableThreadDeepLink != null &&
             pendingDeepLinks.thread == durableThreadDeepLink
@@ -630,6 +857,69 @@ class MainActivity : ComponentActivity() {
         if (::inAppUpdateController.isInitialized) {
             inAppUpdateController.resumeUpdateIfNeeded()
         }
+        recoverSupportPurchasesIfDue()
+    }
+
+    /** An approved pending purchase is consumed here too, not only when the support screen opens (P0-4). */
+    private fun recoverSupportPurchasesIfDue() {
+        val prefs = getSharedPreferences(SUPPORT_RECOVERY_PREFS, MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (supportRecoveryRunning.get()) return
+        if (!com.valoser.futacha.shared.billing.isSupportPurchaseRecoveryDue(prefs.getLong(KEY_SUPPORT_RECOVERY_AT, 0L), now)) return
+        // Process-wide: a MainActivity recreated (rotation) mid-run would otherwise start a second run.
+        if (!supportRecoveryRunning.compareAndSet(false, true)) return
+        lifecycleScope.launch {
+            try {
+                // Recorded only after the owned purchases were read: a failed run (offline, cancelled
+                // in the background) is tried again on the next resume instead of a day later.
+                if (com.valoser.futacha.shared.billing.newSupportPurchaseRecoveryClient(this@MainActivity).recoverAndClose()) {
+                    prefs.edit { putLong(KEY_SUPPORT_RECOVERY_AT, now) }
+                }
+            } finally {
+                supportRecoveryRunning.set(false)
+            }
+        }
+    }
+
+    // Gemini 12-07 r2 R2-H5: a held icon change waits while a result is awaited (the Activity Result API starts every
+    // launcher through these two).
+    private val awaitedRequestCodes = mutableSetOf<Int>()
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        val counted = requestCode >= 0 && awaitedRequestCodes.add(requestCode)
+        if (counted) com.valoser.futacha.shared.util.noteActivityResultAwaited()
+        try {
+            super.startActivityForResult(intent, requestCode, options)
+        } catch (failure: RuntimeException) {
+            if (counted) resultReturned(requestCode)
+            throw failure
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun startIntentSenderForResult(
+        intent: android.content.IntentSender, requestCode: Int, fillInIntent: Intent?,
+        flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?
+    ) {
+        val counted = requestCode >= 0 && awaitedRequestCodes.add(requestCode)
+        if (counted) com.valoser.futacha.shared.util.noteActivityResultAwaited()
+        try {
+            super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options)
+        } catch (failure: Exception) {
+            if (counted) resultReturned(requestCode)
+            throw failure
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        resultReturned(requestCode)
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun resultReturned(requestCode: Int) {
+        if (awaitedRequestCodes.remove(requestCode)) com.valoser.futacha.shared.util.noteActivityResultReturned()
     }
 
     override fun onStop() {
@@ -640,6 +930,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // A result this Activity waited for no longer comes to it.
+        awaitedRequestCodes.toList().forEach(::resultReturned)
         if (::inAppUpdateController.isInitialized) {
             inAppUpdateController.unregister()
         }
@@ -683,25 +975,23 @@ class MainActivity : ComponentActivity() {
             // This app reads its own providers' files, which other apps cannot: a share pointing at one is read only
             // when it is an image or a video (saved media shared back to a post), never the app's other private
             // files (the cookies' JSON, the saved threads' HTML) (L128).
-            if (!kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { isSharedUriAllowed(uri) }) {
-                android.widget.Toast.makeText(this@MainActivity, "共有されたファイルは画像・動画ではありません",
-                    android.widget.Toast.LENGTH_LONG).show()
-                return@launch
-            }
-            val image = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.valoser.futacha.shared.util.readImageDataFromUri(this@MainActivity, uri, 32_000_000L)
-            }
-            if (image != null) com.valoser.futacha.shared.ui.board.IncomingSharedAttachment.offer(image)
-            android.widget.Toast.makeText(this@MainActivity,
-                if (image != null) "書き込み画面で「共有された画像を添付」を選んでください"
-                else "共有された画像を読み込めませんでした（上限32MB）", android.widget.Toast.LENGTH_LONG).show()
+            // G18: the earlier share is taken back at once, so it cannot be attached while this one loads.
+            val message = com.valoser.futacha.shared.ui.board.IncomingSharedAttachment.receive(
+                allowed = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { isSharedUriAllowed(uri) } },
+                read = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.valoser.futacha.shared.util.readImageDataFromUri(this@MainActivity, uri, 32_000_000L)
+                    }
+                }
+            )
+            android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
     private fun isSharedUriAllowed(uri: android.net.Uri): Boolean {
         // `content://0@<authority>/...` names a user before the authority; the resolver opens the same provider for
         // the app's own user, so the user part is dropped before asking whose provider it is (L128).
-        val authority = uri.authority?.substringAfterLast('@')?.takeIf { it.isNotEmpty() } ?: return false
+        val authority = contentProviderAuthority(uri.authority) ?: return false
         val provider = runCatching { packageManager.resolveContentProvider(authority, 0) }.getOrNull()
         if (provider?.packageName != packageName) return true
         val type = runCatching { contentResolver.getType(uri) }.getOrNull().orEmpty()
@@ -713,9 +1003,12 @@ class MainActivity : ComponentActivity() {
         receiveSharedAttachment(intent)
         val ai = intent.futachaAiDeepLinkOrNull()
         val thread = intent.futabaThreadDeepLinkOrNull()
-        if (ai == null && thread == null) return
+        val shortcut = intent.dataString.platformShortcutLinkOrNull()
+        if (ai == null && thread == null && shortcut == null) return
         setIntent(intent)
-        pendingDeepLinks = pendingDeepLinks.withIncoming(ai = ai, thread = thread)
+        pendingDeepLinks = pendingDeepLinks.withIncoming(
+            ai = ai, thread = thread, shortcut = shortcut, threadReadAloudPostId = readAloudPostIdOf(intent)
+        )
         if (thread != null) pendingThreadBoardRegistrationApproved = false
     }
 
@@ -723,6 +1016,8 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(KEY_HAS_PENDING_DEEP_LINK_SNAPSHOT, true)
         outState.putString(KEY_PENDING_AI_DEEP_LINK, pendingDeepLinks.ai)
         outState.putString(KEY_PENDING_THREAD_DEEP_LINK, pendingDeepLinks.thread)
+        outState.putString(KEY_PENDING_SHORTCUT, pendingDeepLinks.shortcut)
+        outState.putString(KEY_PENDING_THREAD_READ_ALOUD_POST_ID, pendingDeepLinks.threadReadAloudPostId)
         super.onSaveInstanceState(outState)
     }
 
@@ -743,6 +1038,13 @@ class MainActivity : ComponentActivity() {
                 app.experienceProfileStore.clearPendingThreadNavigation(consumed)
             }
         }
+        clearConsumedIntentData(consumed)
+    }
+
+    private fun consumeShortcut(consumed: String) {
+        val updated = pendingDeepLinks.consumeShortcut(consumed)
+        if (updated == pendingDeepLinks) return
+        pendingDeepLinks = updated
         clearConsumedIntentData(consumed)
     }
 
@@ -768,7 +1070,7 @@ class MainActivity : ComponentActivity() {
         val raw = dataString.boundedPlatformDeepLinkOrNull() ?: return null
         val uri = data ?: return null
         if (uri.scheme !in setOf("http", "https")) return null
-        // AM-B6: an あいもげ thread link (the debug manifest's filter only) opens while あいもげ is on; with it off the
+        // AM-B6: an あいもげ thread link (the main manifest's nijiurachan.net filter) opens while あいもげ is on; with it off the
         // app says so instead of opening a board it cannot read.
         when (com.valoser.futacha.shared.compat.aimogeIncomingLinkOf(raw)) {
             com.valoser.futacha.shared.compat.AimogeIncomingLink.OPEN -> return raw
@@ -805,6 +1107,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        val supportRecoveryRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+        const val SUPPORT_RECOVERY_PREFS = "support_purchase_recovery"
+        const val KEY_SUPPORT_RECOVERY_AT = "last_run_at"
         const val SHARED_TEXT_NOT_A_THREAD = "共有された文字にスレッドのURLがありません"
         fun profileSwitchFailureMessage(error: Throwable, rolledBack: Boolean): String =
             com.valoser.futacha.shared.compat.modeSwitchFailureMessage(error, rolledBack)
@@ -812,5 +1117,42 @@ class MainActivity : ComponentActivity() {
         const val KEY_HAS_PENDING_DEEP_LINK_SNAPSHOT = "pending_deep_link_snapshot"
         const val KEY_PENDING_AI_DEEP_LINK = "pending_ai_deep_link"
         const val KEY_PENDING_THREAD_DEEP_LINK = "pending_thread_deep_link"
+        const val KEY_PENDING_SHORTCUT = "pending_shortcut"
+        const val KEY_PENDING_THREAD_READ_ALOUD_POST_ID = "pending_thread_read_aloud_post_id"
     }
 }
+
+@androidx.compose.runtime.Composable
+private fun OutdatedWatchBanner(onDismiss: () -> Unit) {
+    androidx.compose.material3.Surface(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxWidth()
+            .statusBarsPadding(),
+        color = androidx.compose.material3.MaterialTheme.colorScheme.tertiaryContainer,
+        shadowElevation = 4.dp
+    ) {
+        androidx.compose.foundation.layout.Row(
+            modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text(
+                text = OUTDATED_WATCH_NOTICE,
+                modifier = androidx.compose.ui.Modifier.weight(1f),
+                color = androidx.compose.material3.MaterialTheme.colorScheme.onTertiaryContainer
+            )
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    }
+}
+
+/** Upper bound for holding the launch splash while a profile switch is recovered (10-14). */
+internal const val SPLASH_MAX_HOLD_MILLIS = 1_000L
+
+/** 11-8: how long after the first screen the AI runtime is asked for early (start-up work comes first). */
+internal const val AI_FEATURE_PREFETCH_DELAY_MILLIS = 10_000L
+
+/** How long "もう一度試す" waits for the database's new opening before the stop screen offers it again. */
+internal const val DATABASE_RETRY_WAIT_MILLIS = 120_000L
+
+/** This process, as saved with a failed retry: a saved failure counts only in the process it happened in. */
+internal val DATABASE_RETRY_PROCESS_TOKEN: String = java.util.UUID.randomUUID().toString()

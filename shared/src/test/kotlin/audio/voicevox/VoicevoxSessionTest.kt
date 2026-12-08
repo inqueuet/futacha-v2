@@ -156,6 +156,63 @@ class VoicevoxSessionTest {
         } finally { engine.close(); fixture.awaitReleased(fixture.verifications.value) }
     }
 
+    // MED-04: headphones unplugged (or the focus lost) between replies ends the reading, as with the system voice,
+    // instead of the next reply being spoken from the speaker.
+    @Test fun anAudioStopBetweenRepliesEndsTheReadingSession() = runBlocking {
+        val fixture = Fixture()
+        val engine = fixture.engine()
+        val firstDone = CompletableDeferred<Unit>()
+        val nextReply = CompletableDeferred<Unit>()
+        try {
+            val session = launch(Dispatchers.Default) {
+                engine.prepare()
+                engine.speak("最初のレス。")
+                firstDone.complete(Unit)
+                nextReply.await()
+                engine.speak("次のレス。")
+            }
+            firstDone.await()
+            requireNotNull(fixture.audioStop).invoke()
+            nextReply.complete(Unit)
+            session.join()
+            assertTrue(session.isCancelled, "the audio stop must end the reading session")
+            assertEquals(1, fixture.played.value, "the next reply must not be spoken")
+        } finally { engine.close(); fixture.awaitReleased(fixture.verifications.value) }
+    }
+
+    // P12-07: after skip/seek/pause the protection (and its stop callback) is kept from the first session; an audio
+    // stop between replies must still end the session reading now.
+    @Test fun anAudioStopBetweenRepliesEndsTheReadingSessionAfterASkip() = runBlocking {
+        val fixture = Fixture()
+        val engine = fixture.engine()
+        val entered = CompletableDeferred<Unit>()
+        val firstDone = CompletableDeferred<Unit>()
+        val nextReply = CompletableDeferred<Unit>()
+        try {
+            engine.prepare()
+            fixture.onPlay = { entered.complete(Unit); awaitCancellation() }
+            val before = launch(Dispatchers.Default) { engine.speak("移動する前のレス。") }
+            entered.await()
+            engine.interrupt()
+            before.join()
+            assertTrue(fixture.audioHeld.value, "the skip keeps the playback protection")
+            fixture.onPlay = {}
+            val session = launch(Dispatchers.Default) {
+                engine.speak("移動した後のレス。")
+                firstDone.complete(Unit)
+                nextReply.await()
+                engine.speak("次のレス。")
+            }
+            firstDone.await()
+            requireNotNull(fixture.audioStop).invoke()
+            nextReply.complete(Unit)
+            session.join()
+            assertTrue(session.isCancelled, "the audio stop must end the session reading now")
+            assertEquals(2, fixture.played.value, "the next reply must not be spoken")
+            assertFalse(fixture.audioHeld.value)
+        } finally { engine.close(); fixture.awaitReleased(fixture.verifications.value) }
+    }
+
     private class Fixture {
         val verifications = MutableStateFlow(0)
         val released = MutableStateFlow(0)
@@ -168,6 +225,8 @@ class VoicevoxSessionTest {
         var failSynthesis = false
         var failQuery = false
         var onPlay: suspend () -> Unit = {}
+        /** What the OS playback protection calls on a noisy route change or a focus loss. */
+        @Volatile var audioStop: (() -> Unit)? = null
         private val platform = object : VoicePlatform {
             override val available = true
             override val unavailableReason = ""
@@ -193,7 +252,9 @@ class VoicevoxSessionTest {
                 }
             }
             override fun createPlayer() = object : VoicePcmPlayer {
-                override suspend fun prepare(onStop: () -> Unit) { audioHeld.value = true }
+                override suspend fun prepare(onStop: () -> Unit) {
+                    if (audioHeld.compareAndSet(false, true)) audioStop = onStop
+                }
                 override suspend fun play(wav: ByteArray) { played.update { it + 1 }; onPlay() }
                 override fun interrupt() {}
                 override fun stop() { if (audioHeld.compareAndSet(true, false)) audioReleases.update { it + 1 } }

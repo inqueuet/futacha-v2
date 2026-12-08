@@ -76,16 +76,6 @@ class AuditFixes20261007Test {
 
     @Test
     fun reportAndNgResultKeepsTheReviewWordingAndTheFailureReason() = runBlocking<Unit> {
-        val review = sendReportAndOptionalNg(
-            alsoNg = true,
-            send = { error("offline") },
-            registerNg = {},
-            reviewCompliance = true
-        )
-        assertTrue(review.startsWith("通報を送信できませんでした"), review)
-        assertFalse(review.contains("削除依頼"), review)
-        assertTrue(review.contains("NGに登録しました"), review)
-
         val gone = sendReportAndOptionalNg(
             alsoNg = true,
             send = { error("HTTP 404") },
@@ -94,9 +84,6 @@ class AuditFixes20261007Test {
         assertTrue(gone.contains("削除依頼を送信できませんでした"), gone)
         assertTrue(gone.contains("404"), "the specific reason is kept: $gone")
         assertTrue(gone.contains("NGの登録に失敗"), gone)
-
-        val ok = sendReportAndOptionalNg(true, send = {}, registerNg = {}, reviewCompliance = true)
-        assertTrue(ok.startsWith("通報を送信しました"), ok)
     }
 
     // 三巡目: quote taps are tied to the line's text, not to "the N-th quote line".

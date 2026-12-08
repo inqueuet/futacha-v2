@@ -4,17 +4,13 @@ import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.util.sanitizeForShiftJis
-import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.prepareForm
-import io.ktor.client.request.prepareRequest
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.Parameters
-import io.ktor.http.content.TextContent
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Parameters
 import kotlin.coroutines.cancellation.CancellationException
 
 internal data class HttpBoardApiShortFormRequest(
@@ -77,44 +73,36 @@ internal fun buildHttpBoardApiFormUrlEncodedBody(
 }
 
 internal suspend fun executeHttpBoardApiShortFormRequest(
-    client: HttpClient,
+    client: FutachaHttp,
     request: HttpBoardApiShortFormRequest,
     userAgent: String,
     accept: String,
     acceptLanguage: String,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?,
-    readSmallResponseBody: suspend (HttpResponse) -> String? = readSmallResponseSummary,
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?,
+    readSmallResponseBody: suspend (HttpResponseView) -> String? = readSmallResponseSummary,
     /**
      * Reads a refused (non-2xx) answer whole, so the failure can carry it as [NetworkException.serverBody] (M87).
      * The message still shows its first line, the same as [readSmallResponseSummary]. Null keeps the summary only.
      */
-    readRefusedResponseBody: (suspend (HttpResponse) -> String?)? = null
+    readRefusedResponseBody: (suspend (HttpResponseView) -> String?)? = null
 ): String {
     // Streamed so the small-response reader bounds the body; submitForm()
     // buffered the whole response before it could be checked.
     val statement = try {
-        if (request.encodedBody != null) {
-            client.prepareRequest(request.url) {
-                method = HttpMethod.Post
-                setBody(TextContent(request.encodedBody, ContentType.Application.FormUrlEncoded))
-                headers[HttpHeaders.UserAgent] = userAgent
-                headers[HttpHeaders.Accept] = accept
-                headers[HttpHeaders.AcceptLanguage] = acceptLanguage
-                headers[HttpHeaders.CacheControl] = "no-cache"
-                headers[HttpHeaders.Pragma] = "no-cache"
-                headers[HttpHeaders.Referrer] = request.referer
-            }
-        } else client.prepareForm(
+        HttpRequestSpec(
+            method = HttpMethodName.POST,
             url = request.url,
-            formParameters = request.formParameters
-        ) {
-            headers[HttpHeaders.UserAgent] = userAgent
-            headers[HttpHeaders.Accept] = accept
-            headers[HttpHeaders.AcceptLanguage] = acceptLanguage
-            headers[HttpHeaders.CacheControl] = "no-cache"
-            headers[HttpHeaders.Pragma] = "no-cache"
-            headers[HttpHeaders.Referrer] = request.referer
-        }
+            headers = listOf(
+                HttpHeaders.UserAgent to userAgent,
+                HttpHeaders.Accept to accept,
+                HttpHeaders.AcceptLanguage to acceptLanguage,
+                HttpHeaders.CacheControl to "no-cache",
+                HttpHeaders.Pragma to "no-cache",
+                HttpHeaders.Referrer to request.referer,
+            ),
+            body = request.encodedBody?.let { HttpBodySpec.Text(it, "application/x-www-form-urlencoded") }
+                ?: request.formParameters.toFormBody(),
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -122,15 +110,15 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
     }
     var answered = ""
     val failure: NetworkException? = try {
-        statement.execute { response ->
-            if (!response.status.isSuccess()) {
+        client.execute(statement) { response ->
+            if (response.status !in 200..299) {
                 val raw = readRefusedResponseBody?.invoke(response)
                 val detail = if (readRefusedResponseBody != null) raw?.let(::summarizeSmallHttpBoardApiResponseBody)
                     else readSmallResponseSummary(response)
                 val suffix = detail?.let { ": $it" }.orEmpty()
                 NetworkException(
-                    "${request.responseFailureMessage} (HTTP ${response.status.value}$suffix)",
-                    statusCode = response.status.value,
+                    "${request.responseFailureMessage} (HTTP ${response.status}$suffix)",
+                    statusCode = response.status,
                     serverBody = raw
                 )
             } else {
@@ -166,7 +154,7 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
 }
 
 internal suspend fun initializeHttpBoardApiCatalogSetup(
-    client: HttpClient,
+    client: FutachaHttp,
     board: String,
     settings: CatalogFetchSettings,
     userAgent: String,
@@ -175,7 +163,7 @@ internal suspend fun initializeHttpBoardApiCatalogSetup(
     logTag: String,
     requestAttemptTimeoutMillis: Long,
     maxAttempts: Int = 3,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?
 ) {
     val normalizedSettings = settings.normalized()
     val boardBase = BoardUrlResolver.resolveBoardBaseUrl(board)
@@ -190,9 +178,17 @@ internal suspend fun initializeHttpBoardApiCatalogSetup(
             requestAttemptTimeoutMillis = requestAttemptTimeoutMillis,
             maxAttempts = maxAttempts
         ) {
-            client.prepareForm(
+            client.execute(HttpRequestSpec(
+                method = HttpMethodName.POST,
                 url = url,
-                formParameters = Parameters.build {
+                headers = listOf(
+                    HttpHeaders.UserAgent to userAgent,
+                    HttpHeaders.Accept to accept,
+                    HttpHeaders.AcceptLanguage to acceptLanguage,
+                    HttpHeaders.CacheControl to "max-age=0",
+                    HttpHeaders.Referrer to url,
+                ),
+                body = Parameters.build {
                     append("mode", "catset")
                     append("cx", normalizedSettings.columns.toString())
                     append("cy", normalizedSettings.rows.toString())
@@ -202,20 +198,14 @@ internal suspend fun initializeHttpBoardApiCatalogSetup(
                     if (normalizedSettings.showVisitedHistory) {
                         append("vh", "on")
                     }
-                }
-            ) {
-                headers[HttpHeaders.UserAgent] = userAgent
-                headers[HttpHeaders.Accept] = accept
-                headers[HttpHeaders.AcceptLanguage] = acceptLanguage
-                headers[HttpHeaders.CacheControl] = "max-age=0"
-                headers[HttpHeaders.Referrer] = url
-            }.execute { response ->
-                if (!response.status.isSuccess()) {
+                }.toFormBody()
+            )) { response ->
+                if (response.status !in 200..299) {
                     val detail = readSmallResponseSummary(response)
                     val suffix = detail?.let { ": $it" }.orEmpty()
-                    val errorMsg = "HTTP error ${response.status.value} when fetching catalog setup from $url$suffix"
+                    val errorMsg = "HTTP error ${response.status} when fetching catalog setup from $url$suffix"
                     Logger.w(logTag, errorMsg)
-                    throw NetworkException(errorMsg, response.status.value)
+                    throw NetworkException(errorMsg, response.status)
                 }
                 readSmallResponseSummary(response)
             }
@@ -236,3 +226,7 @@ internal suspend fun initializeHttpBoardApiCatalogSetup(
         throw NetworkException(errorMsg, cause = e)
     }
 }
+
+/** Ktor's form parameters as the port's form body, in the same order (FormDataContent wrote them so). */
+internal fun Parameters.toFormBody(): HttpBodySpec.Form =
+    HttpBodySpec.Form(entries().flatMap { (name, values) -> values.map { name to it } })

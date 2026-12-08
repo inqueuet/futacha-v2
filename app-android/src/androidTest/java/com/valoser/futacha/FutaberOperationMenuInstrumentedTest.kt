@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,16 +23,13 @@ import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -76,7 +75,7 @@ class FutaberOperationMenuInstrumentedTest {
     private var ngSettingsOpened = 0
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private val density get() = rule.density.density
 
     @Before fun prepare() {
@@ -86,9 +85,9 @@ class FutaberOperationMenuInstrumentedTest {
         val bytes = ByteArrayOutputStream().also { out -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.BLUE); compress(Bitmap.CompressFormat.JPEG, 90, out); recycle()
         } }.toByteArray()
-        client = HttpClient(MockEngine { respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg")) })
+        client = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/jpeg")) }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
     }
 
@@ -103,7 +102,7 @@ class FutaberOperationMenuInstrumentedTest {
         rule.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("").orEmpty()
 
     private fun open(seenCount: Int = posts.size, withNgSettings: Boolean = false) {
-        val services = FutaberMediaServices(store, client, com.valoser.futacha.shared.util.createFileSystem(rule.activity), null)
+        val services = FutaberMediaServices(store, client?.http, com.valoser.futacha.shared.util.createFileSystem(rule.activity), null)
         rule.setContent {
             CompositionLocalProvider(
                 LocalFutaberDisplaySettings provides display,

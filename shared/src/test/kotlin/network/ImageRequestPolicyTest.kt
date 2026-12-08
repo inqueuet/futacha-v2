@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.http.HttpMethod
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.HttpMethod
+import com.valoser.futacha.shared.network.web.Url
 import kotlin.test.*
 
 class ImageRequestPolicyTest {

@@ -58,6 +58,9 @@ class FutaberParityB7bInstrumentedTest {
     private var originalNgWords = emptyList<String>()
     private var originalArchiveReport: String? = null
     private var originalDrafts: String? = null
+    private var tabsBefore: Set<String> = emptySet()
+    private var originalHistory: List<com.valoser.futacha.shared.model.ThreadHistoryEntry>? = null
+    private var historyBefore: List<com.valoser.futacha.shared.compat.CompatHistoryEntry> = emptyList()
 
     private val keys = listOf(
         "compat.futaber.ext.ngDetail",
@@ -77,6 +80,17 @@ class FutaberParityB7bInstrumentedTest {
         runBlocking {
             app.compatibilityStore.ensureInitialized()
             app.compatibilityStore.savePreferences(keys.associateWith { null } + FUTABER_EXTENSIONS_OFF)
+            // On a freshly cleared install the history is not seeded yet; seed it with the app's own defaults so the
+            // snapshot below holds the チュートリアル entry that later classes (MainActivitySmokeTest) open.
+            app.appStateStore.seedIfEmpty(
+                com.valoser.futacha.shared.state.AppStateSeedDefaults(
+                    boards = com.valoser.futacha.shared.ui.board.mockBoardSummaries,
+                    history = com.valoser.futacha.shared.ui.board.mockThreadHistory
+                )
+            )
+            originalHistory = app.appStateStore.history.first()
+            tabsBefore = app.compatibilityStore.tabs.first().map { it.key }.toSet()
+            historyBefore = app.compatibilityStore.history.first()
             originalNgWords = app.appStateStore.ngWords.first()
             app.appStateStore.setNgWords(emptyList())
             originalDrafts = app.compatibilityStore.loadPreference("compat.futaber.drafts")
@@ -98,7 +112,22 @@ class FutaberParityB7bInstrumentedTest {
         runBlocking {
             // Only the AppState board is removed; the shared store's board is left (it is may's, which others may use).
             app.appStateStore.updateBoards { boards -> boards.filterNot { it.id == B7B_MAY_LIKE_ID } }
-            app.appStateStore.updateHistory { list -> list.filterNot { it.boardId == B7B_MAY_LIKE_ID } }
+            // Opening the may-like board's thread (the tutorial fixture, same thread number) rewrites the seeded
+            // チュートリアル entry, so filtering this board's rows out would leave the history empty. Put it back as it was.
+            originalHistory?.let { app.appStateStore.setHistory(it) }
+                ?: app.appStateStore.updateHistory { list -> list.filterNot { it.boardId == B7B_MAY_LIKE_ID } }
+            // The opened may-like thread is also written to the shared history (and possibly a shared tab), titled
+            // 「チュートリアル」 from the fixture. Left behind, ふたちゃ lists it and a later 「チュートリアル」 tap
+            // (MainActivitySmokeTest) lands on 「スレッドを開けませんでした」 for this unregistered board.
+            val ownTabs = app.compatibilityStore.tabs.first().filter { it.key !in tabsBefore }
+            if (ownTabs.isNotEmpty()) app.compatibilityStore.closeTabs(ownTabs.map { it.key }.toSet(), System.currentTimeMillis())
+            // Rows this class added are removed without leaving delete tombstones (a fresh install has neither, and the
+            // tutorial history is only seeded into an untouched store). Rows from before are left as they are: writing
+            // them back can refer to a board another class has since removed (foreign key).
+            val beforeUrls = historyBefore.map { it.canonicalUrl }.toSet()
+            val ownHistory = app.compatibilityStore.history.first().map { it.canonicalUrl }.filter { it !in beforeUrls }
+            if (ownHistory.isNotEmpty()) app.compatibilityStore.deleteHistories(ownHistory)
+            app.compatibilityStore.forgetHistoryTombstones(beforeUrls + ownHistory)
             app.appStateStore.setNgWords(originalNgWords)
             val made = app.compatibilityStore.ngRules.first().filter { it.normalizedValue.contains(B7B_NG_WORD) }
             if (made.isNotEmpty()) app.compatibilityStore.deleteNgRules(made.map { it.id })

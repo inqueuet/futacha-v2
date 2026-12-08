@@ -49,17 +49,22 @@ class CompatCatalogEntryRefreshInstrumentedTest {
         rule.setContent { MaterialTheme { CompatibilityApp(store, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(url).performClick()
         rule.waitUntil(15_000) { calls.get() == 1 && rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("compat-catalog-grid").performScrollToIndex(35)
+        // 12-4: the grid appears before its items arrive (alone on x86_64 it was still empty); wait for item 36's index.
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("compat-catalog-grid").performScrollToIndex(35) }.isSuccess }
         rule.onNodeWithTag("compat-catalog-item-36", useUnmergedTree = true).performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isEmpty() }
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
         assertEquals(1, calls.get())
+        // 12-4: the kept position is restored after the grid's first frame (x86_64 showed it late); wait for it.
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("compat-catalog-item-36", useUnmergedTree = true).assertIsDisplayed() }.isSuccess }
         rule.onNodeWithTag("compat-catalog-item-36", useUnmergedTree = true).assertIsDisplayed()
         rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.onNodeWithText(url).performClick()
         rule.waitUntil(10_000) { calls.get() == 2 }
+        // 12-4: the refreshed page is laid out after the call returns (x86_64 asserted before the grid had its items); wait for it.
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("compat-catalog-item-1", useUnmergedTree = true).assertIsDisplayed() }.isSuccess }
         rule.onNodeWithTag("compat-catalog-item-1", useUnmergedTree = true).assertIsDisplayed()
     }
 }

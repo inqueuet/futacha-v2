@@ -25,7 +25,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 /**
@@ -97,10 +97,9 @@ internal fun NgManagementSheet(
     onToggleFiltering: () -> Unit,
     initialInput: String? = null,
     includeHeaderSection: Boolean = true,
-    includeWordSection: Boolean = true,
-    reviewBlockFlow: Boolean = false
+    includeWordSection: Boolean = true
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val allowedSections = remember(includeHeaderSection, includeWordSection) {
         buildList {
             if (includeHeaderSection) add(NgManagementSection.Header)
@@ -141,8 +140,7 @@ internal fun NgManagementSheet(
     }
     val inputState = rememberStableTextInputState(
         text = input,
-        onTextChange = { input = it },
-        analyticsFieldLabel = "NG語・NGヘッダー"
+        onTextChange = { input = it }
     )
     val entries = when (section) {
         NgManagementSection.Header -> ngHeaders
@@ -164,7 +162,6 @@ internal fun NgManagementSheet(
 
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("ng_management", "NG管理を閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -181,7 +178,7 @@ internal fun NgManagementSheet(
             ) {
                 Column {
                     Text(
-                        text = if (reviewBlockFlow) "この利用者をブロック" else "NG管理",
+                        text = "NG管理",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
@@ -192,7 +189,6 @@ internal fun NgManagementSheet(
                 }
                 Spacer(modifier = androidx.compose.ui.Modifier.weight(1f))
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("ng_management", "NG管理を閉じる")
                     onDismiss()
                 }) {
                     Icon(Icons.Rounded.Close, contentDescription = "閉じる")
@@ -207,10 +203,6 @@ internal fun NgManagementSheet(
                             selected = section == availableSection,
                             onClick = {
                                 section = availableSection
-                                AnalyticsTracker.uiControl(
-                                    "ng_management",
-                                    if (availableSection == NgManagementSection.Header) "NGヘッダー一覧を表示" else "NGワード一覧を表示"
-                                )
                             }
                         )
                     }
@@ -220,15 +212,6 @@ internal fun NgManagementSheet(
             OutlinedTextField(
                 value = inputState.value,
                 onValueChange = { nextValue ->
-                    val wasFilled = inputState.value.text.isNotBlank()
-                    val isFilled = nextValue.text.isNotBlank()
-                    if (wasFilled != isFilled) {
-                        AnalyticsTracker.uiControl(
-                            "ng_field_state",
-                            if (isFilled) "$sectionLabel の入力を開始" else "$sectionLabel を消去",
-                            mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                        )
-                    }
                     inputState.onValueChange(nextValue)
                 },
                 label = { Text("$sectionLabel を追加") },
@@ -239,10 +222,6 @@ internal fun NgManagementSheet(
                         onClick = {
                             val trimmed = input.trim()
                             if (trimmed.isEmpty()) return@IconButton
-                            AnalyticsTracker.uiControl(
-                                "ng_management",
-                                if (section == NgManagementSection.Header) "NGヘッダーを追加" else "NGワードを追加"
-                            )
                             when (section) {
                                 NgManagementSection.Header -> onAddHeader(trimmed)
                                 NgManagementSection.Word -> onAddWord(trimmed)
@@ -258,31 +237,6 @@ internal fun NgManagementSheet(
                     .fillMaxWidth()
                     .testTag("ng-management-input")
             )
-
-            if (reviewBlockFlow && section == NgManagementSection.Header) {
-                Button(
-                    onClick = {
-                        val identity = input.trim()
-                        if (!ngFilteringEnabled) onToggleFiltering()
-                        onAddHeader(identity)
-                        input = ""
-                        onDismiss()
-                    },
-                    enabled = input.isNotBlank(),
-                    modifier = androidx.compose.ui.Modifier.fillMaxWidth()
-                ) {
-                    Text("この利用者をブロック")
-                }
-                Text(
-                    text = if (input.isBlank()) {
-                        "ブロックする利用者のID・IP・名前を入力してください。"
-                    } else {
-                        "「$input」に一致する利用者の投稿をこの端末で非表示にします。"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
             if (entries.isEmpty()) {
                 Text(
@@ -309,10 +263,6 @@ internal fun NgManagementSheet(
                             trailingContent = {
                                 IconButton(
                                     onClick = {
-                                        AnalyticsTracker.uiControl(
-                                            "ng_management",
-                                            if (section == NgManagementSection.Header) "NGヘッダーを削除" else "NGワードを削除"
-                                        )
                                         when (section) {
                                             NgManagementSection.Header -> onRemoveHeader(entry)
                                             NgManagementSection.Word -> onRemoveWord(entry)
@@ -332,10 +282,6 @@ internal fun NgManagementSheet(
 
             Button(
                 onClick = {
-                    AnalyticsTracker.uiControl(
-                        "ng_management",
-                        if (ngFilteringEnabled) "NGフィルターを無効化" else "NGフィルターを有効化"
-                    )
                     onToggleFiltering()
                 },
                 modifier = androidx.compose.ui.Modifier.fillMaxWidth()

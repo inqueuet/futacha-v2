@@ -118,6 +118,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -137,7 +139,6 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -235,15 +236,17 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.CompatibilityCacheLocation
 import com.valoser.futacha.shared.ui.image.getPlatformCacheAvailableBytes
 import com.valoser.futacha.shared.ui.image.isPlatformRemovableCacheAvailable
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.MEDIA_BATCH_CONCURRENCY
+import com.valoser.futacha.shared.util.mapFolderSaveBounded
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -253,6 +256,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 import kotlin.random.Random
@@ -272,7 +276,7 @@ internal fun CompatGalleryScreen(
     preferences: Map<String, String>,
     ngRules: List<CompatNgRule>,
     commonNgRules: List<CompatNgRule> = emptyList(),
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     apngMarkerCache: CompatApngMarkerCache,
     fileSystem: FileSystem?,
     cookieRepository: CookieRepository? = null,
@@ -292,17 +296,17 @@ internal fun CompatGalleryScreen(
     val palette = LocalCompatibilityPalette.current
     val openUrl = rememberUrlLauncher()
     val share = rememberCompatShareLauncher()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val imageLoader = LocalFutachaImageLoader.current
     var posts by remember(tabKey) { mutableStateOf<List<CompatPostSnapshot>>(emptyList()) }
     // Until the list is read, nothing is said to be missing (L55: "画像はありません" showed while it was loading).
     var postsLoaded by remember(tabKey) { mutableStateOf(false) }
-    var snapshotRevision by remember(tabKey) { mutableStateOf(tab.snapshotRevision) }
+    var snapshotRevision by remember(tabKey) { mutableLongStateOf(tab.snapshotRevision) }
     var saveMode by remember { mutableStateOf(false) }
     var selectedMediaKeys by remember(tabKey) { mutableStateOf<Set<String>>(emptySet()) }
     // The system back leaves the save mode first, as the top-left arrow does (L62: it closed the gallery and lost the
     // selection).
-    PlatformBackHandler(enabled = saveMode) {
+    BackHandler(enabled = saveMode) {
         saveMode = false
         selectedMediaKeys = emptySet()
     }
@@ -312,7 +316,7 @@ internal fun CompatGalleryScreen(
     var batchSaveCancelRequested by remember { mutableStateOf(false) }
     var batchSaveJob by remember { mutableStateOf<Job?>(null) }
     var savingMediaKey by remember { mutableStateOf<String?>(null) }
-    var batchRetryAttempt by remember { mutableStateOf(0) }
+    var batchRetryAttempt by remember { mutableIntStateOf(0) }
     val messageState = remember { CompatResultMessageState() }
     var message by messageState
 
@@ -555,10 +559,13 @@ internal fun CompatGalleryScreen(
                                 threadId = tab.threadNo
                             )
                             val outputNames = compatBatchOutputFileNames(targetByUrl.map { it.first })
-                            withContext(requireNotNull(fileSystem).saveBatchContext()) {
-                                targetByUrl.forEachIndexed { index, (url, _) ->
+                            val done = java.util.concurrent.atomic.AtomicInteger(0)
+                            val urls = targetByUrl.map { it.first }
+                            // Up to MEDIA_BATCH_CONCURRENCY files at once (R-1a); counts are taken in list order after.
+                            val results = withContext(requireNotNull(fileSystem).saveBatchContext()) {
+                                urls.mapFolderSaveBounded(MEDIA_BATCH_CONCURRENCY, succeeded = { it.isSuccess }) { _, url ->
                                     val item = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
-                                    batchProtectionProgress.value = SaveProgress(SavePhase.DOWNLOADING, index, targetByUrl.size, item)
+                                    batchProtectionProgress.value = SaveProgress(SavePhase.DOWNLOADING, done.get(), urls.size, item)
                                     saver.saveMedia(
                                         url,
                                         tab.boardKey,
@@ -568,31 +575,40 @@ internal fun CompatGalleryScreen(
                                         storageDirectoryOverride = folder,
                                         useTypeSubdirectory = false,
                                         outputFileNameOverride = outputNames[url],
+                                        lockPerFile = true,
+                                        skipIfAlreadySaved = true,
                                         onProgress = { itemBytes, itemTotalBytes ->
                                             batchProtectionProgress.value = SaveProgress(
                                                 SavePhase.DOWNLOADING,
-                                                index,
-                                                targetByUrl.size,
+                                                done.get(),
+                                                urls.size,
                                                 item,
                                                 itemBytes,
                                                 itemTotalBytes
                                             )
                                         }
-                                    ).fold(
-                                        onSuccess = { succeeded += 1 },
-                                        onFailure = {
-                                            if (it is MediaSaveDestinationException) throw it
-                                            failedUrls += url
-                                        }
-                                    )
-                                    batchProtectionProgress.value = SaveProgress(SavePhase.DOWNLOADING, index + 1, targetByUrl.size, item)
+                                    ).also { result ->
+                                        result.exceptionOrNull()?.let { if (it is MediaSaveDestinationException) throw it }
+                                        // Counted as each file lands, so a cancellation can tell how many were saved.
+                                        if (result.isSuccess) synchronized(done) { succeeded += 1 }
+                                        batchProtectionProgress.value = SaveProgress(SavePhase.DOWNLOADING, done.incrementAndGet(), urls.size, item)
+                                    }
                                 }
                             }
-                            message = buildCompatGalleryBatchSaveMessage(format, succeeded, failedUrls.size)
+                            results.forEachIndexed { index, result ->
+                                if (result.isFailure) failedUrls += urls[index]
+                            }
+                            message = buildCompatGalleryBatchSaveMessage(format, succeeded, failedUrls.size) +
+                                com.valoser.futacha.shared.ui.board.compatAlreadySavedNote(
+                                    results.count { it.getOrNull()?.alreadySaved == true }
+                                )
                         }
                     }
                 }
-                message = message.orEmpty() + "\n保存先: " + manualSaveDestinationLabel(requireNotNull(fileSystem), selectedLocation)
+                // R-1c: name the media that failed, next to 「失敗分を再試行」.
+                message = message.orEmpty() +
+                    com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(targetByUrl.map { it.first }.filter { it in failedUrls }) +
+                    "\n保存先: " + manualSaveDestinationLabel(requireNotNull(fileSystem), selectedLocation)
                 val failedMediaKeys = targetByUrl.asSequence()
                     .filter { it.first in failedUrls }
                     .map { compatMediaIdentity(it.second) }
@@ -1011,8 +1027,7 @@ internal fun CompatGalleryScreen(
                     }
                     "NG画像に登録" -> imageNgRegistrationPost = post
                     "リンクURLをコピー" -> mediaUrl?.let {
-                        clipboard.setText(AnnotatedString(it))
-                        message = "URLをコピーしました"
+                        clipboard.setText(it) { message = "URLをコピーしました" }
                     }
                     "ブラウザーで開く" -> mediaUrl?.let(openUrl)
                     "URLを共有" -> mediaUrl?.let { share(it, "text/plain", null) }
@@ -1087,7 +1102,8 @@ internal fun CompatGalleryScreen(
             })
         } else FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { message = null },
-            text = { Text(current) },
+            // R-1c: ten failed names, 「ほか…件」 and 「保存先」 outgrow the dialog at large font scales; scroll instead of cutting off.
+            text = { Text(current, modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } },
             dismissButton = {
                 when (val action = messageState.action) {
@@ -1127,7 +1143,7 @@ private fun CompatGalleryCell(
     useOriginalPreview: Boolean,
     reloadToken: Long?,
     saving: Boolean,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     apngMarkerCache: CompatApngMarkerCache,
     imageLoader: coil3.ImageLoader,
     privacyEnabled: Boolean,
@@ -1322,8 +1338,8 @@ internal fun compatSelectionZipFileSuffix(
     return buildString {
         append("selected_")
         append(local.year.toString().padStart(4, '0'))
-        append(local.monthNumber.two())
-        append(local.dayOfMonth.two())
+        append(local.month.number.two())
+        append(local.day.two())
         append('-')
         append(local.hour.two())
         append(local.minute.two())

@@ -25,7 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,11 +38,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.state.verifyAppLockPassword
 import com.valoser.futacha.shared.ui.board.rememberStableTextInputState
 import com.valoser.futacha.shared.util.safeEpochElapsedMillis
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Whether the app content is shown, as of the last composition. Use it to hide
@@ -63,13 +64,21 @@ internal fun FutachaAppLockScreen(
     persistedAttempts: AppLockAttemptState = AppLockAttemptState(),
     onAttemptsChanged: (AppLockAttemptState) -> Unit = {},
     /** False while the persisted state is still being read: unlocking is ignored until then. */
-    attemptsLoaded: Boolean = true
+    attemptsLoaded: Boolean = true,
+    onMigrateLegacyHash: suspend (password: String, verifiedHash: String) -> Unit = { _, _ -> },
+    /** The store the device-credential screen writes the new password to (the lock gate is outside the app's providers). */
+    deviceCredentialStore: com.valoser.futacha.shared.state.AppStateStore? = null
 ) {
+    // A password a damaged settings file lost: the device's screen lock, then a new password (owner 2026-12-07).
+    if (com.valoser.futacha.shared.state.isAppLockDeviceCredentialMarker(passwordHash)) {
+        AppLockDeviceCredentialScreen(onUnlocked = onUnlocked, modifier = modifier, stateStore = deviceCredentialStore)
+        return
+    }
     var input by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
     val tracker = AppLockAttemptTracker.Process
     // Bumped whenever the tracker changes or a cool-down ends, so the remaining wait is re-read.
-    var attemptRefreshToken by remember { mutableStateOf(0) }
+    var attemptRefreshToken by remember { mutableIntStateOf(0) }
     @Suppress("UNUSED_VARIABLE")
     val observedRefreshToken = attemptRefreshToken
     val lockoutRemainingMillis = tracker.remainingMillis()
@@ -81,8 +90,7 @@ internal fun FutachaAppLockScreen(
         onTextChange = {
             input = it
             isError = false
-        },
-        analyticsFieldLabel = "起動ロック解除パスワード"
+        }
     )
 
     LaunchedEffect(attemptsLoaded) {
@@ -101,34 +109,41 @@ internal fun FutachaAppLockScreen(
         }
     }
 
+    val currentOnMigrateLegacyHash by rememberUpdatedState(onMigrateLegacyHash)
+    val submitter = remember {
+        AppLockPasswordSubmitter(migrateLegacyHash = { password, hash -> currentOnMigrateLegacyHash(password, hash) })
+    }
+    var isChecking by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val currentOnUnlocked by rememberUpdatedState(onUnlocked)
+
     fun submit() {
-        if (!attemptsLoaded) return
-        AnalyticsTracker.uiControl("app_lock", "起動ロックの解除を実行")
-        if (tracker.isLockedOut()) {
-            isError = true
-            AnalyticsTracker.uiControl("app_lock", "起動ロックの解除を試行: 一時ロック中")
-            return
-        }
-        if (verifyAppLockPassword(input, passwordHash)) {
-            input = ""
-            isError = false
-            tracker.recordSuccess()
-            onAttemptsChanged(tracker.snapshot())
-            AnalyticsTracker.uiControl("app_lock", "起動ロックを解除: 成功")
-            onUnlocked()
-        } else {
-            val startedLockout = tracker.recordFailure()
-            onAttemptsChanged(tracker.snapshot())
-            attemptRefreshToken += 1
-            isError = true
-            AnalyticsTracker.uiControl(
-                "app_lock",
-                if (startedLockout) {
-                    "起動ロックの解除に失敗: 一時ロック"
-                } else {
-                    "起動ロックの解除に失敗"
+        if (!attemptsLoaded || isChecking) return
+        val attempt = input
+        isChecking = true
+        scope.launch {
+            val outcome = try {
+                submitter.submit(attempt, passwordHash, tracker)
+            } finally {
+                isChecking = false
+            }
+            when (outcome) {
+                AppLockSubmitOutcome.Ignored -> Unit
+                AppLockSubmitOutcome.LockedOut -> {
+                    isError = true
                 }
-            )
+                AppLockSubmitOutcome.Unlocked -> {
+                    input = ""
+                    isError = false
+                    currentOnAttemptsChanged(tracker.snapshot())
+                    currentOnUnlocked()
+                }
+                is AppLockSubmitOutcome.Failed -> {
+                    currentOnAttemptsChanged(tracker.snapshot())
+                    attemptRefreshToken += 1
+                    isError = true
+                }
+            }
         }
     }
 
@@ -163,19 +178,11 @@ internal fun FutachaAppLockScreen(
                 OutlinedTextField(
                     value = inputState.value,
                     onValueChange = { nextValue ->
-                        val wasFilled = inputState.value.text.isNotBlank()
-                        val isFilled = nextValue.text.isNotBlank()
-                        if (wasFilled != isFilled) {
-                            AnalyticsTracker.uiControl(
-                                "app_lock_input_state",
-                                if (isFilled) "起動ロック用パスワードの入力を開始" else "起動ロック用パスワードを消去",
-                                mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                            )
-                        }
                         inputState.onValueChange(nextValue)
                     },
                     label = { Text("パスワード") },
                     singleLine = true,
+                    enabled = !isChecking,
                     isError = isError,
                     supportingText = if (isError) {
                         {
@@ -197,7 +204,7 @@ internal fun FutachaAppLockScreen(
                     ),
                     keyboardActions = KeyboardActions(
                         onDone = {
-                            if (input.isNotBlank() && !isTemporarilyLocked) {
+                            if (input.isNotBlank() && !isTemporarilyLocked && !isChecking) {
                                 submit()
                             }
                         }
@@ -206,10 +213,15 @@ internal fun FutachaAppLockScreen(
                 )
                 Button(
                     onClick = ::submit,
-                    enabled = input.isNotBlank() && !isTemporarilyLocked,
+                    enabled = input.isNotBlank() && !isTemporarilyLocked && !isChecking,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("解除")
+                    if (isChecking) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("確認中", modifier = Modifier.padding(start = 8.dp))
+                    } else {
+                        Text("解除")
+                    }
                 }
             }
         }
@@ -261,22 +273,23 @@ internal fun FutachaAppLockGateContent(
     onRetry: () -> Unit,
     persistedAttempts: AppLockAttemptState = AppLockAttemptState(),
     onAttemptsChanged: (AppLockAttemptState) -> Unit = {},
-    attemptsLoaded: Boolean = true
+    attemptsLoaded: Boolean = true,
+    onMigrateLegacyHash: suspend (password: String, verifiedHash: String) -> Unit = { _, _ -> },
+    deviceCredentialStore: com.valoser.futacha.shared.state.AppStateStore? = null
 ) {
     Box(Modifier.fillMaxSize().appLockSnapshotFrameReady()) {
         when (gate) {
             FutachaAppLockGate.Loading -> FutachaAppLockLoadingScreen()
             FutachaAppLockGate.Error -> FutachaAppLockLoadErrorScreen(onRetry = onRetry)
             FutachaAppLockGate.Locked -> {
-                LaunchedEffect(Unit) {
-                    AnalyticsTracker.screen("app_lock")
-                }
                 FutachaAppLockScreen(
                     passwordHash = passwordHash,
                     onUnlocked = onUnlocked,
                     persistedAttempts = persistedAttempts,
                     onAttemptsChanged = onAttemptsChanged,
-                    attemptsLoaded = attemptsLoaded
+                    attemptsLoaded = attemptsLoaded,
+                    onMigrateLegacyHash = onMigrateLegacyHash,
+                    deviceCredentialStore = deviceCredentialStore
                 )
             }
             FutachaAppLockGate.Unlocked -> Unit

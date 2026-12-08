@@ -1,8 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -20,7 +17,6 @@ internal fun buildThreadScreenMediaBindings(
     setPreviewState: (ThreadMediaPreviewState) -> Unit,
     currentEntries: () -> List<MediaPreviewEntry>,
     ensureMediaPreviewCollection: suspend () -> MediaPreviewCollection,
-    analyticsContext: Map<String, String> = emptyMap()
 ): ThreadScreenMediaBindings {
     return ThreadScreenMediaBindings(
         normalizePreviewState = {
@@ -41,14 +37,6 @@ internal fun buildThreadScreenMediaBindings(
                         mediaType = mediaType
                     )
                     if (nextPreviewState != null) {
-                        AnalyticsTracker.event(
-                            "media_fullscreen_opened",
-                            analyticsContext + mapOf(
-                                "media_type" to mediaType.name.lowercase(),
-                                "media_context" to analyticsSessionContextId("media", url),
-                                "collection_size_bucket" to analyticsCountBucket(collection.entries.size)
-                            )
-                        )
                         setPreviewState(nextPreviewState)
                     }
                 } catch (error: CancellationException) {

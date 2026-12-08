@@ -44,8 +44,8 @@ class FtutterSettingDialogsInstrumentedTest {
         assertEquals(listOf("20"), saved)
     }
 
-    @Test fun theLegacySwitchAndOurOwnSettingsKeepTheFullDialog() {
-        slider(mapOf("test-size" to "15", FTUTTER_LEGACY_DIALOGS_KEY to "true"))
+    @Test fun ourOwnSettingsKeepTheFullDialog() {
+        slider(mapOf("test-size" to "15"), own = true)
         rule.onNodeWithTag("ftutter-setting-test-size").performClick()
         rule.onNodeWithTag("ftutter-slider-plus").performClick()
         rule.onNodeWithText("16").assertExists()

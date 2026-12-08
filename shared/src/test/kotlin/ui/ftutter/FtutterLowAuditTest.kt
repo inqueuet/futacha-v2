@@ -22,11 +22,10 @@ class FtutterLowAuditTest {
     }
 
     @Test fun twoPanesKeepTheThreadTheCatalogWouldOpenAgain() {
-        assertTrue(ftutterTwoPaneKeepsThread(true, false, "b", "b", reopenId = "123", shownThreadId = "123"))
-        assertFalse(ftutterTwoPaneKeepsThread(false, false, "b", "b", "123", "123"), "one pane: the catalog is shown")
-        assertFalse(ftutterTwoPaneKeepsThread(true, true, "b", "b", "123", "123"), "the legacy empty pane")
-        assertFalse(ftutterTwoPaneKeepsThread(true, false, "b", "other", "123", "123"), "another board's catalog")
-        assertFalse(ftutterTwoPaneKeepsThread(true, false, "b", "b", null, "123"), "nothing would be opened beside it")
-        assertFalse(ftutterTwoPaneKeepsThread(true, false, "b", "b", "456", "123"), "another thread would be opened")
+        assertTrue(ftutterTwoPaneKeepsThread(true, "b", "b", reopenId = "123", shownThreadId = "123"))
+        assertFalse(ftutterTwoPaneKeepsThread(false, "b", "b", "123", "123"), "one pane: the catalog is shown")
+        assertFalse(ftutterTwoPaneKeepsThread(true, "b", "other", "123", "123"), "another board's catalog")
+        assertFalse(ftutterTwoPaneKeepsThread(true, "b", "b", null, "123"), "nothing would be opened beside it")
+        assertFalse(ftutterTwoPaneKeepsThread(true, "b", "b", "456", "123"), "another thread would be opened")
     }
 }

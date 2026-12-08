@@ -21,7 +21,7 @@ internal open class BaseInMemoryPlatformStateStorage : PlatformStateStorage {
     val threadSummaryModeState = MutableStateFlow(false)
     val aiPostFilterState = MutableStateFlow(false)
     val aiCommandState = MutableStateFlow(false)
-    val telemetryCollectionState = MutableStateFlow(true)
+    val appLockBiometricEnabledState = MutableStateFlow(false)
     val appLockPasswordHashState = MutableStateFlow<String?>(null)
     val manualSaveDirectoryState = MutableStateFlow(DEFAULT_MANUAL_SAVE_ROOT)
     val attachmentPickerPreferenceState = MutableStateFlow<String?>(null)
@@ -68,7 +68,6 @@ internal open class BaseInMemoryPlatformStateStorage : PlatformStateStorage {
     override val threadSummaryModeEnabled: Flow<Boolean> = threadSummaryModeState
     override val aiPostFilterEnabled: Flow<Boolean> = aiPostFilterState
     override val aiCommandEnabled: Flow<Boolean> = aiCommandState
-    override val telemetryCollectionEnabled: Flow<Boolean> = telemetryCollectionState
     override val appLockPasswordHash: Flow<String?> = appLockPasswordHashState
     override val manualSaveDirectory: Flow<String> = manualSaveDirectoryState
     override val attachmentPickerPreference: Flow<String?> = attachmentPickerPreferenceState
@@ -101,6 +100,7 @@ internal open class BaseInMemoryPlatformStateStorage : PlatformStateStorage {
     override val catalogNavEntriesConfigJson: Flow<String?> = catalogNavEntriesConfigState
 
     override suspend fun updateBoardsJson(value: String) { boardsState.value = value }
+    override suspend fun clearBoardsJson() { boardsState.value = null }
     override suspend fun updateHistoryJson(value: String) { historyState.value = value }
     override suspend fun updatePrivacyFilterEnabled(enabled: Boolean) { privacyFilterState.value = enabled }
     override suspend fun updateBackgroundRefreshEnabled(enabled: Boolean) { backgroundRefreshState.value = enabled }
@@ -114,8 +114,10 @@ internal open class BaseInMemoryPlatformStateStorage : PlatformStateStorage {
     override suspend fun updateThreadSummaryModeEnabled(enabled: Boolean) { threadSummaryModeState.value = enabled }
     override suspend fun updateAiPostFilterEnabled(enabled: Boolean) { aiPostFilterState.value = enabled }
     override suspend fun updateAiCommandEnabled(enabled: Boolean) { aiCommandState.value = enabled }
-    override suspend fun updateTelemetryCollectionEnabled(enabled: Boolean) { telemetryCollectionState.value = enabled }
+    override suspend fun updateAppLockBiometricEnabled(enabled: Boolean) { appLockBiometricEnabledState.value = enabled }
     override suspend fun updateAppLockPasswordHash(value: String) { appLockPasswordHashState.value = value }
+    override suspend fun replaceAppLockPasswordHashIfUnchanged(expected: String, replacement: String): Boolean =
+        appLockPasswordHashState.compareAndSet(expected, replacement)
     override suspend fun updateManualSaveDirectory(directory: String) { manualSaveDirectoryState.value = directory }
     override suspend fun updateAttachmentPickerPreference(preference: String) { attachmentPickerPreferenceState.value = preference }
     override suspend fun updateSaveDirectorySelection(selection: String) { saveDirectorySelectionState.value = selection }

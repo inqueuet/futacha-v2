@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.compat.isValidCompatImagePhash
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -40,7 +40,7 @@ internal fun compatThreadPhashCandidates(posts: List<CompatPostSnapshot>): List<
  * than discarded, so the next pass only fetches what is still missing.
  */
 internal suspend fun collectCompatThreadImagePhashes(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     store: CompatibilityStore?,
     posts: List<CompatPostSnapshot>,
     concurrency: Int = COMPAT_PHASH_FETCH_CONCURRENCY,

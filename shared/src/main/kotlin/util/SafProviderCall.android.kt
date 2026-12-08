@@ -50,7 +50,7 @@ internal suspend fun <T> awaitSafProviderCall(block: suspend () -> T): T =
             try {
                 val result = block()
                 continuation.resume(result, onCancellation = { _, value, _ ->
-                    if (value is Closeable) safProviderCalls.launch { runCatching { value.close() } }
+                    if (value is Closeable) safProviderCalls.launch { val _ = runCatching { value.close() } }
                 })
             } catch (failure: Throwable) {
                 if (continuation.isActive) continuation.resumeWithException(failure)

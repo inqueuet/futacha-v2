@@ -12,6 +12,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.valoser.futacha.shared.watch.WATCH_ALERT_KEY
 import com.valoser.futacha.shared.watch.WATCH_ALERT_PATH
 import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
+import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION_KEY
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_KEY
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_PATH
 import com.valoser.futacha.shared.watch.WATCH_SNAPSHOT_ACK_KEY
@@ -22,6 +23,8 @@ import com.valoser.futacha.shared.watch.WATCH_UPDATED_AT_KEY
 import com.valoser.futacha.shared.watch.WatchAlert
 import com.valoser.futacha.shared.watch.WatchPhoneStatus
 import com.valoser.futacha.wear.live.WatchAlertNotifier
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 class WatchDataLayerListenerService : WearableListenerService() {
@@ -41,6 +44,7 @@ class WatchDataLayerListenerService : WearableListenerService() {
                         .getOrNull()
                         ?: return@forEach
                     val encoded = dataMap.getString(WATCH_SNAPSHOT_KEY) ?: return@forEach
+                    WatchPhoneModeStore.recordPhoneProtocolVersion(readPhoneProtocolVersion(dataMap))
                     val ackId = dataMap
                         .getString(WATCH_SNAPSHOT_ACK_KEY)
                         ?.takeIf { it.encodeToByteArray().size <= WATCH_SNAPSHOT_ACK_PAYLOAD_MAX_BYTES }
@@ -63,34 +67,9 @@ class WatchDataLayerListenerService : WearableListenerService() {
         }
     }
 
+    /** The snapshot and read-aloud status come only as DataItems (Phase 9, 9-1). */
     override fun onMessageReceived(messageEvent: MessageEvent) {
         when (messageEvent.path) {
-            WATCH_SNAPSHOT_PATH -> {
-                if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_SNAPSHOT_PAYLOAD_MAX_BYTES) return
-                val dataMap = runCatching { DataMap.fromByteArray(messageEvent.data) }.getOrNull()
-                if (dataMap != null) {
-                    val encoded = dataMap.getString(WATCH_SNAPSHOT_KEY) ?: return
-                    val ackId = dataMap.getString(WATCH_SNAPSHOT_ACK_KEY)
-                        ?.takeIf { it.encodeToByteArray().size <= WATCH_SNAPSHOT_ACK_PAYLOAD_MAX_BYTES }
-                    decodeAndSaveSnapshot(encoded, ackId)
-                } else {
-                    val encoded = messageEvent.data.decodeToString()
-                    decodeAndSaveSnapshot(encoded, ackId = null)
-                }
-            }
-            WATCH_READ_ALOUD_STATUS_PATH -> {
-                if (
-                    messageEvent.data.isEmpty() ||
-                    messageEvent.data.size > WATCH_READ_ALOUD_STATUS_PAYLOAD_MAX_BYTES
-                ) {
-                    return
-                }
-                val dataMap = runCatching { DataMap.fromByteArray(messageEvent.data) }.getOrNull()
-                val encoded = dataMap
-                    ?.getString(WATCH_READ_ALOUD_STATUS_KEY)
-                    ?: messageEvent.data.decodeToString()
-                decodeAndSaveReadAloudStatusUpdate(encoded)
-            }
             WATCH_PHONE_STATUS_PATH -> {
                 if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_PHONE_STATUS_PAYLOAD_MAX_BYTES) return
                 decodeAndApplyPhoneStatus(messageEvent.data.decodeToString())
@@ -110,13 +89,12 @@ class WatchDataLayerListenerService : WearableListenerService() {
         if (encoded.isBlank() || encoded.encodeToByteArray().size > WATCH_SNAPSHOT_PAYLOAD_MAX_BYTES) {
             return
         }
-        WatchSnapshotStore.saveEncodedAsync(
-            context = applicationContext,
-            encoded = encoded,
-            onSaved = {
-                ackId?.let { sendSnapshotAck(it) }
-            }
-        )
+        // onDataChanged runs on a binder thread, not the main one: waiting here keeps the service (and so the process)
+        // alive until the snapshot is written and its ACK handed to Play services (Gemini 12-07 whole-code audit).
+        val saved = runBlocking {
+            withTimeoutOrNull(LISTENER_WORK_TIMEOUT_MILLIS) { WatchSnapshotStore.saveEncoded(applicationContext, encoded) }
+        }
+        if (saved == true) ackId?.let { sendSnapshotAck(it) }
     }
 
     private fun decodeAndSaveReadAloudStatusUpdate(encoded: String) {
@@ -126,10 +104,9 @@ class WatchDataLayerListenerService : WearableListenerService() {
         ) {
             return
         }
-        WatchSnapshotStore.saveReadAloudStatusUpdateEncodedAsync(
-            context = applicationContext,
-            encoded = encoded
-        )
+        runBlocking {
+            withTimeoutOrNull(LISTENER_WORK_TIMEOUT_MILLIS) { WatchSnapshotStore.saveReadAloudStatusUpdateEncoded(applicationContext, encoded) }
+        }
     }
 
     /** The phone answers a snapshot request with its clock and whether it can serve the watch. */
@@ -140,6 +117,7 @@ class WatchDataLayerListenerService : WearableListenerService() {
             Log.w(TAG, "Failed to decode phone status", it)
         }.getOrNull() ?: return
         WatchPhoneModeStore.setUnsupported(!status.isSupported)
+        if (status.droppedCommand) WatchPhoneModeStore.recordDroppedCommand()
         if (status.watchSentAtMillis > 0L) {
             WatchClockOffsetStore.recordSample(
                 context = applicationContext,
@@ -183,5 +161,10 @@ class WatchDataLayerListenerService : WearableListenerService() {
         private const val WATCH_READ_ALOUD_STATUS_PAYLOAD_MAX_BYTES = 4 * 1024
         private const val WATCH_ALERT_PAYLOAD_MAX_BYTES = 8 * 1024
         private const val WATCH_PHONE_STATUS_PAYLOAD_MAX_BYTES = 1024
+        private const val LISTENER_WORK_TIMEOUT_MILLIS = 15_000L
     }
 }
+
+/** An older phone writes no protocol version: that is version 1. */
+internal fun readPhoneProtocolVersion(dataMap: DataMap): Int =
+    dataMap.getLong(WATCH_PROTOCOL_VERSION_KEY, 1L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()

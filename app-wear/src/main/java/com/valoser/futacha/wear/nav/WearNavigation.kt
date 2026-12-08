@@ -1,0 +1,131 @@
+package com.valoser.futacha.wear.nav
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.valoser.futacha.shared.watch.WatchBoard
+import com.valoser.futacha.shared.watch.WatchSnapshot
+import com.valoser.futacha.shared.watch.WatchThreadSummary
+import com.valoser.futacha.wear.screens.BoardThreadsView
+import com.valoser.futacha.wear.screens.EmptySnapshotView
+import com.valoser.futacha.wear.screens.HomeView
+import com.valoser.futacha.wear.screens.MissingItemView
+import com.valoser.futacha.wear.screens.ThreadDetailView
+
+/** What the screens can ask for; every action goes to [com.valoser.futacha.wear.WearViewModel]. */
+internal class WearActions(
+    val onMarkThreadRead: (WatchThreadSummary) -> Unit,
+    val onRefresh: () -> Unit,
+    val onRequestSync: () -> Unit,
+    val onOpenBoardOnPhone: (WatchBoard) -> Unit,
+    val onOpenThreadOnPhone: (WatchThreadSummary) -> Unit,
+    val onStartReadAloud: (WatchThreadSummary) -> Unit,
+    val onPauseReadAloud: (WatchThreadSummary) -> Unit,
+    val onStopReadAloud: (WatchThreadSummary) -> Unit,
+    val onNextReadAloud: (WatchThreadSummary) -> Unit,
+    val onPreviousReadAloud: (WatchThreadSummary) -> Unit
+)
+
+/**
+ * Home, board and thread on a [SwipeDismissableNavHost]: a swipe or back press goes back one screen
+ * (a thread to the board it was opened from), and on home closes the app.
+ */
+@Composable
+internal fun WearNavigation(
+    snapshot: WatchSnapshot?,
+    nowMillis: Long,
+    isPhoneReachable: Boolean?,
+    statusMessage: String?,
+    actions: WearActions
+) {
+    val navController = rememberSwipeDismissableNavController()
+    // The nav graph keeps the destination lambdas it was first built with, so they read these
+    // states instead of capturing the values.
+    val snapshotState = rememberUpdatedState(snapshot)
+    val nowState = rememberUpdatedState(nowMillis)
+    val reachableState = rememberUpdatedState(isPhoneReachable)
+    val statusState = rememberUpdatedState(statusMessage)
+    val onThreadSelected: (WatchThreadSummary) -> Unit = { thread ->
+        actions.onMarkThreadRead(thread)
+        navController.navigate(WearRoutes.thread(thread.boardUrl, thread.threadId))
+    }
+    AppScaffold(timeText = { TimeText() }) {
+        SwipeDismissableNavHost(navController = navController, startDestination = WearRoutes.HOME) {
+            composable(WearRoutes.HOME) {
+                val snapshot = snapshotState.value
+                val statusMessage = statusState.value
+                if (snapshot == null) {
+                    EmptySnapshotView(statusMessage = statusMessage, onRequestSync = actions.onRequestSync)
+                } else {
+                    HomeView(
+                        snapshot = snapshot,
+                        nowMillis = nowState.value,
+                        isPhoneReachable = reachableState.value,
+                        statusMessage = statusState.value,
+                        onBoardSelected = { navController.navigate(WearRoutes.board(it.id)) },
+                        onThreadSelected = onThreadSelected,
+                        onRefresh = actions.onRefresh,
+                        onRequestSync = actions.onRequestSync
+                    )
+                }
+            }
+            composable(
+                WearRoutes.BOARD,
+                arguments = listOf(navArgument(WearRoutes.ARG_BOARD_ID) { type = NavType.StringType })
+            ) { entry ->
+                val snapshot = snapshotState.value
+                val board = snapshot?.findBoard(entry.arguments?.getString(WearRoutes.ARG_BOARD_ID))
+                if (snapshot == null || board == null) {
+                    MissingItemView()
+                } else {
+                    BoardThreadsView(
+                        board = board,
+                        snapshot = snapshot,
+                        nowMillis = nowState.value,
+                        isPhoneReachable = reachableState.value,
+                        statusMessage = statusState.value,
+                        onRequestSync = actions.onRequestSync,
+                        onOpenBoardOnPhone = actions.onOpenBoardOnPhone,
+                        onThreadSelected = onThreadSelected
+                    )
+                }
+            }
+            composable(
+                WearRoutes.THREAD,
+                arguments = listOf(
+                    navArgument(WearRoutes.ARG_BOARD_URL) { type = NavType.StringType },
+                    navArgument(WearRoutes.ARG_THREAD_ID) { type = NavType.StringType }
+                )
+            ) { entry ->
+                val snapshot = snapshotState.value
+                val thread = snapshot?.findThread(
+                    entry.arguments?.getString(WearRoutes.ARG_BOARD_URL),
+                    entry.arguments?.getString(WearRoutes.ARG_THREAD_ID)
+                )
+                if (thread == null) {
+                    MissingItemView()
+                } else {
+                    ThreadDetailView(
+                        thread = thread,
+                        nowMillis = nowState.value,
+                        isPhoneReachable = reachableState.value,
+                        statusMessage = statusState.value,
+                        onRequestSync = actions.onRequestSync,
+                        onOpenThreadOnPhone = actions.onOpenThreadOnPhone,
+                        onStartReadAloudOnPhone = actions.onStartReadAloud,
+                        onPauseReadAloudOnPhone = actions.onPauseReadAloud,
+                        onStopReadAloudOnPhone = actions.onStopReadAloud,
+                        onNextReadAloudOnPhone = actions.onNextReadAloud,
+                        onPreviousReadAloudOnPhone = actions.onPreviousReadAloud
+                    )
+                }
+            }
+        }
+    }
+}

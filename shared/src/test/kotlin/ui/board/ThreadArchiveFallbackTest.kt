@@ -5,11 +5,8 @@ import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -25,12 +22,12 @@ class ThreadArchiveFallbackTest {
     private fun repository(load: suspend () -> ThreadPageContent) = object : BoardRepository by FakeBoardRepository() {
         override suspend fun getThreadContentByUrl(threadUrl: String) = load()
     }
-    private suspend fun fetch(client: HttpClient, repo: BoardRepository) = performThreadArchiveFallback(
-        client, repo, "123", null, board, null, Json
+    private suspend fun fetch(client: FakeHttp, repo: BoardRepository) = performThreadArchiveFallback(
+        client.http, repo, "123", null, board, null, Json
     )
 
     @Test fun selfHostedArchiveSuccessSkipsThirdPartyRequests() = runBlocking<Unit> {
-        val client = HttpClient(MockEngine { error("Third party must not be contacted") })
+        val client = FakeHttp(HttpStack.OkHttp) { error("Third party must not be contacted") }
         try {
             val outcome = assertIs<ArchiveFallbackOutcome.Success>(fetch(client, repository {
                 ThreadPageContent(ThreadHtmlParserCore.parseThread(html, board))
@@ -41,12 +38,12 @@ class ThreadArchiveFallbackTest {
 
     @Test fun missingArchivesFallThroughToForestAndKeepItsImageUrls() = runBlocking<Unit> {
         val hosts = mutableListOf<String>()
-        val client = HttpClient(MockEngine { request ->
-            hosts += request.url.host
-            if (request.url.host == "futabaforest.net") {
-                respond(html, headers = headersOf("Content-Type", "text/html; charset=UTF-8"))
-            } else respond("missing", HttpStatusCode.NotFound)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            hosts += request.host
+            if (request.host == "futabaforest.net") {
+                respond(html, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+            } else respond("missing", 404)
+        }
         try {
             val outcome = assertIs<ArchiveFallbackOutcome.Success>(fetch(client, repository {
                 throw NetworkException("missing", statusCode = 404)
@@ -60,7 +57,7 @@ class ThreadArchiveFallbackTest {
 
     @Test fun timedOutArchiveStillTriesThirdPartiesAndAllFailuresPreserveFallback() = runBlocking<Unit> {
         val hosts = mutableListOf<String>()
-        val client = HttpClient(MockEngine { request -> hosts += request.url.host; respond("missing", HttpStatusCode.NotFound) })
+        val client = FakeHttp(HttpStack.OkHttp) { request -> hosts += request.host; respond("missing", 404) }
         try {
             assertEquals(ArchiveFallbackOutcome.NoMatch, fetch(client, repository {
                 delay(10_000)
@@ -74,7 +71,7 @@ class ThreadArchiveFallbackTest {
     }
 
     @Test fun cancellationDoesNotStartAnotherProvider() = runBlocking<Unit> {
-        val client = HttpClient(MockEngine { error("Cancelled request must not fall through") })
+        val client = FakeHttp(HttpStack.OkHttp) { error("Cancelled request must not fall through") }
         try {
             assertFailsWith<CancellationException> {
                 fetch(client, repository { throw CancellationException("left thread") })
@@ -82,11 +79,11 @@ class ThreadArchiveFallbackTest {
         } finally { client.close() }
     }
     @Test fun fastMissDonatesTimeToMultistepProvider() = runBlocking<Unit> {
-        val client = HttpClient(MockEngine { request ->
-            assertEquals("dev2.ftbucket.info", request.url.host)
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            assertEquals("dev2.ftbucket.info", request.host)
             delay(2_100) // Longer than the old fixed 1,875ms slice.
-            respond(html, headers = headersOf("Content-Type", "text/html; charset=UTF-8"))
-        })
+            respond(html, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+        }
         try {
             val result = assertIs<ArchiveFallbackOutcome.Success>(fetch(client, repository {
                 throw NetworkException("gone", statusCode = 404)

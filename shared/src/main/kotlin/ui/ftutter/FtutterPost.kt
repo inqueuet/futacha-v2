@@ -15,17 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -50,7 +46,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -209,7 +204,7 @@ internal fun ftutterGenerateDeleteKey(random: Random = Random.Default): String {
 }
 
 /** 送る内容。 */
-internal data class FtutterPostInput(val draft: FtutterDraft, val image: ImageData?, val deleteKey: String)
+internal data class FtutterPostInput(val draft: FtutterDraft, val image: com.valoser.futacha.shared.util.SanitizedAttachment?, val deleteKey: String)
 
 /**
  * 書き込み画面に出す理由（監査M6）。添付の誤りと、送信の検査・失敗の理由を別々に出す（以前は添付の誤りが1つあると、
@@ -241,7 +236,7 @@ internal const val FTUTTER_DRAFT_AUTOSAVE_DELAY_MS = 400L
  * 書き込みのダイアログ（原作 KakikomiDialog）。スレッドが後ろに見える。閉じる時に下書きを保存し、送信に成功すると消す。
  * 打っている間も[FTUTTER_DRAFT_AUTOSAVE_DELAY_MS]ごとに残す（監査M5：原作は閉じる時だけで、閉じずに画面から外れる・アプリが
  * 終わると長文が消えた）。
- * 送信に失敗した時は、原作のように閉じず、理由を出して内容を残す。
+ * 原作の下付きのシート（T-B3）。送信に失敗した時は、原作のようにシートを閉じてサーバーの本文をトーストで出し、本文は下書きに残す。
  */
 @Composable
 internal fun FtutterPostDialog(
@@ -256,7 +251,7 @@ internal fun FtutterPostDialog(
     pickerPreference: AttachmentPickerPreference,
     preferredFileManagerPackage: String?,
     deviceInfo: () -> String,
-    uploadUps: (suspend (ImageData, String) -> Result<String>)?,
+    uploadUps: (suspend (com.valoser.futacha.shared.util.SanitizedAttachment, String) -> Result<String>)?,
     onDeleteKeyChange: (String) -> Unit,
     /** 下書きを残す。[announce]が真の時（閉じた時）だけ、切った・古いものを落とした知らせを出す。 */
     onSaveDraft: (draft: FtutterDraft, announce: Boolean) -> Unit,
@@ -268,14 +263,10 @@ internal fun FtutterPostDialog(
     onHandwritingSaved: suspend (ImageData) -> String? = { null },
     /** 書いている手書きを残す場所。アプリと一緒に消えた手書きを、次に開いた時に復元できる（L69）。null なら残さない。 */
     drawingRecoveryFileSystem: com.valoser.futacha.shared.util.FileSystem? = null,
-    /** 従来の動き：︙の「手書き」を「その他の機能」にまとめず、前のように末尾に並べる。 */
-    legacyMenus: Boolean = false,
-    /** 従来の動き：前の中央のダイアログ（失敗しても閉じずに理由を出す）。OFFは原作の下付きのシート（T-B3）。 */
-    legacyDialog: Boolean = true,
     /** シートの時の失敗：シートを閉じてトーストを出す。添付は[image]で返し、次に開いた時に戻す。 */
-    onFailed: (toast: FtutterPostToast, image: ImageData?) -> Unit = { _, _ -> },
+    onFailed: (toast: FtutterPostToast, image: com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit = { _, _ -> },
     /** 前に失敗した時の添付（シートの時だけ）。 */
-    initialImage: ImageData? = null
+    initialImage: com.valoser.futacha.shared.util.SanitizedAttachment? = null
 ) {
     val colors = LocalFtutterColors.current
     val scope = rememberCoroutineScope()
@@ -330,14 +321,13 @@ internal fun FtutterPostDialog(
         }
     }
     // シートの時は jpg・jpeg・png・gif・webp・mp4・webm に絞る（M89）。原作はファイルの選択だったが、画像の一覧が出なくて
-    // 困るという声（may 1448778226）でユーザーが変更を認め、画像はギャラリー、動画は別の項目で選ぶ。従来の動きは共有の選び方の設定。
+    // 困るという声（may 1448778226）でユーザーが変更を認め、画像はギャラリー、動画は別の項目で選ぶ。
     val onPicked: (com.valoser.futacha.shared.util.ImageData) -> Unit = { picked ->
-        if (!legacyDialog && !ftutterAttachmentExtensionAllowed(picked.fileName)) attachment.error = FTUTTER_ATTACHMENT_EXTENSION_REFUSED
+        if (!ftutterAttachmentExtensionAllowed(picked.fileName)) attachment.error = FTUTTER_ATTACHMENT_EXTENSION_REFUSED
         else attachment.offer(picked, capabilities, isReply)
     }
-    // 動画の選択は従来の動きでは使わないので、その時は用意しない（Androidの選択の登録を増やさない）。
     // 優先ファイルマネージャーは渡さない：渡すとそのファイラーが開き、画像の一覧が出ない声が直らない。
-    val pickVideo = if (legacyDialog) null else com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
+    val pickVideo = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.MEDIA,
         mimeType = FTUTTER_ATTACHMENT_VIDEO_TYPES,
         maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_POST_PICKER_MAX_BYTES,
@@ -346,10 +336,10 @@ internal fun FtutterPostDialog(
         onImageSelected = onPicked
     )
     val pick = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
-        preference = if (legacyDialog) pickerPreference else AttachmentPickerPreference.MEDIA,
-        mimeType = if (legacyDialog) "image/*" else FTUTTER_ATTACHMENT_IMAGE_TYPES,
+        preference = AttachmentPickerPreference.MEDIA,
+        mimeType = FTUTTER_ATTACHMENT_IMAGE_TYPES,
         maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_POST_PICKER_MAX_BYTES,
-        preferredFileManagerPackage = if (legacyDialog) preferredFileManagerPackage else null,
+        preferredFileManagerPackage = null,
         onSelectionError = { attachment.error = it },
         onImageSelected = onPicked
     )
@@ -367,11 +357,21 @@ internal fun FtutterPostDialog(
             val upload = uploadUps ?: return@rememberAttachmentPickerLauncher
             upsBusy = true
             scope.launch {
-                val prepared = com.valoser.futacha.shared.ui.compat.prepareCompatUpsUpload(original).getOrNull()
-                if (prepared == null) {
-                    error = "サイズが大きすぎます！"
-                    upsBusy = false
-                    return@launch
+                // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
+                val prepared = when (val pick = com.valoser.futacha.shared.ui.compat.prepareCompatUpsPick(
+                    original, com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP
+                )) {
+                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.StripFailed -> {
+                        error = "画像の位置情報を削除できませんでした"
+                        upsBusy = false
+                        return@launch
+                    }
+                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.TooLarge -> {
+                        error = "サイズが大きすぎます！"
+                        upsBusy = false
+                        return@launch
+                    }
+                    is com.valoser.futacha.shared.ui.compat.CompatUpsPick.Ready -> pick.prepared
                 }
                 val picked = prepared.image
                 upload(picked, deleteKeyNow)
@@ -383,26 +383,39 @@ internal fun FtutterPostDialog(
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }
     androidx.compose.runtime.SideEffect { attachment.aimogeBoard = isAimogeBoard }
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.compat.rememberAimogeExtrasOwner(attachment.image, target, boardUrl)
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.compat.compatMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
         onSelectionError = { error = it },
-        onImagesSelected = { picked ->
+        onImagesSelected = { picked, notice ->
             if (!upsBusy) {
                 upsBusy = true
                 scope.launch {
+                    @Suppress("TooGenericExceptionCaught") // any failure becomes the message; a cancellation is rethrown
                     try {
                         error = com.valoser.futacha.shared.ui.compat.applyCompatPickedPictures(
                             picked, attachment.image, !(imgB && isReply), isAimogeBoard, boardUrl,
                             setAttachment = { attachment.offer(it, capabilities, isReply) },
                             upload = uploadUps?.let { up -> { image -> up(image, deleteKeyNow).getOrThrow() } },
-                            appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) }
-                        )
+                            appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) },
+                            owner = aimogeExtrasOwner,
+                            prepareExtra = attachment::prepareExtra,
+                            // S-1: the pictures going to あぷ小 lose their location as the attachment does.
+                            prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP,
+                            notice = notice
+                        ).ifEmpty { null }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // As the other modes do: a picked picture's temporary file that cannot be read (a cache cleared
+                        // under it) is a message, not a crash (audit 2026-12-08 G11).
+                        error = e.message ?: "画像を使えませんでした"
                     } finally {
                         upsBusy = false
                     }
                 }
-            }
+            } else picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
         }
     )
     fun validateForSend(): Boolean {
@@ -418,9 +431,13 @@ internal fun FtutterPostDialog(
         attachment.clearError()
         sending = true
         error = null
+        // F-1/Z-1: the あいもげ 2nd and 3rd pictures go with this post as the sheet shows them now.
+        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl)
         scope.launch {
             val result = try {
-                onSend(FtutterPostInput(draft(), attachment.image, deleteKeyNow))
+                com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
+                    onSend(FtutterPostInput(draft(), attachment.image, deleteKeyNow))
+                }
             } catch (cancelled: CancellationException) {
                 sending = false
                 throw cancelled
@@ -433,13 +450,9 @@ internal fun FtutterPostDialog(
                 onSaveDraft(FtutterDraft(), false)
                 onSent(posted)
             }.onFailure { failure ->
-                if (legacyDialog) {
-                    error = failure.message ?: "書き込みに失敗しました"
-                } else {
-                    // 原作：シートを閉じてサーバーの本文をトーストで出す。本文は下書きに残す（H11・M18）。
-                    onSaveDraft(draft(), false)
-                    onFailed(ftutterPostFailureToast(failure), attachment.image)
-                }
+                // 原作：シートを閉じてサーバーの本文をトーストで出す。本文は下書きに残す（H11・M18）。
+                onSaveDraft(draft(), false)
+                onFailed(ftutterPostFailureToast(failure), attachment.image)
             }
         }
     }
@@ -457,18 +470,17 @@ internal fun FtutterPostDialog(
         DropdownMenuItem(text = { Text("クリア") }, onClick = { menu = false; clearOpen = true },
             modifier = Modifier.testTag("ftutter-post-clear"))
         DropdownMenuItem(
-            text = { if (legacyDialog) Text("削除キー") else FtutterMenuTwoLines("削除キー", deleteKeyNow) },
+            text = { FtutterMenuTwoLines("削除キー", deleteKeyNow) },
             onClick = { menu = false; deleteKeyOpen = true }, modifier = Modifier.testTag("ftutter-post-delete-key"))
-        val info = if (legacyDialog) null else deviceInfo()
+        val info = deviceInfo()
         DropdownMenuItem(
-            text = { if (info == null) Text("端末情報") else FtutterMenuTwoLines("端末情報", info) },
+            text = { FtutterMenuTwoLines("端末情報", info) },
             onClick = {
                 menu = false
-                // 原作は今の本文の後ろへそのまま足す（M47）。従来の動きは改行して足す。
-                comment = if (legacyDialog) com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, deviceInfo())
-                else comment + (info ?: deviceInfo())
+                // 原作は今の本文の後ろへそのまま足す（M47）。
+                comment += info
             }, modifier = Modifier.testTag("ftutter-post-device-info"))
-        if (!legacyDialog) DropdownMenuItem(
+        DropdownMenuItem(
             text = { Text("アップロードキャッシュのクリア") },
             enabled = !sending,
             onClick = {
@@ -484,7 +496,7 @@ internal fun FtutterPostDialog(
         ?.let { many -> { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) many() } }
     // 送信中は選ばない（複数選択と同じ守り）。
     val pickOne: () -> Unit = { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) pick() }
-    val pickOneVideo: (() -> Unit)? = pickVideo?.let { video -> { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) video() } }
+    val pickOneVideo: () -> Unit = { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) pickVideo() }
     val menuHandwriting: @Composable () -> Unit = {
         // こちらの追加：複数の画像を一度に選ぶ（1枚目は添付、残りはあぷ小。あいもげは3枚まで1つの書き込みに）。
         if (pickMany != null && (uploadUps != null || isAimogeBoard)) DropdownMenuItem(
@@ -511,14 +523,10 @@ internal fun FtutterPostDialog(
             IconButton(onClick = { menu = true }, modifier = Modifier.testTag("ftutter-post-menu")) {
                 Icon(Icons.Rounded.MoreVert, contentDescription = "メニュー", tint = colors.text)
             }
-            if (legacyMenus) {
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { menuOriginals(); menuHandwriting() }
-            } else {
-                FtutterFoldedMenu(
-                    expanded = menu, onDismiss = { menu = false }, tag = "ftutter-post-menu", hasExtras = true,
-                    original = { menuOriginals() }, extras = { menuHandwriting() }
-                )
-            }
+            FtutterFoldedMenu(
+                expanded = menu, onDismiss = { menu = false }, tag = "ftutter-post-menu", hasExtras = true,
+                original = { menuOriginals() }, extras = { menuHandwriting() }
+            )
         }
     }
     val onSendTap: () -> Unit = {
@@ -526,228 +534,110 @@ internal fun FtutterPostDialog(
             if (confirmBeforePost) confirmOpen = true else send()
         }
     }
-    if (!legacyDialog) {
-        FtutterPostSheet(
-            sending = sending,
-            onDismiss = ::close,
-            fields = { focus ->
-                if (!imgB) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(title, { title = it }, label = { Text("題名") }, singleLine = true,
-                            modifier = Modifier.weight(1f).testTag("ftutter-post-title"))
-                        com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(name, { name = it }, label = { Text("おなまえ") }, singleLine = true,
-                            modifier = Modifier.weight(1f).testTag("ftutter-post-name"))
-                    }
-                }
-                com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(mail, { mail = it }, label = { Text("E-mail") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("ftutter-post-mail"))
-                com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(comment, { comment = it }, label = { Text("コメント") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).focusRequester(focus).testTag("ftutter-post-comment"))
-                if (!(imgB && isReply) || attachment.image?.isHandwriting == true) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!(imgB && isReply)) FtutterAttachButton(pickOne, pickOneVideo, multiPick, Icons.Rounded.AddPhotoAlternate, "画像を足す", colors.text)
-                        FtutterAttachmentThumbnail(attachment.image) { previewOpen = true }
-                        val shown = attachment.image?.fileName ?: if (attachment.processing) "準備中…" else null
-                        if (shown != null) Text(shown, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-                        if (attachment.image != null) {
-                            IconButton(onClick = { attachment.clear(); handwritingError = null }, modifier = Modifier.testTag("ftutter-post-detach")) {
-                                Icon(Icons.Rounded.Close, contentDescription = "添付を外す", tint = colors.text)
-                            }
-                        }
-                    }
-                }
-                if (sourceAttachmentPath.isNotEmpty()) {
-                    val canAttach = !(imgB && isReply)
-                    Text(ftutterSourceAttachmentNotice(sourceAttachmentPath.substringAfterLast('/'), canAttach),
-                        color = colors.text, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-draft-attachment-reselect"))
-                    if (!canAttach) TextButton(onClick = { sourceAttachmentPath = "" },
-                        modifier = Modifier.testTag("ftutter-draft-attachment-dismiss")) { Text("案内を消す") }
-                }
-                if (!(imgB && isReply)) {
-                    com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending) {
-                        attachment.offer(it, capabilities, isReply)
-                    }
-                }
-                ftutterPostErrors(attachment.error, handwritingError, error).forEach {
-                    Text(it, color = colors.deleted, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-post-error"))
-                }
-                if (attachment.processing || upsBusy) Text(
-                    if (upsBusy) "アップロードが終わると書き込めます" else "添付ファイルの準備が終わると書き込めます",
-                    color = colors.text, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-post-busy-reason"))
-                attachment.pendingCompression?.let { pending ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("容量を超えています。圧縮しますか？", color = colors.text, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { attachment.compress(pending, capabilities) }) { Text("圧縮") }
-                        TextButton(onClick = { attachment.cancelCompression() }) { Text("やめる") }
-                    }
-                }
-                attachment.pendingUps?.let { (video, question) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(question, color = colors.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(enabled = !upsBusy, modifier = Modifier.testTag("ftutter-video-ups-ok"), onClick = {
-                            attachment.clearPendingUps()
-                            upsBusy = true
-                            scope.launch {
-                                try {
-                                    error = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(video,
-                                        uploadUps?.let { up -> { v -> up(v, deleteKeyNow).getOrThrow() } },
-                                        appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) })
-                                } finally { upsBusy = false }
-                            }
-                        }) { Text("OK") }
-                        TextButton(onClick = { attachment.clearPendingUps() }) { Text("やめる") }
-                    }
-                }
-                if (deleteKeyNow.isBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("投稿には削除キーの設定が必要です", color = colors.text, fontSize = 12.sp,
-                            modifier = Modifier.weight(1f).testTag("ftutter-post-key-required"))
-                        TextButton(onClick = { deleteKeyOpen = true }, enabled = !sending,
-                            modifier = Modifier.testTag("ftutter-post-set-delete-key")) { Text("削除キーを設定") }
-                    }
-                }
-            },
-            bar = {
-                menuButton()
-                // あぷ小はファイル名を本文に書くだけなので、添付できないimgの返信でも出す（あいもげスレ01a1e1d7の報告）。
-                if (ftutterPostOffersUps(uploadUps != null)) {
-                    TextButton(onClick = pickUps, enabled = !upsBusy, modifier = Modifier.testTag("ftutter-post-ups")) {
-                        Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = colors.text)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (upsBusy) "アップロード中…" else "あぷ小", color = colors.text)
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                androidx.compose.material3.Button(
-                    onClick = onSendTap,
-                    enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
-                    modifier = Modifier.testTag("ftutter-post-send")
-                ) { Text("書き込む") }
-            }
-        )
-    } else FutachaAppLockAwareWindow { AlertDialog(
-        onDismissRequest = ::close,
-        properties = ftutterInputDialogProperties(),
-        containerColor = colors.popUp,
-        modifier = Modifier.then(if (com.valoser.futacha.shared.util.isAndroid()) Modifier.imePadding() else Modifier)
-            .testTag("ftutter-post-dialog"),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (isReply) "返信" else "スレ立て（$boardName）", color = colors.text, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                menuButton()
-            }
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!imgB) {
+    FtutterPostSheet(
+        sending = sending,
+        onDismiss = ::close,
+        fields = { focus ->
+            if (!imgB) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(title, { title = it }, label = { Text("題名") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("ftutter-post-title"))
+                        modifier = Modifier.weight(1f).testTag("ftutter-post-title"))
                     com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(name, { name = it }, label = { Text("おなまえ") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("ftutter-post-name"))
+                        modifier = Modifier.weight(1f).testTag("ftutter-post-name"))
                 }
-                com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(mail, { mail = it }, label = { Text("E-mail") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("ftutter-post-mail"))
-                com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(comment, { comment = it }, label = { Text("コメント") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("ftutter-post-comment"))
-                val fileRow = !(imgB && isReply) || attachment.image?.isHandwriting == true
-                if (fileRow || ftutterPostOffersUps(uploadUps != null)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!(imgB && isReply)) FtutterAttachButton(pickOne, pickOneVideo, multiPick, Icons.Rounded.AttachFile, "添付", colors.text)
-                        if (fileRow) {
-                            FtutterAttachmentThumbnail(attachment.image) { previewOpen = true }
-                            Text(
-                                attachment.image?.fileName ?: if (attachment.processing) "準備中…" else "添付なし",
-                                color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                            )
-                        } else Spacer(Modifier.weight(1f))
-                        if (attachment.image != null) {
-                            IconButton(onClick = { attachment.clear(); handwritingError = null }, modifier = Modifier.testTag("ftutter-post-detach")) {
-                                Icon(Icons.Rounded.Close, contentDescription = "添付を外す", tint = colors.text)
-                            }
-                        }
-                        // imgの返信でも出す（上のシートと同じ）。
-                        if (ftutterPostOffersUps(uploadUps != null)) {
-                            TextButton(onClick = pickUps, enabled = !upsBusy, modifier = Modifier.testTag("ftutter-post-ups")) {
-                                Text(if (upsBusy) "アップロード中…" else "あぷ小")
-                            }
+            }
+            com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(mail, { mail = it }, label = { Text("E-mail") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("ftutter-post-mail"))
+            com.valoser.futacha.shared.ui.board.ImeOutlinedTextField(comment, { comment = it }, label = { Text("コメント") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).focusRequester(focus).testTag("ftutter-post-comment"))
+            if (!(imgB && isReply) || attachment.image?.isHandwriting == true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!(imgB && isReply)) FtutterAttachButton(pickOne, pickOneVideo, multiPick, Icons.Rounded.AddPhotoAlternate, "画像を足す", colors.text)
+                    FtutterAttachmentThumbnail(attachment.image) { previewOpen = true }
+                    val shown = attachment.image?.fileName ?: if (attachment.processing) "準備中…" else null
+                    if (shown != null) Text(shown, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                    if (attachment.image != null) {
+                        IconButton(onClick = { attachment.clear(); handwritingError = null }, modifier = Modifier.testTag("ftutter-post-detach")) {
+                            Icon(Icons.Rounded.Close, contentDescription = "添付を外す", tint = colors.text)
                         }
                     }
                 }
-                // 取り込み元の添付の案内は1つだけ。この板の返信のように添付できない時は、選び直せとは言わず消せるようにする（L15）。
-                if (sourceAttachmentPath.isNotEmpty()) {
-                    val canAttach = !(imgB && isReply)
-                    Text(ftutterSourceAttachmentNotice(sourceAttachmentPath.substringAfterLast('/'), canAttach),
-                        color = colors.text, modifier = Modifier.testTag("ftutter-draft-attachment-reselect"))
-                    if (!canAttach) TextButton(onClick = { sourceAttachmentPath = "" },
-                        modifier = Modifier.testTag("ftutter-draft-attachment-dismiss")) { Text("案内を消す") }
+            }
+            if (sourceAttachmentPath.isNotEmpty()) {
+                val canAttach = !(imgB && isReply)
+                Text(ftutterSourceAttachmentNotice(sourceAttachmentPath.substringAfterLast('/'), canAttach),
+                    color = colors.text, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-draft-attachment-reselect"))
+                if (!canAttach) TextButton(onClick = { sourceAttachmentPath = "" },
+                    modifier = Modifier.testTag("ftutter-draft-attachment-dismiss")) { Text("案内を消す") }
+            }
+            if (!(imgB && isReply)) {
+                com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending) {
+                    attachment.offer(it, capabilities, isReply)
                 }
-                if (!(imgB && isReply)) {
-                    // 他のアプリから共有された画像（監査M12：他の3モードと同じく、ここで添付するか破棄する。以前はこのモードに
-                    // ボタンが無く、案内だけ出て添付できず、画像がメモリに残った）。
-                    com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending) {
-                        attachment.offer(it, capabilities, isReply)
-                    }
+            }
+            ftutterPostErrors(attachment.error, handwritingError, error).forEach {
+                Text(it, color = colors.deleted, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-post-error"))
+            }
+            if (attachment.processing || upsBusy) Text(
+                if (upsBusy) "アップロードが終わると書き込めます" else "添付ファイルの準備が終わると書き込めます",
+                color = colors.text, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-post-busy-reason"))
+            attachment.pendingCompression?.let { pending ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("容量を超えています。圧縮しますか？", color = colors.text, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { attachment.compress(pending, capabilities) }) { Text("圧縮") }
+                    TextButton(onClick = { attachment.cancelCompression() }) { Text("やめる") }
                 }
-                ftutterPostErrors(attachment.error, handwritingError, error).forEach {
-                    Text(it, color = colors.deleted, modifier = Modifier.testTag("ftutter-post-error"))
+            }
+            attachment.pendingUps?.let { (video, question) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(question, color = colors.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(enabled = !upsBusy, modifier = Modifier.testTag("ftutter-video-ups-ok"), onClick = {
+                        attachment.clearPendingUps()
+                        upsBusy = true
+                        scope.launch {
+                            try {
+                                // S-2: the video goes up without its location boxes, as the attachment does.
+                                val sent = com.valoser.futacha.shared.util.SanitizedAttachment.video(video).getOrElse {
+                                    error = "画像の位置情報を削除できませんでした"
+                                    return@launch
+                                }
+                                error = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(sent,
+                                    uploadUps?.let { up -> { v -> up(v, deleteKeyNow).getOrThrow() } },
+                                    appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) })
+                            } finally { upsBusy = false }
+                        }
+                    }) { Text("OK") }
+                    TextButton(onClick = { attachment.clearPendingUps() }) { Text("やめる") }
                 }
-                if (attachment.processing || upsBusy) Text(
-                    if (upsBusy) "アップロードが終わると書き込めます" else "添付ファイルの準備が終わると書き込めます",
-                    color = colors.text, modifier = Modifier.testTag("ftutter-post-busy-reason"))
-                attachment.pendingCompression?.let { pending ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("容量を超えています。圧縮しますか？", color = colors.text, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { attachment.compress(pending, capabilities) }) { Text("圧縮") }
-                        TextButton(onClick = { attachment.cancelCompression() }) { Text("やめる") }
-                    }
-                }
-                attachment.pendingUps?.let { (video, question) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(question, color = colors.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(enabled = !upsBusy, modifier = Modifier.testTag("ftutter-video-ups-ok"), onClick = {
-                            attachment.clearPendingUps()
-                            upsBusy = true
-                            scope.launch {
-                                try {
-                                    error = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(video,
-                                        uploadUps?.let { up -> { v -> up(v, deleteKeyNow).getOrThrow() } },
-                                        appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) })
-                                } finally { upsBusy = false }
-                            }
-                        }) { Text("OK") }
-                        TextButton(onClick = { attachment.clearPendingUps() }) { Text("やめる") }
-                    }
+            }
+            if (deleteKeyNow.isBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("投稿には削除キーの設定が必要です", color = colors.text, fontSize = 12.sp,
+                        modifier = Modifier.weight(1f).testTag("ftutter-post-key-required"))
+                    TextButton(onClick = { deleteKeyOpen = true }, enabled = !sending,
+                        modifier = Modifier.testTag("ftutter-post-set-delete-key")) { Text("削除キーを設定") }
                 }
             }
         },
-        confirmButton = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                if (deleteKeyNow.isBlank()) {
-                    Text("投稿には削除キーの設定が必要です", color = colors.text, fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().testTag("ftutter-post-key-required"))
-                }
-                // Keep the actions on one row so the editor still has room above a software keyboard.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (deleteKeyNow.isBlank()) {
-                        TextButton(onClick = { deleteKeyOpen = true }, enabled = !sending,
-                            modifier = Modifier.weight(1f).testTag("ftutter-post-set-delete-key")) { Text("削除キーを設定") }
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    if (sending) {
-                        CircularProgressIndicator(Modifier.padding(end = 8.dp))
-                    }
-                    TextButton(
-                        onClick = onSendTap,
-                        enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
-                        modifier = Modifier.testTag("ftutter-post-send")
-                    ) { Text("書き込む") }
-                    TextButton(onClick = ::close, enabled = ftutterPostCanClose(sending, upsBusy)) { Text("閉じる") }
+        bar = {
+            menuButton()
+            // あぷ小はファイル名を本文に書くだけなので、添付できないimgの返信でも出す（あいもげスレ01a1e1d7の報告）。
+            if (ftutterPostOffersUps(uploadUps != null)) {
+                TextButton(onClick = pickUps, enabled = !upsBusy, modifier = Modifier.testTag("ftutter-post-ups")) {
+                    Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = colors.text)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (upsBusy) "アップロード中…" else "あぷ小", color = colors.text)
                 }
             }
+            Spacer(Modifier.weight(1f))
+            androidx.compose.material3.Button(
+                onClick = onSendTap,
+                enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
+                modifier = Modifier.testTag("ftutter-post-send")
+            ) { Text("書き込む") }
         }
-    ) }
+    )
     if (drawingOpen) FutachaAppLockAwareWindow {
         Dialog(onDismissRequest = {}, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             // The shared drawing toolbar uses white labels, including in light themes.
@@ -810,7 +700,7 @@ internal fun FtutterPostDialog(
         ) }
     }
     if (deleteKeyOpen) {
-        FtutterDeleteKeyDialog(deleteKeyNow, original = !legacyDialog, onDismiss = { deleteKeyOpen = false }) { key ->
+        FtutterDeleteKeyDialog(deleteKeyNow, onDismiss = { deleteKeyOpen = false }) { key ->
             deleteKeyOpen = false
             deleteKeyNow = key
             error = null
@@ -820,38 +710,33 @@ internal fun FtutterPostDialog(
 }
 
 /**
- * 削除キーの入力（英数字だけ、8文字まで。空は断る）。[original]は原作の形（M48）：右上に「自動生成」、値は伏せずに見せ、
- * 下に「N/8」（読み上げは「残り N 文字（半角相当）」）。従来の動きは伏せ字だけ。
+ * 削除キーの入力（英数字だけ、8文字まで。空は断る）。原作の形（M48）：右上に「自動生成」、値は伏せずに見せ、
+ * 下に「N/8」（読み上げは「残り N 文字（半角相当）」）。
  */
 @Composable
-internal fun FtutterDeleteKeyDialog(current: String, original: Boolean = false, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+internal fun FtutterDeleteKeyDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var value by remember { mutableStateOf(current) }
     var error by remember { mutableStateOf<String?>(null) }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,
         properties = ftutterInputDialogProperties(),
-        modifier = (if (com.valoser.futacha.shared.util.isAndroid()) Modifier.imePadding() else Modifier).testTag("ftutter-delete-key-dialog"),
-        title = if (original) null else ({ Text("削除キー") }),
+        modifier = Modifier.imePadding().testTag("ftutter-delete-key-dialog"),
         text = {
             Column {
-                if (original) {
-                    Row(Modifier.fillMaxWidth()) {
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { value = ftutterGenerateDeleteKey(); error = null },
-                            modifier = Modifier.testTag("ftutter-delete-key-generate")) { Text("自動生成") }
-                    }
+                Row(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { value = ftutterGenerateDeleteKey(); error = null },
+                        modifier = Modifier.testTag("ftutter-delete-key-generate")) { Text("自動生成") }
                 }
                 // 英数字のパスワード用キーボード（監査L10：日本語のキーボードの変換中の文字を捨てて文字が重なり、学習辞書にも残った）。
                 OutlinedTextField(value, { value = ftutterNormalizeDeleteKey(it); error = null }, singleLine = true,
-                    visualTransformation = if (original) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth().testTag("ftutter-delete-key"))
-                if (original) {
-                    val remaining = ftutterDeleteKeyRemainingLabel(value)
-                    Text("${value.length}/$FTUTTER_DELETE_KEY_MAX", fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = remaining }.testTag("ftutter-delete-key-count"),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End)
-                }
+                val remaining = ftutterDeleteKeyRemainingLabel(value)
+                Text("${value.length}/$FTUTTER_DELETE_KEY_MAX", fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = remaining }.testTag("ftutter-delete-key-count"),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 error?.let { Text(it) }
             }
         },
@@ -864,66 +749,43 @@ internal fun FtutterDeleteKeyDialog(current: String, original: Boolean = false, 
 
 /**
  * 記事削除（原作 DeleteResuDialog）：見出しの無い小さな箱に、削除キー（伏せずに下線の欄、初期値は保存の削除キー）と
- * 「画像だけ」、塗りの「記事削除」だけ（M39）。キャンセルの釦は無く、外を押すか戻るで閉じる。[legacy]は前の形。
+ * 「画像だけ」、塗りの「記事削除」だけ（M39）。キャンセルの釦は無く、外を押すか戻るで閉じる。
  */
 @Composable
-internal fun FtutterDeletePostDialog(postNo: String, deleteKey: String, onDismiss: () -> Unit, legacy: Boolean = false, onDelete: (key: String, imageOnly: Boolean) -> Unit) {
+internal fun FtutterDeletePostDialog(deleteKey: String, onDismiss: () -> Unit, onDelete: (key: String, imageOnly: Boolean) -> Unit) {
     var key by remember { mutableStateOf(deleteKey) }
     var imageOnly by remember { mutableStateOf(false) }
-    if (!legacy) {
-        val colors = LocalFtutterColors.current
-        FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = onDismiss,
-            containerColor = colors.popUp,
-            modifier = Modifier.testTag("ftutter-delete-post-dialog"),
-            text = {
-                Column {
-                    androidx.compose.material3.TextField(
-                        key, { key = ftutterNormalizeDeleteKey(it) }, singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii),
-                        colors = androidx.compose.material3.TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                            focusedTextColor = colors.text, unfocusedTextColor = colors.text
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("ftutter-delete-post-key")
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        Row(Modifier.weight(1f).clickable { imageOnly = !imageOnly }, verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.material3.Checkbox(checked = imageOnly, onCheckedChange = { imageOnly = it })
-                            Spacer(Modifier.width(4.dp))
-                            Text("画像だけ", color = colors.text)
-                        }
-                        androidx.compose.material3.Button(
-                            onClick = { onDelete(key, imageOnly) }, enabled = key.isNotEmpty(),
-                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.midoku, contentColor = colors.onMidoku),
-                            modifier = Modifier.testTag("ftutter-delete-post-send")
-                        ) { Text("記事削除") }
-                    }
-                }
-            },
-            confirmButton = {}
-        ) }
-        return
-    }
+    val colors = LocalFtutterColors.current
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.popUp,
         modifier = Modifier.testTag("ftutter-delete-post-dialog"),
-        title = { Text("記事削除") },
         text = {
             Column {
-                Text("No.$postNo")
-                OutlinedTextField(key, { key = ftutterNormalizeDeleteKey(it) }, label = { Text("削除キー") }, singleLine = true,
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                Row(Modifier.clickable { imageOnly = !imageOnly }, verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(checked = imageOnly, onCheckedChange = { imageOnly = it })
-                    Spacer(Modifier.width(4.dp))
-                    Text("画像だけ")
+                androidx.compose.material3.TextField(
+                    key, { key = ftutterNormalizeDeleteKey(it) }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii),
+                    colors = androidx.compose.material3.TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedTextColor = colors.text, unfocusedTextColor = colors.text
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("ftutter-delete-post-key")
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    Row(Modifier.weight(1f).clickable { imageOnly = !imageOnly }, verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(checked = imageOnly, onCheckedChange = { imageOnly = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text("画像だけ", color = colors.text)
+                    }
+                    androidx.compose.material3.Button(
+                        onClick = { onDelete(key, imageOnly) }, enabled = key.isNotEmpty(),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.midoku, contentColor = colors.onMidoku),
+                        modifier = Modifier.testTag("ftutter-delete-post-send")
+                    ) { Text("記事削除") }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onDelete(key, imageOnly) }, enabled = key.isNotEmpty(), modifier = Modifier.testTag("ftutter-delete-post-send")) { Text("削除") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } }
+        confirmButton = {}
     ) }
 }
 
@@ -954,7 +816,7 @@ internal fun ftutterAttachmentIsPicture(fileName: String): Boolean =
 
 /** 添付のファイル名の前の小さなサムネイル。押すと拡大できるプレビュー。画像でない時・添付が無い時は何も出さない。 */
 @Composable
-private fun FtutterAttachmentThumbnail(image: com.valoser.futacha.shared.util.ImageData?, onOpen: () -> Unit) {
+private fun FtutterAttachmentThumbnail(image: com.valoser.futacha.shared.util.SanitizedAttachment?, onOpen: () -> Unit) {
     if (image == null || !ftutterAttachmentIsPicture(image.fileName)) return
     coil3.compose.AsyncImage(
         model = image.bytes,
@@ -969,13 +831,13 @@ private fun FtutterAttachmentThumbnail(image: com.valoser.futacha.shared.util.Im
 }
 
 /**
- * The attach button. With a multiple pick on hand it asks one or several first (aimg seq41: the multiple pick was three
- * taps deep in その他の機能); otherwise it picks one straight away, as the original does.
+ * The attach button. It asks a picture, a video (M89) or, with a multiple pick on hand, several first (aimg seq41: the
+ * multiple pick was three taps deep in その他の機能).
  */
 @Composable
 private fun FtutterAttachButton(
     pick: () -> Unit,
-    pickVideo: (() -> Unit)?,
+    pickVideo: () -> Unit,
     multiPick: (() -> Unit)?,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
@@ -983,14 +845,13 @@ private fun FtutterAttachButton(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        val menu = multiPick != null || pickVideo != null
-        IconButton(onClick = { if (!menu) pick() else open = true }, modifier = Modifier.testTag("ftutter-post-attach")) {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("ftutter-post-attach")) {
             Icon(icon, contentDescription = label, tint = tint)
         }
-        if (menu) DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text(if (pickVideo != null) "画像を選ぶ" else "1つ選ぶ") }, onClick = { open = false; pick() },
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("画像を選ぶ") }, onClick = { open = false; pick() },
                 modifier = Modifier.testTag("ftutter-post-attach-one"))
-            if (pickVideo != null) DropdownMenuItem(text = { Text("動画を選ぶ") }, onClick = { open = false; pickVideo() },
+            DropdownMenuItem(text = { Text("動画を選ぶ") }, onClick = { open = false; pickVideo() },
                 modifier = Modifier.testTag("ftutter-post-attach-video"))
             if (multiPick != null) DropdownMenuItem(text = { Text(com.valoser.futacha.shared.ui.compat.COMPAT_MULTI_PICK_LABEL) },
                 onClick = { open = false; multiPick() }, modifier = Modifier.testTag("ftutter-post-attach-multi"))

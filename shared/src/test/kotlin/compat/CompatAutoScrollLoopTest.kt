@@ -78,4 +78,27 @@ class CompatAutoScrollLoopTest {
         }
         assertEquals(1, stopped)
     }
+
+    @Test
+    fun deadThreadAtBottomReturnsEvenIfTheScrollFlagStaysOn() = runBlocking<Unit> {
+        // Audit 2026-12-08 S04-06: futaber passes a captured `active` that stays true, so the loop called stopDead()
+        // over and over without suspending.
+        var stopped = 0
+        withTimeout(5_000) {
+            runCompatAutoScroll(
+                isAutoScrolling = { true },
+                awaitForeground = {},
+                canScrollForward = { false },
+                isDead = { true },
+                stepDelayMillis = 1L,
+                scrollStep = {},
+                reload = { error("dead thread must not reload") },
+                stopDead = {
+                    stopped++
+                    if (stopped > 1) error("the loop kept running after stopDead()")
+                }
+            )
+        }
+        assertEquals(1, stopped)
+    }
 }

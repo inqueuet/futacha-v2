@@ -54,7 +54,7 @@ class CompatThreadNgEditInstrumentedTest {
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-thread-pager").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-thread-post-100").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("compat-toolbar-command-other", useUnmergedTree = true).performScrollTo().performClick()
+        rule.onNodeWithTag("compat-toolbar-command-other", useUnmergedTree = true).performClick()
         rule.onNodeWithText("NG管理", substring = true).performClick()
         rule.onNodeWithText("NGヘッダー").performClick()
         rule.onNodeWithTag("compat-thread-refuse-row-seed", useUnmergedTree = true).performClick()

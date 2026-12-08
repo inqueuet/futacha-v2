@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.media
 
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,7 +18,6 @@ import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
-import com.valoser.futacha.shared.util.isAndroid
 import kotlinx.coroutines.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
@@ -101,7 +101,7 @@ private fun ImageEditSaveDialog(input: ImageEditInput, host: ImageEditHost, onDi
     val scope = rememberCoroutineScope()
     val gate = LocalMediaFeatureGate.current ?: return
     val permit = remember(input) { gate.permit(MediaFeature.IMAGE_EDITOR) } ?: return
-    val persisted by host.stateStore.manualSaveLocation.collectAsState(initial = null)
+    val persisted by host.stateStore.manualSaveLocation.collectAsStateWithLifecycle(initialValue = null)
     var chosen by remember { mutableStateOf<SaveLocation?>(null) }
     var locationError by remember { mutableStateOf<String?>(null) }
     val location = chosen ?: persisted
@@ -127,11 +127,11 @@ private fun ImageEditSaveDialog(input: ImageEditInput, host: ImageEditHost, onDi
     },
         // Saving a visible result is the commit. Keep its confirmation independently of editor disposal.
         dismissAfterResult = false,
-        exportEnabled = location != null && !requiresVisibleManualSaveDestination(isAndroid(), location),
+        exportEnabled = location != null && !requiresVisibleManualSaveDestination(location),
         destination = {
             locationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (location == null || requiresVisibleManualSaveDestination(isAndroid(), location)) "保存先を選択してください" else "選択した保存先の edited_images に保存", modifier = Modifier.weight(1f))
+                Text(if (location == null || requiresVisibleManualSaveDestination(location)) "保存先を選択してください" else "選択した保存先の edited_images に保存", modifier = Modifier.weight(1f))
                 TextButton(onClick = picker) { Text("保存先") }
             }
         }

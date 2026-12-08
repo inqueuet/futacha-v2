@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.network
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.IOException
+import java.io.IOException
 
 /**
  * The whole preparation (the agent, the form GET, the official scripts and the WebView, each bounded

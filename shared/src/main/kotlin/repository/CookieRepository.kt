@@ -2,10 +2,10 @@ package com.valoser.futacha.shared.repository
 
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.network.StoredCookie
-import io.ktor.http.Cookie
-import io.ktor.http.CookieEncoding
-import io.ktor.http.Url
-import io.ktor.util.date.GMTDate
+import com.valoser.futacha.shared.network.web.Cookie
+import com.valoser.futacha.shared.network.web.CookieEncoding
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.GMTDate
 
 class CookieRepository(
     private val storage: PersistentCookieStorage

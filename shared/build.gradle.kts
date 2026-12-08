@@ -1,26 +1,27 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.security.MessageDigest
 
 // An ordinary Android library (Phase 2, docs/v2-phase2-plan.md): sources in src/main, tests in src/test.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.detekt)
+    id("futacha.detekt")
+    id("futacha.android.base")
 }
 
 android {
     namespace = "com.valoser.futacha.shared"
-    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk = 26
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
     }
     sourceSets {
         getByName("test") {
             // Identical small synthetic videos for the common and Android codec tests.
             kotlin.directories += "src/videoTestFixtures/kotlin"
+            // Phase 10: the stack-independent HTTP fake (FakeHttp, BothStacksTest), shared with app-android androidTest.
+            kotlin.directories += "src/httpTestFixtures/kotlin"
         }
     }
     testOptions {
@@ -33,13 +34,8 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
-    }
-}
-
 dependencies {
+    ksp(libs.kotlin.metadata.jvm)
     // The watch protocol and the AI deep link (Phase 3); the phone code keeps using them as before.
     api(project(":core-wearable"))
     // Compose comes from the AndroidX BOM; the JetBrains Compose artifacts this replaced resolved to the same
@@ -61,6 +57,10 @@ dependencies {
     debugRuntimeOnly(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.lifecycle.common)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    // The Activity's app-wide ViewModel (11-4 (a)).
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    // The app's started state for the image memory sampler (audit 66); already on the app's runtime classpath.
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.core)
     implementation(libs.kotlinx.coroutines.core)
@@ -70,29 +70,34 @@ dependencies {
     implementation(libs.coil3.compose.core)
     implementation(libs.coil3.network.core)
     implementation(libs.okio)
-    implementation(libs.coil3.network.ktor)
-    implementation(libs.ktor.client.core)
-    implementation(libs.ktor.http)
-    implementation(libs.ktor.io)
-    implementation(libs.ktor.utils)
-    implementation(libs.onnxruntime.android)
+    implementation(libs.coil3.network.okhttp)
     implementation(libs.androidx.datastore.preferences)
+    // 12-S0 (design 8-1): Room on the hand-wired KSP below. No Room Gradle plugin: its tasks would not attach to the
+    // KspAATask wiring; the schema JSON goes to shared/schemas through the KSP argument instead.
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.core.ktx)
     // Align Coil's transitive EXIF decoder with instrumentation.
     implementation(libs.androidx.exifinterface)
     implementation(libs.okhttp)
     implementation(libs.guava)
-    implementation(libs.ktor.client.okhttp)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.biometric)
     // Fix delayed Android back-animation callbacks after input removal/disposal.
     // Navigation Event's atomic-group constraints also align its Compose artifact.
     implementation(libs.androidx.navigationevent)
+    // 11-4 (b): the futacha mode's NavDisplay, with per-destination saved state and ViewModels.
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.database)
     implementation(libs.androidx.media3.datasource)
+    implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.documentfile)
     implementation(libs.coil3.video)
@@ -115,6 +120,8 @@ dependencies {
     implementation(libs.mlkit.genai.common)
     implementation(libs.play.services.tasks)
     implementation(libs.google.play.billing)
+    // 11-7: the developer model probe (AnalysisModelArtifactProbe) finds the ORT runtime by name, as the app does.
+    testRuntimeOnly(project(":ai-ort"))
 
     constraints {
         // Keep what the JetBrains Compose artifacts resolved to before the switch: Coil still pulls some of them in
@@ -125,14 +132,14 @@ dependencies {
             "ui:ui-unit", "ui:ui-util", "animation:animation", "animation:animation-core", "foundation:foundation",
             "foundation:foundation-layout"
         ).forEach { implementation("org.jetbrains.compose.$it:$cmp") }
-        implementation("androidx.graphics:graphics-shapes:1.1.0")
+        implementation(libs.androidx.graphics.shapes)
     }
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.test.junit)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.kotlinxCoroutines.get()}")
     testImplementation(libs.kotlinx.io.core)
-    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.okhttp.mockwebserver3)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.junit)
@@ -306,5 +313,177 @@ if (providers.gradleProperty("composeReports").orNull == "true") {
     composeCompiler {
         reportsDestination = layout.buildDirectory.dir("compose_compiler")
         metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
+}
+
+// 12-S0: Room writes each database version's schema here; the JSON files are committed.
+ksp {
+    arg("room.schemaLocation", file("schemas").path)
+    // Java, as the app module's Hilt output: the hand-wired KSP's generated Kotlin directory does not reach AGP 9's built-in Kotlin
+    // compile (RoomProbeDatabase_Impl.kt was generated but never compiled: "RoomProbeDatabase_Impl does not exist").
+    arg("room.generateKotlin", "false")
+}
+// Every variant's Room processor reads and writes the same schema JSON, and two at once broke it (kspRelease read the
+// file kspDebug was writing: "Expected start of the object '{', but had 'EOF'"). One KSP task of this module at a time.
+abstract class RoomSchemaLock : BuildService<BuildServiceParameters.None>
+val roomSchemaLock = gradle.sharedServices.registerIfAbsent("sharedRoomSchemaLock", RoomSchemaLock::class) {
+    maxParallelUsages.set(1)
+}
+tasks.withType<com.google.devtools.ksp.gradle.KspAATask>().configureEach { usesService(roomSchemaLock) }
+
+// The unit tests ran in Gradle's default 512 MB worker heap; with 12-S7's on-table classes the statement-log run ran out of
+// it in CompatUpsPickerReviewTest's large JPEG (2026-12-07). The statement-log
+// tasks copy this value from testDebugUnitTest.
+tasks.withType<Test>().configureEach { maxHeapSize = "2g" }
+// 12-S7 (design 8-8): -Pfutacha.recordHistoryOnTable=true writes quality/compat-sql-log/history-on-table.tsv again
+// (HistoryOnTableStatementPinTest); without it the test compares with the pin.
+val recordHistoryOnTable = providers.gradleProperty("futacha.recordHistoryOnTable").orElse("false")
+tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+    inputs.property("futacha.recordHistoryOnTable", recordHistoryOnTable)
+    systemProperty("futacha.recordHistoryOnTable", recordHistoryOnTable.get())
+}
+val kspAndroidTest = configurations.maybeCreate("kspAndroidTest")
+val kspTest = configurations.maybeCreate("kspTest")
+// 12-S0 (design 8-2): the unit tests declare their own small Room databases to check Room's behaviour.
+dependencies { add("kspTest", libs.androidx.room.compiler) }
+configurations.matching { it.name.startsWith("ksp") && it.name.endsWith("KotlinProcessorClasspath") }.configureEach {
+    extendsFrom(
+        when {
+            name.contains("AndroidTest") -> kspAndroidTest
+            name.contains("UnitTest") -> kspTest
+            else -> configurations.getByName("ksp")
+        }
+    )
+}
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        (listOf(variant) + variant.nestedComponents).forEach { component ->
+            val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
+            val roots = listOfNotNull(component.sources.java?.all, component.sources.kotlin?.all)
+            tasks.withType<com.google.devtools.ksp.gradle.KspAATask>()
+                .matching { it.name == taskName }
+                .configureEach { roots.forEach { kspConfig.sourceRoots.from(it) } }
+        }
+    }
+}
+
+// 12-S1 (design part 2, 2-3): the statement log of the compatibility store's unit tests (CompatSqlLogForTest).
+// compatSqlLogFramework runs the unit tests with every store made by androidCompatibilityStore() recording its CompatSql
+// calls on today's helper (a); compatSqlLogRoom the same on Room (b). compatSqlLogCheck compares (b) with (a) line by
+// line and both with the pinned (a) log, quality/compat-sql-log/a.tsv (each log's SHA-256 and length: the logs
+// themselves are about 40 MB), and fails on any difference (build/compat-sql-log/diff.txt). compatSqlLogRecord pins a
+// new (a) log after a deliberate change to the store's SQL.
+val compatSqlLogDir = layout.buildDirectory.dir("compat-sql-log")
+val compatSqlLogPinned = rootProject.layout.projectDirectory.file("quality/compat-sql-log/a.tsv")
+// Logs whose statements depend on thread timing (concurrent writers, a collector racing a write): they must exist in
+// both runs but are not compared line by line. One log name per line, a tab, the reason.
+val compatSqlLogTiming = rootProject.layout.projectDirectory.file("quality/compat-sql-log/timing-dependent.tsv")
+// 12-S4 (design part 2, 5-2): logs of tests that write or read the patrol results through the store. On Room the results
+// are on watch_result once imported, and those statements run off the log (CompatWatchResultRows), so (b) is compared
+// with (a) without its statements on compat_preference for a key `compat.watcher.result.<0..499>`; (a) is still
+// pinned and (b) is not. One log name per line, a tab, the reason.
+val compatSqlLogRoomMoved = rootProject.layout.projectDirectory.file("quality/compat-sql-log/room-moved.tsv")
+listOf("compatSqlLogFramework" to "a", "compatSqlLogRoom" to "b").forEach { (taskName, mode) ->
+    tasks.register<Test>(taskName) {
+        group = "verification"
+        description = "Unit tests with the compatibility store's statement log ($mode)"
+        val unit = tasks.named<Test>("testDebugUnitTest").get()
+        testClassesDirs = unit.testClassesDirs
+        classpath = unit.classpath
+        systemProperties(unit.systemProperties)
+        jvmArgs(unit.jvmArgs.orEmpty())
+        jvmArgumentProviders.addAll(unit.jvmArgumentProviders)
+        maxHeapSize = unit.maxHeapSize
+        val output = compatSqlLogDir.get().dir(mode).asFile
+        systemProperty("futacha.compatSqlLog", mode)
+        systemProperty("futacha.compatSqlLogDir", output.absolutePath)
+        outputs.dir(output)
+        outputs.upToDateWhen { false }
+        doFirst { output.deleteRecursively() }
+    }
+}
+tasks.register("compatSqlLogCheck") {
+    group = "verification"
+    description = "The statement logs (a) and (b) equal each other and the pinned (a) log"
+    dependsOn("compatSqlLogFramework", "compatSqlLogRoom")
+    mustRunAfter("compatSqlLogRecord")
+    val pinnedFile = compatSqlLogPinned.asFile
+    val timingFile = compatSqlLogTiming.asFile
+    val movedFile = compatSqlLogRoomMoved.asFile
+    val logs = compatSqlLogDir.get().asFile
+    doLast {
+        val timing = timingFile.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.substringBefore('\t') }.toSet()
+        val movedStatement = Regex("sql=compat_preference.*compat\\.watcher\\.result\\.([0-9]|[1-9][0-9]|[1-4][0-9][0-9])[),\\]]")
+        val moved = movedFile.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.substringBefore('\t') }.toSet()
+        fun all(dir: File) = dir.listFiles { file -> file.name.endsWith(".log") }.orEmpty().associateBy { it.name }
+        fun files(dir: File) = all(dir).filterKeys { it !in timing }
+        fun manifest(dir: File) = files(dir).toSortedMap().map { (name, file) ->
+            val bytes = file.readBytes()
+            val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            "$sha\t${bytes.count { it == '\n'.code.toByte() }}\t$name"
+        }
+        require(pinnedFile.isFile) { "No pinned log $pinnedFile: run compatSqlLogRecord" }
+        val pinned = pinnedFile.readLines().filter { it.isNotBlank() && !it.startsWith("#") }
+        val report = StringBuilder()
+        var failed = false
+        // (b) against (a), line by line: the comparison of design part 2, 2-3.
+        listOf("a", "b").forEach { mode ->
+            (timing - all(File(logs, mode)).keys).sorted().forEach { failed = true; report.append("($mode) no log for $it (timing-dependent)\n") }
+        }
+        report.append("${timing.size} timing-dependent logs not compared line by line ($timingFile)\n")
+        val a = files(File(logs, "a"))
+        val b = files(File(logs, "b"))
+        (a.keys - b.keys).sorted().forEach { failed = true; report.append("(b) no log for $it\n") }
+        (b.keys - a.keys).sorted().forEach { failed = true; report.append("(b) a log (a) does not have: $it\n") }
+        (moved - a.keys).sorted().forEach { failed = true; report.append("(a) no log for $it (room-moved)\n") }
+        report.append("${moved.size} logs compared without the statements on rows moved to their tables ($movedFile)\n")
+        (a.keys intersect b.keys).sorted().forEach { name ->
+            val expected = a.getValue(name).readLines().let { lines ->
+                if (name in moved) lines.filterNot { movedStatement.containsMatchIn(it) } else lines
+            }
+            val actual = b.getValue(name).readLines()
+            if (expected != actual) {
+                failed = true
+                val at = expected.indices.firstOrNull { it >= actual.size || expected[it] != actual[it] } ?: expected.size
+                report.append("(b) $name differs at line ${at + 1} (${expected.size} in (a), ${actual.size} in (b))\n")
+                report.append("  (a): ${expected.getOrNull(at)}\n  (b): ${actual.getOrNull(at)}\n")
+            }
+        }
+        // Both against the pinned (a) manifest (SHA-256 and line count of each log).
+        listOf("a", "b").forEach { mode ->
+            val now = manifest(File(logs, mode)).let { lines -> if (mode == "a") lines else lines.filter { it.substringAfterLast('\t') !in moved } }
+            val pinned = if (mode == "a") pinned else pinned.filter { it.substringAfterLast('\t') !in moved }
+            (pinned - now.toSet()).forEach { failed = true; report.append("($mode) pinned, not seen now: $it\n") }
+            (now - pinned.toSet()).forEach { failed = true; report.append("($mode) now, not pinned: $it\n") }
+            report.append("($mode) ${now.size} logs, ${now.sumOf { it.split('\t')[1].toInt() }} statements\n")
+        }
+        File(logs, "diff.txt").writeText(report.toString())
+        println(report)
+        if (failed) throw GradleException("The statement logs differ: see ${File(logs, "diff.txt")}")
+    }
+}
+tasks.register("compatSqlLogRecord") {
+    group = "verification"
+    description = "Pins the helper's statement log (a): quality/compat-sql-log/a.tsv"
+    dependsOn("compatSqlLogFramework")
+    val pinnedFile = compatSqlLogPinned.asFile
+    val timingFile = compatSqlLogTiming.asFile
+    val logs = compatSqlLogDir.get().dir("a").asFile
+    doLast {
+        val timing = timingFile.readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.substringBefore('\t') }.toSet()
+        val lines = logs.listFiles { file -> file.name.endsWith(".log") && file.name !in timing }.orEmpty().sortedBy { it.name }.map { file ->
+            val bytes = file.readBytes()
+            val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            "$sha\t${bytes.count { it == '\n'.code.toByte() }}\t${file.name}"
+        }
+        require(lines.isNotEmpty()) { "No (a) log in $logs" }
+        pinnedFile.parentFile.mkdirs()
+        pinnedFile.writeText(
+            "# 12-S1 (design part 2, 2-3): the compatibility store's statement log (a), on today's helper, per store made by\n" +
+                "# androidCompatibilityStore() in the unit tests (but those in timing-dependent.tsv). SHA-256, statements, log name.\n" +
+                "# Written by" +
+                " :shared:compatSqlLogRecord, checked by :shared:compatSqlLogCheck (normalization: CompatSqlLogForTest.kt).\n" +
+                lines.joinToString("\n", postfix = "\n")
+        )
     }
 }

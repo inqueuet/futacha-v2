@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
@@ -33,7 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,15 +62,12 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostDeletionKind
 import com.valoser.futacha.shared.model.postDeletionKind
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import com.valoser.futacha.shared.model.ThreadPostImageSize
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlin.math.min
 
@@ -81,11 +80,15 @@ internal data class ThreadPostThumbnailDisplayBounds(
     val height: Dp
 )
 
+/** The accessibility action that opens a post's long-press menu (TalkBack's actions menu). */
+internal const val THREAD_POST_MENU_ACTION_LABEL = "レスのメニューを開く"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ThreadPostCard(
     post: Post,
     isOp: Boolean,
+    modifier: Modifier = Modifier,
     isSelfPost: Boolean = false,
     deletionSummary: String? = null,
     posterIdLabel: PosterIdLabel?,
@@ -105,11 +108,9 @@ internal fun ThreadPostCard(
     onAiHideAgain: (() -> Unit)? = null,
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     postImageSize: ThreadPostImageSize = ThreadPostImageSize.Small,
-    compactHeader: Boolean = false,
-    modifier: Modifier = Modifier
+    compactHeader: Boolean = false
 ) {
     val platformContext = LocalPlatformContext.current
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
     val density = LocalDensity.current
     val backgroundColor = when {
         post.isDeleted || post.isIsolated -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
@@ -132,12 +133,21 @@ internal fun ThreadPostCard(
         modifier.pointerInput(post.id, onLongPress != null, onPostTap != null) {
             detectTapGestures(onLongPress = onLongPress?.let { { _: androidx.compose.ui.geometry.Offset -> latestLongPress.value?.invoke() } },
                 onTap = onPostTap?.let { { _: androidx.compose.ui.geometry.Offset -> latestPostTap.value?.invoke() } })
-        }
+        }.then(
+            // External review 12-07: the long press was raw pointer input only, so TalkBack offered no action for the
+            // post's menu. The same menu as an accessibility action; nothing changes on screen.
+            if (onLongPress != null) {
+                Modifier.semantics {
+                    onLongClick(label = THREAD_POST_MENU_ACTION_LABEL) { latestLongPress.value?.invoke(); latestLongPress.value != null }
+                }
+            } else {
+                Modifier
+            }
+        )
     } else {
         modifier
     }
 
-    val safetyMenu = if (reviewComplianceEnabled) onLongPress else null
     androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth()) {
     Column(
         modifier = cardModifier
@@ -145,7 +155,6 @@ internal fun ThreadPostCard(
             .background(backgroundColor)
             .then(if (LocalJumpHighlightedPostId.current == post.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier)
             .postPressFeedback(post.id, MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-            .then(if (safetyMenu != null) Modifier.padding(end = ThreadPostSafetyMenuSize - 4.dp) else Modifier)
             .padding(
                 horizontal = if (compactHeader) 8.dp else 12.dp,
                 vertical = LocalFutachaSharedFeatures.current?.intValue("thread", "threadPostSpacing", 0..20)?.dp
@@ -206,7 +215,7 @@ internal fun ThreadPostCard(
                 model = thumbnailRequest,
                 imageLoader = imageLoader
             )
-            val thumbnailPainterState by thumbnailPainter.state.collectAsState()
+            val thumbnailPainterState by thumbnailPainter.state.collectAsStateWithLifecycle()
             val highQualityMode = LocalHighQualityThumbnailMode.current
             val windowWidthPx = LocalWindowInfo.current.containerSize.width
             val targetMediaUrl = resolvePostTargetMediaUrl(post)
@@ -365,7 +374,7 @@ internal fun ThreadPostCard(
                 messageHtml = post.messageHtml,
                 isDeleted = post.isDeleted || post.isIsolated,
                 quoteReferences = post.quoteReferences,
-                onQuoteClick = if (relatedTap) { { onRelatedClick?.invoke(); Unit } } else onQuoteClick,
+                onQuoteClick = if (relatedTap) { { onRelatedClick.invoke(); Unit } } else onQuoteClick,
                 onUrlClick = onUrlClick,
                 highlightRanges = highlightRanges,
                 bodyTextSize = bodyTextSize,
@@ -378,27 +387,8 @@ internal fun ThreadPostCard(
             Text(text = summary, color = Color.Red)
         }
     }
-    // The iOS report/block entry used to take a whole row under every post
-    // (thread 01a1cd5d #50). It is now a small menu button in the corner
-    // that opens the same action sheet, so it adds no height.
-    safetyMenu?.let { openMenu ->
-        androidx.compose.material3.IconButton(
-            onClick = openMenu,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(ThreadPostSafetyMenuSize)
-        ) {
-            androidx.compose.material3.Icon(
-                imageVector = androidx.compose.material.icons.Icons.Rounded.MoreVert,
-                contentDescription = "通報・ブロック",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
     }
 }
-
-internal val ThreadPostSafetyMenuSize = 36.dp
 
 internal fun resolveThreadPostThumbnailMaxHeight(size: ThreadPostImageSize): Dp {
     return when (size) {
@@ -462,7 +452,6 @@ private fun AiHiddenPostRestoreAction(
         verticalAlignment = Alignment.CenterVertically
     ) {
         TextButton(onClick = {
-            AnalyticsTracker.uiControl("thread_post", "AI非表示に戻す")
             onClick()
         }) {
             Text("AI非表示に戻す")
@@ -495,7 +484,6 @@ private fun DeletedPostBodyPlaceholder(
         )
         if (hasBody) {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("thread_post", "削除済みレスの本文を表示")
                 onReveal()
             }) {
                 Text("本文を表示")
@@ -560,11 +548,6 @@ internal fun ThreadPostMetadata(
                 label = saidaneLabel,
                 enabled = !isSelfPost && onSaidaneClick != null,
                 onClick = {
-                    AnalyticsTracker.uiControl(
-                        "thread_post_saidane",
-                        "投稿のそうだねを選択",
-                        mapOf("post_context" to analyticsSessionContextId("post", post.id))
-                    )
                     onSaidaneClick?.invoke()
                 },
                 bodyTextSize = bodyTextSize
@@ -688,11 +671,6 @@ private fun ThreadPostMetadataBody(
                     count = post.referencedCount,
                     onClick = onReferencedByClick?.let { callback ->
                         {
-                            AnalyticsTracker.uiControl(
-                                "thread_post_reference",
-                                "この投稿を参照したレスを表示",
-                                mapOf("post_context" to analyticsSessionContextId("post", post.id))
-                            )
                             callback()
                         }
                     },
@@ -713,11 +691,6 @@ private fun ThreadPostMetadataBody(
                 posterIdLabel?.let { label ->
                     val idModifier = if (posterIdValue != null && onPosterIdClick != null) {
                         Modifier.clickable {
-                            AnalyticsTracker.uiControl(
-                                "thread_post_id",
-                                "同じIDの投稿を表示",
-                                mapOf("post_context" to analyticsSessionContextId("post", post.id))
-                            )
                             onPosterIdClick()
                         }
                     } else {
@@ -740,11 +713,6 @@ private fun ThreadPostMetadataBody(
                         label = saidaneLabel,
                         enabled = canSendSaidane,
                         onClick = {
-                            AnalyticsTracker.uiControl(
-                                "thread_post_saidane",
-                                "投稿のそうだねを選択",
-                                mapOf("post_context" to analyticsSessionContextId("post", post.id))
-                            )
                             onSaidaneClick?.invoke()
                         },
                         bodyTextSize = bodyTextSize
@@ -770,29 +738,14 @@ private fun ThreadPostMetadataBody(
                 modifier = if (onMediaLongPress != null) {
                     Modifier.combinedClickable(
                         onClick = {
-                            AnalyticsTracker.uiControl(
-                                "thread_post_media",
-                                "投稿添付を開く",
-                                mapOf("post_context" to analyticsSessionContextId("post", post.id), "media_type" to targetMediaType.name.lowercase())
-                            )
                             onMediaClick?.invoke(targetUrl, targetMediaType)
                         },
                         onLongClick = {
-                            AnalyticsTracker.uiControl(
-                                "thread_post_media_long_press",
-                                "投稿添付を長押し",
-                                mapOf("post_context" to analyticsSessionContextId("post", post.id), "media_type" to targetMediaType.name.lowercase())
-                            )
                             onMediaLongPress.invoke(post, targetUrl, targetMediaType)
                         }
                     )
                 } else {
                     Modifier.clickable {
-                        AnalyticsTracker.uiControl(
-                            "thread_post_media",
-                            "投稿添付を開く",
-                            mapOf("post_context" to analyticsSessionContextId("post", post.id), "media_type" to targetMediaType.name.lowercase())
-                        )
                         onMediaClick?.invoke(targetUrl, targetMediaType)
                     }
                 }

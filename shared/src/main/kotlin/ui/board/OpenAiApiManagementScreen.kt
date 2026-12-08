@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
@@ -24,7 +26,7 @@ import kotlin.time.Clock
 
 internal fun openAiKeyStatus(info: AiApiKeyInfo, usage: OpenAiKeyUsage?, activeId: String?, now: Long): String = when {
     !info.enabled -> "無効"
-    !usage?.blockedReason.isNullOrEmpty() -> usage!!.blockedReason
+    !usage?.blockedReason.isNullOrEmpty() -> usage.blockedReason
     (usage?.requiredWait(now, 1) ?: 0) > 0 -> "待機中：残り${openAiWaitText(now + usage!!.requiredWait(now, 1), now)}"
     activeId == info.id -> "現在の使用先"
     else -> "切り替え先として利用可能"
@@ -32,11 +34,11 @@ internal fun openAiKeyStatus(info: AiApiKeyInfo, usage: OpenAiKeyUsage?, activeI
 
 @Composable
 internal fun OpenAiApiManagementScreen(store: AiConnectionStore, onDismiss: () -> Unit) {
-    val state by store.state.collectAsState()
-    val usage by store.usage.state.collectAsState()
+    val state by store.state.collectAsStateWithLifecycle()
+    val usage by store.usage.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val openUrl = rememberUrlLauncher()
-    var now by remember { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
+    var now by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showEditor by remember { mutableStateOf(false) }

@@ -1,3 +1,6 @@
+// The indicators remember scroll and fade state in composition; a Modifier.Node rewrite is a Phase 12 candidate.
+@file:Suppress("ModifierFactoryExtensionFunction")
+
 package com.valoser.futacha.shared.ui.futaber
 
 import androidx.compose.animation.core.Animatable

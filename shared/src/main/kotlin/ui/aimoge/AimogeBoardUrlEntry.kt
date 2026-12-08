@@ -16,7 +16,7 @@ import androidx.compose.ui.platform.testTag
 import com.valoser.futacha.shared.compat.AimogeAvailability
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
-import com.valoser.futacha.shared.network.aimoge.createAimogeHttpClient
+import com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -83,16 +83,13 @@ suspend fun lookupAimogeBoard(
 ): AimogeBoardLookup {
     val slug = url.removeSuffix("/").substringAfterLast('/')
     val list = try {
-        loadBoards?.invoke() ?: run {
-            val repository = AimogeBoardRepository.owningClient({ createAimogeHttpClient(appVersion = "") })
-            try { loadAimogeBoardsOffMain(repository) } finally { repository.close() }
-        }
+        loadBoards?.invoke() ?: loadAimogeBoardsShared()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
         return AimogeBoardLookup(url, slug, r18 = false)
     }
-    runCatching { AimogeBoardIcons.learnAndSave(store, list) }
+    val _ = runCatching { AimogeBoardIcons.learnAndSave(store, list) }
     val info = list.firstOrNull { it.url == url } ?: return AimogeBoardLookup(url, slug, r18 = false)
     return AimogeBoardLookup(url, info.name.ifBlank { slug }, info.r18)
 }

@@ -51,6 +51,23 @@ fun compatCatalogManagementRules(
     }
 }
 
+/**
+ * 「全て削除」 in a catalog NG manager removes only the rules the dialog listed for this board
+ * (and the all-board ones) - never another board's rules of the same kind, which the user never saw
+ * (audit2 S17B-01). A listed rule that no longer belongs here is left alone too.
+ */
+fun compatCatalogBulkDeleteIds(
+    listed: List<CompatNgRule>,
+    boardKey: String,
+    kind: CompatNgKind
+): List<String> {
+    val kinds = compatCatalogManagementKinds(kind)
+    return listed
+        .filter { it.kind in kinds && (it.scopeKey == boardKey || it.scopeKey == "*") }
+        .map(CompatNgRule::id)
+        .distinct()
+}
+
 /** User-facing value stored separately from the normalized matching value. */
 fun compatCatalogManagementDisplayValue(rule: CompatNgRule): String = when (rule.kind) {
     CompatNgKind.CATALOG_EXTRACT,

@@ -6,7 +6,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,7 +19,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.audio.TextSpeaker
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 
@@ -105,7 +105,7 @@ internal data class ThreadScreenContextHandles(
     val onHistoryLoadImportPreview: suspend () -> com.valoser.futacha.shared.ui.FutachaHistoryArchivePreview?,
     val onHistoryImport: suspend () -> String,
     val onHistoryImportSelected: suspend (Set<String>) -> String,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?,
     val stateStore: AppStateStore?,
@@ -324,7 +324,7 @@ internal fun rememberThreadScreenCoreSetupBundle(
         boardId = board.id,
         threadId = threadId
     )
-    val isPrivacyFilterEnabled by stateStore?.isPrivacyFilterEnabled?.collectAsState(initial = true)
+    val isPrivacyFilterEnabled by stateStore?.isPrivacyFilterEnabled?.collectAsStateWithLifecycle(initialValue = true)
         ?: remember { mutableStateOf(false) }
     return remember(
         environmentBundle,

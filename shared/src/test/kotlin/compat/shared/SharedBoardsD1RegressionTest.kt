@@ -53,7 +53,7 @@ import kotlin.test.assertTrue
  *
  * The four modes x the settings restore / the old toshiaki 参考アプリ's files / ふたったー's `.ftt`.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)open 
 class SharedBoardsD1RegressionTest {
     private enum class Import { SETTINGS_RESTORE, LEGACY_APK, FTT }
 
@@ -83,10 +83,13 @@ class SharedBoardsD1RegressionTest {
 
     private fun check(profile: ExperienceProfile, import: Import) = runBlocking<Unit> {
         val root = Files.createTempDirectory("futacha-d1").toFile()
-        val state = AppStateStore(FakePlatformStateStorage())
+        var routed: AndroidCompatibilityStore? = null
+        val state = BoardRouteForTest.appStateStore { checkNotNull(routed) }
         val compat = androidCompatibilityStore(JvmFileSystem(root))
         try {
             compat.initialize()
+            routed = compat
+            BoardRouteForTest.started(state, compat)
             // Before the import, both stores list the same board (as after any earlier synchronization).
             state.setBoards(listOf(may))
             compat.upsertBoards(modernBoardsToCompatibility(listOf(may)))

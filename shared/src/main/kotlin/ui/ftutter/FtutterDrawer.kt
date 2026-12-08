@@ -5,7 +5,6 @@ import androidx.compose.ui.semantics.contentDescription
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +63,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -672,14 +672,12 @@ internal fun FtutterTabStrip(
     onSwipeDown: ((String) -> Unit)? = null,
     /** タブ帯の位置。スレ画面はスレッドごとに作り直すので、アプリ側で持って渡す（再監査M3：切り替えると先頭に戻った）。 */
     listState: LazyListState = rememberLazyListState(),
-    showStatus: Boolean = false,
-    /** 前の見た目（枠で選択・サムネイルに未読の数だけ）。OFFは原作：サムネイルに題名を重ね、選んだタブは下に線。 */
-    legacyLook: Boolean = true
+    showStatus: Boolean = false
 ) {
     val colors = LocalFtutterColors.current
     if (tabs.isEmpty()) return
     var dragging by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(0f) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
     // ジェスチャーの処理は、タブのURLだけを鍵にして続ける。並べ替えの口と並びは最新を読む（監査M8：毎回作り直される口と位置を
     // 鍵にしていたので、ドラッグ中に履歴の更新などで組み直されると処理が取り消され、ずらした表示が残っていた）。
     val currentTabs by rememberUpdatedState(tabs)
@@ -697,7 +695,6 @@ internal fun FtutterTabStrip(
             Box(
                 Modifier.width(settings.tabWidth.dp).fillMaxHeight().padding(1.dp)
                     .then(if (dragging == tab.url) Modifier.offset { androidx.compose.ui.unit.IntOffset(dragOffset.toInt(), 0) } else Modifier)
-                    .then(if (selected && legacyLook) Modifier.border(2.dp, colors.onToolBarActive) else Modifier)
                     .clickable { onOpen(tab.url) }
                     .pointerInput(tab.url) {
                         val trigger = FTUTTER_TAB_SWIPE_DP.dp.toPx()
@@ -748,23 +745,21 @@ internal fun FtutterTabStrip(
                     .testTag(if (selected) "ftutter-tab-selected" else "ftutter-tab")
             ) {
                 val thumb = tab.entry?.titleImageUrl.orEmpty()
-                val titleBesideUnread = (!legacyLook && thumb.isNotBlank()) || thumb.isBlank() && showStatus &&
+                val titleBesideUnread = thumb.isNotBlank() || showStatus &&
                     com.valoser.futacha.shared.ui.board.threadStatusBadgeText(ftutterDisplayStatus(tab.entry)).isNotEmpty()
                 if (thumb.isNotBlank()) {
                     FtutterThumbnail(thumbnailUrl = thumb, fullImageUrl = null, targetSizePx = 120, contentDescription = tab.entry?.title.orEmpty(),
                         modifier = Modifier.fillMaxSize().alpha(if (settings.privacy) (1.0 - design.privacyTabDrawer).toFloat() else 1f))
-                    if (!legacyLook) {
-                        // M31：原作はサムネイルの下に題名を重ねる（青い字に白い縁）。
-                        Row(Modifier.fillMaxWidth().align(Alignment.BottomStart), verticalAlignment = Alignment.Bottom) {
-                            Text(tab.entry?.title.orEmpty(), color = colors.link, fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false,
-                                overflow = TextOverflow.Clip,
-                                style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.White, blurRadius = 4f)),
-                                modifier = Modifier.weight(1f).padding(horizontal = 1.dp).testTag("ftutter-tab-title"))
-                            tab.numbers.unread?.let { unread ->
-                                Text("$unread", color = colors.onMidoku, fontSize = (design.catalogNumberFontSize - 2).coerceAtLeast(8).sp,
-                                    lineHeight = design.catalogNumberFontSize.coerceAtLeast(10).sp,
-                                    modifier = Modifier.background(colors.midoku).padding(horizontal = 2.dp))
-                            }
+                    // M31：原作はサムネイルの下に題名を重ねる（青い字に白い縁）。
+                    Row(Modifier.fillMaxWidth().align(Alignment.BottomStart), verticalAlignment = Alignment.Bottom) {
+                        Text(tab.entry?.title.orEmpty(), color = colors.link, fontSize = 12.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false,
+                            overflow = TextOverflow.Clip,
+                            style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.White, blurRadius = 4f)),
+                            modifier = Modifier.weight(1f).padding(horizontal = 1.dp).testTag("ftutter-tab-title"))
+                        tab.numbers.unread?.let { unread ->
+                            Text("$unread", color = colors.onMidoku, fontSize = (design.catalogNumberFontSize - 2).coerceAtLeast(8).sp,
+                                lineHeight = design.catalogNumberFontSize.coerceAtLeast(10).sp,
+                                modifier = Modifier.background(colors.midoku).padding(horizontal = 2.dp))
                         }
                     }
                 } else if (titleBesideUnread) {
@@ -787,7 +782,7 @@ internal fun FtutterTabStrip(
                         modifier = Modifier.align(Alignment.BottomEnd).background(colors.midoku).padding(horizontal = 2.dp)
                     )
                 }
-                if (selected && !legacyLook) {
+                if (selected) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(colors.onToolBarActive).testTag("ftutter-tab-underline"))
                 }
                 if (tab.protected) {

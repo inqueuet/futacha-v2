@@ -97,6 +97,20 @@ class FutaberMhtCodecTest {
     }
 
     @Test
+    fun aCraftedLongBoundaryWithNearMatchesEverywhereIsReadInLinearTime() {
+        // SEC-06: a boundary of 150 KB of '-' and a line of 1.5 MB of '-': trying every byte compared ~150 KB at each of
+        // ~1.35 M positions (hours); line starts only, it is one comparison.
+        val boundary = "-".repeat(150_000)
+        val body = "-".repeat(1_500_000)
+        val text = "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"$boundary\"\r\n\r\n" + body +
+            "\r\n--$boundary\r\nContent-Type: text/html\r\n\r\n<b>x</b>\r\n--$boundary--\r\n"
+        val started = System.nanoTime()
+        val doc = FutaberMhtReader.parse(text.encodeToByteArray())
+        assertEquals("<b>x</b>", doc.htmlPart?.text())
+        assertTrue(System.nanoTime() - started < 5_000_000_000L, "read in linear time")
+    }
+
+    @Test
     fun thingsThatAreNotMhtAreRefusedWithAReason() {
         assertFailsWith<FutaberMhtFormatException> { FutaberMhtReader.parse("just some text".encodeToByteArray()) }
         assertFailsWith<FutaberMhtFormatException> { FutaberMhtReader.parse(ByteArray(0)) }

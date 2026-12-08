@@ -1,12 +1,5 @@
 package com.valoser.futacha.shared.ui
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsBoardKind
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsResult
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.compat.CompatibilityStore
@@ -18,6 +11,7 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.launchFinalHistoryScrollPersistence
 import com.valoser.futacha.shared.state.launchHistoryScrollPersistence
 import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.safeEpochElapsedMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -52,33 +46,30 @@ internal fun buildFutachaHistoryMutationCallbacks(
 ): FutachaHistoryMutationCallbacks {
     return FutachaHistoryMutationCallbacks(
         onDismissHistoryEntry = { entry ->
-            AnalyticsTracker.event(
-                "history_entry_deleted",
-                historyEntryAnalyticsContext(entry) + mapOf("action_label" to "履歴を削除")
-            )
-            coroutineScope.launch { dismissHistoryEntry(entry) }
+            coroutineScope.launch { runHistoryMutationLoggingFailure("dismiss") { dismissHistoryEntry(entry) } }
         },
         onUpdateHistoryEntry = { entry ->
-            AnalyticsTracker.event(
-                "history_entry_updated",
-                historyEntryAnalyticsContext(entry) + mapOf("action_label" to "履歴を更新")
-            )
-            coroutineScope.launch { updateHistoryEntry(entry) }
+            coroutineScope.launch { runHistoryMutationLoggingFailure("update") { updateHistoryEntry(entry) } }
         },
         onClearHistory = {
-            AnalyticsTracker.event("history_cleared")
-            coroutineScope.launch { clearHistory() }
+            coroutineScope.launch { runHistoryMutationLoggingFailure("clear") { clearHistory() } }
         }
     )
 }
 
-private fun historyEntryAnalyticsContext(entry: ThreadHistoryEntry): Map<String, String> = mapOf(
-    "board_context" to analyticsSessionContextId("board", entry.boardId, entry.boardUrl),
-    "thread_context" to analyticsSessionContextId("thread", entry.boardUrl, entry.threadId),
-    "title_length_bucket" to analyticsTextLengthBucket(entry.title),
-    "title_has_url" to analyticsTextHasUrl(entry.title),
-    "reply_count_bucket" to analyticsCountBucket(entry.replyCount)
-)
+/**
+ * [block] with a failure other than a cancellation logged, not thrown: these run in the screen's scope without a
+ * handler, so a storage failure closed the app (audit 2026-12-08 S03-02).
+ */
+@Suppress("TooGenericExceptionCaught") // any storage failure; a cancellation is rethrown
+internal suspend fun runHistoryMutationLoggingFailure(action: String, block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (error: Exception) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        Logger.e("FutachaAppHistory", "History $action failed", error)
+    }
+}
 
 internal fun buildFutachaThreadMutationCallbacks(
     coroutineScope: CoroutineScope,
@@ -214,16 +205,6 @@ internal suspend fun recordFutachaVisitedThread(
             minimumIntervalMillis = minimumIntervalMillis
         )
     ) {
-        AnalyticsTracker.event(
-            "history_visit_record",
-            mapOf(
-                "result" to "skipped_recent",
-                "board_kind" to analyticsBoardKind(board.url),
-                "board_context" to analyticsSessionContextId("board", board.id, board.url),
-                "thread_context" to analyticsSessionContextId("thread", board.url, threadId),
-                "title_length_bucket" to analyticsTextLengthBucket(context.title)
-            )
-        )
         return false
     }
     stateStore.prependOrReplaceHistoryEntry(
@@ -233,17 +214,6 @@ internal suspend fun recordFutachaVisitedThread(
             context = context,
             currentTimeMillis = currentTimeMillis,
             existingEntry = existingEntry
-        )
-    )
-    AnalyticsTracker.event(
-        "history_visit_record",
-        mapOf(
-            "result" to analyticsResult(true),
-            "board_kind" to analyticsBoardKind(board.url),
-            "reply_count_bucket" to analyticsCountBucket(context.replyCount),
-            "board_context" to analyticsSessionContextId("board", board.id, board.url),
-            "thread_context" to analyticsSessionContextId("thread", board.url, threadId),
-            "title_length_bucket" to analyticsTextLengthBucket(context.title)
         )
     )
     return true
@@ -346,7 +316,8 @@ internal suspend fun dismissHistoryEntry(
     // even if the shared store's step does not happen (plan 1-5, B2).
     // removeHistoryEntry cancels the matching delayed scroll write before the
     // durable mutation, so a disposed/current screen cannot recreate it.
-    stateStore.removeHistoryEntry(entry)
+    // Not written (told through lastStorageError): the row stays, so its other copies and saved files stay too.
+    if (!stateStore.removeHistoryEntry(entry)) return@withContext
     entry.toCompatHistoryEntry()?.let { compatibilityEntry ->
         compatibilityStore?.deleteHistory(compatibilityEntry.canonicalUrl)
     }
@@ -382,7 +353,8 @@ internal suspend fun dismissHistoryEntries(
     // Once started it goes to the end (re-audit M27: cancelled half way, the other modes' rows were gone and this
     // mode's stayed), and each store is written once, not once per row.
     withContext(NonCancellable) {
-        if (removeFromState) stateStore.removeHistoryEntries(entries)
+        // Not written (told through lastStorageError): the rows stay, so their other copies and saved files stay too.
+        if (removeFromState && !stateStore.removeHistoryEntries(entries)) return@withContext
         if (compatibilityStore != null) {
             // Every row asked for, not only those the shared store holds now (audit F3): a copy read before this
             // deletion must not bring the others back there.
@@ -432,7 +404,8 @@ internal suspend fun clearHistory(
     // Background refresh metadata merges are existing-only and therefore
     // cannot repopulate the list while payload cleanup is running.
     // AppState first: its clear time is kept across restarts (plan 1-5, B2).
-    stateStore.clearHistory()
+    // Not written (told through lastStorageError): the history stays, so the other copies and saved files stay too.
+    if (!stateStore.clearHistory()) return@withContext
     compatibilityStore?.clearHistory()
     stateStore.clearSelfPostIdentifiers()
     onSkippedThreadsCleared()

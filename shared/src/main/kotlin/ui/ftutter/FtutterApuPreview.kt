@@ -45,8 +45,8 @@ internal fun ftutterWithoutQuoteLines(html: String): String =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FtutterApuPreviews(html: String, settings: FtutterThreadSettings, alpha: Float,
-    loadedUrls: MutableSet<String>, legacy: Boolean = false, onOpen: (String) -> Unit) {
-    val urls = remember(html, legacy) { ftutterApuMedia(html, skipQuotes = !legacy) }
+    loadedUrls: MutableSet<String>, onOpen: (String) -> Unit) {
+    val urls = remember(html) { ftutterApuMedia(html, skipQuotes = true) }
     if (urls.isEmpty()) return
     val wifi = isCompatWifiConnected(LocalPlatformContext.current)
     val automatic = ftutterLoadHighResolution(settings.apuAutoLoad, wifi)
@@ -55,10 +55,6 @@ internal fun FtutterApuPreviews(html: String, settings: FtutterThreadSettings, a
     if (!automatic && !loaded) {
         Text("あぷ小の画像を読み込む（${urls.size}件）", color = LocalFtutterColors.current.link,
             modifier = Modifier.clickable { loadedUrls.addAll(urls) }.padding(vertical = 8.dp).testTag("ftutter-apu-load"))
-    } else if (legacy) urls.forEach { url ->
-        Box(Modifier.size(settings.apuThumbSize.dp).clickable { onOpen(url) }.testTag("ftutter-apu-preview")) {
-            FtutterThumbnail(ftutterApuPreviewUrl(url), null, settings.apuThumbSize * 3, "あぷ小の画像", Modifier.fillMaxSize().alpha(alpha), quality = 0)
-        }
     } else {
         // M9：原作は細い枠の正方形に、画像を切り抜かずに収めて横に並べる。
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),

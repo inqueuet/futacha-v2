@@ -82,7 +82,8 @@ class PreferencesCorruptionRecoveryTest {
     fun aLostLockIsReportedAndTheNoticeSurvivesARestart() = runBlocking {
         file.writeBytes(byteArrayOf(0x0A, 0x7F) + APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY.encodeToByteArray())
         val recovered = withStore { store -> store.data.first() }
-        assertNull(recovered[lock])
+        // Owner 2026-12-07 (external review): the lock stays set as the marker (it was removed, which opened the app).
+        assertEquals(APP_LOCK_DEVICE_CREDENTIAL_MARKER, recovered[lock])
         assertTrue("アプリロック" in assertNotNull(SettingsRecoveryNotices.message.value))
 
         // A new process: the in-memory notice is gone, the marker brings it back.

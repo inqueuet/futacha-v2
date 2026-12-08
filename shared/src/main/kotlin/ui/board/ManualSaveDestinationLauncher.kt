@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.ui.isDefaultManualSaveRoot
-import com.valoser.futacha.shared.util.isAndroid
 
 /** Keep the requested operation with this picker, including when the same folder is reselected. */
 @Composable
@@ -26,7 +25,7 @@ internal fun rememberManualSaveDestinationLauncher(
         preferredFileManagerPackage = preferredFileManagerPackage
     )
     return { action ->
-        if (requiresVisibleManualSaveDestination(isAndroid(), selected)) {
+        if (requiresVisibleManualSaveDestination(selected)) {
             pending = action
             picker()
         } else {
@@ -35,5 +34,5 @@ internal fun rememberManualSaveDestinationLauncher(
     }
 }
 
-internal fun requiresVisibleManualSaveDestination(isAndroid: Boolean, location: SaveLocation?): Boolean =
-    isAndroid && (location == null || location is SaveLocation.Path && isDefaultManualSaveRoot(location.path))
+internal fun requiresVisibleManualSaveDestination(location: SaveLocation?): Boolean =
+    location == null || location is SaveLocation.Path && isDefaultManualSaveRoot(location.path)

@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -20,7 +19,6 @@ import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.Generation
-import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.summarization.Summarization
 import com.google.mlkit.genai.summarization.SummarizationRequest
 import com.google.mlkit.genai.summarization.SummarizerOptions
@@ -29,7 +27,6 @@ import com.google.mlkit.common.sdkinternal.MlKitContext
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -88,6 +86,7 @@ private const val KEY_AVAILABILITY_SUMMARY = "availability_summary"
 private const val KEY_AVAILABILITY_MODERATION = "availability_moderation"
 private const val KEY_AVAILABILITY_PROVIDER = "availability_provider"
 private const val KEY_AVAILABILITY_DOWNLOADING = "availability_downloading"
+private const val KEY_AVAILABILITY_DOWNLOADABLE = "availability_downloadable"
 private const val KEY_AVAILABILITY_DOWNLOADED = "availability_downloaded"
 private const val KEY_AVAILABILITY_TOTAL = "availability_total"
 
@@ -98,9 +97,11 @@ private const val AI_IPC_SUMMARY_MAX_TOTAL_MESSAGE_CHARS = 10_000
 
 private val aiRequestIds = AtomicInteger(1)
 private val aiRemoteServiceSession = AndroidAiRemoteServiceSession()
+/** The running user-started model download's latest progress (UI-03); null when none runs. */
+private val activeGeminiNanoDownload = MutableStateFlow<AiAvailability?>(null)
 
-fun createOnDeviceAiService(platformContext: Any? = null): OnDeviceAiService {
-    return AndroidOnDeviceAiService(platformContext as? Context)
+fun createOnDeviceAiService(platformContext: Context? = null): OnDeviceAiService {
+    return AndroidOnDeviceAiService(platformContext)
 }
 
 private class AndroidOnDeviceAiService(
@@ -108,16 +109,6 @@ private class AndroidOnDeviceAiService(
 ) : OnDeviceAiService {
     override fun observeAvailability(): Flow<AiAvailability> = channelFlow {
         val appContext = context?.applicationContext
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            send(
-                AiAvailability(
-                    isAvailable = false,
-                    unavailableReason = "Gemini Nano 要約には Android 8.0 以降が必要です。",
-                    providerLabel = "Gemini Nano"
-                )
-            )
-            return@channelFlow
-        }
         if (appContext == null) {
             send(
                 AiAvailability(
@@ -128,6 +119,8 @@ private class AndroidOnDeviceAiService(
             )
             return@channelFlow
         }
+        // P12-08: follow a running download to its end (it sent one frame and stopped), then check afresh.
+        if (activeGeminiNanoDownload.value != null) followRunningModelDownload(activeGeminiNanoDownload) { send(it) }
         send(
             AiAvailability(
                 isAvailable = false,
@@ -139,7 +132,7 @@ private class AndroidOnDeviceAiService(
         val availability = requestRemoteAvailability(
             context = appContext,
             startDownloadIfNeeded = false,
-            progressChannel = this,
+            onProgress = { trySend(it) },
             owner = this@AndroidOnDeviceAiService
         )
         if (availability == null) {
@@ -156,22 +149,17 @@ private class AndroidOnDeviceAiService(
     }
 
     override suspend fun getAvailability(): AiAvailability {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return AiAvailability(
-                isAvailable = false,
-                unavailableReason = "Gemini Nano 要約には Android 8.0 以降が必要です。",
-                providerLabel = "Gemini Nano"
-            )
-        }
         val appContext = context?.applicationContext ?: return AiAvailability(
             isAvailable = false,
             unavailableReason = "Android Context がないため端末AIを確認できません。",
             providerLabel = "Gemini Nano"
         )
+        // A download holds the worker for minutes: report its progress instead of queueing behind it.
+        activeGeminiNanoDownload.value?.let { return it }
         return requestRemoteAvailability(
             context = appContext,
             startDownloadIfNeeded = false,
-            progressChannel = null,
+            onProgress = null,
             owner = this
         ) ?: AiAvailability(
             isAvailable = false,
@@ -180,12 +168,58 @@ private class AndroidOnDeviceAiService(
         )
     }
 
+    /**
+     * The only call that asks the worker to download (UI-03, owner decision 2026-12-06): the
+     * futacha mode's download button. Its own owner, so leaving a thread
+     * ([cancelActiveRequests]) does not cancel the download.
+     */
+    override fun downloadModel(): Flow<AiAvailability> = channelFlow {
+        val appContext = context?.applicationContext
+        if (appContext == null) {
+            send(AiAvailability(false, "Android Context がないため端末AIを確認できません。", providerLabel = "Gemini Nano"))
+            return@channelFlow
+        }
+        val starting = AiAvailability(
+            isAvailable = false,
+            unavailableReason = "Gemini Nano のモデルのダウンロードを開始しています。",
+            providerLabel = "Gemini Nano",
+            isDownloadInProgress = true
+        )
+        if (!activeGeminiNanoDownload.compareAndSet(null, starting)) {
+            send(AiAvailability(false, "Gemini Nano のモデルは別の画面でダウンロード中です。", providerLabel = "Gemini Nano", isDownloadInProgress = true))
+            return@channelFlow
+        }
+        try {
+            send(starting)
+            val result = requestRemoteAvailability(
+                context = appContext,
+                startDownloadIfNeeded = true,
+                onProgress = { progress ->
+                    if (progress.isDownloadInProgress) activeGeminiNanoDownload.value = progress
+                    trySend(progress)
+                },
+                owner = downloadOwner
+            )
+            // F-2: the client's deadline ended first; AICore may still be downloading - follow it instead of failing.
+            send(
+                result ?: followGeminiNanoDownloadAfterTimeout(
+                    check = { requestRemoteAvailability(appContext, startDownloadIfNeeded = false, onProgress = null, owner = downloadOwner) },
+                    send = { progress ->
+                        activeGeminiNanoDownload.value = progress
+                        send(progress)
+                    }
+                )
+            )
+        } finally {
+            activeGeminiNanoDownload.value = null
+        }
+    }
+
+    private val downloadOwner = Any()
+
     override suspend fun summarizeThread(input: ThreadSummaryInput): Result<ThreadSummary> {
         val appContext = context?.applicationContext
             ?: return Result.failure(IllegalStateException("Android Context is not available"))
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return Result.failure(IllegalStateException("Android 8.0 or later is required"))
-        }
         requestRemoteThreadSummary(appContext, input, owner = this@AndroidOnDeviceAiService)?.let {
             return it
         }
@@ -196,7 +230,7 @@ private class AndroidOnDeviceAiService(
 
     override suspend fun classifyPosts(input: PostModerationInput): Result<List<PostModerationResult>> = withContext(AppDispatchers.io) {
         val appContext = context?.applicationContext
-        if (appContext != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (appContext != null) {
             // A worker timeout/disconnect is a failure, not "no decisions": callers retry
             // failures but treat an empty success as answered.
             return@withContext requestRemotePostModeration(appContext, input, owner = this@AndroidOnDeviceAiService)
@@ -308,7 +342,7 @@ class AndroidAiWorkerService : Service() {
 
     private fun sendReply(replyTo: Messenger?, bundle: Bundle) {
         if (replyTo == null) return
-        runCatching {
+        val _ = runCatching {
             val reply = Message.obtain()
             reply.data = bundle
             replyTo.send(reply)
@@ -356,7 +390,7 @@ private suspend fun requestRemoteThreadSummary(
 private suspend fun requestRemoteAvailability(
     context: Context,
     startDownloadIfNeeded: Boolean,
-    progressChannel: SendChannel<AiAvailability>?,
+    onProgress: ((AiAvailability) -> Unit)?,
     owner: Any? = null
 ): AiAvailability? {
     val bundle = Bundle().apply {
@@ -373,7 +407,7 @@ private suspend fun requestRemoteAvailability(
             AI_REMOTE_AVAILABILITY_TIMEOUT_MILLIS
         },
         onProgress = { progress ->
-            progress.toAiAvailability()?.let { progressChannel?.trySend(it) }
+            progress.toAiAvailability()?.let { onProgress?.invoke(it) }
         },
         owner = owner
     ) ?: return null
@@ -467,8 +501,7 @@ private class AndroidAiRemoteServiceSession {
     private val bindScope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
     private var connection: ServiceConnection? = null
     private var remoteMessenger: Messenger? = null
-    private var isBinding = false
-    private var pendingBindReady: ((Messenger?) -> Unit)? = null
+    private val bindWaiters = AiBindWaiters<Messenger>()
     private var activeDisconnectHandler: (() -> Unit)? = null
     private var activeRequestId: Int? = null
     private var activeOwner: Any? = null
@@ -504,10 +537,14 @@ private class AndroidAiRemoteServiceSession {
                 val completed = AtomicBoolean(false)
 
                 lateinit var handleDisconnect: () -> Unit
+                var waitingForBind: ((Messenger?) -> Unit)? = null
 
                 fun finish(bundle: Bundle?) {
                     if (!completed.compareAndSet(false, true)) return
                     mainHandler.post {
+                        // P12-09: an abort (cancelActiveRequests) ends here, not in invokeOnCancellation; a waiter
+                        // left behind kept the idle unbind away and the :ai process bound after a slow bind.
+                        waitingForBind?.let(bindWaiters::withdraw)
                         if (activeDisconnectHandler === handleDisconnect) {
                             activeDisconnectHandler = null
                         }
@@ -554,9 +591,22 @@ private class AndroidAiRemoteServiceSession {
                     finish(null)
                 }
 
+                val onBound: (Messenger?) -> Unit = { remote ->
+                    if (completed.get()) {
+                        // The coroutine was cancelled while Android was binding the service.
+                    } else if (remote == null) {
+                        finish(null)
+                    } else {
+                        sendRequest(remote)
+                    }
+                }
+                waitingForBind = onBound
+
                 continuation.invokeOnCancellation {
                     if (completed.compareAndSet(false, true)) {
                         mainHandler.post {
+                            // CON-04: stop waiting for the bind, so the idle unbind below can release the :ai process.
+                            bindWaiters.withdraw(onBound)
                             sendCancelToWorker(requestId)
                             if (activeRequestId == requestId) {
                                 activeRequestId = null
@@ -596,15 +646,7 @@ private class AndroidAiRemoteServiceSession {
                         sendRequest(existingRemote)
                         return@post
                     }
-                    bind(appContext) { remote ->
-                        if (completed.get()) {
-                            // The coroutine was cancelled while Android was binding the service.
-                        } else if (remote == null) {
-                            finish(null)
-                        } else {
-                            sendRequest(remote)
-                        }
-                    }
+                    bind(appContext, onBound)
                 }
             }
         }
@@ -616,42 +658,36 @@ private class AndroidAiRemoteServiceSession {
                 putInt(KEY_REQUEST_ID, requestId)
             }
         }
-        runCatching {
+        val _ = runCatching {
             remoteMessenger?.send(cancel)
         }
     }
 
     private fun bind(appContext: Context, onReady: (Messenger?) -> Unit) {
-        pendingBindReady = onReady
-        if (isBinding) return
-        val serviceConnection = connection ?: createConnection().also {
+        if (!bindWaiters.await(onReady)) return
+        val serviceConnection = connection ?: createConnection(appContext).also {
             connection = it
         }
-        isBinding = true
         val intent = Intent(appContext, AndroidAiWorkerService::class.java)
         bindScope.launch {
             val bound = runCatching {
                 appContext.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
             }.getOrDefault(false)
             if (!bound) {
-                mainHandler.post {
-                    if (!isBinding) return@post
-                    isBinding = false
-                    pendingBindReady = null
-                    onReady(null)
-                }
+                // CON-04: answers the request waiting now; the one that started the bind may have been replaced.
+                mainHandler.post { bindWaiters.bindFailed() }
             }
         }
     }
 
-    private fun createConnection(): ServiceConnection {
+    private fun createConnection(appContext: Context): ServiceConnection {
         return object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                isBinding = false
                 remoteMessenger = service?.let(::Messenger)
-                val onReady = pendingBindReady
-                pendingBindReady = null
-                onReady?.invoke(remoteMessenger)
+                // A bind nobody waits for any more (its request was cancelled) is released after the idle delay.
+                if (!bindWaiters.connected(remoteMessenger) && activeDisconnectHandler == null) {
+                    scheduleIdleUnbind(appContext)
+                }
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
@@ -672,10 +708,8 @@ private class AndroidAiRemoteServiceSession {
     }
 
     private fun clearRemoteConnection() {
-        isBinding = false
         remoteMessenger = null
-        pendingBindReady?.invoke(null)
-        pendingBindReady = null
+        bindWaiters.lost()
     }
 
     private fun cancelIdleUnbind() {
@@ -686,13 +720,13 @@ private class AndroidAiRemoteServiceSession {
     private fun scheduleIdleUnbind(appContext: Context) {
         cancelIdleUnbind()
         val runnable = Runnable {
-            if (activeDisconnectHandler != null || pendingBindReady != null) return@Runnable
+            if (activeDisconnectHandler != null || bindWaiters.hasWaiter) return@Runnable
             val serviceConnection = connection ?: return@Runnable
-            runCatching { appContext.unbindService(serviceConnection) }
+            val _ = runCatching { appContext.unbindService(serviceConnection) }
             if (connection === serviceConnection) {
                 connection = null
                 remoteMessenger = null
-                isBinding = false
+                bindWaiters.unbound()
             }
             idleUnbindRunnable = null
         }
@@ -803,6 +837,7 @@ private fun AiAvailability.toAvailabilityBundle(requestId: Int, isFinal: Boolean
         putBoolean(KEY_AVAILABILITY_MODERATION, supportsPostModeration)
         putString(KEY_AVAILABILITY_PROVIDER, providerLabel)
         putBoolean(KEY_AVAILABILITY_DOWNLOADING, isDownloadInProgress)
+        putBoolean(KEY_AVAILABILITY_DOWNLOADABLE, isModelDownloadable)
         downloadedBytes?.let { putLong(KEY_AVAILABILITY_DOWNLOADED, it) }
         downloadTotalBytes?.let { putLong(KEY_AVAILABILITY_TOTAL, it) }
     }
@@ -817,6 +852,7 @@ private fun Bundle.toAiAvailability(): AiAvailability? {
         supportsPostModeration = getBoolean(KEY_AVAILABILITY_MODERATION),
         providerLabel = getString(KEY_AVAILABILITY_PROVIDER) ?: "Gemini Nano",
         isDownloadInProgress = getBoolean(KEY_AVAILABILITY_DOWNLOADING),
+        isModelDownloadable = getBoolean(KEY_AVAILABILITY_DOWNLOADABLE),
         downloadedBytes = if (containsKey(KEY_AVAILABILITY_DOWNLOADED)) {
             getLong(KEY_AVAILABILITY_DOWNLOADED)
         } else {
@@ -835,13 +871,6 @@ private suspend fun performAvailabilityCheck(
     startDownloadIfNeeded: Boolean,
     onProgress: ((AiAvailability) -> Unit)?
 ): AiAvailability {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-        return AiAvailability(
-            isAvailable = false,
-            unavailableReason = "Gemini Nano 要約には Android 8.0 以降が必要です。",
-            providerLabel = "Gemini Nano"
-        )
-    }
     val hasAiCore = runCatching {
         @Suppress("DEPRECATION")
         appContext.packageManager.getPackageInfo(AICORE_PACKAGE, 0)
@@ -865,82 +894,11 @@ private suspend fun performAvailabilityCheck(
             )
         }
         try {
-            val summaryStatus = summarizer.checkFeatureStatus().awaitOrNull(AI_STATUS_TIMEOUT_MILLIS)
-            when (summaryStatus) {
-                FeatureStatus.AVAILABLE -> {
-                    val promptStatus = checkPromptStatus()
-                    if (
-                        startDownloadIfNeeded &&
-                        onProgress != null &&
-                        (promptStatus == FeatureStatus.DOWNLOADABLE || promptStatus == FeatureStatus.DOWNLOADING)
-                    ) {
-                        downloadPromptFeature(onProgress)
-                        val updatedPromptStatus = checkPromptStatus()
-                        AiAvailability(
-                            isAvailable = true,
-                            supportsThreadSummary = true,
-                            supportsPostModeration = updatedPromptStatus == FeatureStatus.AVAILABLE,
-                            providerLabel = "Gemini Nano"
-                        )
-                    } else {
-                        AiAvailability(
-                            isAvailable = true,
-                            supportsThreadSummary = true,
-                            supportsPostModeration = promptStatus == FeatureStatus.AVAILABLE,
-                            providerLabel = "Gemini Nano"
-                        )
-                    }
-                }
-                FeatureStatus.DOWNLOADABLE,
-                FeatureStatus.DOWNLOADING -> {
-                    if (startDownloadIfNeeded && onProgress != null) {
-                        downloadSummarizerFeature(
-                            summarizer = summarizer,
-                            onProgress = onProgress
-                        )
-                        val updatedSummaryStatus = summarizer.checkFeatureStatus().awaitOrNull(AI_STATUS_TIMEOUT_MILLIS)
-                        if (updatedSummaryStatus == FeatureStatus.AVAILABLE) {
-                            val updatedPromptStatus = checkPromptStatus()
-                            if (
-                                updatedPromptStatus == FeatureStatus.DOWNLOADABLE ||
-                                updatedPromptStatus == FeatureStatus.DOWNLOADING
-                            ) {
-                                downloadPromptFeature(onProgress)
-                            }
-                            val finalPromptStatus = checkPromptStatus()
-                            AiAvailability(
-                                isAvailable = true,
-                                supportsThreadSummary = true,
-                                supportsPostModeration = finalPromptStatus == FeatureStatus.AVAILABLE,
-                                providerLabel = "Gemini Nano"
-                            )
-                        } else {
-                            AiAvailability(
-                                isAvailable = false,
-                                unavailableReason = "Gemini Nano のモデルをダウンロード中です。完了後に利用できます。",
-                                providerLabel = "Gemini Nano",
-                                isDownloadInProgress = updatedSummaryStatus == FeatureStatus.DOWNLOADING
-                            )
-                        }
-                    } else {
-                        AiAvailability(
-                            isAvailable = false,
-                            unavailableReason = if (summaryStatus == FeatureStatus.DOWNLOADING) {
-                                "Gemini Nano のモデルをダウンロード中です。完了後に利用できます。"
-                            } else {
-                                "Gemini Nano のモデルを準備中です。しばらくしてから再確認してください。"
-                            },
-                            providerLabel = "Gemini Nano",
-                            isDownloadInProgress = summaryStatus == FeatureStatus.DOWNLOADING
-                        )
-                    }
-                }
-                else -> AiAvailability(
-                    isAvailable = false,
-                    unavailableReason = "この端末構成では Gemini Nano 要約を利用できません。",
-                    providerLabel = "Gemini Nano"
-                )
-            }
+            resolveGeminiNanoAvailability(
+                client = MlKitGeminiNanoModelClient(summarizer),
+                startDownload = startDownloadIfNeeded,
+                onProgress = onProgress
+            )
         } catch (error: Throwable) {
             if (error is CancellationException) throw error
             AiAvailability(
@@ -1045,163 +1003,53 @@ private suspend fun <T> ListenableFuture<T>.awaitOrNull(timeoutMillis: Long): T?
     }
 }
 
-private suspend fun downloadSummarizerFeature(
-    summarizer: Summarizer,
-    onProgress: (AiAvailability) -> Unit
-): Boolean {
-    var totalBytesExpected: Long? = null
-    val callback = object : DownloadCallback {
-        override fun onDownloadStarted(bytesToDownload: Long) {
-            totalBytesExpected = bytesToDownload
-            onProgress(
-                buildGeminiNanoDownloadAvailability(
-                    modelLabel = "要約モデル",
-                    downloadedBytes = 0L,
-                    downloadTotalBytes = bytesToDownload
-                )
-            )
-        }
-
-        override fun onDownloadProgress(totalBytesDownloaded: Long) {
-            onProgress(
-                buildGeminiNanoDownloadAvailability(
-                    modelLabel = "要約モデル",
-                    downloadedBytes = totalBytesDownloaded,
-                    downloadTotalBytes = totalBytesExpected
-                )
-            )
-        }
-
-        override fun onDownloadCompleted() {
-            onProgress(
-                AiAvailability(
-                    isAvailable = false,
-                    unavailableReason = "Gemini Nano の要約モデルを確認中です。",
-                    providerLabel = "Gemini Nano"
-                )
-            )
-        }
-
-        override fun onDownloadFailed(error: GenAiException) {
-            onProgress(
-                AiAvailability(
-                    isAvailable = false,
-                    unavailableReason = error.message ?: "Gemini Nano の要約モデルダウンロードに失敗しました。",
-                    providerLabel = "Gemini Nano"
-                )
-            )
-        }
-    }
-    return summarizer.downloadFeature(callback).awaitOrNull(AI_REMOTE_DOWNLOAD_TIMEOUT_MILLIS) != null
+private fun Int?.toGeminiNanoFeatureStatus(): GeminiNanoFeatureStatus? = when (this) {
+    FeatureStatus.AVAILABLE -> GeminiNanoFeatureStatus.AVAILABLE
+    FeatureStatus.DOWNLOADABLE -> GeminiNanoFeatureStatus.DOWNLOADABLE
+    FeatureStatus.DOWNLOADING -> GeminiNanoFeatureStatus.DOWNLOADING
+    FeatureStatus.UNAVAILABLE -> GeminiNanoFeatureStatus.UNAVAILABLE
+    else -> null
 }
 
-private suspend fun checkPromptStatus(): Int? {
-    return runSuspendCatchingPreservingCancellation {
+/** ML Kit behind [GeminiNanoModelClient]; runs in the `:ai` worker only. */
+private class MlKitGeminiNanoModelClient(private val summarizer: Summarizer) : GeminiNanoModelClient {
+    override suspend fun summaryStatus() =
+        summarizer.checkFeatureStatus().awaitOrNull(AI_STATUS_TIMEOUT_MILLIS).toGeminiNanoFeatureStatus()
+
+    override suspend fun downloadSummary(onEvent: (GeminiNanoDownloadEvent) -> Unit): Boolean {
+        val callback = object : DownloadCallback {
+            override fun onDownloadStarted(bytesToDownload: Long) = onEvent(GeminiNanoDownloadEvent.Started(bytesToDownload))
+            override fun onDownloadProgress(totalBytesDownloaded: Long) = onEvent(GeminiNanoDownloadEvent.Progress(totalBytesDownloaded))
+            override fun onDownloadCompleted() = onEvent(GeminiNanoDownloadEvent.Completed)
+            override fun onDownloadFailed(error: GenAiException) = onEvent(GeminiNanoDownloadEvent.Failed(error.message))
+        }
+        return summarizer.downloadFeature(callback).awaitOrNull(AI_REMOTE_DOWNLOAD_TIMEOUT_MILLIS) != null
+    }
+
+    override suspend fun promptStatus(): GeminiNanoFeatureStatus? = runSuspendCatchingPreservingCancellation {
         val promptModel = Generation.getClient()
         try {
             promptModel.checkStatus()
         } finally {
             promptModel.close()
         }
-    }.getOrNull()
-}
+    }.getOrNull().toGeminiNanoFeatureStatus()
 
-private suspend fun downloadPromptFeature(onProgress: (AiAvailability) -> Unit) {
-    val promptModel = Generation.getClient()
-    try {
-        collectPromptDownloadProgress(promptModel, onProgress)
-    } finally {
-        promptModel.close()
-    }
-}
-
-private suspend fun collectPromptDownloadProgress(
-    promptModel: GenerativeModel,
-    onProgress: (AiAvailability) -> Unit
-) {
-    var totalBytesExpected: Long? = null
-    promptModel.download().collect { status ->
-        when (status) {
-            is DownloadStatus.DownloadStarted -> {
-                totalBytesExpected = status.bytesToDownload
-                onProgress(
-                    buildGeminiNanoDownloadAvailability(
-                        modelLabel = "荒らし判定モデル",
-                        downloadedBytes = 0L,
-                        downloadTotalBytes = totalBytesExpected,
-                        supportsThreadSummary = true
-                    )
-                )
+    override suspend fun downloadPrompt(onEvent: (GeminiNanoDownloadEvent) -> Unit) {
+        val promptModel = Generation.getClient()
+        try {
+            promptModel.download().collect { status ->
+                when (status) {
+                    is DownloadStatus.DownloadStarted -> onEvent(GeminiNanoDownloadEvent.Started(status.bytesToDownload))
+                    is DownloadStatus.DownloadProgress -> onEvent(GeminiNanoDownloadEvent.Progress(status.totalBytesDownloaded))
+                    DownloadStatus.DownloadCompleted -> onEvent(GeminiNanoDownloadEvent.Completed)
+                    is DownloadStatus.DownloadFailed -> onEvent(GeminiNanoDownloadEvent.Failed(status.e.message))
+                }
             }
-            is DownloadStatus.DownloadProgress -> {
-                onProgress(
-                    buildGeminiNanoDownloadAvailability(
-                        modelLabel = "荒らし判定モデル",
-                        downloadedBytes = status.totalBytesDownloaded,
-                        downloadTotalBytes = totalBytesExpected,
-                        supportsThreadSummary = true
-                    )
-                )
-            }
-            DownloadStatus.DownloadCompleted -> {
-                onProgress(
-                    AiAvailability(
-                        isAvailable = true,
-                        supportsThreadSummary = true,
-                        supportsPostModeration = false,
-                        unavailableReason = "Gemini Nano の荒らし判定モデルを確認中です。",
-                        providerLabel = "Gemini Nano"
-                    )
-                )
-            }
-            is DownloadStatus.DownloadFailed -> {
-                onProgress(
-                    AiAvailability(
-                        isAvailable = true,
-                        supportsThreadSummary = true,
-                        supportsPostModeration = false,
-                        unavailableReason = status.e.message ?: "Gemini Nano の荒らし判定モデルダウンロードに失敗しました。",
-                        providerLabel = "Gemini Nano"
-                    )
-                )
-            }
+        } finally {
+            promptModel.close()
         }
     }
-}
-
-private fun buildGeminiNanoDownloadAvailability(
-    modelLabel: String,
-    downloadedBytes: Long?,
-    downloadTotalBytes: Long?,
-    supportsThreadSummary: Boolean = false
-): AiAvailability {
-    val progressText = formatGeminiNanoDownloadProgress(downloadedBytes, downloadTotalBytes)
-    return AiAvailability(
-        isAvailable = supportsThreadSummary,
-        supportsThreadSummary = supportsThreadSummary,
-        unavailableReason = if (progressText == null) {
-            "Gemini Nano の$modelLabel をダウンロード中です。"
-        } else {
-            "Gemini Nano の$modelLabel をダウンロード中です。$progressText"
-        },
-        providerLabel = "Gemini Nano",
-        isDownloadInProgress = true,
-        downloadedBytes = downloadedBytes,
-        downloadTotalBytes = downloadTotalBytes
-    )
-}
-
-private fun formatGeminiNanoDownloadProgress(
-    downloadedBytes: Long?,
-    downloadTotalBytes: Long?
-): String? {
-    val downloaded = downloadedBytes ?: return null
-    val total = downloadTotalBytes ?: return null
-    if (total <= 0L) return null
-    val percent = ((downloaded.toDouble() / total.toDouble()) * 100.0)
-        .toInt()
-        .coerceIn(0, 100)
-    return "$percent%"
 }
 
 private fun buildSummarizerOptions(context: Context): SummarizerOptions {

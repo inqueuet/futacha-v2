@@ -23,15 +23,9 @@ import com.valoser.futacha.shared.network.NetworkException
  *
  * - 画面は下付きの全幅シート。送信中は全体を暗くして全幅の帯にスピナー。
  * - 結果はシートを閉じて、サーバーの本文をそのままトーストで出す（本文は下書きに残る）。
- * - 今までの中央のダイアログと説明の文は「従来の動き」のスイッチで残す。
+ * - 今までの中央のダイアログと「従来の動き」のスイッチ（キー compat.ftutter.legacyPostDialog）は、持ち主の決定（2026-12-06）で
+ *   外した。古い設定やバックアップにキーが残っていても読まない。
  */
-internal val FTUTTER_LEGACY_POST_DIALOG_KEY: String get() = FtutterKeys.PREFIX + "legacyPostDialog"
-internal const val FTUTTER_LEGACY_POST_DIALOG_LABEL = "書き込みを中央のダイアログで出す"
-internal const val FTUTTER_LEGACY_POST_DIALOG_NOTE =
-    "ONにすると、書き込みを前の中央のダイアログで出し、送信に失敗しても閉じずに理由の説明を出します。OFFは原作と同じ下付きのシートで、結果をサーバーの本文のまま出します"
-
-internal fun ftutterLegacyPostDialog(preferences: Map<String, String>): Boolean =
-    preferences.ftutterBool(FTUTTER_LEGACY_POST_DIALOG_KEY, false)
 
 /** 原作が「ipアドレスからは投稿できません」の後に続けて出す案内（M37）。 */
 /** 続けて出す案内までの間（原作のトーストの長さ）。 */
@@ -166,7 +160,7 @@ internal fun FtutterPostSheet(
                     }
                     androidx.compose.runtime.LaunchedEffect(Unit) {
                         // 原作は開くとすぐ本文にキーボードが出る。
-                        runCatching { focus.requestFocus() }
+                        val _ = runCatching { focus.requestFocus() }
                     }
                 }
             }

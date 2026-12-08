@@ -35,15 +35,14 @@ internal suspend fun registerReportedThreadPostNg(
 internal suspend fun sendReportAndOptionalNg(
     alsoNg: Boolean,
     send: suspend () -> Unit,
-    registerNg: suspend () -> Unit,
-    reviewCompliance: Boolean = false
+    registerNg: suspend () -> Unit
 ): String {
     suspend fun result(block: suspend () -> Unit): Throwable? = try { block(); null }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { error }
     val sendError = result(send)
     val registered = if (alsoNg) result(registerNg) == null else false
-    val sendLabel = if (reviewCompliance) "通報" else "削除依頼"
+    val sendLabel = "削除依頼"
     return buildString {
         if (sendError == null) {
             append("${sendLabel}を送信しました。")
@@ -57,10 +56,9 @@ internal suspend fun sendReportAndOptionalNg(
     }
 }
 
-/** The DEL confirmation's body; with the iOS review wording it says what the "通報" button sends (L137). */
-internal fun futachaReportConfirmationBody(postNo: String, reviewCompliance: Boolean): String =
-    if (reviewCompliance) "No.$postNo を不適切な投稿として、ふたば☆ちゃんねるの掲示板管理者へ通報します。"
-    else "No.$postNo をふたば☆ちゃんねるの掲示板管理者へ削除依頼します。"
+/** The DEL confirmation's body. */
+internal fun futachaReportConfirmationBody(postNo: String): String =
+    "No.$postNo をふたば☆ちゃんねるの掲示板管理者へ削除依頼します。"
 
 internal enum class DelAndNgGate { PROCEED, BUSY, ARCHIVE_READ_ONLY }
 

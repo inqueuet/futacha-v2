@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import com.valoser.futacha.shared.util.isAndroid
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -244,7 +243,7 @@ private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: 
         dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("キャンセル") } }) }
     if (managing) FutachaAppLockAwareWindow { CompatWatcherManager(features.store, features.repository,
         onDismiss = { managing = false; refresh++ }, onResultsChanged = { refresh++ },
-        onOpenExternal = if (isAndroid()) watcher::openManager else null,
+        onOpenExternal = watcher::openManager,
         onOpenHelp = { managing = false; onDismiss(); features.openSettings("help") }) }
 }
 

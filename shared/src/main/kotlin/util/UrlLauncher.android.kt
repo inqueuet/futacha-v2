@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import androidx.core.net.toUri
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -21,7 +22,7 @@ fun rememberUrlLauncher(customTabs: Boolean = false, allowAnyScheme: Boolean = f
                     Logger.w("UrlLauncher", "Ignoring empty URL")
                     Toast.makeText(context, "リンクを開けません", Toast.LENGTH_SHORT).show()
                 } else {
-                    val parsed = runCatching { Uri.parse(request.normalizedUrl) }.getOrNull()
+                    val parsed = runCatching { request.normalizedUrl.toUri() }.getOrNull()
                     if (parsed == null || parsed.scheme.isNullOrBlank()) {
                         Logger.w("UrlLauncher", "Invalid URL (${describeUrlForLog(request.normalizedUrl)})")
                         Toast.makeText(context, "リンクを開けません", Toast.LENGTH_SHORT).show()

@@ -11,7 +11,7 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.CoroutineScope
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 internal data class BoardManagementContentContext(
     val boards: List<BoardSummary>,
@@ -68,7 +68,7 @@ internal data class BoardManagementContextHandles(
     val cookieRepository: CookieRepository?,
     val fileSystem: FileSystem?,
     val autoSavedThreadRepository: SavedThreadRepository?,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val modifier: Modifier
 )
 

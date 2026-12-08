@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,11 +24,8 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
@@ -159,7 +158,7 @@ private fun decodeCompatHtmlEntities(value: String): String = value
     .replace("&nbsp;", " ", ignoreCase = true)
 
 internal suspend fun updateCompatBoardsFromMenu(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     store: CompatibilityStore,
     existingBoards: List<CompatBoard>
 ): Result<CompatBoardMenuUpdate> = runSuspendCatchingPreservingCancellation {
@@ -199,7 +198,7 @@ internal fun planCompatBoardMenuUpsert(
 }
 
 internal suspend fun fetchDefaultCompatBoardsFromMenu(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     existingBoards: List<CompatBoard>
 ): Result<List<CompatBoard>> = fetchCompatBoardsFromMenu(
     httpClient = httpClient,
@@ -208,19 +207,17 @@ internal suspend fun fetchDefaultCompatBoardsFromMenu(
 )
 
 internal suspend fun fetchCompatBoardsFromMenu(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     menuUrl: String,
     existingBoards: List<CompatBoard>
 ): Result<List<CompatBoard>> = runSuspendCatchingPreservingCancellation {
     val boardMenu = withContext(AppDispatchers.io) {
         // Streamed so the bounded reader applies before the body is buffered.
-        val (bytes, contentType) = httpClient.prepareGet(menuUrl) {
-            headers {
-                append(HttpHeaders.Accept, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
-                append(HttpHeaders.AcceptLanguage, "ja-JP,ja;q=0.9")
-            }
-        }.execute { response ->
-            check(response.status.isSuccess()) { "Http ${response.status.value} Error" }
+        val (bytes, contentType) = httpClient.get(menuUrl, listOf(
+            HttpHeaders.Accept to "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            HttpHeaders.AcceptLanguage to "ja-JP,ja;q=0.9",
+        )) { response ->
+            check(response.isSuccess) { "Http ${response.status} Error" }
             val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
             require(contentLength == null || contentLength <= COMPAT_BOARD_MENU_MAX_HTML_BYTES) {
                 "板一覧本文が大きすぎます"
@@ -271,3 +268,20 @@ internal fun CompatBoardUpdateDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } }
     ) }
 }
+
+/**
+ * What 板一覧の更新 says when it fails. A timeout is 「通信タイムアウト」: Ktor's "... timeout has expired" and, since
+ * 10-9, OkHttp's own "Read timed out" / "Connect timed out" / "failed to connect ... after Nms" (audit 2).
+ */
+internal fun compatBoardMenuUpdateFailureNotice(failure: Throwable): String =
+    failure.message
+        ?.takeIf { it.isNotBlank() }
+        ?.let { message ->
+            if (message.contains("timeout", ignoreCase = true) || message.contains("timed out", ignoreCase = true) ||
+                failure is java.net.SocketTimeoutException) {
+                "通信タイムアウト"
+            } else {
+                message
+            }
+        }
+        ?: "通信エラー"

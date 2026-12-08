@@ -1,64 +1,63 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.*
-import kotlinx.io.IOException
+import java.io.IOException
 import kotlin.test.*
 
 class PostingPreparationRetryTest {
     @Test fun aTransientPreparationReadRecoversAndPostsExactlyOnce() = runBlocking {
         var gets = 0; var posts = 0
-        val client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Post) {
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "POST") {
                 posts++
-                respond("""{"status":"ok","thisno":124}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                respond("""{"status":"ok","thisno":124}""", headers = mapOf("Content-Type" to "application/json"))
             } else {
                 gets++
                 if (gets == 1) throw IOException("unexpected end of stream")
-                respond(form, headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
+                respond(form, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
             }
-        })
+        }
         try {
-            assertEquals("124", reply(HttpBoardApi(client)))
+            assertEquals("124", reply(HttpBoardApi(fake.http)))
             assertEquals(2, gets); assertEquals(1, posts)
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 
     @Test fun repeatedReadFailureNeverPostsAndStopsAfterTwoAttempts() = runBlocking {
         var gets = 0; var posts = 0
-        val client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Post) posts++ else gets++
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "POST") posts++ else gets++
             throw IOException("unexpected end of stream")
-        })
+        }
         try {
-            assertFailsWith<NetworkException> { reply(HttpBoardApi(client)) }
+            assertFailsWith<NetworkException> { reply(HttpBoardApi(fake.http)) }
             assertEquals(2, gets); assertEquals(0, posts)
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 
     @Test fun missingFormsAndHttpErrorsAreNotRetried() = runBlocking {
-        for (status in listOf(HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.Gone, HttpStatusCode.Forbidden)) {
+        for (status in listOf(200, 404, 410, 403)) {
             var requests = 0
-            val client = HttpClient(MockEngine { requests++; respond("<html>invalid</html>", status) })
+            val fake = FakeHttp(HttpStack.OkHttp) { requests++; respond("<html>invalid</html>", status) }
             try {
-                assertFailsWith<NetworkException> { reply(HttpBoardApi(client)) }
+                assertFailsWith<NetworkException> { reply(HttpBoardApi(fake.http)) }
                 assertEquals(1, requests, status.toString())
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 
     @Test fun aPostConnectionFailureIsNeverReposted() = runBlocking {
         var gets = 0; var posts = 0
-        val client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Post) { posts++; throw IOException("connection lost after send") }
-            gets++; respond(form, headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
-        })
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "POST") { posts++; throw IOException("connection lost after send") }
+            gets++; respond(form, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+        }
         try {
-            assertFails { reply(HttpBoardApi(client)) }
+            assertFails { reply(HttpBoardApi(fake.http)) }
             assertEquals(1, gets); assertEquals(1, posts)
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 
     @Test fun scriptReadRetryRebuildsTheEntirePreparationAndHonorsCancellation() = runBlocking {
@@ -114,6 +113,6 @@ class PostingPreparationRetryTest {
         assertTrue(error.cause is IOException, "The first failure is the cause")
     }
 
-    private suspend fun reply(api: HttpBoardApi) = api.replyToThread("https://may.2chan.net/b/", "123", "", "", "", "test", "test-only", null, null, true, false)
+    private suspend fun reply(api: HttpBoardApi) = api.replyToThread("https://may.2chan.net/b/", "123", "", "", "", "test", "test-only", null, true)
     private val form = """<form id="fm"><input name="resto" value="123"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input name="chrenc" value="UTF-8"></form>"""
 }

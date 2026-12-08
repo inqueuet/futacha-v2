@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.text.font.FontFamily
 import com.valoser.futacha.shared.util.FileSystem
@@ -71,7 +71,7 @@ internal suspend fun removeCompatCustomFontFiles(fileSystem: FileSystem) {
  */
 @Composable
 internal fun rememberCompatCustomFontFamily(path: String?): FontFamily? {
-    val revision by CompatCustomFontRevision.value.collectAsState()
+    val revision by CompatCustomFontRevision.value.collectAsStateWithLifecycle()
     return rememberCompatCustomFontFamilyFile(path, revision)
 }
 

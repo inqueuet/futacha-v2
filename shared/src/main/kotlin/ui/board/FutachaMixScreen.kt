@@ -91,7 +91,7 @@ internal fun FutachaMixScreen(
     /** Lets the あいもげ pause the background keeps be read before a fetch. */
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = null,
     /** Needed for the picture-hash NG; without it that NG is not applied. */
-    httpClient: io.ktor.client.HttpClient? = null,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     projectEntries: suspend (List<MixEntry>) -> List<MixEntry> = { it },
     catalogWordNgEnabled: Boolean = true,
     modePolicy: MixModePolicy = MixModePolicy.FUTACHA,
@@ -111,13 +111,13 @@ internal fun FutachaMixScreen(
     val catalogNgWords by (stateStore?.observedCatalogNgWords?.collectPreferenceAsState(initial = emptyList()) ?: remember { mutableStateOf(emptyList<String>()) })
     val compatPrefs by store.preferences.collectAsState(initial = emptyMap<String, String>())
     var rowMenu by remember { mutableStateOf<MixEntry?>(null) }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = com.valoser.futacha.shared.util.rememberUrlLauncher()
     var switchMenu by remember { mutableStateOf(false) }
     // The thread search lives in memory only, like each mode's board catalog search.
     var searchActive by remember(definition.id) { mutableStateOf(false) }
     var searchQuery by remember(definition.id) { mutableStateOf("") }
-    com.valoser.futacha.shared.ui.util.PlatformBackHandler(enabled = searchActive) { searchActive = false; searchQuery = "" }
+    androidx.activity.compose.BackHandler(enabled = searchActive) { searchActive = false; searchQuery = "" }
     val allMixes by produceState<List<MixDefinition>>(emptyList(), store) {
         store.preferences.collect { prefs ->
             value = when (val r = decodeMixDefinitions(prefs[MIX_DEFINITIONS_KEY])) {
@@ -161,7 +161,7 @@ internal fun FutachaMixScreen(
                 title = { Text(entry.item.title?.take(40).orEmpty().ifBlank { "スレッド" }, maxLines = 1) },
                 text = {
                     Column {
-                        TextButton(onClick = { rowMenu = null; clipboard.setText(androidx.compose.ui.text.AnnotatedString(threadUrl)) }) { Text("URLをコピー") }
+                        TextButton(onClick = { rowMenu = null; clipboard.setText(threadUrl) }) { Text("URLをコピー") }
                         TextButton(onClick = { rowMenu = null; openUrl(threadUrl) }) { Text("ブラウザで開く") }
                         TextButton(onClick = {
                             rowMenu = null
@@ -285,13 +285,17 @@ internal fun FutachaMixScreen(
                 com.valoser.futacha.shared.ui.ftutter.FtutterKeys.NG_LIST to compatPrefs[com.valoser.futacha.shared.ui.ftutter.FtutterKeys.NG_LIST],
                 com.valoser.futacha.shared.ui.compat.COMPAT_COMMON_NG_APPLY_STORAGE_KEY to compatPrefs[com.valoser.futacha.shared.ui.compat.COMPAT_COMMON_NG_APPLY_STORAGE_KEY]
             ).mapNotNull { (key, value) -> value?.let { key to it } }.toMap()
-            val ruleFiltered by produceState<List<MixEntry>>(emptyList(), result?.entries, projectEntries,
+            // The last list stays until the next is ready (audit2 S06-02: emptying it first flashed 「表示できるスレッドが
+            // ありません」 and dropped the grid at every batch of titles); only another MIX's list is never shown.
+            val ruleFilteredFor = remember { MixProducedFor() }
+            val ruleFiltered by produceState<List<MixEntry>>(emptyList(), definition.id, result?.entries, projectEntries,
                 allRules, catalogWordNgEnabled, catalogNgWords, projectionPreferences, modePolicy, resolvedTitles) {
-                value = emptyList()
+                if (ruleFilteredFor.definitionId != definition.id) value = emptyList()
                 val projected = calculateMixCatalogProjection(result?.entries.orEmpty(), allRules,
                     catalogNgWords, projectionPreferences, modePolicy, catalogWordNgEnabled, projectEntries, resolvedTitles = resolvedTitles)
                 currentCoroutineContext().ensureActive()
                 value = projected
+                ruleFilteredFor.definitionId = definition.id
             }
             val phashThreshold = mixImageNgThreshold(compatPrefs, modePolicy)
             val phashRules = remember(allRules, ngEnabled) { if (!ngEnabled) emptyList() else allRules.filter { it.kind == com.valoser.futacha.shared.compat.CompatNgKind.CATALOG_IMAGE_PHASH } }
@@ -326,14 +330,16 @@ internal fun FutachaMixScreen(
                     if (toSave.isNotEmpty()) store.saveImagePhashes(toSave)
                 }
             }
-            val entries by produceState<List<MixEntry>>(emptyList(), ruleFiltered, phashRules, phashes, phashThreshold) {
-                value = emptyList()
+            val entriesFor = remember { MixProducedFor() }
+            val entries by produceState<List<MixEntry>>(emptyList(), definition.id, ruleFiltered, phashRules, phashes, phashThreshold) {
+                if (entriesFor.definitionId != definition.id) value = emptyList()
                 val filtered = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                     val context = currentCoroutineContext()
                     mixEntriesWithoutPhashNg(ruleFiltered, phashRules, phashes, phashThreshold) { context.ensureActive() }
                 }
                 currentCoroutineContext().ensureActive()
                 value = filtered
+                entriesFor.definitionId = definition.id
             }
             val shownEntries = remember(entries, searchQuery, modePolicy, resolvedTitles) {
                 filterMixEntriesByQuery(entries, searchQuery, modePolicy, resolvedTitles)
@@ -444,4 +450,9 @@ internal data class MixGridColumns(val portrait: Int, val landscape: Int = portr
     companion object {
         val DEFAULT = MixGridColumns(3)
     }
+}
+
+/** Which MIX a produced list was computed for: kept outside snapshot state, read and written only by its producer. */
+private class MixProducedFor {
+    var definitionId: String? = null
 }

@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -36,10 +38,6 @@ import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.runBlocking
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.*
 import org.junit.*
 import org.junit.Assert.*
 
@@ -50,11 +48,11 @@ class FutabaServerSearchInstrumentedTest {
     private val database = "response-search-${java.util.UUID.randomUUID()}.db"
     private var store: AndroidCompatibilityStore? = null
     private var loader: ImageLoader? = null
-    private val client = HttpClient(MockEngine {
-        assertEquals(HttpMethod.Get, it.method)
+    private val client = FakeHttp(HttpStack.OkHttp) {
+        assertEquals("GET", it.method)
         respond("""<script>var ret={"res":{"456":{"resto":123,"com":"検索で見つかったレス"}}};</script>""",
-            HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
-    })
+            status = 200, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+    }
     @After fun cleanup() {
         rule.runOnUiThread { rule.activity.setContent {} }
         rule.waitForIdle()
@@ -139,7 +137,7 @@ class FutabaServerSearchInstrumentedTest {
                 var opened by remember { mutableStateOf<String?>(null) }
                 val threadUrl = opened
                 if (threadUrl == null) {
-                    FutabaServerSearchDialog(client, board.url, {}, { hit ->
+                    FutabaServerSearchDialog(client.http, board.url, {}, { hit ->
                         assertEquals(expectedThreadId, hit.id)
                         opened = hit.threadUrl
                     })

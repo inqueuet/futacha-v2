@@ -27,8 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
@@ -46,26 +44,12 @@ internal fun QuoteSelectionDialog(
         val updatedIds = if (selected) selectedIds + itemId else selectedIds - itemId
         if (updatedIds == selectedIds) return
         selectedIds = updatedIds
-        AnalyticsTracker.uiControl(
-            "quote_selection_item",
-            if (selected) "引用する項目を選択" else "引用する項目を解除",
-            mapOf(
-                "selection_state" to if (selected) "選択" else "解除",
-                "selection_count_bucket" to analyticsCountBucket(updatedIds.size)
-            )
-        )
     }
     fun selectAll(selected: Boolean) {
         selectedIds = if (selected) selectionItems.map { it.id }.toSet() else emptySet()
-        AnalyticsTracker.uiControl(
-            if (selected) "quote_selection_all" else "quote_selection_clear",
-            if (selected) "引用する項目を全選択" else "引用する項目を全解除",
-            mapOf("selection_count_bucket" to analyticsCountBucket(selectedIds.size))
-        )
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("quote_selection_dismiss", "引用選択を閉じる")
             onDismiss()
         },
         confirmButton = {
@@ -74,11 +58,6 @@ internal fun QuoteSelectionDialog(
                     val lines = selectionItems
                         .filter { selectedIds.contains(it.id) }
                         .map { it.content }
-                    AnalyticsTracker.uiControl(
-                        "quote_selection_confirm",
-                        "選択した内容を引用",
-                        mapOf("selection_count_bucket" to selectedIds.size.toString())
-                    )
                     onConfirm(lines)
                 },
                 enabled = selectedIds.isNotEmpty(),
@@ -93,7 +72,6 @@ internal fun QuoteSelectionDialog(
         dismissButton = {
             TextButton(
                 onClick = {
-                    AnalyticsTracker.uiControl("quote_selection_cancel", "引用選択をキャンセル")
                     onDismiss()
                 },
                 colors = ButtonDefaults.textButtonColors(
@@ -127,8 +105,6 @@ internal fun QuoteSelectionDialog(
                         TextButton(
                             onClick = {
                                 selectedIds = ownWords
-                                AnalyticsTracker.uiControl("quote_selection_own_words", "レス相手選択",
-                                    mapOf("selection_count_bucket" to analyticsCountBucket(ownWords.size)))
                             },
                             enabled = ownWords.isNotEmpty() && selectedIds != ownWords,
                             modifier = Modifier.testTag("quote-selection-own-words"),

@@ -58,7 +58,11 @@ internal fun FutachaSavedThreadsDestination(
             onThreadClick = props.onThreadClick,
             onBack = props.onBack,
             bodyTextSize = props.preferencesState.threadBodyTextSize,
-            extraContent = mht?.let { { FutachaMhtSection(it.library, onOpened = { file -> viewing = file }) } }
+            extraContent = mht?.let { { FutachaMhtSection(it.library, onOpened = { file -> viewing = file }) } },
+            // Kept with the saved threads entry: back from a thread the list shows at once (11-5).
+            listState = androidx.lifecycle.viewmodel.compose.viewModel(key = "SavedThreadsList") {
+                com.valoser.futacha.shared.ui.board.SavedThreadsListViewModel()
+            }
         )
         return
     }

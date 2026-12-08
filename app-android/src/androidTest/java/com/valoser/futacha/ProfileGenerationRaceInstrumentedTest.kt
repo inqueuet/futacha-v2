@@ -186,6 +186,19 @@ class ProfileGenerationRaceInstrumentedTest {
         )
     }
 
+    // Gemini 12-07 H-09: a switch from the visible MainActivity leaves the aliases to the held icon change.
+    @Test(timeout = 30_000L)
+    fun aSwitchThatLeavesTheAliasesSwitchesWithoutReconcilingThem() = runBlocking {
+        val store = AndroidExperienceProfileStore(context, newPreferencesName("no_alias_switch"))
+        val reconciledProfiles = mutableListOf<ExperienceProfile>()
+        coordinator(store, reconciledProfiles)
+            .switchTo(ExperienceProfile.TOSHIAKI_COMPAT, AppIconVariant.Classic, reconcileAliases = false).getOrThrow()
+        assertEquals(ExperienceProfile.TOSHIAKI_COMPAT, store.readActiveProfile())
+        assertEquals(AppIconVariant.Classic, store.readPreferredFutachaIcon())
+        assertTrue(reconciledProfiles.isEmpty())
+        assertEquals(null, store.readJournal())
+    }
+
     @Test(timeout = 30_000L)
     fun completedProfileStartupDoesNotForceLauncherIconAgain() = runBlocking {
         val store = AndroidExperienceProfileStore(context, newPreferencesName("icon_persistence"))

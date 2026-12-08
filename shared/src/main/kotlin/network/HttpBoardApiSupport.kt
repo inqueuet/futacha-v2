@@ -34,6 +34,9 @@ private val ERROR_KEYWORDS = listOf(
     "分後",
     "日後"
 )
+// The error words a success page's own text also uses (「画面を切り替えるまでしばらくお待ち下さい」, 「数秒後」).
+private val WEAK_ERROR_KEYWORDS = setOf("待", "あと", "秒", "分後", "日後", "時間を置いて")
+private val STRONG_ERROR_KEYWORDS = ERROR_KEYWORDS.filterNot { it in WEAK_ERROR_KEYWORDS }
 private val COOKIE_RECOVERY_KEYWORDS = listOf("cookie", "クッキー", "posttime", "ptmt", "cxyl")
 private val COOKIE_ENABLE_RETRY_KEYWORDS = listOf(
     "cookieを有効にしてもう一度",
@@ -164,9 +167,24 @@ internal enum class HttpBoardApiPostingFailureKind {
     IP_RESTRICTION
 }
 
+/**
+ * External review 12-07: a page saying 「書きこみました」 (or carrying the success meta refresh) whose only error-like words
+ * are the ones a success page uses itself (「お待ち下さい」, 「秒」) is a success. Those words were checked first and such a
+ * post was reported as failed. A real refusal word (エラー, 規制, 書き込めません, Cookie...) still makes it a failure.
+ */
+internal fun isHttpBoardApiClearSuccessPage(body: String): Boolean {
+    if (body.isBlank() || looksLikeHttpBoardApiJson(body)) return false
+    val head = body.take(POSTING_FAILURE_SCAN_MAX_CHARS)
+    if (SUCCESS_KEYWORDS.none { head.contains(it) } && httpBoardApiSuccessRedirect(head) == null) return false
+    return httpBoardApiHumanReadableLines(head.replace("\r\n", "\n")).none { line ->
+        STRONG_ERROR_KEYWORDS.any { keyword -> line.contains(keyword, ignoreCase = true) }
+    }
+}
+
 internal fun isSuccessfulHttpBoardApiPostResponse(body: String): Boolean {
     if (body.isBlank()) return false
     if (looksLikeHttpBoardApiJson(body)) return isHttpBoardApiJsonStatusOk(body)
+    if (isHttpBoardApiClearSuccessPage(body)) return true
     if (extractHttpBoardApiServerError(body) != null) return false
     if (body.trim() == "ok") return true
     if (httpBoardApiSuccessRedirect(body) != null) return true

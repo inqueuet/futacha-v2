@@ -14,16 +14,19 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.withMediaSaveSource
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.DayOfWeek
-import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
 /** Folder of the saved files, inside the app's data folder (the share sheet can read it). */
 internal const val FUTABER_MHT_DIRECTORY = "futaber_mht"
@@ -45,6 +48,23 @@ internal const val FUTABER_MHT_TAB_MEDIA_DIRECTORY = "private/futaber_mht_tab_me
 private const val LEGACY_CACHE_DIRECTORY = "futaber_mht_cache"
 
 private const val RECENT_FILE = ".recent"
+
+/** In a picture folder: which file's pictures it holds, written once all of them are (audit 14). */
+private const val EXTRACTED_MARKER = ".extracted"
+
+/** The file's length and checksum: two opens of the same bytes share a folder, a changed file of the same name does not. */
+private fun extractionFingerprint(bytes: ByteArray): String {
+    val crc = java.util.zip.CRC32()
+    crc.update(bytes, 0, bytes.size)
+    return "v1:${bytes.size}:${crc.value}"
+}
+
+/** One lock per picture root (the viewer's, the tabs'), for the whole process (a library is made by each screen that opens files). */
+private val mhtFolderLocks = HashMap<String, Mutex>()
+
+private fun mhtFolderLock(folder: String): Mutex = synchronized(mhtFolderLocks) {
+    mhtFolderLocks.getOrPut(folder) { Mutex() }
+}
 private const val MAX_VIEW_CACHE_FOLDERS = 6
 private const val MAX_TAB_MEDIA_FOLDERS = 20
 
@@ -99,7 +119,7 @@ internal class FutaberMhtOpened(
 
 internal class FutaberMhtLibrary(
     private val fileSystem: FileSystem,
-    private val httpClient: HttpClient? = null,
+    private val httpClient: FutachaHttp? = null,
     /** The most a saved file may be: what [open] can read. Only tests use another value. */
     private val maxFileBytes: Long = FUTABER_MHT_MAX_READ_BYTES
 ) {
@@ -262,7 +282,7 @@ internal class FutaberMhtLibrary(
 
     /** At most [maxBytes] of the picture, or null: it could not be fetched, or it is bigger than that. */
     private suspend fun fetch(
-        client: HttpClient,
+        client: FutachaHttp,
         address: String,
         mediaSource: com.valoser.futacha.shared.media.source.OriginalMediaSource?,
         maxBytes: Long
@@ -415,21 +435,42 @@ internal class FutaberMhtLibrary(
             post.thumbnailUrl?.let(used::add)
         }
         val local = HashMap<String, String>()
-        try {
-            if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder)
-            fileSystem.createDirectory(folder).getOrThrow()
-            var index = 0
-            for (address in used) {
-                val part = thread.pictures[address] ?: continue
-                // Each picture is decoded for its own write; one that is broken is only left out.
-                val body = part.bodyOrNull() ?: continue
-                val path = "$folder/${index++}.${extensionOf(part.contentType)}"
-                fileSystem.writeBytes(path, body).getOrThrow()
-                local[address] = fileSystem.resolveAbsolutePath(path)
+        // One file's folder is written by one open at a time (audit 14): two opens of the same file (the viewer twice, or
+        // a tab and the viewer) used to delete each other's pictures while one was still showing them. A folder that
+        // already holds this very file's pictures is used as it is instead of being emptied and written again.
+        // The lock is the whole root's, and the trim of older folders runs under it too (Phase 11 audit): with a lock
+        // per folder, an open of another file could trim away a folder that was being written or had just been written
+        // and was not in the list of recent files yet, and two trims could lose each other's update of that list.
+        val fingerprint = extractionFingerprint(bytes)
+        mhtFolderLock(root).withLock {
+            val marker = "$folder/$EXTRACTED_MARKER"
+            val reusable = fileSystem.exists(marker) &&
+                fileSystem.readString(marker).getOrNull() == fingerprint
+            try {
+                if (!reusable) {
+                    if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder)
+                    fileSystem.createDirectory(folder).getOrThrow()
+                }
+                var index = 0
+                for (address in used) {
+                    val part = thread.pictures[address] ?: continue
+                    // Each picture is decoded for its own write; one that is broken is only left out.
+                    val body = part.bodyOrNull() ?: continue
+                    val path = "$folder/${index++}.${extensionOf(part.contentType)}"
+                    if (!reusable || !fileSystem.exists(path)) fileSystem.writeBytes(path, body).getOrThrow()
+                    local[address] = fileSystem.resolveAbsolutePath(path)
+                }
+                // Written last: a folder without it (an open that stopped half way) is never reused.
+                if (!reusable) fileSystem.writeString(marker, fingerprint).getOrThrow()
+            } catch (failure: Throwable) {
+                // Only what this open wrote: a folder that was reused is being shown by the open before this one, and a
+                // second open that is cancelled or fails must not take its pictures away (audit 14, the failure path).
+                if (!reusable) {
+                    withContext(NonCancellable) { if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder) }
+                }
+                throw failure
             }
-        } catch (failure: Throwable) {
-            withContext(NonCancellable) { if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder) }
-            throw failure
+            trimRecent(root, stem, if (keepForTab) MAX_TAB_MEDIA_FOLDERS else MAX_VIEW_CACHE_FOLDERS, dropOrphans = !keepForTab)
         }
         val posts = thread.page.posts.map { post ->
             post.copy(
@@ -438,7 +479,6 @@ internal class FutaberMhtLibrary(
             )
         }
         val page = thread.page.copy(posts = posts)
-        trimRecent(root, stem, if (keepForTab) MAX_TAB_MEDIA_FOLDERS else MAX_VIEW_CACHE_FOLDERS, dropOrphans = !keepForTab)
         return FutaberMhtOpened(thread.withoutPictures(page), page)
     }
 
@@ -566,6 +606,8 @@ internal class FutaberMhtLibrary(
             "image/gif" -> "gif"
             "image/webp" -> "webp"
             "image/bmp" -> "bmp"
+            "video/mp4" -> "mp4"
+            "video/webm" -> "webm"
             else -> "jpg"
         }
 
@@ -578,7 +620,7 @@ internal class FutaberMhtLibrary(
             }
             val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
             fun two(n: Int) = n.toString().padStart(2, '0')
-            return "$day, ${two(time.dayOfMonth)} ${months[time.monthNumber - 1]} ${time.year} " +
+            return "$day, ${two(time.day)} ${months[time.month.number - 1]} ${time.year} " +
                 "${two(time.hour)}:${two(time.minute)}:${two(time.second)} +0000"
         }
     }

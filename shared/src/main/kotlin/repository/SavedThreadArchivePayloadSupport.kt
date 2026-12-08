@@ -11,7 +11,10 @@ import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 
 data class SavedThreadArchivePayloadPlan(
     val archiveEntry: HistoryArchiveEntry,
-    val sourceFiles: List<SavedThreadArchiveSourceFile>
+    val sourceFiles: List<SavedThreadArchiveSourceFile>,
+    // ADD-07: a saved thread is there but its metadata.json cannot be read, so its body and media are not in the
+    // plan. "Export then clear" must not delete what the archive does not hold.
+    val unreadableSavedThreadCount: Int = 0
 )
 
 data class SavedThreadArchiveSourceFile(
@@ -30,7 +33,7 @@ suspend fun SavedThreadRepository.planHistoryArchivePayload(
         ?: return@runSuspendCatchingPreservingCancellation historyOnlyArchivePayloadPlan(
             historyEntry = historyEntry,
             snapshotId = snapshotId
-        )
+        ).copy(unreadableSavedThreadCount = if (hasSavedThreadForArchive(historyEntry)) 1 else 0)
     val savedThread = findSavedThreadForArchive(metadata)
     val storageId = metadata.storageId
         ?.takeIf { it.isNotBlank() }
@@ -80,6 +83,24 @@ private fun historyOnlyArchivePayloadPlan(
         ),
         sourceFiles = emptyList()
     )
+}
+
+/**
+ * ADD-07: whether something saved for [historyEntry] exists although its metadata could not be loaded: the index lists
+ * the thread, or one of the folders a purge of this identity deletes holds a metadata file (or its backup).
+ */
+private suspend fun SavedThreadRepository.hasSavedThreadForArchive(historyEntry: ThreadHistoryEntry): Boolean {
+    val threadId = historyEntry.threadId.trim()
+    if (threadId.isBlank()) return false
+    val boardId = historyEntry.boardId.trim().takeIf { it.isNotBlank() }
+    if (getAllThreads().any { isSameSavedThreadIdentity(it, threadId, boardId) }) return true
+    return linkedSetOf(
+        resolveSavedThreadStorageId(threadId, boardId),
+        resolveLegacySavedThreadStorageId(threadId, boardId),
+        threadId
+    ).filter(String::isNotBlank).any { storageId ->
+        existsAt("$storageId/metadata.json") || existsAt("$storageId/metadata.json.backup")
+    }
 }
 
 private suspend fun SavedThreadRepository.findSavedThreadForArchive(

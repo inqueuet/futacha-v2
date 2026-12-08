@@ -1,21 +1,20 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.compat.stableCompatHash
 import com.valoser.futacha.shared.network.readBoundedHttpResponseText
 import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.util.sanitizeForShiftJis
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.forms.formData
-import io.ktor.client.request.forms.prepareFormWithBinaryData
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Headers
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Headers
 import kotlinx.coroutines.delay
+import kotlin.random.Random
 import kotlin.time.Clock
 
 private const val COMPAT_UPS_MAX_BYTES = 3_000_000
@@ -31,48 +30,51 @@ private val compatUpsUploadedFileRegex = Regex(
 private val compatUpsUnsafeFileNameRegex = Regex("[^A-Za-z0-9._-]")
 
 internal suspend fun uploadCompatUps(
-    client: HttpClient,
-    attachment: ImageData,
+    client: FutachaHttp,
+    attachment: SanitizedAttachment,
     comment: String,
     deleteKey: String,
     appVersion: String,
     nowEpochMillis: Long = Clock.System.now().toEpochMilliseconds(),
-    publishDelayMillis: Long = 1_000L
-): Result<String> = runSuspendCatchingPreservingCancellation {
+    publishDelayMillis: Long = 1_000L,
+    tokenNonce: Long = Random.nextLong()
+): Result<String> = runSuspendCatchingPreservingCancellation upload@{
     require(attachment.bytes.isNotEmpty()) { "ファイルの準備に失敗しました" }
     require(attachment.bytes.size <= COMPAT_UPS_MAX_BYTES) { "ファイルサイズ超過です\n3000KBまで" }
     require(deleteKey.isNotBlank()) { "削除キーがありません" }
-    val token = stableCompatHash("${attachment.fileName}:$nowEpochMillis")
-    val responseBody = readResponseBody { client.prepareFormWithBinaryData(
-        url = COMPAT_UPS_ENDPOINT,
-        formData = formData {
-            append("mode", "reg")
+    // A per-upload random part, so another person's same-named file in the same millisecond never matches
+    // (audit 50). The same token is used for every index read of this upload.
+    val token = stableCompatHash("${attachment.fileName}:$nowEpochMillis:$tokenNonce")
+    val responseBody = readResponseBody { client.execute(HttpRequestSpec(
+        HttpMethodName.POST,
+        COMPAT_UPS_ENDPOINT,
+        headers = listOf(
+            HttpHeaders.CacheControl to "no-cache",
+            HttpHeaders.Pragma to "no-cache",
+            HttpHeaders.Referrer to "https://dec.2chan.net/up2/",
+        ),
+        // The port writes `form-data; name="…"` itself; a part adds only its filename (as the board posts do).
+        body = HttpBodySpec.Multipart(listOf(
+            MultipartPart.Text("mode", "reg"),
             // up2 is a Shift_JIS page: a plain String part is sent as UTF-8
             // and the comment was garbled. Encode it like the board forms do.
-            append(
+            MultipartPart.Binary(
                 "com",
                 compatUpsShiftJisCommentBytes("${comment.take(1000)} $token$appVersion"),
-                Headers.build {
-                    append(HttpHeaders.ContentDisposition, "form-data; name=\"com\"")
-                    append(HttpHeaders.ContentType, "text/plain; charset=Shift_JIS")
-                }
-            )
-            append("pass", deleteKey)
-            append(
+                listOf(HttpHeaders.ContentType to "text/plain; charset=Shift_JIS"),
+            ),
+            MultipartPart.Text("pass", deleteKey),
+            MultipartPart.Binary(
                 "up",
                 attachment.bytes,
-                Headers.build {
-                    append(HttpHeaders.ContentDisposition, "form-data; name=\"up\"; filename=\"${safeUpsFileName(attachment.fileName)}\"")
-                    append(HttpHeaders.ContentType, compatUpsContentType(attachment.fileName).toString())
-                }
-            )
-        }
-    ) {
-        headers[HttpHeaders.CacheControl] = "no-cache"
-        headers[HttpHeaders.Pragma] = "no-cache"
-        headers[HttpHeaders.Referrer] = "https://dec.2chan.net/up2/"
-    }.execute { response ->
-        if (!response.status.isSuccess()) error("Http ${response.status.value} Error")
+                listOf(
+                    HttpHeaders.ContentDisposition to "filename=\"${safeUpsFileName(attachment.fileName)}\"",
+                    HttpHeaders.ContentType to compatUpsContentType(attachment.fileName).toString(),
+                ),
+            ),
+        )),
+    )) { response ->
+        if (!response.isSuccess) error("Http ${response.status} Error")
         readBoundedHttpResponseText(response, COMPAT_UPS_RESPONSE_MAX_BYTES)
     } }
     val errorMessage = compatUpsErrorRegex
@@ -86,19 +88,35 @@ internal suspend fun uploadCompatUps(
 
     // The old client waits briefly for up.php to publish the row, then finds the
     // generated fuXXXXX.ext name in up.htm. Keep that observable behavior instead
-    // of inventing a URL from the local filename.
-    delay(publishDelayMillis)
-    val indexBody = readResponseBody {
-        client.prepareGet(COMPAT_UPS_INDEX).execute { response ->
-            if (!response.status.isSuccess()) {
-                error("トップページが取得できませんでした\nHTTP status ${response.status.value} error")
+    // of inventing a URL from the local filename. The POST was accepted, so only the
+    // index is read again (never a second POST) when the row is not there yet (audit 49).
+    var failure = "アップロードしたファイルが見つかりません"
+    for (attempt in 1..COMPAT_UPS_INDEX_ATTEMPTS) {
+        delay(publishDelayMillis * attempt)
+        val indexBody = runSuspendCatchingPreservingCancellation {
+            readResponseBody {
+                client.get(COMPAT_UPS_INDEX) { response ->
+                    if (!response.isSuccess) {
+                        error("トップページが取得できませんでした\nHTTP status ${response.status} error")
+                    }
+                    readBoundedHttpResponseText(response, COMPAT_UPS_RESPONSE_MAX_BYTES)
+                }
             }
-            readBoundedHttpResponseText(response, COMPAT_UPS_RESPONSE_MAX_BYTES)
-        }
+        }.getOrElse { error ->
+            failure = error.message ?: failure
+            null
+        } ?: continue
+        findCompatUpsUploadedFileName(indexBody, token)?.let { return@upload it }
+        failure = "アップロードしたファイルが見つかりません"
     }
-    findCompatUpsUploadedFileName(indexBody, token)
-        ?: error("アップロードしたファイルが見つかりません")
+    error("$failure\n$COMPAT_UPS_MAY_HAVE_BEEN_ACCEPTED")
 }
+
+/** The index reads after an accepted POST: 1 s, 2 s and 3 s apart with the default delay. */
+private const val COMPAT_UPS_INDEX_ATTEMPTS = 3
+
+/** Added to an index failure after the uploader accepted the POST: sending again may make a duplicate file. */
+internal const val COMPAT_UPS_MAY_HAVE_BEEN_ACCEPTED = "アップロードは受け付けられた可能性があります。あぷ小の一覧を確認してから送り直してください"
 
 /** Shift_JIS bytes of the uploader comment; characters outside Shift_JIS become numeric references. */
 internal fun compatUpsShiftJisCommentBytes(comment: String): ByteArray =
@@ -116,27 +134,50 @@ internal const val COMPAT_UPS_PICKER_MAX_BYTES: Long = COMPAT_POST_PICKER_MAX_BY
 private val COMPAT_UPS_SHRINKABLE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "bmp")
 
 /** Result of [prepareCompatUpsUpload]: the image to upload, and whether it was shrunk to fit 3000KB. */
-internal data class CompatUpsPrepared(val image: ImageData, val shrunk: Boolean)
+internal data class CompatUpsPrepared(val image: SanitizedAttachment, val shrunk: Boolean)
 
 /**
  * Picture over the あぷ小 limit: shrink it (the normal posting compression, which also drops location metadata)
  * instead of refusing.  GIF, video and anything that still does not fit fail, and the caller shows its own
  * mode's size message.
  */
-internal suspend fun prepareCompatUpsUpload(picked: ImageData): Result<CompatUpsPrepared> {
+internal suspend fun prepareCompatUpsUpload(picked: SanitizedAttachment): Result<CompatUpsPrepared> {
     if (isCompatUpsUploadSizeAllowed(picked.bytes.size)) return Result.success(CompatUpsPrepared(picked, shrunk = false))
     val extension = picked.fileName.substringAfterLast('.', "").lowercase()
     if (picked.bytes.isEmpty() || extension !in COMPAT_UPS_SHRINKABLE_EXTENSIONS) {
         return Result.failure(IllegalArgumentException("too large"))
     }
     // compressCompatPostImage keeps cancellation; the size check is plain (no runCatching that would swallow it).
-    return compressCompatPostImage(picked, COMPAT_UPS_MAX_BYTES).fold(
+    return SanitizedAttachment.metadataDropped(picked.image, COMPAT_UPS_MAX_BYTES, stripGifMetadata = false).fold(
         onSuccess = { shrunk ->
             if (isCompatUpsUploadSizeAllowed(shrunk.bytes.size)) Result.success(CompatUpsPrepared(shrunk, shrunk = true))
             else Result.failure(IllegalArgumentException("still too large"))
         },
         onFailure = { error -> if (error is kotlin.coroutines.cancellation.CancellationException) throw error else Result.failure(error) }
     )
+}
+
+/** What one picture picked for あぷ小 became ([prepareCompatUpsPick]). */
+internal sealed interface CompatUpsPick {
+    data class Ready(val prepared: CompatUpsPrepared) : CompatUpsPick
+    /** The location could not be removed: nothing is uploaded (the mode shows its own location message). */
+    data object StripFailed : CompatUpsPick
+    /** Over the limit even after shrinking (the mode shows its own size message). */
+    data object TooLarge : CompatUpsPick
+}
+
+/**
+ * Final audit S-1 (owner 2026-12-06: 「位置情報は消そう」): a single picture picked for あぷ小 first gets [strip], the
+ * location/EXIF removal the mode gives its attachment (SanitizedAttachment step 5: every mode passes one), then the
+ * size handling. A picture [strip] fails on is never uploaded as picked.
+ */
+internal suspend fun prepareCompatUpsPick(picked: ImageData, strip: suspend (ImageData) -> Result<SanitizedAttachment>): CompatUpsPick {
+    val stripped = strip(picked).getOrElse { error ->
+        if (error is kotlin.coroutines.cancellation.CancellationException) throw error
+        return CompatUpsPick.StripFailed
+    }
+    val prepared = prepareCompatUpsUpload(stripped).getOrNull() ?: return CompatUpsPick.TooLarge
+    return CompatUpsPick.Ready(prepared)
 }
 
 internal const val COMPAT_UPS_SHRUNK_NOTICE = "あぷ小の3000KBに収まるよう画像を縮小しました"

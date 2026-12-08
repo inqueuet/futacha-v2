@@ -433,8 +433,8 @@ internal data class FutaberAttachmentSize(val width: Float, val height: Float)
  */
 internal fun futaberAttachmentSize(thumbWidth: Int?, thumbHeight: Int?, ratio: Float = FUTABER_ATTACHMENT_RATIO): FutaberAttachmentSize {
     val known = thumbWidth != null && thumbHeight != null && thumbWidth > 0 && thumbHeight > 0
-    val width = if (known) thumbWidth!! else FUTABER_ATTACHMENT_FALLBACK_PX
-    val height = if (known) thumbHeight!! else FUTABER_ATTACHMENT_FALLBACK_PX
+    val width = if (known) thumbWidth else FUTABER_ATTACHMENT_FALLBACK_PX
+    val height = if (known) thumbHeight else FUTABER_ATTACHMENT_FALLBACK_PX
     val aspect = futaberThumbnailAspectRatio(width, height)
     val shownWidth = width * ratio.coerceAtLeast(0.01f)
     return FutaberAttachmentSize(shownWidth, shownWidth / aspect)

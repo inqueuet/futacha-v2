@@ -1,15 +1,11 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.ui.futaber.FutaberThreadRef
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -34,23 +30,19 @@ class FutaberMhtLibraryHardeningTest {
         )
     )
 
-    private fun client() = HttpClient(MockEngine) {
-        engine {
-            addHandler { request ->
-                val url = request.url.toString()
-                when {
-                    url.endsWith("/thumb/1s.jpg") -> respond(thumb, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
-                    url.endsWith("/src/1.jpg") -> respond(full, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
-                    else -> respond("", HttpStatusCode.NotFound)
-                }
-            }
+    private fun client() = FakeHttp(HttpStack.OkHttp) { request ->
+        val url = request.url
+        when {
+            url.endsWith("/thumb/1s.jpg") -> respond(thumb, 200, mapOf("Content-Type" to "image/jpeg"))
+            url.endsWith("/src/1.jpg") -> respond(full, 200, mapOf("Content-Type" to "image/jpeg"))
+            else -> respond("", 404)
         }
     }
 
     @Test
     fun aSaveThatFailsOrIsCancelledLeavesTheEarlierFileAsItWasAndNoTemporaryFile() = runBlocking {
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client())
+        val library = FutaberMhtLibrary(fs, client().http)
         val first = library.save(board, ref, page, fullImages = true, nowMillis = 1L).getOrThrow()
         val before = fs.readBytes(first.entry.relativePath).getOrThrow()
 
@@ -69,7 +61,7 @@ class FutaberMhtLibraryHardeningTest {
     @Test
     fun aFileSavedAgainReplacesTheEarlierOneWithTheNewContent() = runBlocking {
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client())
+        val library = FutaberMhtLibrary(fs, client().http)
         library.save(board, ref, page, fullImages = false, nowMillis = 1L).getOrThrow()
         val again = library.save(board, ref, page, fullImages = true, nowMillis = 2L).getOrThrow()
         val list = library.list()
@@ -81,12 +73,12 @@ class FutaberMhtLibraryHardeningTest {
 
     @Test
     fun theFileNeverGrowsPastItsLimitSoWhatWasSavedCanBeOpened() = runBlocking {
-        val whole = FutaberMhtLibrary(MhtTestFileSystem(), client()).save(board, ref, page, fullImages = true, nowMillis = 5L).getOrThrow()
+        val whole = FutaberMhtLibrary(MhtTestFileSystem(), client().http).save(board, ref, page, fullImages = true, nowMillis = 5L).getOrThrow()
         assertEquals(2, whole.pictureCount)
         val limit = whole.entry.sizeBytes - 1
 
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client(), maxFileBytes = limit)
+        val library = FutaberMhtLibrary(fs, client().http, maxFileBytes = limit)
         val saved = library.save(board, ref, page, fullImages = true, nowMillis = 5L).getOrThrow()
         assertEquals(1, saved.pictureCount)
         assertEquals(1, saved.missingPictures)
@@ -158,7 +150,7 @@ class FutaberMhtLibraryHardeningTest {
     @Test
     fun filesSavedUnderTheOldNameAreStillListedOpenedReplacedAndDeleted() = runBlocking {
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client())
+        val library = FutaberMhtLibrary(fs, client().http)
         val saved = library.save(board, ref, page, fullImages = false, nowMillis = 1L).getOrThrow()
         val bytes = fs.readBytes(saved.entry.relativePath).getOrThrow()
         fs.delete(saved.entry.relativePath)
@@ -186,7 +178,7 @@ class FutaberMhtLibraryHardeningTest {
     @Test
     fun onlyTheLastFewFilesKeepTheirPicturesAndADeletedFilesPicturesGoWithIt() = runBlocking {
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client())
+        val library = FutaberMhtLibrary(fs, client().http)
         val entries = (1..8).map { n ->
             library.save(board, ref.copy(threadId = "30000$n"), page, fullImages = false, nowMillis = n.toLong()).getOrThrow().entry
         }
@@ -210,7 +202,7 @@ class FutaberMhtLibraryHardeningTest {
     @Test
     fun theFolderTheOldVersionUsedIsCleanedUpPerFileWhenItsFileIsDeleted() = runBlocking {
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client())
+        val library = FutaberMhtLibrary(fs, client().http)
         val entry = library.save(board, ref, page, fullImages = false, nowMillis = 1L).getOrThrow().entry
         val legacy = "futaber_mht_cache/${entry.fileName.removeSuffix(".mht")}"
         fs.createDirectory(legacy)
@@ -222,7 +214,7 @@ class FutaberMhtLibraryHardeningTest {
     @Test
     fun picturesKeptForATabStayAfterTheFileIsDeletedOrAnotherIsOpened() = runBlocking {
         val fs = MhtTestFileSystem()
-        val library = FutaberMhtLibrary(fs, client())
+        val library = FutaberMhtLibrary(fs, client().http)
         val entry = library.save(board, ref, page, fullImages = false, nowMillis = 1L).getOrThrow().entry
         val opened = library.open(entry, keepForTab = true).getOrThrow()
         val path = opened.page.posts[0].thumbnailUrl!!.substringAfter("/virtual/")
@@ -237,7 +229,7 @@ class FutaberMhtLibraryHardeningTest {
 
     @Test
     fun aFileThatIsNoLongerThereIsRefusedWithAMessage(): Unit = runBlocking {
-        val library = FutaberMhtLibrary(MhtTestFileSystem(), client())
+        val library = FutaberMhtLibrary(MhtTestFileSystem(), client().http)
         val missing = library.open(
             FutaberMhtEntry("none.mht", "futaber_mht/none.mht", 0, "", "", null, null, "1", 0, 0, false, null)
         )
@@ -248,7 +240,7 @@ class FutaberMhtLibraryHardeningTest {
     @Test
     fun twoLibrariesOverTheSameFileSystemAndClientAreTheSameKey() {
         val fs = MhtTestFileSystem()
-        val http = client()
+        val http = client().http
         assertEquals(FutaberMhtLibrary(fs, http), FutaberMhtLibrary(fs, http))
         assertEquals(FutaberMhtLibrary(fs, http).hashCode(), FutaberMhtLibrary(fs, http).hashCode())
         assertFalse(FutaberMhtLibrary(fs, http) == FutaberMhtLibrary(MhtTestFileSystem(), http))

@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.luminance
 import com.valoser.futacha.shared.model.ThemePalette
 import com.valoser.futacha.shared.model.ThemeMode
 import com.valoser.futacha.shared.ui.board.resolveFutabaThreadColorScheme
@@ -158,14 +159,16 @@ class FutachaThemeContractTest {
     }
 
     @Test
-    fun nonBlackLightThemesUseDarkSystemBarIconsOnlyInLightMode() {
-        ThemePalette.entries.filterNot { it == ThemePalette.FutabaBlack }.forEach { palette ->
-            val light = resolveFutachaColorScheme(false, palette)
-            val dark = resolveFutachaColorScheme(true, palette)
-
-            assertTrue(resolveFutachaChromeColors(light, false, palette).useDarkSystemBarIcons)
-            assertFalse(resolveFutachaChromeColors(dark, true, palette).useDarkSystemBarIcons)
+    fun systemBarIconsFollowTheBarsOwnBrightness() {
+        ThemePalette.entries.forEach { palette ->
+            listOf(false, true).forEach { dark ->
+                val chrome = resolveFutachaChromeColors(resolveFutachaColorScheme(dark, palette), dark, palette)
+                assertEquals(chrome.systemBar.luminance() > 0.5f, chrome.useDarkSystemBarIcons, "$palette dark=$dark")
+            }
         }
+        // The classic maroon bar in light mode gets light icons (they were dark and unreadable).
+        val classic = resolveFutachaChromeColors(resolveFutachaColorScheme(false, ThemePalette.FutabaClassic), false, ThemePalette.FutabaClassic)
+        assertFalse(classic.useDarkSystemBarIcons)
     }
 
     @Test

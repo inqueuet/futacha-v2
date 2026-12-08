@@ -11,8 +11,8 @@ import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.ui.compat.buildCompatArchiveThreadCandidates
 import com.valoser.futacha.shared.ui.compat.fetchCompatArchiveThreadPage
 import com.valoser.futacha.shared.util.AppDispatchers
-import io.ktor.client.HttpClient
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,7 +42,7 @@ internal fun buildThreadArchiveFallbackPlan(
 }
 
 internal suspend fun performThreadArchiveFallback(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     repository: BoardRepository,
     threadId: String,
     threadTitle: String?,

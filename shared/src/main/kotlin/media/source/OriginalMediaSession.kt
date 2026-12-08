@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.media.source
 import coil3.disk.DiskCache
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -207,7 +206,7 @@ class OriginalMediaSession internal constructor(
     }
 
     override suspend fun clear(): Unit = withContext(dispatcher) {
-        transition.withLock { ready.value?.store?.clear(); Unit }
+        transition.withLock { ready.value?.store?.clear() }
     }
 
     // Does not take the transition lock: a cache change may wait minutes for a
@@ -241,9 +240,14 @@ class OriginalMediaSession internal constructor(
     suspend fun closeAndAwait() { close(); shutdown.await() }
 }
 
+internal const val ORIGINAL_MEDIA_SESSION_MAX_BYTES = 512L * 1024 * 1024
+
 /** Shared public Futaba assets; private/credential-specific sources need another namespace. */
-fun createOriginalMediaSession(client: HttpClient, beforeOpenCache: suspend () -> Unit = {}): OriginalMediaSession {
-    val transport = lazy { KtorOriginalMediaDownloader(client, maxBytes = 512L * 1024 * 1024) }
+fun createOriginalMediaSession(
+    openTransport: (maxBytes: Long) -> HttpOriginalMediaDownloader,
+    beforeOpenCache: suspend () -> Unit = {},
+): OriginalMediaSession {
+    val transport = lazy { openTransport(ORIGINAL_MEDIA_SESSION_MAX_BYTES) }
     val downloader = object : OriginalMediaDownloader {
         override suspend fun download(request: OriginalMediaRequest, sink: okio.BufferedSink) =
             transport.value.download(request, sink)

@@ -1,7 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -22,10 +25,10 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
     val context = LocalPlatformContext.current
     val openUrl = rememberUrlLauncher()
     val store = connectionStore ?: remember(context) { getAiConnectionStore(context) }
-    val state by store.state.collectAsState()
+    val state by store.state.collectAsStateWithLifecycle()
     LaunchedEffect(store) { store.load() }
     var moderation by remember(state.moderationProvider) { mutableStateOf(state.moderationProvider) }
-    var threshold by remember(state.moderationThreshold) { mutableStateOf(state.moderationThreshold) }
+    var threshold by remember(state.moderationThreshold) { mutableFloatStateOf(state.moderationThreshold) }
     var autoHide by remember(state.moderationAutoHide) { mutableStateOf(state.moderationAutoHide) }
     var categories by remember(state.moderationCategories) { mutableStateOf(state.moderationCategories) }
     var showCategories by remember { mutableStateOf(false) }
@@ -98,7 +101,7 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
         Text(OPENAI_MODERATION_CATEGORIES.filterKeys { it in categories }.values.joinToString("、").ifEmpty { "カテゴリを1つ以上選択してください。" },
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("OpenAIの判定閾値: ${(threshold * 100).roundToInt()} / 100", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-        Slider(value = threshold, onValueChange = { threshold = (it * 20).roundToInt() / 20f },
+        ValueSlider(value = threshold, onValueChange = { threshold = (it * 20).roundToInt() / 20f },
             valueRange = 0.05f..1f, steps = 18, enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("openai-moderation-threshold"))
         Text("選択カテゴリのスコアのどれかが閾値以上なら候補になります。低いほど候補が増えます。スコアは荒らしである確率ではありません。APIが有害と判定していても、選択カテゴリのスコアが閾値未満なら隠しません。変更は保存後に反映します。",

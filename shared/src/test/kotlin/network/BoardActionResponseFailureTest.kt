@@ -1,18 +1,13 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteChannel
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import kotlinx.io.IOException
+import java.io.IOException
 import kotlin.test.*
 
 /**
@@ -21,6 +16,12 @@ import kotlin.test.*
  */
 class BoardActionResponseFailureTest {
     private val board = "https://may.2chan.net/b/"
+    private val fakes = mutableListOf<FakeHttp>()
+
+    @AfterTest fun closeFakes() = fakes.forEach { it.close() }
+
+    private fun apiOver(handler: suspend FakeHttpScope.(com.valoser.futacha.shared.network.http.testing.FakeRequest) -> FakeResponse): HttpBoardApi =
+        HttpBoardApi(FakeHttp(HttpStack.OkHttp, handler = handler).also { fakes += it }.http)
 
     @Test fun ownDeletionWithUnreadableBodyIsNotReportedAsDone(): Unit = runBlocking {
         for (oversized in listOf(false, true)) {
@@ -78,7 +79,7 @@ class BoardActionResponseFailureTest {
 
     @Test fun readableAnswersKeepTheirMeaning(): Unit = runBlocking {
         // An empty but complete body is still a successful deletion and a failed vote.
-        val api = HttpBoardApi(HttpClient(MockEngine { respond("") }))
+        val api = apiOver { respond("") }
         try {
             api.deleteByUser(board, "555", "321", "pass1234", imageOnly = false)
             api.requestDeletion(board, "777", "123", "110")
@@ -90,9 +91,9 @@ class BoardActionResponseFailureTest {
 
     @Test fun cancellationWhileReadingTheBodyIsPropagated(): Unit = runBlocking {
         val cancelled = CancellationException("caller cancelled")
-        val api = HttpBoardApi(HttpClient(MockEngine {
-            respond(ByteChannel().apply { cancel(cancelled) }, HttpStatusCode.OK)
-        }))
+        val api = apiOver {
+            respondStream(failingSource(cancelled), status = 200)
+        }
         try {
             assertFailsWith<CancellationException> {
                 api.deleteByUser(board, "555", "321", "pass1234", imageOnly = false)
@@ -103,14 +104,21 @@ class BoardActionResponseFailureTest {
     }
 
     private fun api(oversized: Boolean, onRequest: () -> Unit): HttpBoardApi =
-        HttpBoardApi(HttpClient(MockEngine { _ ->
+        apiOver { _ ->
             onRequest()
             unreadable(oversized)
-        }))
+        }
 
     // Both a dropped connection and the 64 KiB reader's own refusal happen after
     // the HTTP 200 headers have arrived.
-    private fun MockRequestHandleScope.unreadable(oversized: Boolean): HttpResponseData =
-        if (oversized) respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "65537"))
-        else respond(ByteChannel().apply { cancel(IOException("response connection lost")) }, HttpStatusCode.OK)
+    private fun FakeHttpScope.unreadable(oversized: Boolean): FakeResponse =
+        if (oversized) respond("", status = 200, headers = mapOf("Content-Length" to "65537"))
+        else respondStream(failingSource(IOException("response connection lost")), status = 200)
+
+    /** A body that fails on the first read (Ktor: a cancelled ByteChannel). */
+    private fun failingSource(error: Throwable) = object : okio.Source {
+        override fun read(sink: okio.Buffer, byteCount: Long): Long = throw error
+        override fun timeout() = okio.Timeout.NONE
+        override fun close() {}
+    }
 }

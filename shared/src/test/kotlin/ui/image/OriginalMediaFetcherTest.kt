@@ -1,5 +1,11 @@
 package com.valoser.futacha.shared.ui.image
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.createOriginalMediaDownloader
+import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
+import com.valoser.futacha.shared.network.http.createRootOkHttpClient
+import com.valoser.futacha.shared.network.http.imageUse
 import com.valoser.futacha.shared.compat.androidCompatibilityStore
 import com.valoser.futacha.shared.compat.close
 
@@ -14,15 +20,12 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.SuccessResult
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.sun.net.httpserver.HttpServer
 import com.valoser.futacha.shared.media.source.*
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.prompt.PromptMediaSource
 import kotlinx.coroutines.flow.first
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.*
 import okio.Path.Companion.toPath
 import java.awt.image.BufferedImage
@@ -44,11 +47,11 @@ class OriginalMediaFetcherTest {
     @Test fun unavailableOriginalStoreStillAllowsCoilDiskCacheWithoutNetwork(): Unit = runBlocking {
         val directory = Files.createTempDirectory("coil-fallback").toFile()
         val requests = AtomicInteger()
-        val client = HttpClient(io.ktor.client.engine.mock.MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp) {
             requests.incrementAndGet()
-            respond("image", headers = io.ktor.http.headersOf(
-                "Cache-Control", "max-age=3600"))
-        })
+            respond("image", headers = mapOf(
+                "Cache-Control" to "max-age=3600"))
+        }
         val store = OriginalMediaStore("broken", { error("storage unavailable") },
             { _, _ -> error("original downloader must not run") }, Dispatchers.IO)
         val loader = ImageLoader.Builder(org.robolectric.RuntimeEnvironment.getApplication()).memoryCache(null)
@@ -56,7 +59,7 @@ class OriginalMediaFetcherTest {
             .components {
                 addOriginalMediaSupport(store)
                 add(coil3.network.NetworkFetcher.Factory(networkClient = {
-                    CacheOnlyAwareNetworkClient(client.asNetworkClient())
+                    CacheOnlyAwareNetworkClient(client.okHttpClient!!.asNetworkClient())
                 }))
                 add(Decoder.Factory { _, _, _ -> object : Decoder {
                     override suspend fun decode() = DecodeResult(ColorImage(0, 1, 1), false)
@@ -94,10 +97,11 @@ class OriginalMediaFetcherTest {
         }
         server.start()
         val directory = Files.createTempDirectory("original-coil").toFile()
-        val client = HttpClient(OkHttp) {
-            engine { config { dns { listOf(java.net.InetAddress.getByName("127.0.0.1")) } } }
-        }
-        val downloader = KtorOriginalMediaDownloader(client, maxBytes = 1024 * 1024)
+        // The image use carries the image request policy the old Ktor downloader clone added.
+        val client = createRootOkHttpClient().newBuilder().imageUse(null).dns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = listOf(java.net.InetAddress.getByName("127.0.0.1"))
+        }).build()
+        val downloader = createOriginalMediaDownloader(OkHttpFutachaHttp(client), maxBytes = 1024 * 1024)
         val store = OriginalMediaStore("test-profile", {
             DiskCache.Builder().directory(directory.path.toPath()).maxSizeBytes(1024 * 1024).build()
         }, downloader, Dispatchers.IO)
@@ -155,7 +159,7 @@ class OriginalMediaFetcherTest {
             prompts.close()
             catalog.shutdown(); viewer.shutdown()
             withTimeout(5000) { store.closeAndAwait() }
-            downloader.close(); client.close(); server.stop(0)
+            downloader.close(); server.stop(0)
             directory.deleteRecursively()
         }
     }

@@ -30,7 +30,14 @@ data class SavedThread(
      * 履歴の自動保存で、欠けたメディアの続きの保存が進まなくなった時刻（Epoch millis、0は未判定）。
      * 索引に残るのでWorker／BGTaskの新しいプロセスでも同じ世代を繰り返し保存しない。
      */
-    val autoSaveContinuationStalledAtMillis: Long = 0L
+    val autoSaveContinuationStalledAtMillis: Long = 0L,
+    /**
+     * R-2b: bytes of the pictures and videos (`src/`, `videos/`) in [totalSize], the part the auto-save size limit may
+     * remove alone. Null in rows written before it (the whole save is the only thing that can be removed).
+     */
+    val mediaSize: Long? = null,
+    /** R-2b: the size limit removed the pictures and videos of this thread in the history; the text is kept. */
+    val mediaEvicted: Boolean = false
 )
 
 /**

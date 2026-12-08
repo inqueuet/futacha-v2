@@ -165,7 +165,7 @@ internal fun FutaberCatalogScreen(
     catalogNgIndex: CompatCatalogRuleIndex? = null,
     onOpenThread: (CatalogItem) -> Unit,
     /** Runs the typed search word against the archives too ("過去ログ検索"); null leaves the search as it was. */
-    archiveHttpClient: io.ktor.client.HttpClient? = null,
+    archiveHttpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     /** The actions of a long-pressed thread (the original app opens an action sheet); null turns the long press off. */
     longPressActions: ((CatalogItem) -> List<FutaberPostAction>)? = null,
     /** The perceptual-hash NG rules ([CompatNgKind.CATALOG_IMAGE_PHASH]) of ふたちゃ and としあき(仮) that apply to this board. */
@@ -219,12 +219,12 @@ internal fun FutaberCatalogScreen(
     // results, registered after, close first. iOS keeps the original: the left edge does nothing here.
     // S25: cancel empties the word and goes back to the top with every thread (futaber's).
     val cancelSearch: () -> Unit = { search.query = ""; search.open = false; view.scrollToTopTick += 1 }
-    com.valoser.futacha.shared.ui.util.PlatformBackHandler(enabled = searchOpen && archiveQuery == null, iosEdgeGestureEnabled = false) {
+    androidx.activity.compose.BackHandler(enabled = searchOpen && archiveQuery == null) {
         cancelSearch()
     }
     // V29: the display-style or sort popover, pointing at its button.
     var menu by remember { mutableStateOf<FutaberCatalogMenuRequest?>(null) }
-    com.valoser.futacha.shared.ui.util.PlatformBackHandler(enabled = archiveQuery != null) { archiveQuery = null }
+    androidx.activity.compose.BackHandler(enabled = archiveQuery != null) { archiveQuery = null }
     // The reloads of this board and sort: what to go back to, and which threads dropped out.
     var refreshSheet by remember(board.id, sortMode) { mutableStateOf(false) }
     // S22: another board (or leaving the catalog) stops a row's load.
@@ -234,7 +234,9 @@ internal fun FutaberCatalogScreen(
     // The "監視" order lists the threads matching the watch words, so a change of the words fetches it again (audit L23).
     val fetchWatchWords = if (sortMode == CatalogMode.WatchWords) watchWords else emptyList()
     LaunchedEffect(board.id, board.url, sortMode, view.refreshTick, refreshSignal, fetchWatchWords, display.catalogThreadCount) {
-        val key = FutaberCatalogFetchKey(board.url, sortMode, view.refreshTick, refreshSignal, fetchWatchWords)
+        val key = FutaberCatalogFetchKey(
+            board.url, sortMode, view.refreshTick, refreshSignal, fetchWatchWords, display.catalogThreadCount
+        )
         val startedAt = Clock.System.now().toEpochMilliseconds()
         // Coming back from a thread: the catalog on hand is still current, so keep it (and its scroll) as it is.
         if (futaberCatalogCanReuse(view.fetchedKey, key, view.load.items.isNotEmpty(), startedAt - view.fetchedAtMillis)) {
@@ -362,9 +364,15 @@ internal fun FutaberCatalogScreen(
     val visibleItems = com.valoser.futacha.shared.ui.board.catalogWithViewedThreadFirst(
         filteredItems, view.viewedFirstId.takeIf { viewedFirstEnabled })
 
-    // "消えたスレ" lists the threads that left the catalog, without the ones the person has hidden since.
-    val droppedItems = remember(view.history.dropped, catalogNgWords, catalogNgIndex, phashHiddenIds, catalogSharedNg) {
-        futaberApplyCatalogRules(view.history.dropped, catalogNgWords, catalogNgIndex, phashHiddenIds, catalogSharedNg)
+    // "消えたスレ" lists the threads that left the catalog, without the ones the person has hidden since. Matched on the
+    // parsing dispatcher like ngResult: the ふたったー風 regular-expression NG must not run in composition (PST-02,
+    // audit2 S12-02); phashHiddenIds changes at every partial image result. The last list stays until the next is ready.
+    val droppedItems by produceState(
+        emptyList<CatalogItem>(), view.history.dropped, catalogNgWords, catalogNgIndex, phashHiddenIds, catalogSharedNg
+    ) {
+        value = withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+            futaberApplyCatalogRules(view.history.dropped, catalogNgWords, catalogNgIndex, phashHiddenIds, catalogSharedNg)
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -635,7 +643,7 @@ private fun FutaberSearchBar(
     val colors = LocalFutaberColors.current
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { val _ = runCatching { focus.requestFocus() } }
     Row(
         // The bar rises with the keyboard (outermost, so the system bar's share of the inset is not counted twice).
         Modifier.imePadding().futaberToolbar(colors)

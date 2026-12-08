@@ -24,9 +24,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,9 +45,6 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -71,8 +69,10 @@ internal fun CreateThreadDialog(
     onCommentChange: (String) -> Unit,
     password: String,
     onPasswordChange: (String) -> Unit,
-    selectedImage: ImageData?,
-    onImageSelected: (ImageData?) -> Unit,
+    selectedImage: com.valoser.futacha.shared.util.SanitizedAttachment?,
+    onImageSelected: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
+    pendingInput: ImageData?,
+    onPendingInputChange: (ImageData?) -> Unit,
     isSubmitEnabled: Boolean,
     attachmentsEnabled: Boolean = true,
     onDismiss: () -> Unit,
@@ -102,6 +102,8 @@ internal fun CreateThreadDialog(
         onPasswordChange = onPasswordChange,
         selectedImage = selectedImage,
         onImageSelected = onImageSelected,
+        pendingInput = pendingInput,
+        onPendingInputChange = onPendingInputChange,
         onDismiss = onDismiss,
         onSubmit = onSubmit,
         onClear = onClear,
@@ -124,7 +126,6 @@ internal fun PastThreadSearchNoticeDialog(
 
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("past_thread_search_notice", "過去スレ検索の案内を閉じる")
             onDismiss()
         },
         icon = {
@@ -153,10 +154,6 @@ internal fun PastThreadSearchNoticeDialog(
                         .clip(RoundedCornerShape(4.dp))
                         .clickable {
                             doNotShowAgain = !doNotShowAgain
-                            AnalyticsTracker.uiControl(
-                                "past_thread_search_notice",
-                                if (doNotShowAgain) "過去スレ検索の案内を次回から非表示" else "過去スレ検索の案内を次回も表示"
-                            )
                         }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -166,10 +163,6 @@ internal fun PastThreadSearchNoticeDialog(
                         checked = doNotShowAgain,
                         onCheckedChange = {
                             doNotShowAgain = it
-                            AnalyticsTracker.uiControl(
-                                "past_thread_search_notice",
-                                if (it) "過去スレ検索の案内を次回から非表示" else "過去スレ検索の案内を次回も表示"
-                            )
                         }
                     )
                     Text(
@@ -181,11 +174,6 @@ internal fun PastThreadSearchNoticeDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl(
-                    "past_thread_search_notice",
-                    "過去スレ検索へ進む",
-                    mapOf("hide_notice_next_time" to if (doNotShowAgain) "enabled" else "disabled")
-                )
                 onContinue(doNotShowAgain)
             }) {
                 Text("検索へ進む")
@@ -193,7 +181,6 @@ internal fun PastThreadSearchNoticeDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("past_thread_search_notice", "過去スレ検索の案内を閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")
@@ -212,13 +199,11 @@ internal fun PastThreadSearchDialog(
     var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
     val queryInputState = rememberStableTextInputState(
         text = query,
-        onTextChange = { query = it },
-        analyticsFieldLabel = "過去スレ検索"
+        onTextChange = { query = it }
     )
 
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("past_thread_search", "過去スレ検索を閉じる")
             onDismiss()
         },
         icon = {
@@ -236,15 +221,6 @@ internal fun PastThreadSearchDialog(
                 OutlinedTextField(
                     value = queryInputState.value,
                     onValueChange = { nextValue ->
-                        val wasFilled = queryInputState.value.text.isNotBlank()
-                        val isFilled = nextValue.text.isNotBlank()
-                        if (wasFilled != isFilled) {
-                            AnalyticsTracker.uiControl(
-                                "past_thread_search_field_state",
-                                if (isFilled) "過去スレ検索語の入力を開始" else "過去スレ検索語を消去",
-                                mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                            )
-                        }
                         queryInputState.onValueChange(nextValue)
                     },
                     label = { Text("スレタイ / スレNo.") },
@@ -256,11 +232,6 @@ internal fun PastThreadSearchDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl(
-                    "past_thread_search",
-                    "過去スレを検索",
-                    mapOf("query_length_bucket" to analyticsTextLengthBucket(query))
-                )
                 onSearch(query)
             }) {
                 Text("検索")
@@ -268,7 +239,6 @@ internal fun PastThreadSearchDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("past_thread_search", "過去スレ検索をキャンセル")
                 onDismiss()
             }) {
                 Text("キャンセル")
@@ -291,10 +261,9 @@ internal fun PastThreadSearchResultSheet(
     val extraScope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember(query, archiveScope, state) { mutableStateOf<ArchiveSearchState?>(null) }
     val shownState = expanded ?: state
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("past_thread_search_result", "過去スレ検索結果を閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -347,7 +316,6 @@ internal fun PastThreadSearchResultSheet(
                             color = MaterialTheme.colorScheme.error
                         )
                         TextButton(onClick = {
-                            AnalyticsTracker.uiControl("past_thread_search_result", "過去スレ検索を再試行")
                             onRetry()
                         }) {
                             Text("再試行")
@@ -371,18 +339,6 @@ internal fun PastThreadSearchResultSheet(
                                 PastSearchResultRow(
                                     item = item,
                                     onClick = {
-                                        AnalyticsTracker.uiControl(
-                                            "past_thread_search_result",
-                                            "過去スレ検索結果を開く",
-                                            mapOf(
-                                                "thread_context" to analyticsSessionContextId(
-                                                    "past_thread",
-                                                    item.server,
-                                                    item.board,
-                                                    item.threadId
-                                                )
-                                            )
-                                        )
                                         onItemSelected(item)
                                     }
                                 )
@@ -431,7 +387,7 @@ private fun PastSearchResultRow(
                 model = thumbnailRequest,
                 imageLoader = imageLoader
             )
-            val painterState by painter.state.collectAsState()
+            val painterState by painter.state.collectAsStateWithLifecycle()
             Box(
                 modifier = Modifier
                     .size(56.dp)

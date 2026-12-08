@@ -16,11 +16,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.isDesktop
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -32,10 +30,10 @@ import kotlinx.coroutines.launch
  * boards take part ([com.valoser.futacha.shared.compat.normalizeArchiveReportThreadUrl]).
  *
  * The one switch is the shared key [ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY]: only an explicit "ON" enables it,
- * the same in every mode. The desktop app has no sender, so nothing is noted there (it would only pile up).
+ * the same in every mode.
  */
-internal fun viewedThreadArchiveReportDue(enabledPreference: String?, liveFetch: Boolean, desktop: Boolean): Boolean =
-    enabledPreference == "ON" && liveFetch && !desktop
+internal fun viewedThreadArchiveReportDue(enabledPreference: String?, liveFetch: Boolean): Boolean =
+    enabledPreference == "ON" && liveFetch
 
 /**
  * Whether the page ふたちゃ accepted was read from the board just now: not the device's copy shown while it loads
@@ -55,15 +53,14 @@ internal suspend fun enqueueViewedThreadArchiveReport(
     enabledPreference: String?,
     liveFetch: Boolean,
     nowEpochMillis: Long,
-    onEnqueued: ((Int) -> Unit)?,
-    desktop: Boolean = isDesktop()
+    onEnqueued: ((Int) -> Unit)?
 ): Boolean {
-    if (!viewedThreadArchiveReportDue(enabledPreference, liveFetch, desktop)) return false
+    if (!viewedThreadArchiveReportDue(enabledPreference, liveFetch)) return false
     var noted = false
     runSuspendCatchingPreservingCancellation { store.enqueueArchiveReport(threadUrl, nowEpochMillis) }
         .onSuccess { queued ->
             noted = queued.inserted
-            if (queued.inserted || queued.sendableCount > 0) onEnqueued?.invoke(queued.sendableCount)
+            if (queued.inserted || queued.sendableCount > 0) onEnqueued?.invoke(queued.dueCount)
         }
         .onFailure { Logger.e("FutachaArchiveReport", "Failed to note a viewed thread", it) }
     return noted
@@ -113,13 +110,12 @@ internal const val VIEWED_THREAD_ARCHIVE_REPORT_DESCRIPTION =
         "初期値はOFFです。4モードで共通の設定です。"
 
 /**
- * The switch at the end of ふたちゃ's "バックグラウンド・通信" settings (nothing on the desktop, which sends nothing). It
+ * The switch at the end of ふたちゃ's "バックグラウンド・通信" settings. It
  * writes the shared key, so turning it off here turns it off in every mode.
  */
 @Composable
 internal fun FutachaArchiveReportSettingRow() {
     val features = LocalFutachaSharedFeatures.current ?: return
-    if (isDesktop()) return
     val scope = rememberCoroutineScope()
     // Only this switch's own value is watched (re-audit L33: reading the whole settings map composed this row again on
     // every write of any setting).
@@ -165,11 +161,6 @@ internal fun FutachaArchiveReportSettingRow() {
                 enabled = !saving && stored.first && !readFailed,
                 modifier = Modifier.testTag("futacha-archive-report-switch"),
                 onCheckedChange = { next ->
-                    AnalyticsTracker.uiControl(
-                        "global_setting_toggle",
-                        "閲覧スレ通知を${if (next) "ON" else "OFF"}にする",
-                        mapOf("setting_label" to "閲覧スレ通知", "setting_value" to if (next) "ON" else "OFF")
-                    )
                     saving = true
                     problem = null
                     scope.launch {

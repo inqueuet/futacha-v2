@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.resolveHistoryReplyCount
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.util.resolveThreadTitle
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -79,7 +79,12 @@ internal fun buildHistoryEntryFromPageAt(
         } else {
             existingEntry.lastConfirmedAliveEpochMillis
         },
-        isAutoRefreshDisabled = if (confirmAlive) false else existingEntry.isAutoRefreshDisabled
+        isAutoRefreshDisabled = if (confirmAlive) false else existingEntry.isAutoRefreshDisabled,
+        threadStatus = if (confirmAlive) {
+            existingEntry.threadStatus?.copy(isDead = false)
+        } else {
+            existingEntry.threadStatus
+        }
     ) ?: ThreadHistoryEntry(
         threadId = threadId,
         boardId = board.id,

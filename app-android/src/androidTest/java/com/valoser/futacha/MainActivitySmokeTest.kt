@@ -93,6 +93,23 @@ class MainActivitySmokeTest {
     }
 
     @Test
+    fun splashScreenHandsOverToTheAppTheme() {
+        // 10-14: the manifest launches MainActivity with Theme.Futacha.Starting; installSplashScreen() must switch
+        // to Theme.Futacha (its colorPrimaryVariant and windowDisablePreview) before the content is drawn.
+        rule.waitForIdle()
+        val theme = rule.activity.theme
+        val value = android.util.TypedValue()
+        assertTrue(theme.resolveAttribute(com.google.android.material.R.attr.colorPrimaryVariant, value, true))
+        assertEquals(android.graphics.Color.parseColor("#FF3700B3"), value.data)
+        assertTrue(theme.resolveAttribute(android.R.attr.windowDisablePreview, value, true))
+        assertTrue(value.data != 0)
+        assertEquals(
+            R.style.Theme_Futacha_Starting,
+            rule.activity.packageManager.getActivityInfo(rule.activity.componentName, 0).theme
+        )
+    }
+
+    @Test
     fun applicationDataIsExcludedFromAutomaticOsBackup() {
         val applicationInfo = app.packageManager.getApplicationInfo(app.packageName, 0)
         assertEquals(

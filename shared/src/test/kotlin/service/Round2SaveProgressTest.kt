@@ -3,9 +3,8 @@ package com.valoser.futacha.shared.service
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -30,13 +29,13 @@ class Round2SaveProgressTest {
         val posts = (1..2).map { Post(it.toString(), author = null, subject = null, timestamp = "",
             messageHtml = "body", imageUrl = "https://example.test/b/src/$it.jpg", thumbnailUrl = null) }
         val secondRequests = mutableListOf<String>()
-        val firstClient = HttpClient(MockEngine { request ->
-            if (request.url.encodedPath.endsWith("2.jpg")) delay(2_000L)
+        val firstClient = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath.endsWith("2.jpg")) delay(2_000L)
             respond("image")
-        })
-        val secondClient = HttpClient(MockEngine { request -> secondRequests += request.url.toString(); respond("image") })
-        suspend fun save(client: HttpClient, generation: String, seed: String?, budget: Long?) =
-            ThreadSaveService(client, files).saveThread("123", "b", "board", "https://example.test/b/", "title", null,
+        }
+        val secondClient = FakeHttp(HttpStack.OkHttp) { request -> secondRequests += request.url; respond("image") }
+        suspend fun save(client: FakeHttp, generation: String, seed: String?, budget: Long?) =
+            ThreadSaveService(client.http, files).saveThread("123", "b", "board", "https://example.test/b/", "title", null,
                 posts, baseDirectory = "auto", writeMetadata = true, rawHtmlOptions = RawHtmlSaveOptions(enable = false),
                 limits = ThreadSaveLimits(maxParallelDownloads = 1, mediaDownloadBudgetMs = budget),
                 storageOptions = ThreadSaveStorageOptions(storageIdOverride = generation, seedFromStorageId = seed))

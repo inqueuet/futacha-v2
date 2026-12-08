@@ -1,0 +1,4 @@
+headersOf	[text/html, [1, 2], [Content-Type, x-A], [(Content-Type, [text/html]), (x-A, [1, 2])], Headers [Content-Type=[text/html], x-A=[1, 2]]]
+headersOf single	[a=b, Headers [Set-Cookie=[a=b]]]
+headers{}	[[1, 2], 3, Headers [A=[1, 2], B=[3]]]
+HttpHeaders names	[Accept, Accept-Encoding, Accept-Language, Accept-Ranges, Authorization, Cache-Control, Connection, Content-Disposition, Content-Encoding, Content-Length, Content-Range, Content-Type, Cookie, ETag, Expires, Host, If-Modified-Since, If-None-Match, Last-Modified, Location, Origin, Pragma, Range, Referer, Retry-After, Set-Cookie, Transfer-Encoding, User-Agent, Vary, Access-Control-Allow-Origin]

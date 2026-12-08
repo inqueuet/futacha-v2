@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
 import com.valoser.futacha.shared.model.CatalogNavEntryPlacement
 import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
@@ -61,7 +60,6 @@ internal fun GlobalSettingsCatalogMenuSection(
                 )
             }
             TextButton(onClick = {
-                recordMenuConfigurationControl("カタログメニューを初期化")
                 catalogMenuCallbacks.resetEntries()
             }) {
                 Text("リセット")
@@ -129,7 +127,6 @@ internal fun GlobalSettingsCatalogMenuSection(
                 ) {
                     IconButton(
                         onClick = {
-                            recordMenuConfigurationControl("カタログの${meta.label}を左へ移動")
                             catalogMenuCallbacks.moveEntry(item.id, -1)
                         },
                         enabled = canMoveLeft
@@ -138,7 +135,6 @@ internal fun GlobalSettingsCatalogMenuSection(
                     }
                     IconButton(
                         onClick = {
-                            recordMenuConfigurationControl("カタログの${meta.label}を右へ移動")
                             catalogMenuCallbacks.moveEntry(item.id, 1)
                         },
                         enabled = canMoveRight
@@ -147,7 +143,6 @@ internal fun GlobalSettingsCatalogMenuSection(
                     }
                     AssistChip(
                         onClick = {
-                            recordMenuConfigurationControl("カタログの${meta.label}をバーに表示")
                             catalogMenuCallbacks.setPlacement(item.id, CatalogNavEntryPlacement.BAR)
                         },
                         label = { Text("バー") },
@@ -160,7 +155,6 @@ internal fun GlobalSettingsCatalogMenuSection(
                     )
                     AssistChip(
                         onClick = {
-                            recordMenuConfigurationControl("カタログの${meta.label}を非表示")
                             catalogMenuCallbacks.setPlacement(item.id, CatalogNavEntryPlacement.HIDDEN)
                         },
                         enabled = !isRequiredInBar,
@@ -208,7 +202,6 @@ internal fun GlobalSettingsThreadMenuSection(
                 )
             }
             TextButton(onClick = {
-                recordMenuConfigurationControl("スレッドメニューを初期化")
                 threadMenuCallbacks.resetEntries()
             }) {
                 Text("リセット")
@@ -290,7 +283,6 @@ internal fun GlobalSettingsThreadMenuSection(
                 ) {
                     IconButton(
                         onClick = {
-                            recordMenuConfigurationControl("スレッドの${meta.label}を左へ移動")
                             when (placement) {
                                 ThreadMenuEntryPlacement.BAR -> threadMenuCallbacks.moveWithinPlacement(item.id, -1, ThreadMenuEntryPlacement.BAR)
                                 ThreadMenuEntryPlacement.SHEET -> threadMenuCallbacks.moveWithinPlacement(item.id, -1, ThreadMenuEntryPlacement.SHEET)
@@ -303,7 +295,6 @@ internal fun GlobalSettingsThreadMenuSection(
                     }
                     IconButton(
                         onClick = {
-                            recordMenuConfigurationControl("スレッドの${meta.label}を右へ移動")
                             when (placement) {
                                 ThreadMenuEntryPlacement.BAR -> threadMenuCallbacks.moveWithinPlacement(item.id, 1, ThreadMenuEntryPlacement.BAR)
                                 ThreadMenuEntryPlacement.SHEET -> threadMenuCallbacks.moveWithinPlacement(item.id, 1, ThreadMenuEntryPlacement.SHEET)
@@ -316,7 +307,6 @@ internal fun GlobalSettingsThreadMenuSection(
                     }
                     AssistChip(
                         onClick = {
-                            recordMenuConfigurationControl("スレッドの${meta.label}をバーに表示")
                             threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.BAR)
                         },
                         label = { Text("バー") },
@@ -329,7 +319,6 @@ internal fun GlobalSettingsThreadMenuSection(
                     )
                     AssistChip(
                         onClick = {
-                            recordMenuConfigurationControl("スレッドの${meta.label}を設定に表示")
                             threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.SHEET)
                         },
                         label = { Text("設定") },
@@ -342,7 +331,6 @@ internal fun GlobalSettingsThreadMenuSection(
                     )
                     AssistChip(
                         onClick = {
-                            recordMenuConfigurationControl("スレッドの${meta.label}を非表示")
                             threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.HIDDEN)
                         },
                         label = { Text("非表示") },
@@ -396,6 +384,3 @@ private fun placementChipColors(selected: Boolean): ChipColors {
     )
 }
 
-private fun recordMenuConfigurationControl(label: String) {
-    AnalyticsTracker.uiControl("menu_configuration", label)
-}

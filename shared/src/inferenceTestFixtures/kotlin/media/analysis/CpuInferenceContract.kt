@@ -13,19 +13,23 @@ import kotlin.test.*
 
 /** The same native ORT contract runs against the desktop JNI and iOS C API bindings.
  * Android host tests intentionally exclude it: an Android JNI library cannot run on macOS. */
-internal class CpuInferenceContract(private val directory: okio.Path = FileSystem.SYSTEM_TEMPORARY_DIRECTORY) {
+internal class CpuInferenceContract(
+    private val directory: okio.Path = FileSystem.SYSTEM_TEMPORARY_DIRECTORY,
+    // 11-7: the runtime is :ai-ort's, found through the registry as the app finds it.
+    private val backend: CpuInferenceBackend = requireCpuInferenceBackend(CpuInferenceBackends.current())
+) {
     private suspend fun withModel(bytes: ByteArray, test: suspend (CpuInferenceSession) -> Unit) {
         val file = directory.resolve("inference-test-${Random.nextLong()}.onnx")
         FileSystem.SYSTEM.write(file) { write(bytes) }
-        try { openCpuInferenceSession(file.toString()).use { test(it) } }
+        try { backend.openSession(file.toString()).use { test(it) } }
         finally { FileSystem.SYSTEM.delete(file) }
     }
 
     fun nativeExecutionReusesCallerBuffersAndSurvivesInvalidRequests() = runBlocking {
         withModel(InferenceFixtures.twice()) { session ->
             assertEquals(setOf("x"), session.inputNames); assertEquals(setOf("y"), session.outputNames)
-            createInferenceTensor(listOf(2, 3)).use { input ->
-                createInferenceTensor(listOf(2, 3)).use { output ->
+            backend.createTensor(listOf(2, 3)).use { input ->
+                backend.createTensor(listOf(2, 3)).use { output ->
                     assertFailsWith<IllegalArgumentException> { input.write(floatArrayOf(1f)) }
                     assertFailsWith<IllegalArgumentException> { input.writeSlice(floatArrayOf(1f), -1) }
                     assertFailsWith<IllegalArgumentException> { input.writeSlice(floatArrayOf(1f), Int.MAX_VALUE) }
@@ -38,7 +42,7 @@ internal class CpuInferenceContract(private val directory: okio.Path = FileSyste
                     assertFailsWith<IllegalArgumentException> { session.run(mapOf("wrong" to input), mapOf("y" to output)) }
                     assertFailsWith<IllegalArgumentException> { session.run(mapOf("x" to input), mapOf("wrong" to output)) }
                     assertFailsWith<IllegalArgumentException> { session.run(mapOf("x" to input), mapOf("y" to input)) }
-                    createInferenceTensor(listOf(3, 2)).use { bad ->
+                    backend.createTensor(listOf(3, 2)).use { bad ->
                         assertFails { session.run(mapOf("x" to bad), mapOf("y" to output)) }
                         assertFails { session.run(mapOf("x" to input), mapOf("y" to bad)) }
                     }
@@ -86,8 +90,8 @@ internal class CpuInferenceContract(private val directory: okio.Path = FileSyste
             }
             // Creation and inference must still work after the previous session was interrupted.
             withModel(InferenceFixtures.twice()) { session ->
-                createInferenceTensor(listOf(2, 3)).use { input ->
-                    createInferenceTensor(listOf(2, 3)).use { output ->
+                backend.createTensor(listOf(2, 3)).use { input ->
+                    backend.createTensor(listOf(2, 3)).use { output ->
                         input.write(FloatArray(6) { 7f })
                         session.run(mapOf("x" to input), mapOf("y" to output))
                         assertContentEquals(FloatArray(6) { 14f }, output.read())
@@ -133,9 +137,9 @@ internal class CpuInferenceContract(private val directory: okio.Path = FileSyste
 
     private suspend fun withHeavyModel(test: suspend (CpuInferenceSession, Map<String, InferenceTensor>, Map<String, InferenceTensor>) -> Unit) {
         withModel(InferenceFixtures.cancel()) { session ->
-            createInferenceTensor(listOf(1024, 1024)).use { a ->
-                createInferenceTensor(listOf(1024, 1024)).use { b ->
-                    createInferenceTensor(listOf(1024, 1024)).use { output ->
+            backend.createTensor(listOf(1024, 1024)).use { a ->
+                backend.createTensor(listOf(1024, 1024)).use { b ->
+                    backend.createTensor(listOf(1024, 1024)).use { output ->
                         test(session, mapOf("a" to a, "b" to b), mapOf("out" to output))
                     }
                 }

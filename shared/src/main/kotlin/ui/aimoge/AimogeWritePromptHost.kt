@@ -17,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -142,7 +143,7 @@ private fun AimogeDelOrReportDialog(answer: kotlinx.coroutines.CompletableDeferr
 
 @Composable
 private fun AimogeChoiceDialog(request: com.valoser.futacha.shared.network.aimoge.AimogeChoiceRequest, answer: kotlinx.coroutines.CompletableDeferred<Int?>) {
-    var selected by remember(request) { mutableStateOf(request.initial) }
+    var selected by remember(request) { mutableIntStateOf(request.initial) }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = { answer.complete(null) },
         title = { Text(request.title) },

@@ -69,7 +69,6 @@ internal suspend fun saveCompatDrawingToDraft(
                 attachmentIsHandwriting = true, updatedAtEpochMillis = now)
                 ?: CompatBuildDraft(origin.boardKey, attachmentUri = locator,
                     attachmentIsHandwriting = true, updatedAtEpochMillis = now))
-            else -> error("手書き画像の添付先を開けません")
         }
     } catch (failure: Throwable) {
         // A store can fail/cancel after committing. Delete only when a successful read confirms
@@ -79,7 +78,6 @@ internal suspend fun saveCompatDrawingToDraft(
                 when (origin) {
                     is CompatHost.Post -> store.loadDraft(origin.tabKey)?.attachmentUri
                     is CompatHost.PostBuild -> store.loadBuildDraft(origin.boardKey)?.attachmentUri
-                    else -> null
                 }
             }
             if (referenced.isSuccess && referenced.getOrNull() != locator) {

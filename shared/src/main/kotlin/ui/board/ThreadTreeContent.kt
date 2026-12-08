@@ -134,6 +134,7 @@ internal suspend fun buildThreadTreeNodes(posts: List<Post>): List<ThreadTreeNod
 @Composable
 internal fun ThreadTreeContent(
     page: ThreadPage,
+    modifier: Modifier = Modifier,
     deletionSummary: String? = null,
     originalPostId: String? = page.posts.firstOrNull()?.id,
     embeddedHtml: List<EmbeddedHtmlContent>,
@@ -157,8 +158,7 @@ internal fun ThreadTreeContent(
     compactHeader: Boolean = false,
     searchScrollRequest: ThreadPostScrollRequest? = null,
     onDisplayedPostsChanged: (ThreadDisplayedPostsLayout) -> Unit = {},
-    newPostIds: Set<String> = emptySet(),
-    modifier: Modifier = Modifier
+    newPostIds: Set<String> = emptySet()
 ) {
     val computedData by produceState(
         initialValue = ThreadTreeComputedData(),

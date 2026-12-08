@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.compat.androidCompatibilityStore
 import com.valoser.futacha.shared.compat.close
 
@@ -8,13 +10,9 @@ import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.shared.media.source.OriginalMediaNotCached
 import com.valoser.futacha.shared.media.source.originalMediaRequestFromUrl
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicLong
@@ -28,23 +26,23 @@ import kotlin.time.measureTime
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class CacheOnlyImageRequestTest {
-    private fun loader(client: HttpClient) = buildFutachaImageLoader(
+    private fun loader(client: FakeHttp) = buildFutachaImageLoader(
         platformContext = org.robolectric.RuntimeEnvironment.getApplication(),
         fetcherDispatcher = Dispatchers.IO,
         decoderDispatcher = Dispatchers.Default,
         memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024L).build(),
         diskCache = null,
         pressureGate = AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)),
-        imageHttpClient = client
+        imageHttpClient = com.valoser.futacha.shared.network.CoilImageNetwork(client.okHttpClient!!.asNetworkClient(), null)
     )
 
     @Test fun cacheOnlyMissNeverReachesTheHttpEngineAndIsNotRetried() = runBlocking {
-        val requests = mutableListOf<String>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
         // Darwin ignores only-if-cached; this engine downloads whatever it is asked.
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            respond("image", HttpStatusCode.OK)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            respond("image", 200)
+        }
         val loader = loader(client)
         try {
             lateinit var result: coil3.request.ImageResult
@@ -65,18 +63,18 @@ class CacheOnlyImageRequestTest {
 
     @Test fun deadArchiveImageIsNotSearchedAgainUntilExplicitReloadOrExpiry() = runBlocking {
         val futapo = "https://kako.futakuro.com/futa/may_b/456/123.jpg"
-        val requests = mutableListOf<String>()
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            respond("missing", HttpStatusCode.NotFound)
-        })
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            respond("missing", 404)
+        }
         val now = AtomicLong(1_000L)
         val interceptor = ArchiveImageFallbackInterceptor(nowMillis = { now.get() })
         val loader = coil3.ImageLoader.Builder(org.robolectric.RuntimeEnvironment.getApplication()).diskCache(null).memoryCache(null).components {
             add(ImageRefreshInterceptor())
             add(interceptor)
             add(coil3.network.NetworkFetcher.Factory(
-                networkClient = { CacheOnlyAwareNetworkClient(client.asNetworkClient()) }
+                networkClient = { CacheOnlyAwareNetworkClient(client.okHttpClient!!.asNetworkClient()) }
             ))
         }.build()
         val mirrors = archiveImageFallbackCandidates(futapo)

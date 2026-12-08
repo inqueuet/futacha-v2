@@ -25,7 +25,7 @@ class RoutingBoardRepositoryContractTest {
     /** One fresh repository and recorder per call, so each call's requests include its own cookie setup. */
     private fun record(name: String, call: suspend (BoardRepository) -> Any?): String = runBlocking {
         val recorder = FutabaRequestRecorder()
-        val repository = createRemoteBoardRepository(recorder.client, CookieRepository(recorder.cookieStorage))
+        val repository = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage))
         val outcome = try {
             "ok:" + summarize(call(repository))
         } catch (cancelled: CancellationException) {
@@ -70,9 +70,9 @@ class RoutingBoardRepositoryContractTest {
         record("requestDeletionResponse") { it.requestDeletionResponse(board, thread, "1439323741", "110") },
         record("deleteByUser") { it.deleteByUser(board, thread, "1439323741", "delkey01", false) },
         record("deleteByUserResponse") { it.deleteByUserResponse(board, thread, "1439323741", "delkey01", true) },
-        record("replyToThread") { it.replyToThread(board, thread, "名前", "sage", "題名", "本文です", "delkey01", null, null, true) },
-        record("replyToThread+image") { it.replyToThread(board, thread, "", "", "", "画像", "delkey01", byteArrayOf(-1, -40, -1, -39), "a.jpg", false) },
-        record("createThread") { it.createThread(board, "", "", "題", "新スレ", "delkey01", null, null, true) },
+        record("replyToThread") { it.replyToThread(board, thread, "名前", "sage", "題名", "本文です", "delkey01", null, true) },
+        record("replyToThread+image") { it.replyToThread(board, thread, "", "", "", "画像", "delkey01", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(byteArrayOf(-1, -40, -1, -39), "a.jpg")), false) },
+        record("createThread") { it.createThread(board, "", "", "題", "新スレ", "delkey01", null, true) },
         record("clearOpImageCache") { it.clearOpImageCache(board, thread) },
         record("invalidateCookies") { it.invalidateCookies(board) },
         record("closeAsync") { it.closeAsync().join() },

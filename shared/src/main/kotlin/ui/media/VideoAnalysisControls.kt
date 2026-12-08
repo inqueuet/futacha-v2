@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.media
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -99,11 +100,11 @@ internal fun VideoContourControls(region: MosaicRegion, time: Long, enabled: Boo
     }
     if (tool != MosaicMaskTool.MOVE) {
         Text("枠の内側をなぞって輪郭を修正します。変更は次の輪郭指定があるコマまで適用されます。", style = MaterialTheme.typography.bodySmall)
-        Slider(brush, onBrush, valueRange = .01f.. .2f, enabled = enabled, modifier = Modifier.testTag("video-contour-brush"))
+        ValueSlider(brush, onBrush, valueRange = .01f.. .2f, enabled = enabled, modifier = Modifier.testTag("video-contour-brush"))
     }
     if (region.maskAt(time) != null) {
         Text("輪郭の余白：${(region.maskMargin * 100f / MosaicMask.EDGE).roundToInt()}％")
-        Slider(region.maskMargin.toFloat(), { onMargin(it.roundToInt()) }, valueRange = 0f..MosaicMask.MAX_MARGIN.toFloat(),
+        ValueSlider(region.maskMargin.toFloat(), { onMargin(it.roundToInt()) }, valueRange = 0f..MosaicMask.MAX_MARGIN.toFloat(),
             steps = MosaicMask.MAX_MARGIN - 1, onValueChangeFinished = onFinish, enabled = enabled,
             modifier = Modifier.testTag("video-contour-margin"))
     }

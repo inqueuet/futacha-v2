@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.clickable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,7 +41,7 @@ internal fun ReportPostConfirmation(postNo: String, offerNg: Boolean, onDismiss:
 @Composable
 internal fun ReportedPostNgSettings(store: CompatibilityStore?) {
     if (store == null) return
-    val rules by store.ngRules.collectAsState(emptyList())
+    val rules by store.ngRules.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     val ownRules = rules.filter { it.kind == CompatNgKind.THREAD_POST_NO && compatPostNgScopeBoardKey(it.scopeKey) != null }
     var error by remember { mutableStateOf<String?>(null) }

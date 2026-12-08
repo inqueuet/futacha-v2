@@ -7,9 +7,8 @@ import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.ui.board.registerFutachaImageNgRule
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.*
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -38,12 +37,12 @@ class CatalogImageNgRecoveryTest {
         editor.commit()
         val requests = mutableListOf<String>()
         try {
-            HttpClient(MockEngine { requests += it.url.toString(); respondError(HttpStatusCode.NotFound) }).use { client ->
-                val hash = fetchCompatImagePhash(client, "$prefix/original.jpg", fallbackImageUrl = thumbnail,
+            FakeHttp(HttpStack.OkHttp) { requests += it.url; respondError(404) }.use { client ->
+                val hash = fetchCompatImagePhash(client.http, "$prefix/original.jpg", fallbackImageUrl = thumbnail,
                     cachedImageLoader = loader) { "$prefix/original.png" }.getOrThrow()
                 assertEquals(computeCompatImagePhashFromBytes(picture()), hash)
                 assertEquals(listOf("$prefix/original.jpg", "$prefix/original.png"), requests)
-                assertNull(readCompatCachedImageBytes(client, loader, thumbnail, 1), "Oversized cache must not be loaded")
+                assertNull(readCompatCachedImageBytes(client.http, loader, thumbnail, 1), "Oversized cache must not be loaded")
             }
         } finally { loader.shutdown(); disk.shutdown(); root.deleteRecursively() }
     }
@@ -59,9 +58,9 @@ class CatalogImageNgRecoveryTest {
         try {
             source.configure(OriginalMediaCacheConfiguration(root.path.toPath(), 1024 * 1024))
             source.acquire(OriginalMediaRequest(url)).close()
-            HttpClient(MockEngine { error("Cached original must not access HTTP") }).use { client ->
-                client.bindOriginalMediaSource(source)
-                assertEquals(computeCompatImagePhashFromBytes(payload), fetchCompatImagePhash(client, url).getOrThrow())
+            FakeHttp(HttpStack.OkHttp) { error("Cached original must not access HTTP") }.use { client ->
+                client.http.bindOriginalMediaSource(source)
+                assertEquals(computeCompatImagePhashFromBytes(payload), fetchCompatImagePhash(client.http, url).getOrThrow())
             }
             assertEquals(1, originalRequests)
         } finally { source.closeAndAwait(); root.deleteRecursively() }
@@ -78,20 +77,20 @@ class CatalogImageNgRecoveryTest {
         val payload = picture()
         val bothAsked = CompletableDeferred<Unit>()
         val firstAsked = mutableSetOf<String>()
-        HttpClient(MockEngine { request ->
-            val url = request.url.toString()
+        FakeHttp(HttpStack.OkHttp) { request ->
+            val url = request.url
             // Both first requests are answered only once both have arrived, so both hold their lock at once.
             val first = synchronized(firstAsked) { firstAsked.add(url).also { if (firstAsked.size == 2) bothAsked.complete(Unit) } }
             if (first && (url == a || url == b)) bothAsked.await()
             when {
-                "/thumb/" in url -> respond(payload, headers = headersOf(HttpHeaders.ContentType, "image/png"))
-                else -> respondError(HttpStatusCode.NotFound)
+                "/thumb/" in url -> respond(payload, headers = mapOf("Content-Type" to "image/png"))
+                else -> respondError(404)
             }
-        }).use { client ->
+        }.use { client ->
             val started = System.nanoTime()
             val results = listOf(
-                async(Dispatchers.Default) { fetchCompatImagePhash(client, a, fallbackImageUrl = "$prefix/thumb/a.jpg") { b } },
-                async(Dispatchers.Default) { fetchCompatImagePhash(client, b, fallbackImageUrl = "$prefix/thumb/b.jpg") { a } }
+                async(Dispatchers.Default) { fetchCompatImagePhash(client.http, a, fallbackImageUrl = "$prefix/thumb/a.jpg") { b } },
+                async(Dispatchers.Default) { fetchCompatImagePhash(client.http, b, fallbackImageUrl = "$prefix/thumb/b.jpg") { a } }
             ).awaitAll()
             val seconds = (System.nanoTime() - started) / 1e9
             assertTrue(seconds < 4.0, "took $seconds s")
@@ -106,22 +105,22 @@ class CatalogImageNgRecoveryTest {
         val prefix = "https://example.invalid/deleted-$extension-${System.nanoTime()}"
         val payload = picture()
         val requests = mutableListOf<String>()
-        HttpClient(MockEngine { request ->
-            val url = request.url.toString(); requests += url
-            if ("/thumb/" in url) respond(payload, headers = headersOf(HttpHeaders.ContentType, "image/png"))
-            else respondError(HttpStatusCode.NotFound)
-        }).use { client ->
-            val registered = fetchCompatImagePhash(client, "$prefix/src/old.jpg", fallbackImageUrl = "$prefix/thumb/old.jpg") {
+        FakeHttp(HttpStack.OkHttp) { request ->
+            val url = request.url; requests += url
+            if ("/thumb/" in url) respond(payload, headers = mapOf("Content-Type" to "image/png"))
+            else respondError(404)
+        }.use { client ->
+            val registered = fetchCompatImagePhash(client.http, "$prefix/src/old.jpg", fallbackImageUrl = "$prefix/thumb/old.jpg") {
                 resolveCompatCatalogPhashUrl("$prefix/thumb/old.jpg") { "$prefix/src/old.$extension" }
             }.getOrThrow()
-            val next = collectCompatImagePhashes(client, listOf("next" to "$prefix/src/next.jpg"),
+            val next = collectCompatImagePhashes(client.http, listOf("next" to "$prefix/src/next.jpg"),
                 fallbackImageUrl = { "$prefix/thumb/next.jpg" },
                 resolveMissingUrl = { resolveCompatCatalogPhashUrl("$prefix/thumb/next.jpg") { "$prefix/src/next.$extension" } })
             assertEquals(registered, next["next"])
             assertEquals(if (extension == "jpg") 4 else 6, requests.size)
             assertEquals(2, requests.count { "/thumb/" in it })
             // The initial URL's successful hash is retained for existing DB/cache keys.
-            assertEquals(registered, fetchCompatImagePhash(client, "$prefix/src/old.jpg").getOrThrow())
+            assertEquals(registered, fetchCompatImagePhash(client.http, "$prefix/src/old.jpg").getOrThrow())
             assertEquals(if (extension == "jpg") 4 else 6, requests.size)
         }
     }
@@ -129,11 +128,11 @@ class CatalogImageNgRecoveryTest {
     @Test fun confirmedServerFailureDoesNotSilentlySwitchToThumbnail(): Unit = runBlocking {
         val prefix = "https://example.invalid/confirmed-500-${System.nanoTime()}"
         val requests = mutableListOf<String>()
-        HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            respondError(if (request.url.encodedPath.endsWith(".png")) HttpStatusCode.InternalServerError else HttpStatusCode.NotFound)
-        }).use { client ->
-            val result = fetchCompatImagePhash(client, "$prefix/original.jpg", fallbackImageUrl = "$prefix/thumb.jpg") { "$prefix/original.png" }
+        FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            respondError(if (request.encodedPath.endsWith(".png")) 500 else 404)
+        }.use { client ->
+            val result = fetchCompatImagePhash(client.http, "$prefix/original.jpg", fallbackImageUrl = "$prefix/thumb.jpg") { "$prefix/original.png" }
             assertTrue(result.isFailure)
             assertEquals(listOf("$prefix/original.jpg", "$prefix/original.png"), requests)
         }
@@ -142,8 +141,8 @@ class CatalogImageNgRecoveryTest {
     @Test fun allDeletedCandidatesAreAttemptedOnceAndRemainAFailure(): Unit = runBlocking {
         val prefix = "https://example.invalid/all-gone-${System.nanoTime()}"
         val requests = mutableListOf<String>()
-        HttpClient(MockEngine { request -> requests += request.url.toString(); respondError(HttpStatusCode.Gone) }).use { client ->
-            assertTrue(fetchCompatImagePhash(client, "$prefix/original.jpg", fallbackImageUrl = "$prefix/thumb.jpg") { "$prefix/original.png" }.isFailure)
+        FakeHttp(HttpStack.OkHttp) { request -> requests += request.url; respondError(410) }.use { client ->
+            assertTrue(fetchCompatImagePhash(client.http, "$prefix/original.jpg", fallbackImageUrl = "$prefix/thumb.jpg") { "$prefix/original.png" }.isFailure)
             assertEquals(listOf("$prefix/original.jpg", "$prefix/original.png", "$prefix/thumb.jpg"), requests)
             assertEquals(0, compatPhashRequestLockCountForTest())
         }
@@ -165,15 +164,15 @@ class CatalogImageNgRecoveryTest {
             arrayOf(CompatibilityStore::class.java)) { _, method, args ->
             if (method.name == "upsertNgRule") { rule = args[0] as CompatNgRule; true } else error(method.name)
         } as CompatibilityStore
-        HttpClient(MockEngine { request ->
-            val url = request.url.toString(); requests += url
-            if (url.endsWith(".jpg")) respondError(HttpStatusCode.NotFound)
-            else respond(payload, headers = headersOf(HttpHeaders.ContentType, "image/png"))
-        }).use { client ->
+        FakeHttp(HttpStack.OkHttp) { request ->
+            val url = request.url; requests += url
+            if (url.endsWith(".jpg")) respondError(404)
+            else respond(payload, headers = mapOf("Content-Type" to "image/png"))
+        }.use { client ->
             registerFutachaImageNgRule(store, CompatImageNgSource.CATALOG, "board", "$prefix/thumb/s.jpg", "fixture", false,
-                fetchHash = { fetchCompatImagePhash(client, "$prefix/old.jpg") { "$prefix/old.png" }.getOrThrow() })
+                fetchHash = { fetchCompatImagePhash(client.http, "$prefix/old.jpg") { "$prefix/old.png" }.getOrThrow() })
             // A different URL forces the actual recovery in the catalog worker instead of merely hitting the register cache.
-            val hashes = collectCompatImagePhashes(client, listOf("next" to "$prefix/next.jpg"),
+            val hashes = collectCompatImagePhashes(client.http, listOf("next" to "$prefix/next.jpg"),
                 resolveMissingUrl = { id -> assertEquals("next", id); "$prefix/next.png" })
             assertEquals(rule!!.normalizedValue, hashes["next"])
             assertTrue(CompatImagePhash.isSimilar(hashes.getValue("next"), rule!!.normalizedValue, 0))
@@ -203,21 +202,21 @@ class CatalogImageNgRecoveryTest {
     @Test fun normalImagesAndServerFailuresNeverTriggerOriginalResolution() = runBlocking {
         var resolutions = 0
         val prefix = "https://example.invalid/catalog-errors-${System.nanoTime()}"
-        HttpClient(MockEngine { request ->
-            if (request.url.encodedPath.endsWith("bad.jpg")) respondError(HttpStatusCode.InternalServerError)
-            else respond(picture(), headers = headersOf(HttpHeaders.ContentType, "image/png"))
-        }).use { client ->
-            assertTrue(fetchCompatImagePhash(client, "$prefix/good.png") { resolutions++; null }.isSuccess)
-            assertTrue(fetchCompatImagePhash(client, "$prefix/bad.jpg") { resolutions++; "$prefix/good.png" }.isFailure)
+        FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath.endsWith("bad.jpg")) respondError(500)
+            else respond(picture(), headers = mapOf("Content-Type" to "image/png"))
+        }.use { client ->
+            assertTrue(fetchCompatImagePhash(client.http, "$prefix/good.png") { resolutions++; null }.isSuccess)
+            assertTrue(fetchCompatImagePhash(client.http, "$prefix/bad.jpg") { resolutions++; "$prefix/good.png" }.isFailure)
             assertEquals(0, resolutions)
         }
     }
 
     @Test fun failedResolutionDoesNotRecurseOrPretendRegistrationSucceeded() = runBlocking {
         var resolutions = 0; var requests = 0
-        HttpClient(MockEngine { requests++; respondError(HttpStatusCode.Gone) }).use { client ->
+        FakeHttp(HttpStack.OkHttp) { requests++; respondError(410) }.use { client ->
             val url = "https://example.invalid/catalog-gone-${System.nanoTime()}.jpg"
-            assertTrue(fetchCompatImagePhash(client, url) { resolutions++; url }.isFailure)
+            assertTrue(fetchCompatImagePhash(client.http, url) { resolutions++; url }.isFailure)
             assertEquals(1, resolutions); assertEquals(1, requests)
         }
     }
@@ -239,8 +238,8 @@ class CatalogImageNgRecoveryTest {
 
     @Test fun cancellationDuringRecoveryReleasesTheHashRequestLock() = runBlocking {
         val entered = CompletableDeferred<Unit>()
-        HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) }).use { client ->
-            val job = launch { fetchCompatImagePhash(client, "https://example.invalid/catalog-cancel-${System.nanoTime()}.jpg") {
+        FakeHttp(HttpStack.OkHttp) { respondError(404) }.use { client ->
+            val job = launch { fetchCompatImagePhash(client.http, "https://example.invalid/catalog-cancel-${System.nanoTime()}.jpg") {
                 entered.complete(Unit); awaitCancellation()
             } }
             entered.await(); job.cancelAndJoin()

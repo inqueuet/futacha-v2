@@ -5,10 +5,10 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
@@ -41,12 +41,14 @@ internal fun futabaServerSearchUrl(boardUrl: String, query: String): String {
 
 internal data class FutabaServerSearchResult(val thread: CatalogItem, val postId: String, val text: String, val date: String)
 
-internal suspend fun searchFutabaPosts(client: HttpClient, boardUrl: String, query: String): List<FutabaServerSearchResult> = withTimeout(20_000) {
+internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, query: String): List<FutabaServerSearchResult> = withTimeout(20_000) {
     val url = withContext(AppDispatchers.parsing) { futabaServerSearchUrl(boardUrl, query) }
-    client.prepareGet(url) {
-        headers.append(HttpHeaders.Referrer, requireNotNull(futabaServerSearchBase(boardUrl)) + "/futaba.htm")
-    }.execute { response ->
-        check(response.status.isSuccess()) { "検索できませんでした（HTTP ${response.status.value}）" }
+    client.execute(HttpRequestSpec(
+        HttpMethodName.GET,
+        url,
+        headers = listOf(HttpHeaders.Referrer to requireNotNull(futabaServerSearchBase(boardUrl)) + "/futaba.htm"),
+    )) { response ->
+        check(response.status in 200..299) { "検索できませんでした（HTTP ${response.status}）" }
         val html = readBoundedHttpResponseText(response, 2 * 1024 * 1024)
         withContext(AppDispatchers.parsing) { parseFutabaServerSearch(html, boardUrl) }
     }

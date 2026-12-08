@@ -110,12 +110,12 @@ internal suspend fun persistAppStateHistory(
     shouldSkipRevision: (Long) -> Boolean,
     markPersistedRevision: (Long) -> Unit
 ) {
-    historyPersistMutex.withLock {
+    historyPersistMutex.withLockOnIo {
         val continuation = readLatestHistoryContinuation(revision)
         val targetRevision = continuation?.revision ?: revision
         val targetHistory = continuation?.history ?: history
         if (shouldSkipRevision(targetRevision)) {
-            return@withLock
+            return@withLockOnIo
         }
         writeHistoryJson(targetRevision, targetHistory)
         markPersistedRevision(targetRevision)

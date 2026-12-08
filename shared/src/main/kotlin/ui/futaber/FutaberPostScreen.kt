@@ -54,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,12 +93,12 @@ import com.valoser.futacha.shared.ui.compat.appendCompatPostText
 import com.valoser.futacha.shared.ui.compat.compatPostDeviceInfo
 import com.valoser.futacha.shared.ui.compat.compatPostLineCount
 import com.valoser.futacha.shared.ui.compat.compatPostShiftJisByteCount
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** What the write screen hands to the sender. */
-internal data class FutaberPostInput(val subject: String, val comment: String, val image: com.valoser.futacha.shared.util.ImageData? = null)
+internal data class FutaberPostInput(val subject: String, val comment: String, val image: com.valoser.futacha.shared.util.SanitizedAttachment? = null)
 
 /**
  * Full-screen writing as the original's (L-B8, docs/futaber-evolution-look-2026-10-31.md §2.8): × and the title in blue,
@@ -149,7 +150,7 @@ internal fun FutaberPostScreen(
     LaunchedEffect(Unit) {
         // Once the field is laid out (a request before that is not attached and throws).
         androidx.compose.runtime.withFrameNanos { }
-        runCatching { commentFocus.requestFocus() }
+        val _ = runCatching { commentFocus.requestFocus() }
     }
     val scope = rememberCoroutineScope()
     // Not saved with the screen: after a re-creation or process death no post is in flight any more, and a saved `true`
@@ -181,10 +182,10 @@ internal fun FutaberPostScreen(
     var closed by remember { mutableStateOf(false) }
     var videoUploadInProgress by remember { mutableStateOf(false) }
     val close: () -> Unit = { if (!closed && !sending && !videoUploadInProgress) { closed = true; onClose() } }
-    PlatformBackHandler(enabled = true) {
+    BackHandler(enabled = true) {
         when {
             sending -> Unit
-            com.valoser.futacha.shared.util.isAndroid() && imeInsets.getBottom(density) > 0 -> keyboard?.hide()
+            imeInsets.getBottom(density) > 0 -> keyboard?.hide()
             else -> close()
         }
     }
@@ -192,7 +193,7 @@ internal fun FutaberPostScreen(
     val refocus: () -> Unit = {
         scope.launch {
             androidx.compose.runtime.withFrameNanos { }
-            runCatching { commentFocus.requestFocus() }
+            val _ = runCatching { commentFocus.requestFocus() }
             keyboard?.show()
         }
     }
@@ -200,7 +201,7 @@ internal fun FutaberPostScreen(
     // The byte count is a Shift_JIS round trip of the whole text: counted once per edit off the main thread, as としあき(仮)
     // does (re-audit H2: it ran in composition at every key, which made typing stutter on iOS). The first value is counted
     // at once so the label never shows nothing.
-    var byteCount by remember { mutableStateOf(compatPostShiftJisByteCount(comment)) }
+    var byteCount by remember { mutableIntStateOf(compatPostShiftJisByteCount(comment)) }
     LaunchedEffect(comment) {
         byteCount = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.textAnnotation) {
             compatPostShiftJisByteCount(comment)
@@ -239,10 +240,15 @@ internal fun FutaberPostScreen(
         errorMessage = null
         lastFailure = null
         sending = true
+        // F-1/F-5: the あいもげ 2nd and 3rd pictures go with this post as the screen shows them now (a pick still
+        // preparing them is waited for).
+        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl)
         scope.launch {
             val result = try {
                 // A subject the screen does not show is not sent (F17).
-                onSend(FutaberPostInput(if (subjectShown) subject.trim() else "", comment, attachment.image))
+                com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
+                    onSend(FutaberPostInput(if (subjectShown) subject.trim() else "", comment, attachment.image))
+                }
             } catch (cancelled: CancellationException) {
                 sending = false
                 throw cancelled
@@ -391,7 +397,8 @@ internal fun FutaberPostScreen(
             onAttach = { attachment.offer(it, capabilities, isReply) },
             boardUrl = boardUrl,
             onPickPhoto = pickPhoto,
-            currentAttachment = attachedImage
+            currentAttachment = attachedImage,
+            prepareExtra = attachment::prepareExtra
         )
         restoreAnchor?.let { opened ->
             val anchor = clearAnchor ?: opened
@@ -420,7 +427,7 @@ internal fun FutaberPostScreen(
                 canKeepText = comment.isNotBlank(),
                 canKeepImage = attachedImage != null && !attachedImage.fileName.isVideoAttachmentName(),
                 onKeepText = { folder -> board.onAddText(comment, folder) },
-                onKeepImage = { folder -> attachedImage?.let { board.onAddImage(it, folder) } },
+                onKeepImage = { folder -> attachedImage?.let { board.onAddImage(it.image, folder) } },
                 onPick = { item ->
                     pasteboardOpen = false
                     refocus()
@@ -475,7 +482,12 @@ internal fun FutaberPostScreen(
                         videoUploadInProgress = true
                         scope.launch {
                             try {
-                                toolsState.message = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(video,
+                                // S-2: the video goes up without its location boxes, as the attachment does.
+                                val sent = com.valoser.futacha.shared.util.SanitizedAttachment.video(video).getOrElse {
+                                    toolsState.message = "画像の位置情報を削除できませんでした"
+                                    return@launch
+                                }
+                                toolsState.message = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(sent,
                                     client?.let { c -> { v -> com.valoser.futacha.shared.ui.compat.uploadCompatUps(c, v, "", key, tools.appVersion).getOrThrow() } },
                                     appendName = { upsCommentChange(appendCompatPostText(upsComment, it)) })
                             } finally {
@@ -686,7 +698,7 @@ private fun FutaberPostBody(
 }
 
 @Composable
-private fun FutaberPostAttachmentRow(picked: com.valoser.futacha.shared.util.ImageData, enabled: Boolean, onRemove: () -> Unit) {
+private fun FutaberPostAttachmentRow(picked: com.valoser.futacha.shared.util.SanitizedAttachment, enabled: Boolean, onRemove: () -> Unit) {
     val colors = LocalFutaberColors.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("futaber-post-attachment"),

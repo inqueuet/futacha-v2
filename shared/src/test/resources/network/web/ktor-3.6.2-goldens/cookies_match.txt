@@ -1,0 +1,126 @@
+posttime=1700000000; expires=Sun, 01-Jan-2040 00:00:00 GMT; path=/	[posttime, 1700000000, RAW, null, 2208988800000, null, /, false, false, {}]
+render posttime=1700000000; expires=Sun, 01-Jan-2040 00:00:00 GMT; path=/	posttime=1700000000; Expires=Sun, 01 Jan 2040 00:00:00 GMT; Path=/; $x-enc=RAW
+client posttime=1700000000; expires=Sun, 01-Jan-2040 00:00:00 GMT; path=/	{posttime=1700000000, expires=Sun, 01-Jan-2040 00:00:00 GMT, path=/}
+cxyl=15x10x5x0x2; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Domain=.2chan.net; Path=/b/; Secure; HttpOnly; SameSite=Lax	[cxyl, 15x10x5x0x2, RAW, null, 2139722880000, .2chan.net, /b/, true, true, {SameSite=Lax}]
+render cxyl=15x10x5x0x2; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Domain=.2chan.net; Path=/b/; Secure; HttpOnly; SameSite=Lax	cxyl=15x10x5x0x2; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Domain=.2chan.net; Path=/b/; Secure; HttpOnly; SameSite=Lax; $x-enc=RAW
+client cxyl=15x10x5x0x2; Expires=Wed, 21 Oct 2037 07:28:00 GMT; Domain=.2chan.net; Path=/b/; Secure; HttpOnly; SameSite=Lax	{cxyl=15x10x5x0x2, Expires=Wed, 21 Oct 2037 07:28:00 GMT, Domain=.2chan.net, Path=/b/, Secure=, HttpOnly=, SameSite=Lax}
+pwdc="quoted value"; Max-Age=3600	[pwdc, quoted value, RAW, 3600, null, null, null, false, false, {}]
+render pwdc="quoted value"; Max-Age=3600	pwdc=quoted value; Max-Age=3600; $x-enc=RAW
+client pwdc="quoted value"; Max-Age=3600	{pwdc=quoted value, Max-Age=3600}
+a=b%20c+d; max-age=0	[a, b%20c+d, RAW, 0, null, null, null, false, false, {}]
+render a=b%20c+d; max-age=0	a=b%20c+d; Max-Age=0; $x-enc=RAW
+client a=b%20c+d; max-age=0	{a=b%20c+d, max-age=0}
+a=; Max-Age=-1	[a, , RAW, 0, null, null, null, false, false, {}]
+render a=; Max-Age=-1	a=; Max-Age=0; $x-enc=RAW
+client a=; Max-Age=-1	{a=, Max-Age=-1}
+name=ふたば; Path=/	[name, ふたば, RAW, null, null, null, /, false, false, {}]
+render name=ふたば; Path=/	name=ふたば; Path=/; $x-enc=RAW
+client name=ふたば; Path=/	{name=ふたば, Path=/}
+x=y; Expires=Thu, 01 Jan 1970 00:00:00 GMT	[x, y, RAW, null, 0, null, null, false, false, {}]
+render x=y; Expires=Thu, 01 Jan 1970 00:00:00 GMT	x=y; Expires=Thu, 01 Jan 1970 00:00:00 GMT; $x-enc=RAW
+client x=y; Expires=Thu, 01 Jan 1970 00:00:00 GMT	{x=y, Expires=Thu, 01 Jan 1970 00:00:00 GMT}
+x=y; Expires=Sunday, 06-Nov-94 08:49:37 GMT	[x, y, RAW, null, 784111777000, null, null, false, false, {}]
+render x=y; Expires=Sunday, 06-Nov-94 08:49:37 GMT	x=y; Expires=Sun, 06 Nov 1994 08:49:37 GMT; $x-enc=RAW
+client x=y; Expires=Sunday, 06-Nov-94 08:49:37 GMT	{x=y, Expires=Sunday, 06-Nov-94 08:49:37 GMT}
+x=y; Expires=Sun Nov  6 08:49:37 1994	[x, y, RAW, null, 784111777000, null, null, false, false, {}]
+render x=y; Expires=Sun Nov  6 08:49:37 1994	x=y; Expires=Sun, 06 Nov 1994 08:49:37 GMT; $x-enc=RAW
+client x=y; Expires=Sun Nov  6 08:49:37 1994	{x=y, Expires=Sun Nov  6 08:49:37 1994}
+x=y; Expires=garbage	[x, y, RAW, null, null, null, null, false, false, {}]
+render x=y; Expires=garbage	x=y; $x-enc=RAW
+client x=y; Expires=garbage	{x=y, Expires=garbage}
+x=y; Max-Age=abc	[x, y, RAW, null, null, null, null, false, false, {}]
+render x=y; Max-Age=abc	x=y; $x-enc=RAW
+client x=y; Max-Age=abc	{x=y, Max-Age=abc}
+x=y; SameSite=None; Secure; Partitioned	[x, y, RAW, null, null, null, null, true, false, {SameSite=None, Partitioned=}]
+render x=y; SameSite=None; Secure; Partitioned	x=y; Secure; SameSite=None; Partitioned=; $x-enc=RAW
+client x=y; SameSite=None; Secure; Partitioned	{x=y, SameSite=None, Secure=, Partitioned=}
+x=y;path=/;domain=example.com;HTTPONLY	[x, y, RAW, null, null, example.com, /, false, true, {}]
+render x=y;path=/;domain=example.com;HTTPONLY	x=y; Domain=example.com; Path=/; HttpOnly; $x-enc=RAW
+client x=y;path=/;domain=example.com;HTTPONLY	{x=y, path=/, domain=example.com, HTTPONLY=}
+x=y=z; Path=/	[x, y=z, RAW, null, null, null, /, false, false, {}]
+render x=y=z; Path=/	x=y=z; Path=/; $x-enc=RAW
+client x=y=z; Path=/	{x=y=z, Path=/}
+novalue	[novalue, , RAW, null, null, null, null, false, false, {}]
+render novalue	novalue=; $x-enc=RAW
+client novalue	{novalue=}
+	throws NoSuchElementException
+render 	throws NoSuchElementException
+client 	{}
+  spaced  =  value  ; path = / 	[spaced, value  , RAW, null, null, null, / , false, false, {}]
+render   spaced  =  value  ; path = / 	spaced=value  ; Path=/ ; $x-enc=RAW
+client   spaced  =  value  ; path = / 	{spaced=value  , path=/ }
+x="a,b;c"	[x, a,b;c, RAW, null, null, null, null, false, false, {}]
+render x="a,b;c"	x=a,b;c; $x-enc=RAW
+client x="a,b;c"	{x=a,b;c}
+RAW plain	plain
+RAW decode plain	plain
+RAW render plain	n=plain; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=RAW
+RAW a b	a b
+RAW decode a b	a b
+RAW render a b	n=a b; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=RAW
+RAW ふたば	ふたば
+RAW decode ふたば	ふたば
+RAW render ふたば	n=ふたば; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=RAW
+RAW a;b	a;b
+RAW decode a;b	a;b
+RAW render a;b	n=a;b; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=RAW
+RAW "q"	"q"
+RAW decode "q"	q
+RAW render "q"	n="q"; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=RAW
+RAW 	
+RAW decode 	
+RAW render 	n=; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=RAW
+DQUOTES plain	plain
+DQUOTES decode plain	plain
+DQUOTES render plain	n=plain; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=DQUOTES
+DQUOTES a b	"a b"
+DQUOTES decode a b	a b
+DQUOTES render a b	n="a b"; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=DQUOTES
+DQUOTES ふたば	ふたば
+DQUOTES decode ふたば	ふたば
+DQUOTES render ふたば	n=ふたば; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=DQUOTES
+DQUOTES a;b	"a;b"
+DQUOTES decode a;b	a;b
+DQUOTES render a;b	n="a;b"; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=DQUOTES
+DQUOTES "q"	throws IllegalArgumentException
+DQUOTES decode "q"	q
+DQUOTES render "q"	throws IllegalArgumentException
+DQUOTES 	
+DQUOTES decode 	
+DQUOTES render 	n=; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=DQUOTES
+URI_ENCODING plain	plain
+URI_ENCODING decode plain	plain
+URI_ENCODING render plain	n=plain; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=URI_ENCODING
+URI_ENCODING a b	a+b
+URI_ENCODING decode a b	a b
+URI_ENCODING render a b	n=a+b; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=URI_ENCODING
+URI_ENCODING ふたば	%E3%81%B5%E3%81%9F%E3%81%B0
+URI_ENCODING decode ふたば	ふたば
+URI_ENCODING render ふたば	n=%E3%81%B5%E3%81%9F%E3%81%B0; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=URI_ENCODING
+URI_ENCODING a;b	a%3Bb
+URI_ENCODING decode a;b	a;b
+URI_ENCODING render a;b	n=a%3Bb; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=URI_ENCODING
+URI_ENCODING "q"	%22q%22
+URI_ENCODING decode "q"	"q"
+URI_ENCODING render "q"	n=%22q%22; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=URI_ENCODING
+URI_ENCODING 	
+URI_ENCODING decode 	
+URI_ENCODING render 	n=; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=URI_ENCODING
+BASE64_ENCODING plain	cGxhaW4=
+BASE64_ENCODING decode plain	throws IllegalArgumentException
+BASE64_ENCODING render plain	n=cGxhaW4=; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=BASE64_ENCODING
+BASE64_ENCODING a b	YSBi
+BASE64_ENCODING decode a b	throws IllegalArgumentException
+BASE64_ENCODING render a b	n=YSBi; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=BASE64_ENCODING
+BASE64_ENCODING ふたば	44G144Gf44Gw
+BASE64_ENCODING decode ふたば	throws IllegalArgumentException
+BASE64_ENCODING render ふたば	n=44G144Gf44Gw; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=BASE64_ENCODING
+BASE64_ENCODING a;b	YTti
+BASE64_ENCODING decode a;b	throws IllegalArgumentException
+BASE64_ENCODING render a;b	n=YTti; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=BASE64_ENCODING
+BASE64_ENCODING "q"	InEi
+BASE64_ENCODING decode "q"	throws IllegalArgumentException
+BASE64_ENCODING render "q"	n=InEi; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=BASE64_ENCODING
+BASE64_ENCODING 	
+BASE64_ENCODING decode 	
+BASE64_ENCODING render 	n=; Max-Age=10; Expires=Tue, 14 Nov 2023 22:13:20 GMT; Domain=d.example; Path=/p; Secure; HttpOnly; SameSite=Lax; Flag; $x-enc=BASE64_ENCODING

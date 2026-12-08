@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -339,7 +340,7 @@ internal class FtutterTabState(
     private var pending = 0
     private var latest: FtutterTabSnapshot? = null
     /** Counts the moments every write is done: the screen shows [latest] a little later (its own snapshot may be late). */
-    var settledWrites by mutableStateOf(0)
+    var settledWrites by mutableIntStateOf(0)
         private set
 
     private fun reshow() {

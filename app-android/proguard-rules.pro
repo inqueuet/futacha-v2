@@ -21,7 +21,9 @@
 #-renamesourcefileattribute SourceFile
 
 # Firebase Analytics can optionally query the advertising ID. The app deliberately
-# excludes that dependency and removes the AD_ID permission, so these classes are absent.
+# excludes that dependency in every module (root build.gradle.kts) and removes the AD_ID
+# permission, so these classes are absent; tools/verify-android-release.py fails a release
+# artifact that contains them.
 -dontwarn com.google.android.gms.ads.identifier.AdvertisingIdClient
 -dontwarn com.google.android.gms.ads.identifier.AdvertisingIdClient$Info
 
@@ -42,16 +44,9 @@
 
 # analyticsFailureCategory(), the Crashlytics "type=" message and Performance
 # "error_type" read Throwable::class.simpleName (e.g. "timeout"/"cancel"/"parse"
-# in Ktor/coroutines/app exception names). Keep exception class names only;
+# in OkHttp/coroutines/app exception names). Keep exception class names only;
 # shrinking and optimisation still apply, so unused exceptions are removed.
 -keepnames class * extends java.lang.Throwable
-
-# libonnxruntime4j_jni.so resolves ONNX Runtime classes, constructors and
-# fields by their original JNI names (FindClass "ai/onnxruntime/OrtException",
-# TensorInfo, NodeInfo, OnnxMap, OnnxJavaType, ...). The AAR ships no consumer
-# rules, so renaming or shrinking them makes the first native error (including
-# a cancelled detection/contour/tracking run) abort the process.
--keep class ai.onnxruntime.** { *; }
 
 # R8 9.5.0-dev emits invalid register types when optimizing this large
 # Compose entry point (13.0/220: FutaberThreadRef used by and-int/lit8 at

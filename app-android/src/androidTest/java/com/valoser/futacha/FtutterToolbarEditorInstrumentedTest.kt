@@ -90,11 +90,4 @@ class FtutterToolbarEditorInstrumentedTest {
         assertEquals(listOf("repNo", "rep"), order.take(2))
         assertEquals("false", flags[order.indexOf("del")])
     }
-
-    @Test fun theLegacySwitchKeepsTheOldDialog() {
-        prefs[FTUTTER_LEGACY_DIALOGS_KEY] = "true"
-        editor(FtutterOrderEditorKind.THREAD)
-        rule.onNodeWithTag("ftutter-order-editor").assertExists()
-        rule.onNodeWithTag("ftutter-toolbar-editor").assertDoesNotExist()
-    }
 }

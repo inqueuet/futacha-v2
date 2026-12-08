@@ -148,6 +148,20 @@ class FtutterExternalNavigationInstrumentedTest {
         assertEquals(listOf(a, b), runBlocking { stateStore.boards.first() })
         assertExistingDataKept()
     }
+    /** NAV-02 (owner decision 2026-12-06): an あいもげ thread link said 「スレッドURLを解釈できませんでした」. */
+    @Test fun anAimogeBrowserLinkOpensItsThread() {
+        com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
+        try {
+            val aimoge = BoardSummary("aimoge-aimg", "あいもげ", "test", "https://nijiurachan.net/b/aimg/", "")
+            val uuid = "01a1cd5d-1f35-7211-95fd-169bc7e91c39"
+            boards = listOf(a, b, aimoge); runBlocking { stateStore.setBoards(boards) }
+            open("https://nijiurachan.net/b/aimg/thread/$uuid"); awaitThreadConsumed(1); awaitBody(uuid)
+            assertEquals(listOf(aimoge.url to uuid), calls.toList())
+            assertExistingDataKept()
+        } finally {
+            com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = false
+        }
+    }
     @Test fun aLoadedEmptyBoardListReportsTheUnregisteredBoardInsteadOfDiscardingOrWaiting() {
         boards = emptyList(); runBlocking { stateStore.setBoards(emptyList()) }
         open("${a.url}res/101.htm"); awaitThreadConsumed(1)

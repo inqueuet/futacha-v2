@@ -35,7 +35,7 @@ import com.valoser.futacha.shared.ui.compat.parseCompatImageSearchTargets
 import com.valoser.futacha.shared.ui.compat.compatAscii2dEndpoint
 import com.valoser.futacha.shared.ui.compat.compatAscii2dFailureMessage
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
@@ -64,7 +64,7 @@ internal fun threadImageSearchDialogTargets(
 }
 
 internal suspend fun searchThreadImage(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     imageUrl: String,
     target: CompatImageSearchTarget,
     ascii2dEndpoint: String = DEFAULT_COMPAT_ASCII2D_ENDPOINT
@@ -94,7 +94,7 @@ internal suspend fun searchThreadImage(
 @Composable
 internal fun ThreadImageSearchDialog(
     imageUrl: String,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     cookieRepository: CookieRepository?,
     preferredTarget: CompatImageSearchTarget? = null,
     openExternal: ((String) -> Unit)? = null,

@@ -1,15 +1,16 @@
 package com.valoser.futacha.shared.version
 
+import androidx.core.content.edit
 import android.content.Context
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 /**
  * Android版VersionChecker実装
  */
 class AndroidVersionChecker(
     private val context: Context,
-    private val httpClient: HttpClient
+    private val http: FutachaHttp
 ) : VersionChecker {
     companion object {
         private const val TAG = "AndroidVersionChecker"
@@ -51,7 +52,7 @@ class AndroidVersionChecker(
 
         // GitHub Releases APIから最新バージョンを取得
         val release = fetchLatestVersionFromGitHub(
-            httpClient = httpClient,
+            http = http,
             owner = "inqueuet",
             repo = "futacha"
         ) ?: return null
@@ -88,10 +89,10 @@ class AndroidVersionChecker(
     }
 
     override fun onUpdateShown(info: UpdateInfo) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_OFFERED_VERSION, info.latestVersion)
-            .putLong(KEY_OFFERED_AT, System.currentTimeMillis())
-            .apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putString(KEY_OFFERED_VERSION, info.latestVersion)
+            putLong(KEY_OFFERED_AT, System.currentTimeMillis())
+        }
     }
 }
 
@@ -112,18 +113,18 @@ private var versionCheckerAppContext: Context? = null
 
 /**
  * Android では Context が必要なため、この関数は使用できません。
- * 代わりに [createVersionChecker(Context, HttpClient)] を使用してください。
+ * 代わりに [createVersionChecker(Context, FutachaHttp)] を使用してください。
  *
  * 互換性のため、例外は投げず安全なフォールバックを返します。
  */
-fun createVersionChecker(httpClient: HttpClient): VersionChecker {
+fun createVersionChecker(http: FutachaHttp): VersionChecker {
     val context = versionCheckerAppContext
     if (context != null) {
-        return AndroidVersionChecker(context, httpClient)
+        return AndroidVersionChecker(context, http)
     }
     Logger.w(
         "AndroidVersionChecker",
-        "createVersionChecker(httpClient) was called without Context on Android. " +
+        "createVersionChecker(http) was called without Context on Android. " +
             "Falling back to a no-op checker."
     )
     return object : VersionChecker {
@@ -135,8 +136,8 @@ fun createVersionChecker(httpClient: HttpClient): VersionChecker {
 /**
  * Android用のVersionChecker作成関数
  */
-fun createVersionChecker(context: Context, httpClient: HttpClient): VersionChecker {
-    return AndroidVersionChecker(context, httpClient)
+fun createVersionChecker(context: Context, http: FutachaHttp): VersionChecker {
+    return AndroidVersionChecker(context, http)
 }
 
 fun initializeVersionCheckerContext(context: Context) {

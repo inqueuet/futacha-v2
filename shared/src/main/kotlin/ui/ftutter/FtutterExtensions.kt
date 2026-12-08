@@ -23,7 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +65,7 @@ import com.valoser.futacha.shared.ui.futaber.futaberNotificationsStatus
 import com.valoser.futacha.shared.ui.futaber.futaberWatchResultSlots
 import com.valoser.futacha.shared.ui.futaber.futaberWatchSubtitle
 import com.valoser.futacha.shared.state.AppStateStore
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -215,25 +215,6 @@ internal fun FtutterExtrasSettingsPage(
             FtutterNavRow(FTUTTER_POST_MENU_HIDE_LABEL, "ftutter-ext-post-menu-hide") { postMenuHideOpen = true }
             HorizontalDivider(color = colors.outline)
         }
-        // T-B1：原作の動きを既定にし、前の動きはここで戻せる。
-        ftutterSection("従来の動き")
-        item(key = "legacy-menus") {
-            FtutterCheckSetting(FTUTTER_LEGACY_MENUS_LABEL, FTUTTER_LEGACY_MENUS_KEY, false, preferences, save, note = FTUTTER_LEGACY_MENUS_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_POPUPS_LABEL, FTUTTER_LEGACY_POPUPS_KEY, false, preferences, save, note = FTUTTER_LEGACY_POPUPS_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_POST_DIALOG_LABEL, FTUTTER_LEGACY_POST_DIALOG_KEY, false, preferences, save, note = FTUTTER_LEGACY_POST_DIALOG_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_THREAD_LOOK_LABEL, FTUTTER_LEGACY_THREAD_LOOK_KEY, false, preferences, save, note = FTUTTER_LEGACY_THREAD_LOOK_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_BOARDS_LABEL, FTUTTER_LEGACY_BOARDS_KEY, false, preferences, save, note = FTUTTER_LEGACY_BOARDS_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_CATALOG_PRESS_LABEL, FTUTTER_LEGACY_CATALOG_PRESS_KEY, false, preferences, save, note = FTUTTER_LEGACY_CATALOG_PRESS_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_DEL_CONFIRM_LABEL, FTUTTER_LEGACY_DEL_CONFIRM_KEY, false, preferences, save, note = FTUTTER_LEGACY_DEL_CONFIRM_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_KEEP_ON_FAILURE_LABEL, FTUTTER_LEGACY_KEEP_ON_FAILURE_KEY, false, preferences, save, note = FTUTTER_LEGACY_KEEP_ON_FAILURE_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_POST_BOXES_LABEL, FTUTTER_LEGACY_POST_BOXES_KEY, false, preferences, save, note = FTUTTER_LEGACY_POST_BOXES_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_REMOTE_NOTICE_LABEL, FTUTTER_LEGACY_REMOTE_NOTICE_KEY, false, preferences, save, note = FTUTTER_LEGACY_REMOTE_NOTICE_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_FALLEN_LABEL, FTUTTER_LEGACY_FALLEN_KEY, false, preferences, save, note = FTUTTER_LEGACY_FALLEN_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_GALLERY_SQUARE_LABEL, FTUTTER_LEGACY_GALLERY_SQUARE_KEY, false, preferences, save, note = FTUTTER_LEGACY_GALLERY_SQUARE_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_DIALOGS_LABEL, FTUTTER_LEGACY_DIALOGS_KEY, false, preferences, save, note = FTUTTER_LEGACY_DIALOGS_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_VIEWER_LABEL, FTUTTER_LEGACY_VIEWER_KEY, false, preferences, save, note = FTUTTER_LEGACY_VIEWER_NOTE)
-            FtutterCheckSetting(FTUTTER_LEGACY_TWO_PANE_EMPTY_LABEL, FTUTTER_LEGACY_TWO_PANE_EMPTY_KEY, false, preferences, save, note = FTUTTER_LEGACY_TWO_PANE_EMPTY_NOTE)
-        }
     }
     CompatAppStateSettingDialogs(stateStore, appStateDialog, appState) { appStateDialog = null }
     if (postMenuHideOpen) {
@@ -273,7 +254,7 @@ internal fun FtutterWatcherScreen(
     val colors = LocalFtutterColors.current
     val scope = rememberCoroutineScope()
     val watcher = remember(store) { CompatWatcherRepository(store) }
-    val preferences by store.preferences.collectAsState(emptyMap())
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
     val slots = remember(preferences) { futaberWatchResultSlots(preferences) }
     var results by remember { mutableStateOf<List<CompatWatchResult>?>(null) }
     var managerOpen by remember { mutableStateOf(false) }
@@ -287,7 +268,7 @@ internal fun FtutterWatcherScreen(
             onDismiss = { clearAllOpen = false }
         ) {
             clearAllOpen = false
-            scope.launch { runCatching { watcher.deleteAll() } }
+            scope.launch { val _ = runCatching { watcher.deleteAll() } }
         }
     }
     LaunchedEffect(slots) {
@@ -327,7 +308,7 @@ internal fun FtutterWatcherScreen(
                         Text(result.history.title.ifBlank { "(無題)" }, color = colors.text, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(futaberWatchSubtitle(result, board != null), color = colors.text, fontSize = 12.sp)
                     }
-                    TextButton(onClick = { scope.launch { runCatching { watcher.delete(result.history.canonicalUrl) } } }) {
+                    TextButton(onClick = { scope.launch { val _ = runCatching { watcher.delete(result.history.canonicalUrl) } } }) {
                         Text("削除", color = colors.text, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -337,7 +318,7 @@ internal fun FtutterWatcherScreen(
     }
     if (managerOpen) {
         // 巡回は共有ストアの板を調べるので、このモードの板を取り込んでおく（ふたばー風と同じ）。
-        LaunchedEffect(boards) { runCatching { store.importModernBoards(boards) } }
+        LaunchedEffect(boards) { val _ = runCatching { store.importModernBoards(boards) } }
         androidx.compose.runtime.CompositionLocalProvider(LocalCompatibilityPalette provides ftutterMediaPalette(colors)) {
             CompatWatcherManager(
                 store = store,
@@ -380,7 +361,7 @@ internal fun FtutterArchiveSearchButton(query: String, onClick: () -> Unit, modi
 internal fun FtutterArchiveSearchSheet(
     query: String,
     board: BoardSummary,
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     onOpen: (CatalogItem) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -563,10 +544,10 @@ internal fun ftutterAiItemKeys(rows: List<FtutterRow>, posts: List<com.valoser.f
 /** Plan B9: the shared tab limit; lowering it says how many tabs would close and asks first. */
 @Composable
 private fun FtutterTabLimitSetting(store: CompatibilityStore, preferences: Map<String, String>, save: (String, String) -> Unit) {
-    val tabs by store.tabs.collectAsState(emptyList())
-    val boards by store.boards.collectAsState(emptyList())
-    val workspace by store.workspace.collectAsState(com.valoser.futacha.shared.compat.CompatWorkspaceRecord())
-    val views by store.tabViews.collectAsState(emptyList())
+    val tabs by store.tabs.collectAsStateWithLifecycle(emptyList())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
+    val workspace by store.workspace.collectAsStateWithLifecycle(com.valoser.futacha.shared.compat.CompatWorkspaceRecord())
+    val views by store.tabViews.collectAsStateWithLifecycle(emptyList())
     val current = com.valoser.futacha.shared.compat.compatSharedTabLimit(preferences)
     val floor = com.valoser.futacha.shared.compat.compatTabLimitFloor(tabs)
     FtutterSliderSetting(

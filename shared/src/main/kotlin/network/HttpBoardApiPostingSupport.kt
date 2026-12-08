@@ -3,11 +3,9 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.util.sanitizeForShiftJis
-import io.ktor.client.request.forms.FormBuilder
-import io.ktor.client.request.forms.formData
-import io.ktor.http.ContentType
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
+import com.valoser.futacha.shared.network.http.MultipartPart
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.web.HttpHeaders
 
 private const val DEFAULT_UPLOAD_FILE_NAME = "upload.bin"
 private const val SHIFT_JIS_TEXT_MIME = "text/plain; charset=Shift_JIS"
@@ -76,7 +74,7 @@ internal fun buildHttpBoardApiPostFormData(
     postingConfig: HttpBoardApiPostingConfig,
     forceAjaxResponse: Boolean = false,
     handwriting: Boolean = false
-) = formData {
+): List<MultipartPart> = buildList {
     if (postingConfig.fromFallback || postingConfig.hashValue.isNullOrBlank()) {
         throw NetworkException("投稿フォームの必須情報が不足しているため送信していません")
     }
@@ -93,7 +91,7 @@ internal fun buildHttpBoardApiPostFormData(
         val extension = imageFileName.orEmpty().substringAfterLast('.', "").lowercase()
         if (extension !in postingConfig.supportedExtensions) throw NetworkException("この投稿先では指定された添付形式を利用できません")
     }
-    if (drawing && !isHttpBoardApiHandwritingPng(imageFile!!)) throw NetworkException("お手書き画像は344×135のPNGで指定してください")
+    if (drawing && !isHttpBoardApiHandwritingPng(imageFile)) throw NetworkException("お手書き画像は344×135のPNGで指定してください")
     if (hasField("guid")) appendHttpBoardApiAsciiField("guid", "on")
     appendHttpBoardApiAsciiField("mode", "regist")
     appendHttpBoardApiAsciiField(
@@ -110,8 +108,8 @@ internal fun buildHttpBoardApiPostFormData(
         if (hasField(field)) appendHttpBoardApiAsciiField(field, postingConfig.environment[field]
             ?: when(field) { "js" -> "off"; "ptua" -> postingConfig.ptuaValue.orEmpty(); else -> "" })
     }
-    if (hasField("baseform")) appendHttpBoardApiAsciiField("baseform", if (drawing) kotlin.io.encoding.Base64.Default.encode(imageFile!!) else "")
-    appendHttpBoardApiAsciiField("hash", postingConfig.hashValue!!)
+    if (hasField("baseform")) appendHttpBoardApiAsciiField("baseform", if (drawing) kotlin.io.encoding.Base64.Default.encode(imageFile) else "")
+    appendHttpBoardApiAsciiField("hash", postingConfig.hashValue)
     threadId?.let {
         appendHttpBoardApiAsciiField("resto", it)
         appendHttpBoardApiAsciiField("responsemode", "ajax")
@@ -128,43 +126,34 @@ internal fun buildHttpBoardApiPostFormData(
         if (fileData.isEmpty()) {
             Logger.w(logTag, "imageFile is unexpectedly null or empty when attachImage is true")
         }
-        append(
+        add(MultipartPart.Binary(
             "upfile",
             fileData,
-            Headers.build {
-                append(
-                    HttpHeaders.ContentDisposition,
-                    """filename="$safeName""""
-                )
-                append(
-                    HttpHeaders.ContentType,
-                    guessHttpBoardApiMediaContentType(
-                        fileName = safeName,
-                        webpContentType = WEBP_CONTENT_TYPE,
-                        webmContentType = WEBM_CONTENT_TYPE,
-                        bmpContentType = BMP_CONTENT_TYPE,
-                        mp4ContentType = MP4_CONTENT_TYPE
-                    ).toString()
-                )
-            }
-        )
+            listOf(
+                HttpHeaders.ContentDisposition to """filename="$safeName"""",
+                HttpHeaders.ContentType to guessHttpBoardApiMediaContentType(
+                    fileName = safeName,
+                    webpContentType = WEBP_CONTENT_TYPE,
+                    webmContentType = WEBM_CONTENT_TYPE,
+                    bmpContentType = BMP_CONTENT_TYPE,
+                    mp4ContentType = MP4_CONTENT_TYPE
+                ).toString(),
+            )
+        ))
     } else if (hasField("upfile")) {
-        if (!drawing && hasField("textonly")) append("textonly", "on")
-        append(
+        if (!drawing && hasField("textonly")) add(MultipartPart.Text("textonly", "on"))
+        add(MultipartPart.Binary(
             "upfile",
             ByteArray(0),
-            Headers.build {
-                append(
-                    HttpHeaders.ContentDisposition,
-                    "filename=\"\""
-                )
-                append(HttpHeaders.ContentType, ContentType.Application.OctetStream.toString())
-            }
-        )
+            listOf(
+                HttpHeaders.ContentDisposition to "filename=\"\"",
+                HttpHeaders.ContentType to ContentType.Application.OctetStream.toString(),
+            )
+        ))
     }
 }
 
-private fun FormBuilder.appendHttpBoardApiTextField(
+private fun MutableList<MultipartPart>.appendHttpBoardApiTextField(
     logTag: String,
     name: String,
     value: String,
@@ -188,23 +177,11 @@ private fun FormBuilder.appendHttpBoardApiTextField(
         HttpBoardApiPostEncoding.SHIFT_JIS -> TextEncoding.encodeToShiftJis(normalizedValue) to SHIFT_JIS_TEXT_MIME
         HttpBoardApiPostEncoding.UTF8 -> normalizedValue.encodeToByteArray() to UTF8_TEXT_MIME
     }
-    append(
-        name,
-        bytes,
-        Headers.build {
-            append(HttpHeaders.ContentType, contentType)
-        }
-    )
+    add(MultipartPart.Binary(name, bytes, listOf(HttpHeaders.ContentType to contentType)))
 }
 
-private fun FormBuilder.appendHttpBoardApiAsciiField(name: String, value: String) {
-    append(
-        name,
-        value,
-        Headers.build {
-            append(HttpHeaders.ContentType, ASCII_TEXT_MIME)
-        }
-    )
+private fun MutableList<MultipartPart>.appendHttpBoardApiAsciiField(name: String, value: String) {
+    add(MultipartPart.Text(name, value, listOf(HttpHeaders.ContentType to ASCII_TEXT_MIME)))
 }
 
 internal fun isHttpBoardApiHandwritingPng(bytes: ByteArray): Boolean {

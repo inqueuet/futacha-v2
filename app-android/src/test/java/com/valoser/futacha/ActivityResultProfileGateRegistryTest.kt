@@ -26,9 +26,24 @@ class ActivityResultProfileGateRegistryTest {
             rawComposeLaunchers
         )
 
+        // Gemini 12-07 r2 R2-H5: MainActivity only watches every result start and return (a held icon change waits for
+        // them); those overrides pass each call straight to super and are the only use allowed. They launch nothing.
+        val observingOverrides = listOf(
+            "override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {",
+            "super.startActivityForResult(intent, requestCode, options)",
+            "override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {",
+            "super.onActivityResult(requestCode, resultCode, data)",
+        )
+        val main = File(root, "app-android/src/main/java/com/valoser/futacha/MainActivity.kt")
+        observingOverrides.forEach { line ->
+            assertEquals("MainActivity's observing override: $line", 1, main.readText().split(line).size - 1)
+        }
+        fun textOf(file: File): String = file.readText().let { text ->
+            if (file.canonicalFile == main.canonicalFile) observingOverrides.fold(text) { rest, line -> rest.replace(line, "") } else text
+        }
         val forbiddenLegacyCalls = listOf("registerForActivityResult(", "startActivityForResult(", "onActivityResult(")
         forbiddenLegacyCalls.forEach { call ->
-            val offenders = sourceFiles.filter { call in it.readText() }
+            val offenders = sourceFiles.filter { call in textOf(it) }
                 .map { it.relativeTo(root).invariantSeparatorsPath }
             assertTrue("Legacy Activity Result API $call found in $offenders", offenders.isEmpty())
         }

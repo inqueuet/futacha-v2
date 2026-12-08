@@ -61,6 +61,50 @@ class PromptMediaSourceTest {
         }
     }
 
+    /**
+     * Audit 1 (the 9-8 qualityGate timeout of the test above): the gate watcher saw the initial OFF,
+     * was delayed, and only then dropped the read started after ON, so its result never arrived.
+     */
+    @Test fun aStaleOffSeenBeforeOnDoesNotDropWorkStartedAfterOn(): Unit = runBlocking {
+        fixture { store, _ ->
+            val gate = MediaFeatureGate()
+            val offSeen = CompletableDeferred<Unit>(); val resume = CompletableDeferred<Unit>()
+            val url = "/saved/original.png"
+            val source = PromptMediaSource(
+                store, gate,
+                readLocalMetadata = { result("local") },
+                afterOffSeenForTest = { offSeen.complete(Unit); resume.await() }
+            )
+            try {
+                offSeen.await()
+                gate.update(on)
+                source.inspectCached(url)
+                source.changes.first { source.metadata(url) != null }
+                resume.complete(Unit)
+                // Give a stale OFF time to land (a slow run can only miss the bug, never fail falsely).
+                delay(200)
+                assertEquals("local", source.metadata(url)?.candidates?.single()?.positive)
+            } finally { resume.complete(Unit); source.close() }
+        }
+    }
+
+    /** Audit 3: an OFF→ON the gate watcher sees only as ON still drops the results from before the OFF. */
+    @Test fun aQuickOffOnDropsTheEarlierResult(): Unit = runBlocking {
+        fixture { store, _ ->
+            val gate = MediaFeatureGate().apply { update(on) }
+            val reads = AtomicInteger(); val url = "/saved/original.png"
+            val source = PromptMediaSource(store, gate, readLocalMetadata = { result("local${reads.incrementAndGet()}") })
+            try {
+                source.inspectCached(url)
+                source.changes.first { source.metadata(url) != null }
+                gate.update(MediaFeatureSettings.Disabled); gate.update(on)
+                assertNull(source.metadata(url))
+                source.inspectCached(url)
+                source.changes.first { source.metadata(url)?.candidates?.single()?.positive == "local2" }
+            } finally { source.close() }
+        }
+    }
+
     @Test fun disablingLocalPromptCancelsTheReaderAndDropsItsResult(): Unit = runBlocking {
         fixture { store, downloads ->
             val gate = MediaFeatureGate().apply { update(on) }

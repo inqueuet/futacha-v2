@@ -30,9 +30,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.compat.AimogeAvailability
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.network.aimoge.createAimogeHttpClient
+import com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
-import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
 import com.valoser.futacha.shared.repo.aimoge.aimogeBoardChoices
 import com.valoser.futacha.shared.repo.aimoge.aimogeInitialChecks
 import com.valoser.futacha.shared.repo.aimoge.aimogeR18Checked
@@ -68,10 +67,7 @@ fun AimogeAddBoardsDialog(
         choices = null
         confirmR18 = null
         try {
-            val all = loadBoards?.invoke() ?: kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.io) {
-                val repository = AimogeBoardRepository.owningClient({ createAimogeHttpClient(appVersion = "") })
-                try { repository.boards() } finally { repository.close() }
-            }
+            val all = loadBoards?.invoke() ?: loadAimogeBoardsShared()
             AimogeBoardIcons.learnAndSave(store, all)
             val offered = aimogeBoardChoices(all, registeredUrls)
             choices = offered.distinctBy { it.url }

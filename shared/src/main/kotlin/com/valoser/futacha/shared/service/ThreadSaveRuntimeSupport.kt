@@ -54,7 +54,7 @@ private class ThreadSaveLruCache<K, V>(private val maxSize: Int) : MutableMap<K,
         while (backing.size > maxSize) {
             val iterator = backing.entries.iterator()
             if (!iterator.hasNext()) return
-            iterator.next()
+            val _ = iterator.next()
             iterator.remove()
         }
     }

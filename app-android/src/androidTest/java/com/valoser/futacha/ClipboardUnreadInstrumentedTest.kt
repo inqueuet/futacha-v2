@@ -35,7 +35,7 @@ class ClipboardUnreadInstrumentedTest {
     private val url = "${boardUrl}res/123.htm"
     private val board = CompatBoard("clipboard-board", "may", boardUrl, boardUrl, 0)
     private val tab = CompatTab("clipboard-tab", url, url, board.key, "may", "123", "CLIPBOARD", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
-    private var chosen by mutableStateOf<ImageData?>(null)
+    private var chosen by mutableStateOf<com.valoser.futacha.shared.util.SanitizedAttachment?>(null)
     private var oldClip: ClipData? = null
     private val clipboard get() = rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     @Before fun setup() {
@@ -70,7 +70,7 @@ class ClipboardUnreadInstrumentedTest {
             ThreadFormDialog(title = "返信", subtitle = null, attachmentPickerPreference = AttachmentPickerPreference.MEDIA,
                 preferredFileManagerPackage = null, emailPresets = emptyList(), comment = "keep body", onCommentChange = {},
                 name = "", onNameChange = {}, email = "", onEmailChange = {}, subject = "", onSubjectChange = {},
-                password = "key", onPasswordChange = {}, selectedImage = chosen, onImageSelected = { chosen = it },
+                password = "key", onPasswordChange = {}, selectedImage = chosen, onImageSelected = { chosen = it }, pendingInput = null, onPendingInputChange = {},
                 onDismiss = {}, onSubmit = { error("Must not post") }, onClear = {}, isSubmitEnabled = canSubmit,
                 sendDescription = "送信", boardUrl = replyBoard, isReply = true)
         } } }
@@ -126,10 +126,10 @@ class ClipboardUnreadInstrumentedTest {
         runBlocking { fs.deleteRecursively(draft.attachmentUri!!) }
     }
     @Test fun bothModesExposeReadableNewReplyBadges() {
-        rule.setContent { MaterialTheme { Column {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides loader) { MaterialTheme { Column {
             CatalogNewRepliesBadge(5)
             CompatThreadMetadataRow(tab.copy(replyCount = 15, checkedReplyCount = 10), {}, {})
-        } } }
+        } } } }
         rule.onAllNodesWithText("新着 5").assertCountEquals(2)
         rule.onAllNodesWithContentDescription("新着レス5件", useUnmergedTree = true).assertCountEquals(2)
     }

@@ -43,7 +43,7 @@ internal suspend fun ftutterSaveMediaBatch(
         runProtectedThreadSave(title, progress) {
             withContext(fileSystem.saveBatchContext()) {
                 urls.forEachIndexed { i, url ->
-                    service.saveMedia(url, boardKey, threadKey, baseSaveLocation = location,
+                    val _ = service.saveMedia(url, boardKey, threadKey, baseSaveLocation = location,
                         storageDirectoryOverride = "", useTypeSubdirectory = false).fold(
                         onSuccess = { saved++ },
                         onFailure = { if (it is MediaSaveDestinationException) throw it; failed++ }

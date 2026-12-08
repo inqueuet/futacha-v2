@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:dist="http://schemas.android.com/apk/distribution"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <dist:module dist:title="@string/feature_ai_title">
+        <dist:delivery>
+            <dist:on-demand />
+        </dist:delivery>
+        <!-- The GitHub reference app (bundletool universal) carry it in the base reference app. -->
+        <dist:fusing dist:include="true" />
+    </dist:module>
+
+    <!-- ONNX Runtime's telemetry SDK brings the Advertising ID permission; a feature's permissions join the app's, so
+         keep it out here as the base does. -->
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID"
+        tools:node="remove" />
+
+    <application>
+        <!-- 11-7 (N-2): the same removal as in the base, here too. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            android:exported="false"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
+    </application>
+</manifest>

@@ -1,20 +1,29 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HOP_FINAL_URL_HEADER
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.RetryOwner
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.head
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Parameters
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Parameters
 import kotlinx.coroutines.CancellationException
 
-class HttpBoardApi(
-    private val client: HttpClient
+/**
+ * The Futaba board API over the app's port (10-7b: in the app `NetworkServices.futabaHttp`). [postingBrowser] runs the
+ * official pre-submit script (Android); [onClose] lets go of a port this instance owns (nothing for the shared one).
+ */
+class HttpBoardApi internal constructor(
+    private val client: FutachaHttp,
+    private val postingBrowser: PostingBrowser?,
+    private val onClose: () -> Unit
 ) : BoardApi, AutoCloseable {
+    constructor(client: FutachaHttp, onClose: () -> Unit = {}) : this(client, null, onClose)
+
     private data class TextFetch(
         val url: String,
         val referer: String?,
@@ -94,7 +103,7 @@ class HttpBoardApi(
         private const val HELPER_REQUEST_MAX_ATTEMPTS = 1
     }
 
-    private suspend fun readResponseBodyAsString(response: HttpResponse): String {
+    private suspend fun readResponseBodyAsString(response: HttpResponseView): String {
         return readHttpBoardApiResponseBodyAsString(
             response = response,
             maxBytes = MAX_RESPONSE_SIZE,
@@ -105,7 +114,7 @@ class HttpBoardApi(
         )
     }
 
-    private suspend fun readPostingConfigPrefix(response: HttpResponse): String {
+    private suspend fun readPostingConfigPrefix(response: HttpResponseView): String {
         return readHttpBoardApiResponsePrefixAsString(
             response = response,
             maxBytes = POSTING_CONFIG_PREFIX_MAX_BYTES,
@@ -116,7 +125,7 @@ class HttpBoardApi(
         )
     }
 
-    private suspend fun readResponseHeadAsString(response: HttpResponse, maxLines: Int): String {
+    private suspend fun readResponseHeadAsString(response: HttpResponseView, maxLines: Int): String {
         return readHttpBoardApiResponseHeadAsString(
             response = response,
             maxLines = maxLines,
@@ -273,19 +282,9 @@ class HttpBoardApi(
 
     override suspend fun probeThreadExists(threadUrl: String): Boolean {
         return try {
-            client.head(threadUrl) {
-                // A failed probe is simply repeated on the next run; the client's own
-                // retries (up to 3 x 75 s on Android) only burn the background budget.
-                attributes.put(HigherLayerRetryManaged, true)
-                headers[HttpHeaders.UserAgent] = DEFAULT_USER_AGENT
-                headers[HttpHeaders.Accept] = "*/*"
-                headers[HttpHeaders.AcceptLanguage] = DEFAULT_ACCEPT_LANGUAGE
-                headers[HttpHeaders.CacheControl] = "no-cache"
-                headers[HttpHeaders.Pragma] = "no-cache"
-                resolveHttpBoardApiRefererBaseFromThreadUrl(threadUrl)?.let { referer ->
-                    headers[HttpHeaders.Referrer] = referer
-                }
-            }.status.isSuccess()
+            // A failed probe is simply repeated on the next run; the client's own
+            // retries (up to 3 x 75 s on Android) only burn the background budget.
+            client.execute(probeRequest(threadUrl)) { it.status in 200..299 }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -293,21 +292,24 @@ class HttpBoardApi(
         }
     }
 
+    private fun probeRequest(threadUrl: String) = HttpRequestSpec(
+        HttpMethodName.HEAD, threadUrl,
+        headers = buildList {
+            add(HttpHeaders.UserAgent to DEFAULT_USER_AGENT)
+            add(HttpHeaders.Accept to "*/*")
+            add(HttpHeaders.AcceptLanguage to DEFAULT_ACCEPT_LANGUAGE)
+            add(HttpHeaders.CacheControl to "no-cache")
+            add(HttpHeaders.Pragma to "no-cache")
+            resolveHttpBoardApiRefererBaseFromThreadUrl(threadUrl)?.let { add(HttpHeaders.Referrer to it) }
+        },
+        retry = RetryOwner.Caller,
+    )
+
     override suspend fun probeThreadGone(threadUrl: String): Boolean {
         return try {
-            client.head(threadUrl) {
-                // Same as probeThreadExists: an inconclusive probe keeps the entry and is
-                // repeated later, so platform retries would only delay the caller.
-                attributes.put(HigherLayerRetryManaged, true)
-                headers[HttpHeaders.UserAgent] = DEFAULT_USER_AGENT
-                headers[HttpHeaders.Accept] = "*/*"
-                headers[HttpHeaders.AcceptLanguage] = DEFAULT_ACCEPT_LANGUAGE
-                headers[HttpHeaders.CacheControl] = "no-cache"
-                headers[HttpHeaders.Pragma] = "no-cache"
-                resolveHttpBoardApiRefererBaseFromThreadUrl(threadUrl)?.let { referer ->
-                    headers[HttpHeaders.Referrer] = referer
-                }
-            }.status.value in setOf(404, 410)
+            // Same as probeThreadExists: an inconclusive probe keeps the entry and is
+            // repeated later, so platform retries would only delay the caller.
+            client.execute(probeRequest(threadUrl)) { it.status in setOf(404, 410) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -329,22 +331,25 @@ class HttpBoardApi(
         val url = "$siteRoot/sd.php?$boardSlug.$sanitizedPostId"
         val referer = BoardUrlResolver.resolveThreadUrl(board, threadId)
         return try {
-            client.prepareGet(url) {
-                // A vote is a GET but not idempotent: a replay after a lost response
-                // can count twice. Opt out of the platform's automatic GET retries;
-                // nothing above retries a vote either, the user can simply tap again.
-                attributes.put(HigherLayerRetryManaged, true)
-                headers[HttpHeaders.UserAgent] = DEFAULT_USER_AGENT
-                headers[HttpHeaders.Accept] = "*/*"
-                headers[HttpHeaders.AcceptLanguage] = DEFAULT_ACCEPT_LANGUAGE
-                headers[HttpHeaders.CacheControl] = "no-cache"
-                headers[HttpHeaders.Pragma] = "no-cache"
-                headers[HttpHeaders.Referrer] = referer
-            }.execute { response ->
-                if (!response.status.isSuccess()) {
+            // A vote is a GET but not idempotent: a replay after a lost response
+            // can count twice. Opt out of the platform's automatic GET retries;
+            // nothing above retries a vote either, the user can simply tap again.
+            client.execute(HttpRequestSpec(
+                HttpMethodName.GET, url,
+                headers = listOf(
+                    HttpHeaders.UserAgent to DEFAULT_USER_AGENT,
+                    HttpHeaders.Accept to "*/*",
+                    HttpHeaders.AcceptLanguage to DEFAULT_ACCEPT_LANGUAGE,
+                    HttpHeaders.CacheControl to "no-cache",
+                    HttpHeaders.Pragma to "no-cache",
+                    HttpHeaders.Referrer to referer,
+                ),
+                retry = RetryOwner.Caller,
+            )) { response ->
+                if (response.status !in 200..299) {
                     val detail = readSmallResponseSummary(response)
                     val suffix = detail?.let { ": $it" }.orEmpty()
-                    throw NetworkException("そうだね投票に失敗しました (HTTP ${response.status.value}$suffix)", statusCode = response.status.value)
+                    throw NetworkException("そうだね投票に失敗しました (HTTP ${response.status}$suffix)", statusCode = response.status)
                 }
                 // A 2xx whose body cannot be read may already have counted the vote:
                 // say so instead of a failure that invites another tap (L83).
@@ -369,7 +374,7 @@ class HttpBoardApi(
         }
     }
 
-    private suspend fun readSmallResponseSummary(response: HttpResponse): String? {
+    private suspend fun readSmallResponseSummary(response: HttpResponseView): String? {
         return readSmallHttpBoardApiResponseSummary(
             response = response,
             responseReadBufferBytes = RESPONSE_READ_BUFFER_BYTES,
@@ -380,7 +385,7 @@ class HttpBoardApi(
     }
 
     /** Throws when the body cannot be read; deletions and votes must tell that from an empty body (L83). */
-    private suspend fun readSmallResponseBody(response: HttpResponse): String {
+    private suspend fun readSmallResponseBody(response: HttpResponseView): String {
         return readSmallHttpBoardApiResponseBodyOrThrow(
             response = response,
             responseReadBufferBytes = RESPONSE_READ_BUFFER_BYTES,
@@ -455,7 +460,7 @@ class HttpBoardApi(
             if (!boardBase.endsWith("/")) append('/')
             append("futaba.php?guid=on")
         }
-        val browser = client.attributes.getOrNull(PostingBrowserKey)
+        val browser = postingBrowser
         val (postingUserAgent, postingConfig) = try {
             withPostingPreparationReadRetry {
                 val agent = browser?.userAgent() ?: DEFAULT_USER_AGENT
@@ -493,7 +498,7 @@ class HttpBoardApi(
             accept = DEFAULT_ACCEPT,
             acceptLanguage = DEFAULT_ACCEPT_LANGUAGE
         ) { response ->
-            if (!response.status.isSuccess()) {
+            if (response.status !in 200..299) {
                 // The whole small body is kept for ふたったー風, which shows the server's answer as it came (T-B3).
                 val body = readSmallHttpBoardApiResponseBody(
                     response = response,
@@ -503,7 +508,7 @@ class HttpBoardApi(
                     responseTotalTimeoutMillis = RESPONSE_TOTAL_TIMEOUT_MILLIS
                 )
                 val detail = body?.let(::summarizeSmallHttpBoardApiResponseBody)
-                val prefix = "${submission.responseFailureLabel}に失敗しました (HTTP ${response.status.value})"
+                val prefix = "${submission.responseFailureLabel}に失敗しました (HTTP ${response.status})"
                 detail?.let {
                     logHttpBoardApiPostingFailureClassification(
                         logTag = TAG,
@@ -534,7 +539,7 @@ class HttpBoardApi(
                 mode = submission.responseMode,
                 responseBody = responseBody,
                 logTag = TAG,
-                redirectedRequestUrl = response.call.request.url.toString().takeIf { it != url }
+                redirectedRequestUrl = (response.headers[HOP_FINAL_URL_HEADER] ?: response.finalUrl).takeIf { it != url }
             )
         }
     }
@@ -561,7 +566,7 @@ class HttpBoardApi(
     }
 
     /** A refused answer as it came (null when it cannot be read), for [NetworkException.serverBody] (M87). */
-    private suspend fun readRefusedResponseBody(response: HttpResponse): String? =
+    private suspend fun readRefusedResponseBody(response: HttpResponseView): String? =
         readSmallHttpBoardApiResponseBody(
             response = response,
             responseReadBufferBytes = RESPONSE_READ_BUFFER_BYTES,
@@ -677,10 +682,8 @@ class HttpBoardApi(
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? {
         return submitPost(
             PostSubmission(
@@ -691,10 +694,10 @@ class HttpBoardApi(
                 subject = subject,
                 comment = comment,
                 password = password,
-                imageFile = imageFile,
-                imageFileName = imageFileName,
+                imageFile = attachment?.bytes,
+                imageFileName = attachment?.fileName,
                 textOnly = textOnly,
-                handwriting = handwriting,
+                handwriting = attachment?.isHandwriting == true,
                 responseMode = HttpBoardApiPostResponseMode.CREATE_THREAD,
                 requestFailureMessage = "Failed to create thread",
                 responseFailureLabel = "スレッド作成",
@@ -711,10 +714,8 @@ class HttpBoardApi(
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? {
         return submitPost(
             PostSubmission(
@@ -725,10 +726,10 @@ class HttpBoardApi(
                 subject = subject,
                 comment = comment,
                 password = password,
-                imageFile = imageFile,
-                imageFileName = imageFileName,
+                imageFile = attachment?.bytes,
+                imageFileName = attachment?.fileName,
                 textOnly = textOnly,
-                handwriting = handwriting,
+                handwriting = attachment?.isHandwriting == true,
                 responseMode = HttpBoardApiPostResponseMode.REPLY,
                 requestFailureMessage = "Failed to reply to thread",
                 responseFailureLabel = "返信"
@@ -765,6 +766,6 @@ class HttpBoardApi(
     }
 
     override fun close() {
-        client.close()
+        onClose()
     }
 }

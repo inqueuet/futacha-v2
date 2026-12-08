@@ -459,7 +459,7 @@ class OriginalMediaStore(
                             }
                         }
                     } catch (failure: Throwable) {
-                        runCatching { editor.abort() }
+                        val _ = runCatching { editor.abort() }
                         val failedAsset = pending
                         val ownedRevision = failedAsset == null || pendingOwned
                         pending = null
@@ -665,7 +665,7 @@ class OriginalMediaStore(
         cacheClosed = true
         cleanupScope.launch {
             try {
-                if (cache.isActive || cache.isCompleted) runCatching { cache.await().shutdown() }
+                if (cache.isActive || cache.isCompleted) { val _ = runCatching { cache.await().shutdown() } }
             } finally {
                 scope.cancel()
                 shutdown.complete(Unit)

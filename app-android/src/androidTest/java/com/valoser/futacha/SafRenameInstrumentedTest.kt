@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
@@ -10,11 +12,6 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.service.SingleMediaSaveService
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.headersOf
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -71,8 +68,8 @@ class SafRenameInstrumentedTest {
     /** L71: a single save at the folder's root asks for its own name, not for every file already there. */
     @Test fun singleRootSaveDoesNotScanTheWholeFolder() = runBlocking<Unit> {
         val payload = byteArrayOf(7, 8, 9)
-        HttpClient(MockEngine { respond(payload, headers = headersOf(HttpHeaders.ContentLength, "3")) }).use { client ->
-            val saver = SingleMediaSaveService(client, fs)
+        FakeHttp(HttpStack.OkHttp) { respond(payload, headers = mapOf("Content-Length" to "3")) }.use { client ->
+            val saver = SingleMediaSaveService(client.http, fs)
             suspend fun measure(rows: Int): Pair<Int, Int> {
                 context.contentResolver.call(control, "seed", rows.toString(), null)
                 context.contentResolver.call(control, "resetCounts", null, null)

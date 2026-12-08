@@ -1,13 +1,12 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.RetryOwner
 import com.valoser.futacha.shared.util.TextEncoding
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Url
-import io.ktor.http.isSuccess
-import io.ktor.util.AttributeKey
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
@@ -18,10 +17,12 @@ internal interface PostingBrowser {
     suspend fun userAgent(): String
     suspend fun evaluate(pageUrl: String, html: String, script: String): String
 }
-internal val PostingBrowserKey = AttributeKey<PostingBrowser>("FutabaPostingBrowser")
+
+/** The same browser bound to the Futaba port the screens hold (10-7c), in place of the Ktor client's attribute. */
+internal val PostingBrowserAttribute = com.valoser.futacha.shared.network.http.FutachaHttpAttributeKey<PostingBrowser>("FutabaPostingBrowser")
 
 internal suspend fun prepareOfficialPostingEnvironment(
-    client: HttpClient,
+    client: FutachaHttp,
     browser: PostingBrowser,
     pageUrl: String,
     config: HttpBoardApiPostingConfig,
@@ -37,15 +38,18 @@ internal suspend fun prepareOfficialPostingEnvironment(
         throw NetworkException("http の板では公式の送信前処理を行えないため送信していません。板のアドレスを https にしてください")
     }
     suspend fun script(path: String): String {
-        return client.prepareGet("https://${url.host}$path") {
-            attributes.put(HigherLayerRetryManaged, true)
-            header(HttpHeaders.UserAgent, userAgent)
-            header(HttpHeaders.Referrer, pageUrl)
-            header(HttpHeaders.CacheControl, "no-cache")
-        }.execute { response ->
-            if (!response.status.isSuccess()) throw NetworkException("投稿の準備情報を取得できないため送信していません")
+        return client.execute(HttpRequestSpec(
+            HttpMethodName.GET, "https://${url.host}$path",
+            headers = listOf(
+                HttpHeaders.UserAgent to userAgent,
+                HttpHeaders.Referrer to pageUrl,
+                HttpHeaders.CacheControl to "no-cache",
+            ),
+            retry = RetryOwner.Caller,
+        )) { response ->
+            if (response.status !in 200..299) throw NetworkException("投稿の準備情報を取得できないため送信していません")
             val bytes = readHttpBoardApiResponseBytesWithLimit(
-                response, maxBytes = 512 * 1024, responseReadBufferBytes = 8192,
+                response.boundedReader(), maxBytes = 512 * 1024, responseReadBufferBytes = 8192,
                 maxZeroReadRetries = 8, zeroReadBackoffMillis = 10, responseTotalTimeoutMillis = 15_000
             )
             TextEncoding.decodeToString(bytes, response.headers[HttpHeaders.ContentType])
@@ -88,7 +92,7 @@ internal suspend fun prepareOfficialPostingEnvironment(
  * Environment values for hosts that have no WebView to run the official pre-submit script (Desktop/JVM).
  * These are the values every platform sent before the 12.4 official pre-processing: `js=on`, a client
  * timestamp for `pthc`, empty `pthb`/`pthd`, a fixed screen spec and the `ptua` the live form handed out.
- * Android/iOS never use this: they set [PostingBrowserKey] and run the official script instead.
+ * Android/iOS never use this: they bind [PostingBrowserAttribute] and run the official script instead.
  */
 @OptIn(ExperimentalTime::class)
 internal fun applyLegacyPostingEnvironment(

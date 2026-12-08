@@ -231,12 +231,10 @@ class FtutterThreadSupportTest {
     fun theEndBandSaysFallenArchivedOrTheExpiry() {
         assertEquals(FtutterEndBand("19:54頃消えます", FtutterEndState.NORMAL), ftutterEndBand("19:54頃消えます", false, false))
         assertEquals(FtutterEndState.DANGER, ftutterEndBand("もうすぐ消えます", false, false).state)
-        // M23：原作の落ちた帯は「ここまで読んだ」と同じ地に赤い字。従来の動きは赤い地。
+        // M23：原作の落ちた帯は「ここまで読んだ」と同じ地に赤い字。
         assertEquals(FtutterEndBand("スレッドは落ちています", FtutterEndState.FALLEN), ftutterEndBand("x", true, false))
-        assertEquals(FtutterEndState.DANGER, ftutterEndBand("x", true, false, legacyFallen = true).state)
-        assertTrue(ftutterFallenBandsOnly(pageLoaded = false, fallen = true, legacy = false))
-        assertFalse(ftutterFallenBandsOnly(pageLoaded = true, fallen = true, legacy = false))
-        assertFalse(ftutterFallenBandsOnly(pageLoaded = false, fallen = true, legacy = true))
+        assertTrue(ftutterFallenBandsOnly(pageLoaded = false, fallen = true))
+        assertFalse(ftutterFallenBandsOnly(pageLoaded = true, fallen = true))
         assertEquals(FtutterEndState.ARCHIVED, ftutterEndBand("x", true, true).state)
         // 自動の過去ログ取得が空振りした時は帯で伝える。取れた後は「取得済み」。
         assertEquals(FTUTTER_ARCHIVE_MISSING_BAND, ftutterEndBand("x", true, false, archiveMissing = true).text)

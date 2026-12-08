@@ -1,0 +1,89 @@
+package com.valoser.futacha.shared.ui.board
+
+import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.model.SaveLocation
+import com.valoser.futacha.shared.model.SaveProgress
+import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.repository.InMemoryFileSystem
+import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** v1 review R-1c: a media-only save keeps the failed media, lists them, and a retry saves just those. */
+class FutachaMediaOnlyRetryTest {
+    private val page = ThreadPage("1", "b", null, null, (0..3).map {
+        Post(id = "$it", order = it, author = "", subject = "", timestamp = "", messageHtml = "",
+            imageUrl = "https://example.invalid/src/$it.jpg", thumbnailUrl = null)
+    })
+
+    /** 2.jpg fails until [healed] is set. */
+    private fun client(healed: AtomicBoolean, requested: MutableList<String>) = FakeHttp(HttpStack.OkHttp) { request ->
+        requested += request.encodedPath
+        if (request.encodedPath.endsWith("/2.jpg") && !healed.get()) respondError(503)
+        else {
+            val body = request.encodedPath.encodeToByteArray()
+            respond(body, headers = mapOf("Content-Length" to body.size.toString()))
+        }
+    }
+
+    @Test
+    fun folderSaveListsTheFailedMediaAndTheRetrySavesOnlyThem() = runBlocking {
+        val fs = InMemoryFileSystem()
+        val healed = AtomicBoolean(false)
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        client(healed, requested).use { client ->
+            val first = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.FOLDER, page, "b", "may", "test",
+                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null))
+            assertEquals(listOf("https://example.invalid/src/2.jpg"), first.failedUrls)
+            assertTrue("成功3件 / 失敗1件" in first.message, first.message)
+            assertTrue("保存できなかったメディア:\n・2.jpg" in first.message, first.message)
+
+            healed.set(true)
+            requested.clear()
+            val retry = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.FOLDER, page, "b", "may", "test",
+                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null),
+                onlyUrls = first.failedUrls, retryAttempt = 1)
+            assertEquals(listOf("/src/2.jpg"), requested.toList())
+            assertEquals(emptyList(), retry.failedUrls)
+            assertTrue("成功1件 / 失敗0件" in retry.message, retry.message)
+            val folder = buildCompatManualImageFolderName("may", "test", "1")
+            assertContentEquals("/src/2.jpg".encodeToByteArray(), fs.readBytes("manual/$folder/2.jpg").getOrThrow())
+        }
+    }
+
+    @Test
+    fun zipRetryWritesItsOwnArchiveAndKeepsTheFirst() = runBlocking {
+        val fs = InMemoryFileSystem()
+        val healed = AtomicBoolean(false)
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        client(healed, requested).use { client ->
+            val first = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.ZIP, page, "b", "may", "test",
+                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null))
+            assertEquals(listOf("https://example.invalid/src/2.jpg"), first.failedUrls)
+            assertTrue("保存できなかったメディア:\n・2.jpg" in first.message, first.message)
+            healed.set(true)
+            val retry = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.ZIP, page, "b", "may", "test",
+                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null),
+                onlyUrls = first.failedUrls, retryAttempt = 1)
+            assertTrue("b_1_retry1_media.zip を保存しました 成功1件 / 失敗0件" in retry.message, retry.message)
+            assertTrue(fs.exists("manual/b_1_media.zip"))
+            assertTrue(fs.exists("manual/b_1_retry1_media.zip"))
+        }
+    }
+
+    @Test
+    fun theFailedListNamesAFewAndCountsTheRest() {
+        assertEquals("", compatFailedMediaListNote(emptyList()))
+        val urls = (1..12).map { "https://may.2chan.net/b/src/$it.jpg?x=1" }
+        val note = compatFailedMediaListNote(urls)
+        assertTrue(note.startsWith("\n保存できなかったメディア:\n・1.jpg\n・2.jpg"), note)
+        assertTrue(note.endsWith("・10.jpg\nほか2件"), note)
+    }
+}

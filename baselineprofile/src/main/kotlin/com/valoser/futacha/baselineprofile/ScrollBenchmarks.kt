@@ -37,6 +37,7 @@ abstract class LargeThreadScrollBenchmark(private val profile: FutachaProfile) {
 
     @Test
     fun compilationBaselineProfile() {
+        var before = emptySet<Long>()
         rule.measureRepeated(
             packageName = TARGET_PACKAGE,
             metrics = listOf(FrameTimingMetric()),
@@ -46,9 +47,12 @@ abstract class LargeThreadScrollBenchmark(private val profile: FutachaProfile) {
             setupBlock = {
                 startActivityAndWait()
                 openTutorialThread(profile)
+                before = visiblePostNumbers()
             }
         ) {
             scrollLargeThread()
+            // Audit D08: a run whose flings no longer move the list draws little and must not be kept as a result.
+            checkThreadScrolled(before, visiblePostNumbers(), profile)
         }
     }
 }

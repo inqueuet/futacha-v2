@@ -58,7 +58,7 @@ class CompatHiddenReadAloudInstrumentedTest {
             rule.onAllNodesWithTag("compat-thread-initial-loading").fetchSemanticsNodes().isEmpty() &&
                 rule.onAllNodesWithTag("compat-thread-post-100").fetchSemanticsNodes().isEmpty()
         }
-        rule.onNodeWithTag("compat-toolbar-command-other", useUnmergedTree = true).performScrollTo().performClick()
+        rule.onNodeWithTag("compat-toolbar-command-other", useUnmergedTree = true).performClick()
         rule.onNodeWithText("読み上げ", substring = true).performClick()
     }
     @Test fun hidingEveryReplyReportsNoReadableTextBeforePreparingAudio() {

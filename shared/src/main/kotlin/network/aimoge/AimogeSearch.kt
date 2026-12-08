@@ -1,11 +1,10 @@
 package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.network.ArchiveSearchItem
-import io.ktor.client.HttpClient
-import io.ktor.http.encodeURLPathPart
-import io.ktor.http.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.encodeURLPathPart
+import com.valoser.futacha.shared.network.web.encodeURLQueryComponent
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -119,20 +118,15 @@ internal fun parseAimogePostSearchRows(body: String, slug: String): List<AimogeP
             post.previewUrl(slug))
     }
 
-/** `/search?q=&scope=all` (read only, at most 100 posts) with a client made for this search only. */
+/** `/search?q=&scope=all` (read only, at most 100 posts) over the app's あいもげ port by default. */
 internal suspend fun searchAimogePostRowsWithOwnClient(
     slug: String,
     query: String,
-    makeClient: () -> HttpClient = { createAimogeHttpClient(appVersion = "") }
+    http: () -> FutachaHttp = AimogeSharedClient::http
 ): List<AimogePostSearchRow> = withContext(Dispatchers.Default) {
     val q = query.trim()
     require(q.isNotEmpty() && q.length <= AIMOGE_SEARCH_QUERY_MAX_CHARS) { "検索語は1〜${AIMOGE_SEARCH_QUERY_MAX_CHARS}字で入力してください" }
-    val client = makeClient()
-    try {
-        parseAimogePostSearchRows(AimogeApi(client).get("/search?q=${q.encodeURLQueryComponent()}&scope=all", boardKey = slug), slug)
-    } finally {
-        withContext(NonCancellable) { client.close() }
-    }
+    parseAimogePostSearchRows(AimogeApi(http()).get("/search?q=${q.encodeURLQueryComponent()}&scope=all", boardKey = slug), slug)
 }
 
 /** Reads `/search?q=&scope=all` with [api]: the posts of the live threads. */
@@ -177,25 +171,17 @@ suspend fun searchAimogeArchiveThreads(api: AimogeApi, slug: String, query: Stri
     return withContext(Dispatchers.Default) { parseAimogeArchiveSearch(body, slug) }
 }
 
-/**
- * The same with a client made for this search only (no Cookie, no redirect), closed off the main thread
- * (closing a Ktor client on the main thread can close its sockets there).
- */
+/** The same over the app's あいもげ port (no Cookie, no redirect) by default. */
 suspend fun searchAimogeArchiveThreadsWithOwnClient(
     slug: String,
     query: String,
     limit: Int = 20,
-    makeClient: () -> HttpClient = { createAimogeHttpClient(appVersion = "") },
+    http: () -> FutachaHttp = AimogeSharedClient::http,
     onSourceFailure: (String) -> Unit = {}
 ): List<ArchiveSearchItem> {
     val failures = mutableListOf<String>()
     val rows = withContext(Dispatchers.Default) {
-        val client = makeClient()
-        try {
-            searchAimogeThreads(AimogeApi(client), slug, query, limit) { failures.add(it) }
-        } finally {
-            withContext(NonCancellable) { client.close() }
-        }
+        searchAimogeThreads(AimogeApi(http()), slug, query, limit) { failures.add(it) }
     }
     failures.forEach(onSourceFailure)
     return rows

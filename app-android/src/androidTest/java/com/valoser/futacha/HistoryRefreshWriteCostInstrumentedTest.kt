@@ -12,6 +12,7 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.createAppStateStore
+import com.valoser.futacha.shared.state.room.history.HistoryRowWrites
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.createFileSystem
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,7 +42,10 @@ class HistoryRefreshWriteCostInstrumentedTest {
                 if ("history_store" in path) { writes.incrementAndGet(); nanos.addAndGet(SystemClock.elapsedRealtimeNanos() - started) }
             }
         }
-        fun reset() { writes.set(0); nanos.set(0) }
+        fun reset() { writes.set(0); nanos.set(0); HistoryRowWrites.rows.set(0); HistoryRowWrites.nanos.set(0) }
+        // 12-S3 (design part 2, 3-4): once imported, the history's rows are written to its tables, not to entry files.
+        fun rowWrites() = writes.get() + HistoryRowWrites.rows.get()
+        fun writeMillis() = (nanos.get() + HistoryRowWrites.nanos.get()) / 1_000_000
     }
 
     @Test
@@ -67,7 +71,7 @@ class HistoryRefreshWriteCostInstrumentedTest {
                 fs.reset()
                 val started = SystemClock.elapsedRealtime()
                 refresher.refresh(boardsSnapshot = listOf(board), historySnapshot = store.history.first(), maxThreadsPerRun = 20)
-                Triple(fs.writes.get(), fs.nanos.get() / 1_000_000, SystemClock.elapsedRealtime() - started)
+                Triple(fs.rowWrites(), fs.writeMillis(), SystemClock.elapsedRealtime() - started)
             }
             runs.forEachIndexed { index, (writes, writeMillis, totalMillis) ->
                 Log.i("HistoryWriteCost", "run=${index + 1} entries=500 refreshed=20 historyWrites=$writes writeMillis=$writeMillis refreshMillis=$totalMillis")

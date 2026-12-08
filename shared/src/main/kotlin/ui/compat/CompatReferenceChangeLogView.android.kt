@@ -7,6 +7,8 @@ import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -14,6 +16,8 @@ import android.widget.TextView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -29,14 +33,22 @@ internal fun CompatReferenceChangeLogView(
 ) {
     val currentLinkCallback by rememberUpdatedState(onLinkClicked)
     var webView by remember { mutableStateOf<WebView?>(null) }
+    // SEC-09: bumped when the WebView renderer dies; the dead view cannot be reused, so the AndroidView below is
+    // rebuilt (as CompatReverseImageSearchWebView does). Past the limit the plain-text fallback is shown.
+    var generation by remember { mutableIntStateOf(0) }
+    key(generation) {
     AndroidView<View>(
         modifier = modifier,
         factory = { context ->
             runCatching {
+                check(generation <= MAX_RENDER_PROCESS_REBUILDS) { "WebView renderer keeps dying" }
                 WebView(context).apply {
                     setInitialScale(100)
                     isVerticalScrollBarEnabled = true
                     settings.javaScriptEnabled = false
+                    // SEC-02: no file:// or content:// page (assets stay readable); the default is true for content on every API.
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
                     settings.loadWithOverviewMode = false
                     settings.useWideViewPort = false
                     settings.builtInZoomControls = false
@@ -59,6 +71,19 @@ internal fun CompatReferenceChangeLogView(
                             }
                             return false
                         }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?
+                        ): Boolean {
+                            // Returning false (the default) kills the app process.
+                            val dead = view ?: return true
+                            (dead.parent as? ViewGroup)?.removeView(dead)
+                            dead.destroy()
+                            if (webView === dead) webView = null
+                            if (generation <= MAX_RENDER_PROCESS_REBUILDS) generation += 1
+                            return true
+                        }
                     }
                     loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
                     webView = this
@@ -79,6 +104,7 @@ internal fun CompatReferenceChangeLogView(
             }
         }
     )
+    }
     DisposableEffect(Unit) {
         onDispose {
             webView?.stopLoading()
@@ -88,6 +114,8 @@ internal fun CompatReferenceChangeLogView(
         }
     }
 }
+
+private const val MAX_RENDER_PROCESS_REBUILDS = 2
 
 private fun htmlFallbackText(
     html: String,

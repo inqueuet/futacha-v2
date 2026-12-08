@@ -2,11 +2,8 @@ package com.valoser.futacha.shared.ui.compat
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -204,33 +201,29 @@ class CompatArchiveThreadFetcherTest {
         replaceAsciiToken("OP000000", intArrayOf(149, 219, 145, 182, 150, 123, 149, 182).map { it.toByte() }.toByteArray())
         replaceAsciiToken("RP000000", intArrayOf(149, 226, 138, 174, 131, 140, 131, 88).map { it.toByte() }.toByteArray())
         replaceAsciiToken("VIEW0000", intArrayOf(91, 140, 169, 130, 233, 93).map { it.toByte() }.toByteArray())
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    when (request.encodedPath) {
                         "/scdev2/scrapshot.php" -> respond(
                             "<meta http-equiv=\"refresh\" content=\"0;URL=download.php?rooturl=x\">",
-                            HttpStatusCode.OK,
-                            headersOf("Content-Type", "text/html; charset=UTF-8")
+                            200,
+                            mapOf("Content-Type" to "text/html; charset=UTF-8")
                         )
                         "/scdev2/download.php" -> respond(
                             "<a href='cont/may_test/index.htm'>thread</a>",
-                            HttpStatusCode.OK,
-                            headersOf("Content-Type", "text/html; charset=UTF-8")
+                            200,
+                            mapOf("Content-Type" to "text/html; charset=UTF-8")
                         )
                         "/scdev2/cont/may_test/index.htm" -> respond(
                             threadBytes.toByteArray(),
-                            HttpStatusCode.OK,
-                            headersOf("Content-Type", "text/html; charset=Shift_JIS")
+                            200,
+                            mapOf("Content-Type" to "text/html; charset=Shift_JIS")
                         )
                         else -> error("unexpected archive URL: ${request.url}")
                     }
-                }
-            }
         }
         try {
             val page = fetchCompatArchiveThreadPage(
-                client,
+                client.http,
                 "https://dev2.ftbucket.info/scdev2/scrapshot.php?rooturl=x"
             )
             assertEquals(listOf("123", "124"), page.posts.map { it.id })
@@ -269,13 +262,9 @@ class CompatArchiveThreadFetcherTest {
               </span>
             </body></html>
         """.trimIndent()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { respond(html, HttpStatusCode.OK, headersOf("Content-Type", "text/html; charset=UTF-8")) }
-            }
-        }
+        val client = FakeHttp(HttpStack.OkHttp) { respond(html, 200, mapOf("Content-Type" to "text/html; charset=UTF-8")) }
         try {
-            val page = fetchCompatArchiveThreadPage(client, "https://futabaforest.net/may/b/123/index.htm")
+            val page = fetchCompatArchiveThreadPage(client.http, "https://futabaforest.net/may/b/123/index.htm")
             assertEquals("https://futabaforest.net/may/b/123/img/op.jpg", page.posts.first().imageUrl)
             assertEquals("https://futabaforest.net/may/b/123/thumb/op.jpg", page.posts.first().thumbnailUrl)
         } finally {

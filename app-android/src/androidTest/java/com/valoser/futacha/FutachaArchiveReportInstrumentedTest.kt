@@ -100,7 +100,9 @@ class FutachaArchiveReportInstrumentedTest {
         openThread()
         rule.waitUntil(10_000) { runBlocking { store.archiveReportOutboxStats() }.pendingOrRetry == 1 }
         rule.waitUntil(5_000) { enqueued.isNotEmpty() }
-        assertEquals(1, enqueued.first())
+        // The host is told; the number is what an urgent run could send now (audit 56), and the new row is still in
+        // its first delay, as FutaberArchiveReportTest pins.
+        assertEquals(0, enqueued.first())
     }
 
     @Test fun nothingIsNotedUntilTheSharedSwitchIsEnabled() {

@@ -24,7 +24,7 @@ internal fun splitImageDiskBudget(total: Long): ImageDiskBudget {
  * Foreground configuration remains authoritative, including compatibility mode quotas. */
 suspend fun initializeOriginalMediaCache(
     session: OriginalMediaSession,
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     lightweightMode: Boolean,
     /**
      * The persisted cache location. The default matches what the screens use when no
@@ -43,7 +43,7 @@ suspend fun initializeOriginalMediaCache(
 @Composable
 internal fun ConfigureOriginalMediaCache(
     session: OriginalMediaSession?,
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     maxBytes: Long,
     location: CompatibilityCacheLocation
 ) {

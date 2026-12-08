@@ -25,7 +25,7 @@ internal fun CompatSpeechSettingsScreen(
     onBack: () -> Unit,
     /** Shown from ふたちゃ's settings: its own 「引用文も読み上げる」 and 「引用文を低い声で読む」 (may 1449267646). */
     futachaQuoteOptions: Boolean = false,
-    createSpeaker: (Any?, com.valoser.futacha.shared.audio.SpeechRuntime?) -> com.valoser.futacha.shared.audio.TextSpeaker =
+    createSpeaker: (android.content.Context?, com.valoser.futacha.shared.audio.SpeechRuntime?) -> com.valoser.futacha.shared.audio.TextSpeaker =
         { context, runtime -> createTextSpeaker(context, runtime) }
 ) {
     val context = LocalPlatformContext.current

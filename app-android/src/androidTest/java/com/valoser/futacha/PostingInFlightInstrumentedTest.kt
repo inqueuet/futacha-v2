@@ -48,6 +48,7 @@ class PostingInFlightInstrumentedTest {
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var images: ImageLoader
     private val tracker = PostingInFlight()
+    @Volatile private var features: FutachaSharedFeatures? = null
     private val preferences = mapOf("compat.control.controlPostConfirm" to "OFF",
         "compat.control.controlPostDestinationConfirm" to "OFF", COMPAT_POST_DELETE_KEY_STORAGE_KEY to "l30key")
     private val compatBoard = CompatBoard(boardKey, "L30", boardUrl, boardUrl, 0)
@@ -80,11 +81,11 @@ class PostingInFlightInstrumentedTest {
         override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> = emptyList()
         override suspend fun getCatalogWithSettings(board: String, mode: CatalogMode, settings: CatalogFetchSettings): List<CatalogItem> = emptyList()
         override suspend fun replyToThread(board: String, threadId: String, name: String, email: String, subject: String,
-            comment: String, password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean): String? {
+            comment: String, password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
             started.complete(Unit); release.await(); return "1002"
         }
         override suspend fun createThread(board: String, name: String, email: String, subject: String, comment: String,
-            password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean): String? {
+            password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
             started.complete(Unit); release.await(); return "1002"
         }
     }
@@ -94,6 +95,7 @@ class PostingInFlightInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides images,
             LocalFutachaCatalogImageLoader provides images, LocalPostingInFlight provides tracker) {
             ProvideFutachaSharedFeatures(store, null, repository, fileSystem, null, "test", appStateStore = appStore, catalogImageLoader = images) {
+                features = LocalFutachaSharedFeatures.current
                 content()
             }
         } } }
@@ -103,10 +105,44 @@ class PostingInFlightInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodes(node).fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodes(node).onFirst().performClick()
     }
+    /**
+     * Text input brings the keyboard up and moves the form with it; a tap on 送信する sent while it came up was lost
+     * (11-1: in the shard logcat the keyboard was shown half a second around the tap and the send never started).
+     * Waits for the keyboard, then for the button to keep its place for 300 ms.
+     */
+    private fun waitForTheKeyboardToSettle() {
+        rule.waitUntil(10_000) {
+            var shown = false
+            rule.runOnUiThread {
+                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            shown
+        }
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        rule.waitUntil(10_000) {
+            val bounds = rule.onAllNodesWithContentDescription("送信する").onFirst().fetchSemanticsNode().boundsInWindow
+            val now = android.os.SystemClock.uptimeMillis()
+            if (bounds != last) { last = bounds; since = now }
+            now - since >= 300
+        }
+    }
+
     private fun sendAndCheckCount() {
+        // The modern screens read 送信時の確認 from the stored preferences, which arrive after the first frame (until then
+        // the post asks first, and this test's send never starts). Send once the stored "OFF" is what the toolbar reads.
+        features?.let { shared ->
+            rule.waitUntil(10_000) { shared.value("control", "controlPostConfirm", "送信時の確認") == "OFF" }
+        }
         rule.onNode(hasSetTextAction() and hasText("コメント")).performTextInput("L30 body")
+        waitForTheKeyboardToSettle()
         rule.onAllNodesWithContentDescription("送信する").onFirst().performClick()
-        rule.waitUntil(10_000) { started.isCompleted }
+        try { rule.waitUntil(10_000) { started.isCompleted } } catch (e: Throwable) {
+            android.util.Log.e("L30DIAG", "count=${tracker.count} roots=${rule.onAllNodes(isRoot()).fetchSemanticsNodes().size}")
+            rule.onAllNodes(isRoot()).fetchSemanticsNodes().indices.forEach { rule.onAllNodes(isRoot())[it].printToLog("L30DIAG", Int.MAX_VALUE) }
+            throw e
+        }
         rule.waitForIdle()
         assertEquals("The send in progress is counted", 1, tracker.count)
         release.complete(Unit)
@@ -116,7 +152,7 @@ class PostingInFlightInstrumentedTest {
     @Test fun aReplyCountsAsBeingSentUntilItEnds() {
         modern {
             ThreadScreen(board, emptyList(), "1001", "L30", 1, repository = repository, stateStore = appStore,
-                preferencesState = ScreenPreferencesState("test", isTelemetryCollectionEnabled = false), onBack = {})
+                preferencesState = ScreenPreferencesState("test"), onBack = {})
         }
         rule.waitUntil(15_000) { rule.onAllNodesWithText("L30 ready", substring = true).fetchSemanticsNodes().isNotEmpty() }
         clickLabelled("返信")
@@ -126,7 +162,7 @@ class PostingInFlightInstrumentedTest {
     @Test fun aNewThreadCountsAsBeingSentUntilItEnds() {
         modern {
             CatalogScreen(board, emptyList(), onBack = {}, onThreadSelected = {}, repository = repository,
-                stateStore = appStore, preferencesState = ScreenPreferencesState("test", isTelemetryCollectionEnabled = false))
+                stateStore = appStore, preferencesState = ScreenPreferencesState("test"))
         }
         clickLabelled("スレッド作成")
         sendAndCheckCount()

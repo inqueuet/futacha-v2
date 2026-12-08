@@ -185,7 +185,11 @@ class CompatDrawingRecoveryInstrumentedTest {
         drawThreeStrokesOnceTheCheckIsOver()
         removeAndReopen()
         waitForTheOffer()
-        androidx.test.espresso.Espresso.pressBack()
+        // A real Back key to the focused window, as a person's (the 11-1 cause): Espresso.pressBack picks a root first
+        // and, when the recovery question has just taken focus, waited 10 s on the activity window instead.
+        androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        ).pressBack()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("compat-drawing-canvas").fetchSemanticsNodes().isEmpty() }
         assertFalse(shown.value)
         assertTrue(kept())

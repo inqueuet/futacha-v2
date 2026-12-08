@@ -112,7 +112,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -136,7 +136,6 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -234,7 +233,7 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.CompatibilityCacheLocation
 import com.valoser.futacha.shared.ui.image.getPlatformCacheAvailableBytes
 import com.valoser.futacha.shared.ui.image.isPlatformRemovableCacheAvailable
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.FileSystem
@@ -242,7 +241,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -274,7 +273,7 @@ internal fun CompatSettingsScreen(
     store: CompatibilityStore,
     preferences: Map<String, String>,
     fileSystem: FileSystem?,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     cookieRepository: CookieRepository? = null,
     appVersion: String = "1.0",
     isUpdateCheckEnabled: Boolean = true,
@@ -344,7 +343,7 @@ private fun CompatSettingsScreenBody(
     store: CompatibilityStore,
     preferences: Map<String, String>,
     fileSystem: FileSystem?,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     cookieRepository: CookieRepository? = null,
     appVersion: String = "1.0",
     isUpdateCheckEnabled: Boolean = true,
@@ -390,7 +389,7 @@ private fun CompatSettingsScreenBody(
     val scope = rememberCoroutineScope()
     val appStateSettings = rememberCompatAppStateSettings(stateStore)
     var appStateDialog by remember(path) { mutableStateOf<CompatAppStateSetting?>(null) }
-    val calendarBoards by store.boards.collectAsState(emptyList())
+    val calendarBoards by store.boards.collectAsStateWithLifecycle(emptyList())
     val calendarOffered = com.valoser.futacha.shared.ui.aimoge.aimogeEventCalendarAvailable(calendarBoards.map { it.canonicalUrl })
     val groups = remember(path, appVersion, modernPresentation, stateStore != null, calendarOffered) {
         if (path == "backup" && modernPresentation) {
@@ -534,7 +533,7 @@ private fun CompatSettingsScreenBody(
             }
         }
     }
-    val boards by store.boards.collectAsState(emptyList())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val openUrl = rememberUrlLauncher()
     val backupFilePicker = rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.DOCUMENT,
@@ -789,7 +788,7 @@ private fun CompatSettingsScreenBody(
         if (path == "storage") {
             autoSaveUsageBytes = fileSystem?.let { fs ->
                 runSuspendCatchingPreservingCancellation {
-                    com.valoser.futacha.shared.repository.SavedThreadRepository(fs,
+                    com.valoser.futacha.shared.state.room.StoreFactory.savedThreadRepository(fs,
                         baseDirectory = com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY).getTotalSize()
                 }.getOrNull()
             }
@@ -813,7 +812,7 @@ private fun CompatSettingsScreenBody(
     // Keep Android gesture/3-button Back identical to the toolbar arrow.
     // This handler is inside the settings screen so it wins over the
     // compatibility workspace handler, including on Android 11 devices.
-    PlatformBackHandler { onBack() }
+    BackHandler { onBack() }
     Scaffold(
         containerColor = SecondaryBackground,
         topBar = {
@@ -852,10 +851,22 @@ private fun CompatSettingsScreenBody(
             )
         }
     ) { padding ->
+        // 12-S1 (design part 2, 1-3): としあき(仮)'s settings top gets one row while the data has not been moved.
+        val migrationNotice = if (path == "root" && !modernPresentation) com.valoser.futacha.shared.ui.board.rememberDataMigrationNotice() else null
         LazyColumn(
             state = settingsListState,
             modifier = Modifier.fillMaxSize().padding(padding).testTag("compat-settings-list-$path")
         ) {
+            if (migrationNotice != null) item(key = "data-migration") {
+                CompatPreferenceRow(
+                    modifier = Modifier.testTag(com.valoser.futacha.shared.ui.board.DATA_MIGRATION_ROW_TAG),
+                    title = migrationNotice.notice.title,
+                    summary = migrationNotice.notice.summary +
+                        if (migrationNotice.notice.canRetry) "\n" + com.valoser.futacha.shared.ui.board.DATA_MIGRATION_RETRY_LABEL else "",
+                    enabled = true,
+                    onClick = migrationNotice.retry
+                )
+            }
             if (path == "image_search") item(key = "ascii2d-endpoint") {
                 Column(Modifier.fillMaxWidth().clickable { ascii2dEndpointDialog = true }.padding(16.dp)
                     .testTag("compat-ascii2d-endpoint-setting")) {
@@ -1183,7 +1194,7 @@ private fun CompatSettingsScreenBody(
                                 }
                             }
                             else if (isCookieReacquire) cookieReacquireConfirm = true
-                            else if (isAimogeCalendar) onOpenAimogeCalendar?.invoke()
+                            else if (isAimogeCalendar) onOpenAimogeCalendar.invoke()
                             else if (isCustomFont) customFontDialogOpen = true
                             else if (entry.route != null) onNavigate(entry.route)
                             else if (isThreadCacheClear) confirmThreadCacheClear = true
@@ -1778,7 +1789,7 @@ private fun CompatSettingsScreenBody(
                                     if (existing == null) {
                                         ptmtMessage = "既にありません"
                                     } else {
-                                        repository?.deleteCookie(existing.domain, existing.path, existing.name)
+                                        repository.deleteCookie(existing.domain, existing.path, existing.name)
                                         ptmtConfigured = false
                                         ptmtDialogOpen = false
                                     }

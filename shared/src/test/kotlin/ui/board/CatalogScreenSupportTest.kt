@@ -34,10 +34,20 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class CatalogScreenSupportTest {
+    @Test
+    fun lateCreateThreadDeleteKeyAutofill_fillsOnlyAnOpenDialogWithNoKeyYet() {
+        // The saved key arrives after the dialog opened with the collector's initial empty value.
+        assertEquals("saved", lateCreateThreadDeleteKeyAutofill(dialogVisible = true, currentPassword = "", lastUsedDeleteKey = "saved"))
+        assertEquals(null, lateCreateThreadDeleteKeyAutofill(dialogVisible = false, currentPassword = "", lastUsedDeleteKey = "saved"))
+        assertEquals(null, lateCreateThreadDeleteKeyAutofill(dialogVisible = true, currentPassword = "typed", lastUsedDeleteKey = "saved"))
+        assertEquals(null, lateCreateThreadDeleteKeyAutofill(dialogVisible = true, currentPassword = "", lastUsedDeleteKey = ""))
+    }
+
     @Test
     fun catalogLoadTimeout_allowsNetworkRetryWhileRemainingBounded() {
         assertTrue(CATALOG_LOAD_TIMEOUT_MS >= 70_000L)
@@ -130,7 +140,8 @@ class CatalogScreenSupportTest {
         val debouncedSearchQuery = mutableStateOf("")
         val overlayState = mutableStateOf(CatalogOverlayState())
         val createThreadDraft = mutableStateOf(emptyCreateThreadDraft())
-        val createThreadImage = mutableStateOf<ImageData?>(null)
+        val createThreadImage = mutableStateOf<com.valoser.futacha.shared.util.SanitizedAttachment?>(null)
+        val createThreadPendingImage = mutableStateOf<ImageData?>(null)
         val archiveSearchQuery = mutableStateOf("")
         val catalogNgFilteringEnabled = mutableStateOf(true)
         val pastSearchRuntimeState = mutableStateOf(resetCatalogPastSearchRuntimeState(null))
@@ -150,6 +161,7 @@ class CatalogScreenSupportTest {
             overlayState = overlayState,
             createThreadDraft = createThreadDraft,
             createThreadImage = createThreadImage,
+            createThreadPendingImage = createThreadPendingImage,
             archiveSearchQuery = archiveSearchQuery,
             catalogNgFilteringEnabled = catalogNgFilteringEnabled,
             pastSearchRuntimeState = pastSearchRuntimeState,
@@ -273,7 +285,7 @@ class CatalogScreenSupportTest {
             comment = "comment",
             password = "  delete-key  "
         )
-        var image: ImageData? = ImageData(byteArrayOf(1, 2, 3), "sample.jpg")
+        var image: com.valoser.futacha.shared.util.SanitizedAttachment? = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(1, 2, 3), "sample.jpg"))
         var showDialog = true
         var isSubmitting = false
         var savedDeleteKey = ""
@@ -452,10 +464,12 @@ class CatalogScreenSupportTest {
             activeRepository = FakeBoardRepository(),
             currentCreateThreadDraft = { emptyCreateThreadDraft() },
             currentCreateThreadImage = { null },
+            currentCreateThreadPendingImage = { null },
             currentIsCreateThreadSubmitting = { false },
             setIsCreateThreadSubmitting = {},
             setCreateThreadDraft = {},
             setCreateThreadImage = {},
+            setCreateThreadPendingImage = {},
             setShowCreateThreadDialog = {},
             updateLastUsedDeleteKey = {},
             snackbarHostState = snackbarHostState,
@@ -534,7 +548,7 @@ class CatalogScreenSupportTest {
             )
         )
         val setDraft: (CreateThreadDraft) -> Unit = {}
-        val setImage: (ImageData?) -> Unit = {}
+        val setImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit = {}
         val setDialogVisible: (Boolean) -> Unit = {}
 
         val scaffoldBindings = CatalogScreenScaffoldBindings(
@@ -583,6 +597,8 @@ class CatalogScreenSupportTest {
             setCreateThreadDraft = setDraft,
             createThreadImage = null,
             setCreateThreadImage = setImage,
+            createThreadPendingImage = null,
+            setCreateThreadPendingImage = {},
             isCreateThreadSubmitting = false,
             setCreateThreadDialogVisible = setDialogVisible,
             board = board,
@@ -1199,7 +1215,8 @@ class CatalogScreenSupportTest {
             )
         )
         var draft = CreateThreadDraft()
-        var selectedImage: ImageData? = null
+        var selectedImage: com.valoser.futacha.shared.util.SanitizedAttachment? = null
+        var pendingImage: ImageData? = ImageData(byteArrayOf(2), "restored.jpg")
         var dialogVisible = true
         var submitted = false
         var cleared = false
@@ -1207,6 +1224,7 @@ class CatalogScreenSupportTest {
             currentDraft = { draft },
             setDraft = { draft = it },
             setImage = { selectedImage = it },
+            setPendingImage = { pendingImage = it },
             setShowCreateThreadDialog = { dialogVisible = it },
             onSubmit = { submitted = true },
             onClear = { cleared = true }
@@ -1216,7 +1234,7 @@ class CatalogScreenSupportTest {
         createThreadCallbacks.onTitleChange("title")
         createThreadCallbacks.onCommentChange("comment")
         createThreadCallbacks.onPasswordChange("password")
-        createThreadCallbacks.onImageSelected(ImageData(byteArrayOf(1), "a.jpg"))
+        createThreadCallbacks.onImageSelected(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(1), "a.jpg")))
         createThreadCallbacks.onDismiss()
         createThreadCallbacks.onSubmit()
         createThreadCallbacks.onClear()
@@ -1226,6 +1244,9 @@ class CatalogScreenSupportTest {
         assertEquals("comment", draft.comment)
         assertEquals("password", draft.password)
         assertEquals("a.jpg", selectedImage?.fileName)
+        // Design 4-2: the form hands back the restored picture it took.
+        createThreadCallbacks.onPendingInputChange(null)
+        assertNull(pendingImage)
         assertFalse(dialogVisible)
         assertTrue(submitted)
         assertTrue(cleared)
@@ -1379,6 +1400,18 @@ class CatalogScreenSupportTest {
             "カタログを読み込めませんでした: 不明なエラー",
             buildCatalogLoadErrorMessage(IllegalStateException())
         )
+    }
+
+    /** Audit 2: OkHttp's own timeout texts (no Ktor since 10-9) are timeouts too. */
+    @Test
+    fun buildCatalogLoadErrorMessage_mapsOkHttpTimeoutTexts() {
+        listOf(
+            java.net.SocketTimeoutException("Read timed out"),
+            java.net.SocketTimeoutException("Connect timed out"),
+            java.net.SocketTimeoutException("failed to connect to may.2chan.net/1.2.3.4 (port 443) from /10.0.2.16 (port 4321) after 15000ms")
+        ).forEach { error ->
+            assertEquals("タイムアウト: サーバーが応答しません", buildCatalogLoadErrorMessage(error), error.message)
+        }
     }
 
     @Test

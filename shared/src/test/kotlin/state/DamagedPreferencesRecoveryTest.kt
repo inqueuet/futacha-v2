@@ -101,10 +101,62 @@ class DamagedPreferencesRecoveryTest {
     }
 
     @Test
+    fun aReleasedLegacyHashIsSalvagedVerbatim() {
+        val released =
+            "sha256-v1:0123456789abcdef0123456789abcdef:f2cf210a9bf13ca5830ad8a3b2a6790fff9870ab6454e2885e8a02d2cdb34b3d"
+        val lockEntry = stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, released)
+        lockEntry[1] = 0x7F
+        val recovery = recoverDamagedPreferences(stringEntry("boards_json", "[]") + lockEntry)
+        assertEquals(released, string(recovery, APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY))
+        assertFalse(recovery.appLockPasswordLost)
+    }
+
+    private val pbkdf2Hash =
+        "pbkdf2-v1:100000:0123456789abcdef0123456789abcdef:126078ca03ba9a1bc3c652c8bcdc6c0b551669b2e35d4ce7811549755559d7b9"
+
+    @Test
+    fun aPbkdf2HashIsRecoveredAndSalvaged() {
+        val intact = recoverDamagedPreferences(
+            stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, pbkdf2Hash) + byteArrayOf(0x7F, 0xFF.toByte())
+        )
+        assertEquals(pbkdf2Hash, string(intact, APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY))
+        assertFalse(intact.appLockPasswordLost)
+
+        val lockEntry = stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, pbkdf2Hash)
+        lockEntry[1] = 0x7F
+        val salvaged = recoverDamagedPreferences(stringEntry("boards_json", "[]") + lockEntry)
+        assertEquals(pbkdf2Hash, string(salvaged, APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY))
+        assertFalse(salvaged.appLockPasswordLost)
+    }
+
+    @Test
+    fun anUnrecoverablePbkdf2HashIsReported() {
+        val damaged = pbkdf2Hash.replace(":100000:", ":1000x0:")
+        val recovery = recoverDamagedPreferences(stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, damaged))
+        assertTrue(recovery.appLockPasswordLost)
+        assertTrue(recoverDamagedPreferences(byteArrayOf(0x0A, 0x7F) + "xx pbkdf2-v1:broken".encodeToByteArray()).appLockPasswordLost)
+    }
+
+    @Test
     fun noticeMentionsALostLockAndTheBackupFile() {
         val message = buildSettingsRecoveryNoticeMessage(3, appLockPasswordLost = true, backupFileName = "x.corrupt-1")
         assertTrue("アプリロック" in message)
         assertTrue("x.corrupt-1" in message)
         assertFalse("アプリロック" in buildSettingsRecoveryNoticeMessage(3, appLockPasswordLost = false, backupFileName = null))
+    }
+
+    @Test
+    fun theBiometricFlagIsDroppedWhenNoUsableLockHashIsRecovered() {
+        val biometric = boolEntry(APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY, true)
+        val kept = recoverDamagedPreferences(biometric + stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, lockHash))
+        assertEquals(RecoveredPreference.BooleanValue(true), kept.values[APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY])
+        val damagedHash = lockHash.replace("sha256-v1:", "sha256-v1;")
+        for (bytes in listOf(
+            biometric + stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, damagedHash),
+            biometric + stringEntry(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY, ""),
+            biometric + stringEntry("boards_json", "[]")
+        )) {
+            assertFalse(APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY in recoverDamagedPreferences(bytes).values)
+        }
     }
 }

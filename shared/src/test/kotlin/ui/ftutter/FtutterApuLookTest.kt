@@ -13,10 +13,9 @@ class FtutterApuLookTest {
     fun theHeaderShowsOnlyARealAttachmentsFileNameLikeTheOriginal() {
         // 本文の「fu…」は共有の解析が添付の無いレスの画像として拾うが、原作は見出しに出さない。
         val uploader = post("https://dec.2chan.net/up2/src/fu7511312.jpg", null)
-        assertNull(ftutterHeaderFileName(uploader, legacy = false))
-        assertEquals("fu7511312.jpg", ftutterHeaderFileName(uploader, legacy = true))
+        assertNull(ftutterHeaderFileName(uploader))
         val attached = post("https://img.2chan.net/b/src/1485171088000.jpg", "https://img.2chan.net/b/thumb/1485171088000s.jpg")
-        assertEquals("1485171088000.jpg", ftutterHeaderFileName(attached, legacy = false))
+        assertEquals("1485171088000.jpg", ftutterHeaderFileName(attached))
     }
 
     @Test

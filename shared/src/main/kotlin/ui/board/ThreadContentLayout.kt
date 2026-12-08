@@ -65,6 +65,7 @@ private fun buildThreadPostStableLazyListKey(prefix: String, post: Post): String
 @Composable
 internal fun ThreadContent(
     page: ThreadPage,
+    modifier: Modifier = Modifier,
     deletionSummary: String? = null,
     originalPostId: String? = page.posts.firstOrNull()?.id,
     embeddedHtml: List<EmbeddedHtmlContent>,
@@ -88,8 +89,7 @@ internal fun ThreadContent(
     compactHeader: Boolean = false,
     searchScrollRequest: ThreadPostScrollRequest? = null,
     onDisplayedPostsChanged: (ThreadDisplayedPostsLayout) -> Unit = {},
-    newPostIds: Set<String> = emptySet(),
-    modifier: Modifier = Modifier
+    newPostIds: Set<String> = emptySet()
 ) {
     val derivedPostData by produceState(
         initialValue = ThreadPostDerivedData(),

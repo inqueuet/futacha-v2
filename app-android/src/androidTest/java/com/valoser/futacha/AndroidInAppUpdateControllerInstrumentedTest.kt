@@ -120,6 +120,31 @@ class AndroidInAppUpdateControllerInstrumentedTest {
         )
     }
 
+    /** Audit 54: an update check still in flight when the Activity is destroyed must not start a flow on it. */
+    @Test
+    fun anUpdateCheckThatCompletesAfterDestroyStartsNothing() {
+        fakeUpdateManager.setUpdateAvailable(165)
+        fakeUpdateManager.setClientVersionStalenessDays(0)
+        val gate = com.google.android.gms.tasks.TaskCompletionSource<com.google.android.play.core.appupdate.AppUpdateInfo>()
+        val slowManager = object : com.google.android.play.core.appupdate.AppUpdateManager by fakeUpdateManager {
+            override fun getAppUpdateInfo() = gate.task
+        }
+        val stale = AndroidInAppUpdateController(
+            activity = rule.activity,
+            onFlexibleUpdateDownloaded = {},
+            onFlexibleUpdateCompletionFailed = {},
+            appUpdateManager = slowManager
+        )
+        stale.register()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { stale.checkForNewUpdate() }
+        stale.unregister()
+        val info = fakeUpdateManager.appUpdateInfo.result
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { gate.setResult(info) }
+        waitUntil(1_000L) { fakeUpdateManager.isConfirmationDialogVisible || fakeUpdateManager.isImmediateFlowVisible }
+        assertFalse("A destroyed Activity's controller started the Flexible flow.", fakeUpdateManager.isConfirmationDialogVisible)
+        assertFalse("A destroyed Activity's controller started the Immediate flow.", fakeUpdateManager.isImmediateFlowVisible)
+    }
+
     private fun waitUntil(timeoutMillis: Long = 5_000L, condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + timeoutMillis
         do {

@@ -124,8 +124,7 @@ class FutabaPostingGoldenTest {
     /** M87: the texts ふたったー風 builds from voteSaidaneResponse / requestDeletionResponse / deleteByUserResponse. */
     @Test
     fun ftutterResponseTexts() {
-        assertEquals("<html><body>ok</body></html>", ftutterRemoteSuccessNotice(" <html><body>ok</body></html> ", false, "L"))
-        assertEquals("L", ftutterRemoteSuccessNotice("x", true, "L"))
+        assertEquals("<html><body>ok</body></html>", ftutterRemoteSuccessNotice(" <html><body>ok</body></html> "))
         assertEquals(false, ftutterSaidaneCounted("0"))
         assertEquals(true, ftutterSaidaneCounted(" 3 "))
         assertEquals(true, ftutterSaidaneCounted(""))

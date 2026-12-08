@@ -21,7 +21,6 @@ internal fun videoPlaybackSources(primary: String, alternatives: List<String>): 
 /** Called on the existing transfer, including rejected responses. Does not issue a diagnostic GET. */
 internal fun logVideoHttpResponse(url: String, status: Int, headers: Map<String, String?>) {
     if (extractVideoUrlExtension(url) !in setOf("webm", "mp4", "mov", "m4v")) return
-    logVideoPlaybackDiagnostic("http", "url=$url status=$status " + headers.entries.joinToString(" ") { "${it.key}=${it.value ?: "absent"}" })
 }
 
 

@@ -9,12 +9,8 @@ class CompatibilityInfoScreensTest {
     @Test
     fun storeLinkOpensFutachaListingForEachPlatform() {
         assertEquals(
-            "https://apps.apple.com/jp/app/id6756841201",
-            compatCurrentStoreUrl(isAndroidPlatform = false)
-        )
-        assertEquals(
             "https://play.google.com/store/apps/details?id=com.valoser.futacha",
-            compatCurrentStoreUrl(isAndroidPlatform = true)
+            compatCurrentStoreUrl()
         )
     }
 

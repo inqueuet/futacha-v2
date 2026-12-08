@@ -16,7 +16,9 @@ internal suspend fun <T> setAppStateSimplePreference(
     persistAppStatePreference(
         value = value,
         update = update,
-        onFailure = { error -> Logger.e(tag, "Failed to save $label: $value", error) },
+        // The name only: the value can be the app lock's hash or the delete key, and this line goes to logcat and
+        // error_log.txt (audit 2026-12-08 G26 / S03-04).
+        onFailure = { error -> Logger.e(tag, "Failed to save $label", error) },
         rethrowIfCancellation = rethrowIfCancellation,
         rethrowOnFailure = rethrowOnFailure
     )

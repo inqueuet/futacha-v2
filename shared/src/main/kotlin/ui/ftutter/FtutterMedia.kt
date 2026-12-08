@@ -86,7 +86,7 @@ import com.valoser.futacha.shared.ui.compat.CompatViewerTransform
 import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
 import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -100,7 +100,9 @@ internal class FtutterMediaSaveTools(
     val saveOne: (url: String) -> Unit,
     /** まとめて保存する。結果は保存できた数・できなかった数と、途中で止まった理由。 */
     val saveMany: suspend (urls: List<String>, onProgress: (done: Int) -> Unit) -> FtutterBatchSaveResult,
-    val isSaving: Boolean
+    val isSaving: Boolean,
+    /** 画像をコピー（静止画だけ）。HTTP のクライアントが無い時は null。 */
+    val copyImage: ((url: String) -> Unit)? = null
 )
 
 /** 番号カード（原作 BackToIndexCard）：左上の小さなカードにレスの通し番号。タップでスレのそのレスへ戻る。 */
@@ -187,7 +189,7 @@ internal fun FtutterGalleryScreen(
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var saveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    PlatformBackHandler(enabled = true) {
+    BackHandler(enabled = true) {
         if (selecting) { selecting = false; selected.clear() } else onClose()
     }
     LaunchedEffect(message) { if (message != null) { kotlinx.coroutines.delay(3000); message = null } }
@@ -226,9 +228,8 @@ internal fun FtutterGalleryScreen(
             LazyVerticalGrid(GridCells.Fixed(columns), state = gridState, modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(media, key = { i, _ -> i }) { index, post ->
                     // M85：原作は切り抜かずに画像全体を出し、行の高さは行で一番高い画像に合わせて縦の中央に置く。
-                    val fit = !settings.legacyGallerySquare
-                    val cellAspect = if (fit) 1f / ftutterGalleryRowHeightFraction(media, index, columns) else 1f
-                    val ratio = if (fit) ftutterGalleryImageRatio(post) else 1f
+                    val cellAspect = 1f / ftutterGalleryRowHeightFraction(media, index, columns)
+                    val ratio = ftutterGalleryImageRatio(post)
                     Box(
                         Modifier.aspectRatio(cellAspect).padding(1.dp)
                             .combinedClickable(
@@ -346,8 +347,6 @@ internal fun FtutterViewerScreen(
     onClose: () -> Unit,
     saveCoroutineScope: kotlinx.coroutines.CoroutineScope? = null,
     onSaveNotice: (String) -> Unit = {},
-    /** 前の形のバー（従来の動き）。 */
-    legacy: Boolean = false,
     searchEngines: List<FtutterViewerSearchEngine> = emptyList(),
     onSaveSearchEngines: (List<FtutterViewerSearchEngine>) -> Unit = {},
     onSearchWith: (imageUrl: String, engine: FtutterViewerSearchEngine) -> Unit = { _, _ -> },
@@ -363,9 +362,9 @@ internal fun FtutterViewerScreen(
     var zoomed by remember { mutableStateOf(false) }
     var conversation by remember { mutableStateOf<List<Pair<Int, Int>>?>(null) }
     val stripState = rememberLazyListState()
-    PlatformBackHandler(enabled = true, onBack = onClose)
+    BackHandler(enabled = true, onBack = onClose)
     // M59：全幅のレスの間は、戻るでレスだけを閉じる。
-    PlatformBackHandler(enabled = !legacy && conversation != null) { conversation = null }
+    BackHandler(enabled = conversation != null) { conversation = null }
     // 帯は今の画像を中央へ追う。
     LaunchedEffect(pager.currentPage, settings.showStrip) {
         if (settings.showStrip && media.isNotEmpty()) stripState.animateScrollToItem((pager.currentPage - 2).coerceAtLeast(0))
@@ -462,7 +461,7 @@ internal fun FtutterViewerScreen(
                 if (settings.showStrip) {
                     // M61：原作の帯は少ない時は中央に寄る。
                     LazyRow(state = stripState,
-                        horizontalArrangement = if (legacy) Arrangement.Start else Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
                         modifier = Modifier.fillMaxWidth().height(settings.stripSize.dp).testTag("ftutter-viewer-strip")) {
                         itemsIndexed(media, key = { i, _ -> i }) { index, post ->
                             val selected = index == pager.currentPage
@@ -478,17 +477,15 @@ internal fun FtutterViewerScreen(
                     }
                 }
                 ScrollableToolbarRow(itemCount = if (isVideo) 7 else 6, minItemWidth = 48.dp, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                    if (legacy) FtutterDestinationButton(tools, Modifier.weight(1f)) else {
-                        // M57・M58：原作はフォルダの印と、下線の付いた保存先の名前。どちらも「保存先選択」を開く。
-                        IconButton(onClick = { destinationDialog = true }, modifier = Modifier.testTag("ftutter-save-destination")) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = "保存先", tint = colors.onToolBar)
-                        }
-                        Box(Modifier.weight(1f).clickable { destinationDialog = true }.padding(horizontal = 4.dp).testTag("ftutter-save-destination-label"),
-                            contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(tools.destinationLabel, color = colors.onToolBar, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                HorizontalDivider(color = colors.outline, modifier = Modifier.padding(top = 4.dp))
-                            }
+                    // M57・M58：原作はフォルダの印と、下線の付いた保存先の名前。どちらも「保存先選択」を開く。
+                    IconButton(onClick = { destinationDialog = true }, modifier = Modifier.testTag("ftutter-save-destination")) {
+                        Icon(Icons.Rounded.FolderOpen, contentDescription = "保存先", tint = colors.onToolBar)
+                    }
+                    Box(Modifier.weight(1f).clickable { destinationDialog = true }.padding(horizontal = 4.dp).testTag("ftutter-save-destination-label"),
+                        contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(tools.destinationLabel, color = colors.onToolBar, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            HorizontalDivider(color = colors.outline, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
                     IconButton(onClick = { currentUrl?.let(tools.saveOne) }, enabled = !tools.isSaving, modifier = Modifier.testTag("ftutter-viewer-save")) {
@@ -502,7 +499,7 @@ internal fun FtutterViewerScreen(
                     }, modifier = Modifier.testTag("ftutter-viewer-res")) {
                         Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = "レスを表示", tint = colors.onToolBar)
                     }
-                    IconButton(onClick = { if (legacy) currentUrl?.let(onSearch) else if (currentUrl != null) searchDialog = true }, modifier = Modifier.testTag("ftutter-viewer-search")) {
+                    IconButton(onClick = { if (currentUrl != null) searchDialog = true }, modifier = Modifier.testTag("ftutter-viewer-search")) {
                         Icon(Icons.Rounded.Search, contentDescription = "画像検索", tint = colors.onToolBar)
                     }
                     if (isVideo) IconButton(onClick = { loop = !loop }, modifier = Modifier.testTag("ftutter-viewer-loop")) {
@@ -515,6 +512,11 @@ internal fun FtutterViewerScreen(
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("ブラウザで開く") }, onClick = { menu = false; currentUrl?.let(onOpenBrowser) })
+                            val copy = tools.copyImage
+                            if (copy != null && !isVideo && com.valoser.futacha.shared.ui.image.isImageCopyTarget(currentUrl)) {
+                                DropdownMenuItem(text = { Text("画像をコピー") }, onClick = { menu = false; currentUrl?.let(copy) },
+                                    modifier = Modifier.testTag("ftutter-viewer-copy-image"))
+                            }
                         }
                     }
                 }
@@ -534,41 +536,11 @@ internal fun FtutterViewerScreen(
         )
     }
     // レス表示（原作 e153）：今の画像のレスを含む会話を出す。中の画像をタップすると、ビューアがその画像へ移る。
-    if (!legacy) conversation?.let { items ->
+    conversation?.let { items ->
         FtutterViewerConversationPopup(items, posts, media, privacyAlpha, onDismiss = { conversation = null }) { target ->
             conversation = null
             scope.launch { pager.scrollToPage(target) }
         }
-    } else conversation?.let { items ->
-        FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { conversation = null },
-            containerColor = colors.popUp,
-            modifier = Modifier.testTag("ftutter-viewer-conversation"),
-            text = {
-                LazyColumn {
-                    itemsIndexed(items) { _, (position, depth) ->
-                        val post = posts.getOrNull(position) ?: return@itemsIndexed
-                        Column(Modifier.fillMaxWidth().padding(start = ftutterIndentDp(depth).dp, top = 4.dp, bottom = 4.dp)) {
-                            Text("$position  No.${post.id}", color = colors.headerText, fontSize = 12.sp)
-                            // 本文は1つのレスにつき1回だけ変換する（監査L9：描くたびに変換していた）。
-                            val plain = remember(post.messageHtml) { messageHtmlToPlainText(post.messageHtml) }
-                            Text(plain, color = colors.text, fontSize = 14.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                            val target = media.indexOfFirst { it.position == position }
-                            if (target >= 0) {
-                                Box(Modifier.size(80.dp).clickable {
-                                    conversation = null
-                                    scope.launch { pager.scrollToPage(target) }
-                                }.testTag("ftutter-viewer-conversation-image")) {
-                                    FtutterMediaCell(media[target], privacyAlpha, Modifier.fillMaxSize())
-                                }
-                            }
-                            HorizontalDivider(color = colors.outline)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { conversation = null }) { Text("閉じる") } }
-        ) }
     }
 }
 

@@ -2,6 +2,9 @@
 @file:OptIn(coil3.annotation.DelicateCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import coil3.network.okhttp.asNetworkClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -21,10 +24,6 @@ import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.headersOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
@@ -127,11 +126,11 @@ class CompatThumbnailCancellationInstrumentedTest {
         assertInjectedRequestAndCancel()
     }
 
-    private fun productionLoader(client: HttpClient?) = buildFutachaImageLoader(
+    private fun productionLoader(client: FakeHttp?) = buildFutachaImageLoader(
         rule.activity, Dispatchers.IO, Dispatchers.Default,
         MemoryCache.Builder().maxSizeBytes(1024 * 1024L).build(), null,
         AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)),
-        client
+        client?.let { com.valoser.futacha.shared.network.CoilImageNetwork(it.okHttpClient!!.asNetworkClient(), null) }
     ).also { loader = it }
 
     private fun png(): ByteArray = java.io.ByteArrayOutputStream().use { output ->
@@ -155,10 +154,10 @@ class CompatThumbnailCancellationInstrumentedTest {
     @Test fun explicitlyConfiguredNetworkFetcherStillDownloadsAndDecodesImages() = runBlocking {
         val requests = AtomicInteger()
         val bytes = png()
-        val client = HttpClient(MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp) {
             requests.incrementAndGet()
-            respond(bytes, headers = headersOf("Content-Type", "image/png"))
-        })
+            respond(bytes, headers = mapOf("Content-Type" to "image/png"))
+        }
         try {
             val images = productionLoader(client)
             val result = images.execute(ImageRequest.Builder(rule.activity).data(imageUrl).build())

@@ -21,13 +21,9 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import com.valoser.futacha.shared.ui.board.ThreadLoadExecutionResult
 import com.valoser.futacha.shared.ui.board.reconcileArchiveLoadWithVisiblePage
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import java.security.MessageDigest
@@ -155,21 +151,21 @@ internal object FutabaGoldenDumps {
     /** Three windowed runs over five Futaba history rows; records requests, cursor file and fetched ids per run. */
     suspend fun historyDump(): String {
         val requests = mutableListOf<String>()
-        val engine = MockEngine { request ->
-            requests += "${request.method.value} ${request.url}"
-            val path = request.url.encodedPath
+        val engine = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += "${request.method} ${request.url}"
+            val path = request.encodedPath
             if ("/res/" in path) {
                 val id = path.substringAfterLast('/').substringBefore('.')
                 respond(
                     exampleThreadHtml.substringAfter("---\n").replace("1364612020", id),
-                    HttpStatusCode.OK,
-                    headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString())
+                    200,
+                    mapOf("Content-Type" to "text/html")
                 )
             } else {
-                respond("<html></html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString()))
+                respond("<html></html>", 200, mapOf("Content-Type" to "text/html"))
             }
         }
-        val repository = createRemoteBoardRepository(HttpClient(engine))
+        val repository = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(engine.http))
         val board = BoardSummary(id = "b", name = "虹裏may", category = "", url = BOARD_URL, description = "")
         val entries = (1..5).map { n ->
             ThreadHistoryEntry(

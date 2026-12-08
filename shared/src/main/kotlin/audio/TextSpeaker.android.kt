@@ -25,7 +25,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
+internal class SystemSpeechEngine(platformContext: Context?) : SpeechBackend {
     override val supportsPitch: Boolean = true
     @Volatile private var speechSettings = SpeechSettings()
     private var defaultJapaneseVoice: String? = null
@@ -38,7 +38,7 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
         }
     }
     // FIX: Activity ContextではなくApplicationContextを使用してメモリリークを防止
-    private val appContext = (platformContext as? Context)?.applicationContext
+    private val appContext = platformContext?.applicationContext
         ?: throw IllegalArgumentException("TextSpeaker requires an Android Context")
     private val lock = Any()
     // Replaced with a fresh deferred after a failed or timed-out initialization so a
@@ -48,6 +48,8 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
     private val engineHandler = Handler(engineThread.looper)
     private val continuations = mutableMapOf<String, CancellableContinuation<Unit>>()
     private var tts: TextToSpeech? = null
+    /** Gemini 12-07 M-11 (backlog 2-0 #5): [tts] finished starting up; one whose binding failed is never told to stop. */
+    private var engineReady = false
     private var playbackLease: AutoCloseable? = null
     private var activeUtteranceId: String? = null
     private var activeUtteranceText: String? = null
@@ -80,6 +82,7 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
             if (initializationRequested && initState.isCancelled) {
                 staleEngine = tts
                 tts = null
+                engineReady = false
                 initState = CompletableDeferred()
                 initializationRequested = false
             }
@@ -88,7 +91,7 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
             state = initState
         }
         staleEngine?.let { engine ->
-            engineHandler.post { runCatching { engine.shutdown() } }
+            engineHandler.post { val _ = runCatching { engine.shutdown() } }
         }
         engineHandler.post {
             val initState = state
@@ -108,6 +111,7 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
                             val result = engine.setLanguage(Locale.JAPAN)
                             if (result in TextToSpeech.LANG_AVAILABLE..TextToSpeech.LANG_COUNTRY_VAR_AVAILABLE) {
                                 defaultJapaneseVoice = engine.voice?.name
+                                synchronized(lock) { if (tts === engine) engineReady = true }
                                 initState.complete(Unit)
                             } else {
                                 initState.completeExceptionally(IOException(JAPANESE_TTS_UNAVAILABLE_MESSAGE))
@@ -125,11 +129,12 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
             val keepEngine = synchronized(lock) {
                 if (closed || this.initState !== state || state.isCompleted) false else {
                     tts = created
+                    engineReady = false
                     true
                 }
             }
             if (!keepEngine) {
-                runCatching { created.shutdown() }
+                val _ = runCatching { created.shutdown() }
                 initState.completeExceptionally(CancellationException("TextSpeaker を閉じました"))
                 return@post
             }
@@ -214,6 +219,13 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
 
     override suspend fun speak(text: String) {
         if (text.isBlank()) return
+        // The engine refuses a text over its input limit (an ERROR that also dropped the engine): a longer post is read
+        // in parts cut at sentence ends, one after the other (audit 2026-12-08 S16-02).
+        for (part in splitTextForSpeech(text, TextToSpeech.getMaxSpeechInputLength())) speakPart(part)
+    }
+
+    private suspend fun speakPart(text: String) {
+        if (text.isBlank()) return
         if (closed) throw CancellationException("TextSpeaker は既に閉じられています")
         // タイムアウトを追加してコルーチンがハングするのを防ぐ
         // 初期化待ちもタイムアウト内に含める: TTSエンジンが初期化コールバックを
@@ -221,6 +233,7 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
         try {
             // Capture the session job before entering the per-utterance timeout.
             preparePlayback()
+            AndroidSpeechPlaybackService.keepAwake()
             withSpeakingTimeout(calculateTextSpeakerTimeoutMillis(text, speechSettings.rate)) {
                 val engine = awaitTts()
                 suspendCancellableCoroutine<Unit> { continuation ->
@@ -245,7 +258,7 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
                                     true
                                 } else false
                             }
-                            if (shouldStop) runCatching { engine.stop() }
+                            if (shouldStop) { val _ = runCatching { engine.stop() } }
                         }
                     }
                     engineHandler.post {
@@ -325,8 +338,11 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
                 stopsToIgnore[id] = (stopsToIgnore[id] ?: 0) + 1
             }
         }
-        engineHandler.post { synchronized(lock) { tts }?.stop() }
+        engineHandler.post { engineToStop()?.stop() }
     }
+
+    /** The engine a stop goes to: none until it has started (one whose binding failed is left alone). */
+    internal fun engineToStop(): TextToSpeech? = synchronized(lock) { tts?.takeIf { engineReady } }
 
     private fun resumeAfterFocus() {
         val pending = synchronized(lock) {
@@ -349,21 +365,21 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
     override fun stop() {
         releasePlayback()
         cancelPending(CancellationException("ユーザーにより読み上げが停止されました"))
-        engineHandler.post { synchronized(lock) { tts }?.stop() }
+        engineHandler.post { engineToStop()?.stop() }
     }
 
     override fun close() {
         releasePlayback()
         val (engine, state) = synchronized(lock) {
             closed = true
-            (tts to initState).also { tts = null }
+            (tts to initState).also { tts = null; engineReady = false }
         }
         if (!state.isCompleted) {
             state.completeExceptionally(CancellationException("TextSpeaker を閉じました"))
         }
         cancelPending(CancellationException("TextSpeaker を閉じました"))
         engineHandler.post {
-            runCatching { engine?.shutdown() }
+            val _ = runCatching { engine?.shutdown() }
             engineThread.quitSafely()
         }
     }
@@ -372,12 +388,13 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
         val stale = synchronized(lock) {
             if (tts !== engine || activeUtteranceId != utteranceId) null else {
                 tts = null
+                engineReady = false
                 initState = CompletableDeferred()
                 initializationRequested = false
                 engine
             }
         } ?: return
-        engineHandler.post { runCatching { stale.shutdown() } }
+        engineHandler.post { val _ = runCatching { stale.shutdown() } }
     }
 
     private fun handleUtteranceResult(utteranceId: String?, error: Throwable?) {
@@ -439,7 +456,30 @@ internal class SystemSpeechEngine(platformContext: Any?) : SpeechBackend {
     }
 }
 
-internal fun createSystemSpeechEngine(platformContext: Any?): SpeechBackend = SystemSpeechEngine(platformContext)
+internal fun createSystemSpeechEngine(platformContext: Context?): SpeechBackend = SystemSpeechEngine(platformContext)
 
 /** The utterance ran past its limit (not a cancellation: the caller shows it as an error). */
+/**
+ * [text] in parts of at most [maxLength] characters, each cut after the last sentence end (。！？!? or a line break)
+ * that fits, or at [maxLength] when none does; a surrogate pair is never split. The whole text when it fits.
+ */
+internal fun splitTextForSpeech(text: String, maxLength: Int): List<String> {
+    val limit = maxLength.coerceAtLeast(2)
+    if (text.length <= limit) return listOf(text)
+    val parts = mutableListOf<String>()
+    var start = 0
+    while (text.length - start > limit) {
+        val window = text.substring(start, start + limit)
+        var cut = window.indexOfLast { it in "。！？!?\n" } + 1
+        if (cut <= 0) {
+            cut = limit
+            if (Character.isHighSurrogate(window[cut - 1])) cut -= 1
+        }
+        parts += text.substring(start, start + cut)
+        start += cut
+    }
+    if (start < text.length) parts += text.substring(start)
+    return parts
+}
+
 private class SpeakingTimeLimitExceeded : Exception("読み上げがタイムアウトしました")

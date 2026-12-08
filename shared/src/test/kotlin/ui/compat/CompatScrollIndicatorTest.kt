@@ -22,4 +22,14 @@ class CompatScrollIndicatorTest {
         assertFalse(compatShowsScrollIndicator(indicatorOn = true, fastScrollOn = true))
         assertFalse(compatShowsScrollIndicator(indicatorOn = false, fastScrollOn = false))
     }
+
+    @Test
+    fun theBarCanBeGrabbedOnlyWhileItShows() {
+        // audit2 S11-01: the rail took every touch at the right edge, shown or not.
+        assertFalse(compatScrollIndicatorGrabbable(scrolling = false, millisSinceStop = null, grabbing = false))
+        assertTrue(compatScrollIndicatorGrabbable(scrolling = true, millisSinceStop = null, grabbing = false))
+        assertTrue(compatScrollIndicatorGrabbable(scrolling = false, millisSinceStop = 1_000, grabbing = false))
+        assertFalse(compatScrollIndicatorGrabbable(scrolling = false, millisSinceStop = COMPAT_SCROLL_INDICATOR_GRAB_MILLIS, grabbing = false))
+        assertTrue(compatScrollIndicatorGrabbable(scrolling = false, millisSinceStop = null, grabbing = true))
+    }
 }

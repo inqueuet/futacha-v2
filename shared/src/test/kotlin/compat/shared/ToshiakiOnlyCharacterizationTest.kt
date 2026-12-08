@@ -36,7 +36,7 @@ import kotlin.test.assertTrue
  * としあき(仮) used alone (D-B0, docs/futaber-evolution-data-2026-10-31.md §5): what it stores and shows today. Each name is
  * a promise the batches sharing the data keep.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)open 
 class ToshiakiOnlyCharacterizationTest {
     private fun history(threadId: String, visitedAt: Long) = SingleMode.threadUrl(may, threadId).let { url ->
         CompatHistoryEntry(url, url, SharedKeys.board(may).compatBoardKey!!, "may", threadId, "スレ$threadId",

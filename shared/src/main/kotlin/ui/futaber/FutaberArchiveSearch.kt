@@ -46,7 +46,7 @@ import com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchEmptyMessage
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchErrorMessage
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchNoticeMessages
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.Json
@@ -88,7 +88,7 @@ private val archiveSearchJson = Json { ignoreUnknownKeys = true }
 internal fun FutaberArchiveSearchSheet(
     query: String,
     board: BoardSummary,
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     onOpen: (CatalogItem) -> Unit,
     onDismiss: () -> Unit
 ) {

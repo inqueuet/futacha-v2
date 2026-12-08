@@ -20,7 +20,6 @@ build/
 captures/
 app-android/release/
 app-android/nonMinifiedRelease/
-/app-android/src/main/generated/
 /artifacts/
 iosApp/Pods/
 iosApp/iosApp.xcworkspace/*
@@ -67,3 +66,6 @@ AuthKey_*.p8
 ### GMS ###
 google-services.json
 GoogleService-Info.plist
+
+# The outside audit of 2026-12-01 is kept out of the repository (docs/v2-phase11-plan.md).
+docs/android-wear-audit-2026-12-01*.md

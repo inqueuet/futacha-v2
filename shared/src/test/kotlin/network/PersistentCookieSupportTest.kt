@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.http.Cookie
-import io.ktor.util.date.GMTDate
+import com.valoser.futacha.shared.network.web.Cookie
+import com.valoser.futacha.shared.network.web.GMTDate
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -142,6 +142,11 @@ class PersistentCookieSupportTest {
 
         assertTrue(isPersistentCookieValueAllowed("abc123"))
         assertFalse(isPersistentCookieValueAllowed("bad\nvalue"))
+        // SEC-01: only tab and visible ASCII, what OkHttp accepts in a request header.
+        assertTrue(isPersistentCookieValueAllowed("a\tb ~!"))
+        assertFalse(isPersistentCookieValueAllowed("a\u0001b"))
+        assertFalse(isPersistentCookieValueAllowed("a\u007fb"))
+        assertFalse(isPersistentCookieValueAllowed("\u00e9"))
 
         assertTrue(
             isStoredPersistentCookieAllowed(

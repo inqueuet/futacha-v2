@@ -13,7 +13,7 @@ import okio.Path.Companion.toPath
 
 /** Native decoding, ONNX inference, tracking and temporal masks run together on both platforms. */
 object VideoAutomaticEditContract {
-    suspend fun detectionContoursReviewAndIntervalPreservation(context: Any? = null) = withVideo(context) { source, info, store, gate, permit ->
+    suspend fun detectionContoursReviewAndIntervalPreservation(context: android.content.Context? = null) = withVideo(context) { source, info, store, gate, permit ->
         val first = info.frames.timeAt(2)
         val end = info.frames.timeAt(8)
         val manual = MosaicRegion("manual", endUs = info.frames.durationUs,
@@ -46,7 +46,7 @@ object VideoAutomaticEditContract {
         check(original.regions.single() === manual && original.review == null)
     }
 
-    suspend fun cancellationAndVideoOffNeverPublishPartialAnalysis(context: Any? = null) = withVideo(context) { source, info, store, gate, permit ->
+    suspend fun cancellationAndVideoOffNeverPublishPartialAnalysis(context: android.content.Context? = null) = withVideo(context) { source, info, store, gate, permit ->
         val original = MosaicDocument(listOf(MosaicRegion("manual", endUs = info.frames.durationUs)))
         var published: MosaicDocument? = null
         coroutineScope {
@@ -72,7 +72,7 @@ object VideoAutomaticEditContract {
         check(published == null && original.regions.size == 1 && original.review == null)
     }
 
-    private suspend fun withVideo(context: Any?, block: suspend (VideoEditSource, VideoEditInfo, ModelStore, MediaFeatureGate, MediaFeaturePermit) -> Unit) {
+    private suspend fun withVideo(context: android.content.Context?, block: suspend (VideoEditSource, VideoEditInfo, ModelStore, MediaFeatureGate, MediaFeaturePermit) -> Unit) {
         val fs = createFileSystem(context)
         val root = "video_automatic_edit_contract"
         val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(videoEditorEnabled = true)) }

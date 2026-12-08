@@ -50,7 +50,7 @@ import com.valoser.futacha.shared.ui.media.LocalAnalysisModelStore
 import com.valoser.futacha.shared.ui.rememberFutachaCoreRuntimeState
 import com.valoser.futacha.shared.util.DevicePerformanceProfile
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -75,7 +75,7 @@ internal fun FutaberRuntimeHost(
     stateStore: AppStateStore,
     boardList: List<BoardSummary>,
     history: List<ThreadHistoryEntry>,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     imageTransport: FutachaImageTransport?,
     originalMediaSession: OriginalMediaSession?,
     sharedRepository: BoardRepository?,
@@ -111,24 +111,13 @@ internal fun FutaberRuntimeHost(
     aiInbox: com.valoser.futacha.shared.ui.futaber.FutaberAiInbox? = null
 ) {
     val scope = rememberCoroutineScope()
-    // Stored settings, once loaded: building the image loader from the empty
-    // placeholder would rebuild it right after.
-    val loadedPreferences by remember(compatibilityStore) {
-        kotlinx.coroutines.flow.flow {
-            if (compatibilityStore == null) {
-                emit(emptyMap<String, String>())
-            } else {
-                compatibilityStore.isLoaded.first { it }
-                compatibilityStore.preferences.collect { emit(it) }
-            }
-        }
-    }.collectAsState<Map<String, String>, Map<String, String>?>(null)
-    val persistedLightweightMode by remember(stateStore) { stateStore.isLightweightModeEnabled }
-        .collectAsState<Boolean, Boolean?>(null)
-    val observedBoards by stateStore.observedBoards
-        .collectAsState<List<BoardSummary>, List<BoardSummary>?>(null)
-    val observedHistory by stateStore.observedHistory
-        .collectAsState<List<ThreadHistoryEntry>, List<ThreadHistoryEntry>?>(null)
+    // Stored settings, once loaded: building the image loader from the empty placeholder would rebuild it right
+    // after. The stores are read by the mode's ViewModel (11-5F); null until each is read.
+    val modeViewModel = com.valoser.futacha.shared.ui.rememberModeStoresViewModel("Futaber", stateStore, compatibilityStore)
+    val loadedPreferences by modeViewModel.preferences.collectAsState()
+    val persistedLightweightMode by modeViewModel.lightweight.collectAsState()
+    val observedBoards by modeViewModel.boards.collectAsState()
+    val observedHistory by modeViewModel.history.collectAsState()
     LaunchedEffect(stateStore, boardList, history) {
         stateStore.seedIfEmpty(
             AppStateSeedDefaults(
@@ -141,9 +130,7 @@ internal fun FutaberRuntimeHost(
         )
     }
 
-    val ngRules by remember(compatibilityStore) {
-        compatibilityStore?.ngRules ?: kotlinx.coroutines.flow.flowOf(emptyList<com.valoser.futacha.shared.compat.CompatNgRule>())
-    }.collectAsState(emptyList<com.valoser.futacha.shared.compat.CompatNgRule>())
+    val ngRules by modeViewModel.ngRules.collectAsState()
     val preferences = loadedPreferences
     val lightweight = persistedLightweightMode
     val boards = observedBoards

@@ -372,7 +372,7 @@ private fun rememberHighQualityThumbnailLoad(
     }
     return HighQualityThumbnailLoad(
         painter = if (state is AsyncImagePainter.State.Success) {
-            platformAnimatedViewerPainter(state, painter, plan.allowAnimation)
+            painter
         } else null,
         checked = checked || finished
     )
@@ -385,9 +385,11 @@ internal fun rememberThreadThumbnailPainter(thumbnail: Painter, original: Painte
     // memory appears immediately, while a later result fades in. Compose's
     // frame clock also honours the platform's animation duration scale.
     val progress = animateFloatAsState(if (original == null) 0f else 1f, tween(180), label = "thumbnail quality")
+    // Only the transition painter is remembered here. Remembering the thumbnail itself (an AsyncImagePainter, a
+    // RememberObserver) in a second slot made Compose call its onRemembered again, which started its request twice.
     remember(thumbnail, original) {
-        if (original == null) thumbnail else ThreadThumbnailTransitionPainter(thumbnail, original, progress)
-    }
+        original?.let { ThreadThumbnailTransitionPainter(thumbnail, it, progress) }
+    } ?: thumbnail
 }
 
 private class ThreadThumbnailTransitionPainter(

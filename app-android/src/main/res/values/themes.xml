@@ -19,4 +19,15 @@
         <item name="android:statusBarColor">?attr/colorPrimaryVariant</item>
         <!-- Customize your theme here. -->
     </style>
+
+    <!--
+      Launch window of MainActivity (Phase 10, 10-14): the Splash Screen API draws the standard
+      launcher icon on its background on every API level, then installSplashScreen() switches to
+      Theme.Futacha. One icon for all four launcher aliases (decision S-1).
+    -->
+    <style name="Theme.Futacha.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/ic_launcher_current_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_current_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Futacha</item>
+    </style>
 </resources>

@@ -1,6 +1,7 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.valoser.futacha.shared.media.video
 
+import androidx.core.graphics.scale
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaExtractor
@@ -41,7 +42,7 @@ internal suspend fun decodeDeviceVideoPreviewFrame(
         val raw = requireNotNull(if (Build.VERSION.SDK_INT >= 27) reader.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST, w, h)
             else reader.getFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST)) { "動画のコマを読み取れません" }
         bitmap = raw
-        if (raw.width != w || raw.height != h) bitmap = Bitmap.createScaledBitmap(raw, w, h, true).also { if (it !== raw) raw.recycle() }
+        if (raw.width != w || raw.height != h) bitmap = raw.scale(w, h, filter = true).also { if (it !== raw) raw.recycle() }
         val frame = requireNotNull(bitmap)
         val pixels = IntArray(frame.width * frame.height)
         frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
@@ -90,10 +91,10 @@ private val retrieverOffsets = LinkedHashMap<String, Long>()
 internal fun platformTimelineOffsetUs(platformSampleTimesUs: List<Long>, firstFrameUs: Long): Long =
     platformSampleTimesUs.minOrNull()?.let { it - firstFrameUs } ?: 0L
 
-internal suspend fun exportDeviceVideo(context: Any?, path: String, info: VideoEditInfo,
+internal suspend fun exportDeviceVideo(context: Context?, path: String, info: VideoEditInfo,
     document: MosaicDocument, output: String, onProgress: (Float) -> Unit) {
     validateVideoEditDocument(document, info)
-    val appContext = requireNotNull(context as? Context)
+    val appContext = requireNotNull(context)
     // Transformer must be used from one looper thread. Running it on the main looper made
     // Transformer.cancel() (which waits for its internal threads to release the codecs)
     // freeze the UI whenever the user cancelled an export.

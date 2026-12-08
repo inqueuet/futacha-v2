@@ -57,4 +57,28 @@ class ProfileDataBridgeTest {
             root.deleteRecursively()
         }
     }
+
+    /** Audit 2026-12-08 S04-07: a failing setBoardSide was thrown out of the bridge (MainActivity has no catch). */
+    @Test
+    fun aBoardSideThatCannotBeSetIsToldAndNotThrown() = kotlinx.coroutines.runBlocking {
+        val told = mutableListOf<Throwable>()
+        val sides = mutableListOf<com.valoser.futacha.shared.compat.shared.SharedBoardSide?>()
+        val job = launch {
+            holdBoardSide(
+                passFailures = kotlinx.coroutines.flow.emptyFlow(),
+                setSide = { side, _ ->
+                    sides += side
+                    if (side != null) throw IllegalStateException("database is locked")
+                },
+                side = com.valoser.futacha.shared.compat.shared.SharedBoardSide.of(true),
+                onFailure = { told += it }
+            )
+        }
+        kotlinx.coroutines.withTimeout(5_000) { while (told.isEmpty()) kotlinx.coroutines.delay(5) }
+        assertTrue(job.isActive, "still held until cancelled")
+        job.cancel()
+        job.join()
+        assertEquals(listOf("database is locked"), told.map { it.message })
+        assertEquals(listOf(com.valoser.futacha.shared.compat.shared.SharedBoardSide.of(true), null), sides)
+    }
 }

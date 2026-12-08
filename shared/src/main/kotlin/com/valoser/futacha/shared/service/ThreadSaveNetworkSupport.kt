@@ -1,12 +1,10 @@
 package com.valoser.futacha.shared.service
 
-import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
 import com.valoser.futacha.shared.util.MediaSaveSource
 import com.valoser.futacha.shared.util.OriginalMediaSaveFailure
 import com.valoser.futacha.shared.util.withOriginalMediaSaveSourceOrElse
 import com.valoser.futacha.shared.network.BoardUrlResolver
-import com.valoser.futacha.shared.network.HigherLayerRetryManaged
 import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -15,17 +13,18 @@ import com.valoser.futacha.shared.util.hasEpochDurationExceeded
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.util.describeUrlForLog
 import com.valoser.futacha.shared.util.describeFailureForLog
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.timeout
-import io.ktor.client.request.get
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
-import io.ktor.utils.io.cancel
-import io.ktor.utils.io.readAvailable
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.HttpTimeouts
+import com.valoser.futacha.shared.network.http.RetryOwner
+import com.valoser.futacha.shared.network.http.cancelBody
+import com.valoser.futacha.shared.network.http.httpStatusText
+import com.valoser.futacha.shared.network.http.isHttpRequestTimeout
+import com.valoser.futacha.shared.network.http.readBodyChunk
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -80,21 +79,23 @@ internal data class ThreadSaveResponseStreamRequest(
 )
 
 internal suspend fun fetchThreadSaveHtml(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     request: ThreadSaveHtmlFetchRequest
 ): Result<String> = withContext(AppDispatchers.io) {
     try {
         val html = withTimeoutOrNull(request.threadHtmlFetchTimeoutMillis) {
             val threadUrl = BoardUrlResolver.resolveThreadUrl(request.boardUrl, request.threadId)
             // Streamed so the size limit applies while the page is received.
-            httpClient.prepareGet(threadUrl) {
-                headers[HttpHeaders.Referrer] = BoardUrlResolver.resolveBoardBaseUrl(request.boardUrl)
-            }.execute { response ->
-                if (response.status.value == 404 || response.status.value == 410) {
-                    throw ThreadSaveThreadGoneException(response.status.toString())
+            httpClient.execute(HttpRequestSpec(
+                HttpMethodName.GET,
+                threadUrl,
+                headers = listOf(HttpHeaders.Referrer to BoardUrlResolver.resolveBoardBaseUrl(request.boardUrl)),
+            )) { response ->
+                if (response.status == 404 || response.status == 410) {
+                    throw ThreadSaveThreadGoneException(httpStatusText(response.status))
                 }
-                if (!response.status.isSuccess()) {
-                    throw Exception("Fetch thread HTML failed: ${response.status}")
+                if (response.status !in 200..299) {
+                    throw Exception("Fetch thread HTML failed: ${httpStatusText(response.status)}")
                 }
                 val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 if (contentLength != null && contentLength > request.maxThreadHtmlBytes) {
@@ -122,7 +123,7 @@ internal suspend fun fetchThreadSaveHtml(
 }
 
 internal suspend fun readThreadSaveResponseBytesWithLimit(
-    response: HttpResponse,
+    response: HttpResponseView,
     maxBytes: Int,
     streamReadBufferBytes: Int,
     maxZeroReadRetries: Int,
@@ -130,7 +131,8 @@ internal suspend fun readThreadSaveResponseBytesWithLimit(
     readIdleTimeoutMillis: Long
 ): ByteArray {
     return readThreadSaveChannelBytes(
-        channel = response.bodyAsChannel(),
+        readChunk = { buffer -> response.readBodyChunk(buffer, 0, buffer.size) },
+        cancel = { response.cancelBody() },
         config = ThreadSaveChannelReadConfig(
             maxBytes = maxBytes,
             streamReadBufferBytes = streamReadBufferBytes,
@@ -213,7 +215,7 @@ internal suspend fun streamThreadSaveSourceToStorage(
 }
 
 internal suspend fun downloadAndStoreThreadSaveMedia(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     fileSystem: FileSystem,
     logTag: String,
     request: ThreadSaveMediaDownloadRequest,
@@ -315,7 +317,7 @@ internal suspend fun downloadAndStoreThreadSaveMedia(
 
 /** Preserve the legacy request policy for thumbnails/videos and pre-network cache failures. */
 private suspend fun <T> withThreadSaveMediaSource(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     request: ThreadSaveMediaDownloadRequest,
     originalMediaSource: OriginalMediaSource?,
     block: suspend (MediaSaveSource) -> T
@@ -324,31 +326,33 @@ private suspend fun <T> withThreadSaveMediaSource(
     // whole first. A stalled connection fails after the former request timeout
     // without data; the overall limit stays the save's duration budget.
     try {
-        httpClient.prepareGet(request.url) {
+        httpClient.execute(HttpRequestSpec(
+            HttpMethodName.GET,
+            request.url,
+            headers = listOf(HttpHeaders.Accept to "image/*,video/*;q=0.8,*/*;q=0.2"),
+            timeouts = HttpTimeouts(
+                requestMillis = request.maxSaveDurationMs,
+                socketMillis = request.mediaRequestTimeoutMillis,
+            ),
             // The saver retries each item itself (MAX_RETRIES); letting the
             // client's HttpRequestRetry retry too multiplied the attempts.
-            attributes.put(HigherLayerRetryManaged, true)
-            headers[HttpHeaders.Accept] = "image/*,video/*;q=0.8,*/*;q=0.2"
-            timeout {
-                requestTimeoutMillis = request.maxSaveDurationMs
-                socketTimeoutMillis = request.mediaRequestTimeoutMillis
-            }
-        }.execute { response ->
-            if (!response.status.isSuccess()) {
+            retry = RetryOwner.Caller,
+        )) { response ->
+            if (response.status !in 200..299) {
                 throw ThreadSaveMediaDownloadFailure(
-                    message = "Download failed: ${response.status}",
-                    retryable = isThreadSaveMediaHttpStatusRetryable(response.status.value),
-                    httpStatus = response.status.value
+                    message = "Download failed: ${httpStatusText(response.status)}",
+                    retryable = isThreadSaveMediaHttpStatusRetryable(response.status),
+                    httpStatus = response.status
                 )
             }
-            val channel = response.bodyAsChannel()
             block(MediaSaveSource(
                 contentType = response.headers[HttpHeaders.ContentType]?.let { ContentType.parse(it) },
                 declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L,
-                read = { readResponseBody { channel.readAvailable(it, 0, it.size) } }
+                read = { response.readBodyChunk(it, 0, it.size) }
             ))
         }
-    } catch (timeout: io.ktor.client.plugins.HttpRequestTimeoutException) {
+    } catch (timeout: java.io.IOException) {
+        if (!isHttpRequestTimeout(timeout)) throw timeout
         throw IllegalStateException("Download request timed out after ${request.mediaRequestTimeoutMillis}ms", timeout)
     }
 }

@@ -92,11 +92,11 @@ class M64ExternalDraftKeyInstrumentedTest {
         override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> = emptyList()
         override suspend fun getCatalogWithSettings(board: String, mode: CatalogMode, settings: CatalogFetchSettings): List<CatalogItem> = emptyList()
         override suspend fun replyToThread(board: String, threadId: String, name: String, email: String, subject: String,
-            comment: String, password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean): String? {
+            comment: String, password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
             sentKeys += password; releaseSend.await(); accepted.incrementAndGet(); return "1002"
         }
         override suspend fun createThread(board: String, name: String, email: String, subject: String, comment: String,
-            password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean): String? {
+            password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
             sentKeys += password; releaseSend.await(); accepted.incrementAndGet(); return "1002"
         }
     }
@@ -112,10 +112,10 @@ class M64ExternalDraftKeyInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides images, LocalFutachaCatalogImageLoader provides images) {
             ProvideFutachaSharedFeatures(store, null, repository, fileSystem, null, "test", appStateStore = appStore, catalogImageLoader = images) {
                 if (build) CatalogScreen(board, emptyList(), onBack = {}, onThreadSelected = {}, repository = repository,
-                    stateStore = appStore, preferencesState = ScreenPreferencesState("test", isTelemetryCollectionEnabled = false),
+                    stateStore = appStore, preferencesState = ScreenPreferencesState("test"),
                     aiCommand = incoming, onAiCommandConsumed = { incoming = null })
                 else ThreadScreen(board, emptyList(), "1001", "M64", 1, repository = repository, stateStore = appStore,
-                    preferencesState = ScreenPreferencesState("test", isTelemetryCollectionEnabled = false), onBack = {},
+                    preferencesState = ScreenPreferencesState("test"), onBack = {},
                     aiCommand = incoming, onAiCommandConsumed = { incoming = null })
             }
         } } }

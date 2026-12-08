@@ -11,12 +11,21 @@ import android.util.Log
 import com.valoser.futacha.shared.compat.CompatBoard
 import com.valoser.futacha.shared.compat.ExperienceProfile
 import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
 /** Disabled in shipping variants; enabled only in Baseline Profile target variants. */
+/** The objects the receiver seeds, from Hilt (10-11). An entry point: a Kotlin receiver cannot call Hilt's onReceive. */
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface BenchmarkFixtureEntryPoint {
+    fun appStateStore(): com.valoser.futacha.shared.state.AppStateStore
+    fun modeSwitchCoordinator(): com.valoser.futacha.compat.AndroidModeSwitchCoordinator
+    fun compatibilityStore(): com.valoser.futacha.compat.AndroidCompatibilityStore
+}
+
 class BenchmarkFixtureReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_SEED_BENCHMARK_FIXTURE) return
@@ -26,6 +35,15 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
             // result=-1) instead of throwing on this thread and killing the app.
             pendingResult.resultCode = Activity.RESULT_CANCELED
             try {
+                // 12-S0 (design 8-1), on FutachaDatabase since 12-S1: builds an in-memory FutachaDatabase in an
+                // R8-strict build and returns the report as the broadcast's data (am broadcast prints it). No file.
+                if (intent.getBooleanExtra(EXTRA_ROOM_PROBE, false)) {
+                    val report = com.valoser.futacha.shared.state.room.compat.runFutachaDatabaseProbe(context)
+                    Log.i(TAG, report)
+                    pendingResult.resultData = report
+                    pendingResult.resultCode = Activity.RESULT_OK
+                    return@Thread
+                }
                 if (intent.getBooleanExtra(EXTRA_RESTORE_LAUNCHER_DEFAULTS, false)) {
                     restoreLauncherDefaults(context)
                     pendingResult.resultCode = Activity.RESULT_OK
@@ -36,18 +54,24 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
                     Log.w(TAG, "Ignoring benchmark fixture request with an unknown profile")
                     return@Thread
                 }
-                val app = context.applicationContext as FutachaApplication
+                val graph = dagger.hilt.android.EntryPointAccessors.fromApplication(
+                    context.applicationContext,
+                    BenchmarkFixtureEntryPoint::class.java
+                )
                 writeLargeThreadPostCount(context, intent.getIntExtra(EXTRA_LARGE_THREAD_POSTS, 0))
+                writeSecondTutorialThread(context, intent.getBooleanExtra(EXTRA_SECOND_TUTORIAL_THREAD, false))
                 runBlocking(Dispatchers.IO) {
-                    app.appStateStore.setBoards(
+                    graph.appStateStore().setBoards(
                         if (intent.getBooleanExtra(EXTRA_WITH_MIX_BOARDS, false)) listOf(TUTORIAL_BOARD) + MIX_BOARDS
                         else listOf(TUTORIAL_BOARD)
                     )
-                    app.modeSwitchCoordinator.switchTo(
+                    val _ = graph.modeSwitchCoordinator().switchTo(
                         target = targetProfile,
-                        preferredFutachaIcon = AppIconVariant.Current
+                        // As the real switch does (MainActivity): the icon chosen in the settings is kept. After
+                        // pm clear that is the default icon, as before.
+                        preferredFutachaIcon = graph.appStateStore().appIconVariant.first()
                     ).getOrThrow()
-                    app.compatibilityStore.upsertBenchmarkTutorialBoard(TUTORIAL_COMPAT_BOARD)
+                    graph.compatibilityStore().upsertBenchmarkTutorialBoard(TUTORIAL_COMPAT_BOARD)
                 }
                 pendingResult.resultCode = Activity.RESULT_OK
             } catch (error: Exception) {
@@ -87,7 +111,9 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
         const val EXTRA_PROFILE = "profile"
         const val EXTRA_WITH_MIX_BOARDS = "withMixBoards"
         const val EXTRA_RESTORE_LAUNCHER_DEFAULTS = "restoreLauncherDefaults"
+        const val EXTRA_ROOM_PROBE = "roomProbe"
         const val EXTRA_LARGE_THREAD_POSTS = "largeThreadPosts"
+        const val EXTRA_SECOND_TUTORIAL_THREAD = "secondTutorialThread"
 
         val LAUNCHER_ALIASES = listOf(
             "com.valoser.futacha.MainActivityAliasCurrent",
@@ -124,6 +150,14 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
 }
 
 private const val LARGE_THREAD_FILE = "benchmark_large_thread_posts"
+private const val SECOND_THREAD_FILE = "benchmark_second_tutorial_thread"
+
+/** As [writeLargeThreadPostCount]: kept across process restarts (the recreation test kills the process). */
+private fun writeSecondTutorialThread(context: Context, on: Boolean) {
+    val file = java.io.File(context.noBackupFilesDir, SECOND_THREAD_FILE)
+    if (on) file.writeText("1") else file.delete()
+    com.valoser.futacha.shared.repo.mock.BenchmarkFixtureHooks.secondTutorialThread = on
+}
 
 /** Kept across the process restarts the benchmark makes; only this disabled-in-shipping receiver writes it. */
 private fun writeLargeThreadPostCount(context: Context, count: Int) {
@@ -132,10 +166,14 @@ private fun writeLargeThreadPostCount(context: Context, count: Int) {
     com.valoser.futacha.shared.repo.mock.BenchmarkFixtureHooks.largeThreadPostCount = count
 }
 
-/** Called at startup. The file never exists in shipping builds, whose receiver is disabled. */
+/**
+ * Called at startup. Only the benchmark builds look for the file (audit 70): it never exists in shipping builds, whose
+ * receiver is disabled, so they skip the look-up.
+ */
 internal fun loadBenchmarkLargeThreadPostCount(context: Context) {
-    // Not noBackupFilesDir: that getter creates the directory, a write on every shipping startup.
-    val file = java.io.File(context.applicationInfo.dataDir, "no_backup/$LARGE_THREAD_FILE")
+    val file = benchmarkLargeThreadFile(BuildConfig.BENCHMARK_FIXTURE_ENABLED) { context.applicationInfo.dataDir } ?: return
+    com.valoser.futacha.shared.repo.mock.BenchmarkFixtureHooks.secondTutorialThread =
+        java.io.File(file.parentFile, SECOND_THREAD_FILE).exists()
     if (!file.exists()) return
     com.valoser.futacha.shared.repo.mock.BenchmarkFixtureHooks.largeThreadPostCount =
         runCatching { file.readText().trim().toInt() }.getOrDefault(0)
@@ -145,4 +183,11 @@ internal fun loadBenchmarkLargeThreadPostCount(context: Context) {
 internal fun parseBenchmarkFixtureProfile(raw: String?): ExperienceProfile? {
     if (raw == null) return ExperienceProfile.FUTACHA
     return ExperienceProfile.entries.firstOrNull { it.name == raw }
+}
+
+/** The benchmark's large-thread file, or null without touching the disk when [enabled] is false (a shipping build). */
+internal fun benchmarkLargeThreadFile(enabled: Boolean, dataDir: () -> String): java.io.File? {
+    if (!enabled) return null
+    // Not noBackupFilesDir: that getter creates the directory, a write on every startup.
+    return java.io.File(dataDir(), "no_backup/$LARGE_THREAD_FILE")
 }

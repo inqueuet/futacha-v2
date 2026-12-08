@@ -43,8 +43,8 @@ suspend fun refreshSharedFeatures(
         checkWatchWords = watch, commitGate = commitGate, budgetMillis = budgetMillis,
         updateBudgetMillis = phases.updateMillis, existenceBudgetMillis = phases.existenceMillis,
         watchCheckBudgetMillis = phases.watchCheckMillis,
-        onWatchMatchesRecorded = if (notifyWatchMatches) { recorded -> commitGate { onNewMatches(recorded) } } else null)
-    commitGate {
+        onWatchMatchesRecorded = if (notifyWatchMatches) { recorded -> val _ = commitGate { onNewMatches(recorded) } } else null)
+    val _ = commitGate {
         val completed = compatForegroundLastCheckStoredValue(now)
         store.savePreferences(buildMap {
             if (plan.checkUpdates) put(COMPAT_BACKGROUND_UPDATE_TIME_PREFERENCE, completed)

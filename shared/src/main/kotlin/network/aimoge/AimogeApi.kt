@@ -2,12 +2,13 @@ package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.network.NetworkException
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
-import io.ktor.http.encodeURLPathPart
-import io.ktor.http.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.encodeURLPathPart
+import com.valoser.futacha.shared.network.web.encodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
 
 const val AIMOGE_API_BASE = "https://api.nijiurachan.net"
@@ -18,17 +19,13 @@ private const val MAX_BODY_CHARS = 8 * 1024 * 1024
 private const val MAX_BODY_BYTES = 24 * 1024 * 1024
 
 /** The read requests of the あいもげ API. Every request goes to [AIMOGE_API_BASE] only. */
-class AimogeApi(private val client: HttpClient) {
+class AimogeApi(private val http: FutachaHttp) {
     /** Paths the tests and the repository can count. */
     suspend fun get(path: String, boardKey: String? = null): String {
         require(path.startsWith("/") && !path.startsWith("//")) { "path" }
         val url = AIMOGE_API_BASE + path
         return try {
-            readResponseBody { client.prepareGet(url) {
-                header("X-Api-Version", AIMOGE_API_VERSION)
-                header(HttpHeaders.Accept, "application/json")
-                boardKey?.let { header("X-Board-Key", it) }
-            }.execute { response -> readResponse(response) } }
+            readResponseBody { http.execute(aimogeRequest(HttpMethodName.GET, url, boardKey)) { response -> readResponse(response) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: NetworkException) {
@@ -38,8 +35,8 @@ class AimogeApi(private val client: HttpClient) {
         }
     }
 
-    private suspend fun readResponse(response: io.ktor.client.statement.HttpResponse): String {
-        val status = response.status.value
+    private suspend fun readResponse(response: HttpResponseView): String {
+        val status = response.status
         // Read with a limit while receiving: bodyAsText() took the whole answer into memory before the size check
         // (audit 2026-11-12 L2). JSON is UTF-8; the bytes are decoded off the main thread.
         val body = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
@@ -91,7 +88,33 @@ class AimogeApi(private val client: HttpClient) {
 }
 
 /** Control/write responses are small; bound bytes while receiving, before allocating JSON strings. */
-internal suspend fun readAimogeControlBody(response: io.ktor.client.statement.HttpResponse): String {
+internal suspend fun readAimogeControlBody(response: HttpResponseView): String {
     val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, 1024 * 1024)
     return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { bytes.decodeToString() }
 }
+
+/**
+ * An あいもげ request: the API version and JSON Accept on every call, the board key when given ([boardKey]), and the
+ * request's own [extraHeaders] (token, delete key, content type of a signed upload). The User-Agent is the client's.
+ */
+internal fun aimogeRequest(
+    method: HttpMethodName,
+    url: String,
+    boardKey: String?,
+    extraHeaders: List<Pair<String, String>> = emptyList(),
+    jsonBody: String? = null,
+    apiHeaders: Boolean = true,
+    body: com.valoser.futacha.shared.network.http.HttpBodySpec? = null,
+): HttpRequestSpec = HttpRequestSpec(
+    method = method,
+    url = url,
+    headers = buildList {
+        if (apiHeaders) {
+            add("X-Api-Version" to AIMOGE_API_VERSION)
+            add(HttpHeaders.Accept to "application/json")
+            boardKey?.let { add("X-Board-Key" to it) }
+        }
+        addAll(extraHeaders)
+    },
+    body = jsonBody?.let { com.valoser.futacha.shared.network.http.HttpBodySpec.Text(it, "application/json") } ?: body,
+)

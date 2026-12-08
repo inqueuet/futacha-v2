@@ -12,8 +12,8 @@ import com.valoser.futacha.shared.network.isInqueuetArchiveUrl
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.resolveThreadTitle
-import io.ktor.client.HttpClient
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.cancellation.CancellationException
@@ -113,7 +113,7 @@ internal fun normalizeHistoryArchiveQuery(raw: String, maxLength: Int): String {
 internal suspend fun tryRefreshHistoryEntryFromArchive(
     entry: ThreadHistoryEntry,
     board: BoardSummary?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     repository: BoardRepository,
     fetchTimeoutMillis: Long,
     archiveSearchJson: Json,

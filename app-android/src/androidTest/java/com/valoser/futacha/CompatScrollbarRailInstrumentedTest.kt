@@ -41,7 +41,20 @@ class CompatScrollbarRailInstrumentedTest {
     }
     @After fun cleanup() { rule.runOnUiThread { rule.activity.setContent {} } }
 
+    /** A slow drag of the list that stops before lifting (no fling): the bar shows and stays grabbable for a while. */
+    private fun showTheBarByAShortScroll() {
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("rail-body").performTouchInput {
+            down(Offset(center.x, height * .6f))
+            repeat(10) { advanceEventTime(50); moveBy(Offset(0f, -8f)) }
+            advanceEventTime(300)
+            up()
+        }
+        rule.mainClock.advanceTimeBy(100)
+    }
+
     @Test fun touchAnywhereOnTheRailJumpsAndCanContinueDragging() {
+        showTheBarByAShortScroll()
         rule.onNodeWithTag("compat-scroll-indicator-drag").performTouchInput {
             down(Offset(center.x, height * .75f))
             advanceEventTime(40)
@@ -49,17 +62,33 @@ class CompatScrollbarRailInstrumentedTest {
             advanceEventTime(40)
             up()
         }
-        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(100)
         assertTrue("rail drag should end near a quarter: ${state.firstVisibleItemIndex}", state.firstVisibleItemIndex in 45..55)
         rule.onNodeWithTag("compat-scroll-indicator-drag").performTouchInput { click(Offset(center.x, height * .70f)) }
-        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(100)
         assertTrue(state.firstVisibleItemIndex in 135..145)
+    }
+
+    @Test fun whileTheBarIsHiddenATouchAtTheRightEdgeDoesNotJump() {
+        // audit2 S11-01: the rail was always there, so any touch at the right edge jumped the list.
+        rule.mainClock.autoAdvance = false
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.onNodeWithTag("compat-scroll-indicator-drag").assertDoesNotExist()
+        val edge = with(rule.density) { 6.dp.toPx() }
+        rule.onNodeWithTag("rail-body").performTouchInput { click(Offset(width - edge, height * .75f)) }
+        rule.mainClock.advanceTimeBy(100)
+        assertEquals(0, state.firstVisibleItemIndex)
+        // Shown by a scroll, it can be grabbed; once it has faded it is gone again.
+        showTheBarByAShortScroll()
+        rule.onNodeWithTag("compat-scroll-indicator-drag").assertExists()
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.onNodeWithTag("compat-scroll-indicator-drag").assertDoesNotExist()
     }
 
     @Test fun aNormalDragNearTheRightEdgeDoesNotBecomeAnAbsoluteJump() {
         rule.runOnUiThread { scope.launch { state.scrollToItem(40) } }
         rule.waitForIdle()
-        val railWidth = rule.onNodeWithTag("compat-scroll-indicator-drag").fetchSemanticsNode().boundsInRoot.width
+        val railWidth = with(rule.density) { 12.dp.toPx() }
         rule.onNodeWithTag("rail-body").performTouchInput {
             val x = width - railWidth * 1.7f
             swipe(Offset(x, height * .65f), Offset(x, height * .55f), durationMillis = 500)

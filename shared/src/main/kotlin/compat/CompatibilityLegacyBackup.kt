@@ -10,7 +10,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import io.ktor.http.decodeURLQueryComponent
+import com.valoser.futacha.shared.network.web.decodeURLQueryComponent
 
 /** A word from the original Android viewer's keyword.cfg export. */
 data class CompatLegacyScopedWord(
@@ -371,10 +371,14 @@ private fun legacySelectorLocation(value: String): String = when (value.lowercas
     "above" -> "above"
     else -> value
 }
-private fun legacyCatalogVolume(value: String): String = if (value.equals("scroll", true)) "1画面分スクロール" else "何もしない"
+// The reference's setting.cfg writes the values of its arrays.xml (none/screen; none/response/screen/thread;
+// none/menu/ng/del/add: 18-10b, 18-20 and 18-25 alike), which these did not read (toshiaki 18-25 gap D-NEW04): the
+// volume keys came back as 「何もしない」 and 「タブに追加する」 as 「選択メニュー」. The earlier names stay accepted.
+private fun legacyCatalogVolume(value: String): String =
+    if (value.lowercase() in setOf("screen", "scroll")) "1画面分スクロール" else "何もしない"
 private fun legacyThreadVolume(value: String): String = when (value.lowercase()) {
-    "reply" -> "1レス分スクロール"
-    "scroll" -> "1画面分スクロール"
+    "response", "reply" -> "1レス分スクロール"
+    "screen", "scroll" -> "1画面分スクロール"
     "thread" -> "スレッドの切り替え"
     else -> "何もしない"
 }
@@ -382,7 +386,7 @@ private fun legacyLongTap(value: String): String = when (value.lowercase()) {
     "nothing", "none" -> "何もしない"
     "ng" -> "NGスレッドに登録"
     "del" -> "delを送信する"
-    "tab" -> "タブに追加する"
+    "add", "tab" -> "タブに追加する"
     else -> "選択メニュー"
 }
 private fun legacyTabLongTap(value: String): String = when (value.lowercase()) {

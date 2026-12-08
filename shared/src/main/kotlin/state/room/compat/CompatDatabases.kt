@@ -1,0 +1,548 @@
+package com.valoser.futacha.shared.state.room.compat
+
+import android.content.Context
+import com.valoser.futacha.shared.state.room.MigrationNumberFile
+import com.valoser.futacha.shared.state.room.StoreOpenGate
+import com.valoser.futacha.shared.util.Logger
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * 12-S1 (design part 2, 1-2 and 1-7): the compatibility databases of this process, one per absolute file path. Each is
+ * opened once by [CompatDatabaseOpener] on a background thread, and every store on that file shares the result: one
+ * FutachaDatabase per file (two Room instances on one file meet SQLITE_BUSY under TRUNCATE).
+ *
+ * The app starts the user's database ([DEFAULT_NAME]) in Application.onCreate ([start]), before any store reads it; a
+ * store's first read or write waits for it ([acquire]). [status] and [gate] tell the screens and the background
+ * work whether it opened, is still opening, or stopped. A stop is kept (the same file is not opened again in this
+ * process) until [retry]; any other failure is forgotten, so the next read tries again, as the store's own first
+ * open did before 12-S1.
+ *
+ * Tests give each store root its own file name, so they never share an entry. When a file was deleted or replaced
+ * under an open entry (an instrumented test's teardown, for instance), the next store gets a new entry; stores
+ * holding the old one keep it, as each store kept its own helper before.
+ */
+object CompatDatabases {
+    const val DEFAULT_NAME = "classic_tabs_compat.db"
+    /** The user's database's creation number outside it (design 1-2 step 1). Test databases have none. */
+    const val NUMBER_FILE_NAME = "room-migration.number"
+    const val PRE_ROOM_DIRECTORY = "pre-room"
+    const val ASIDE_DIRECTORY = "db-aside"
+    /** How long background work waits for the database before leaving the run to the next one (design 1-4). */
+    const val BACKGROUND_WAIT_MILLIS = 60_000L
+
+    sealed interface Status {
+        data object Opening : Status
+        /** Open on Room (version 17), or on today's helper at 14 for this start with [legacyReason]. */
+        data class Open(val onRoom: Boolean, val legacyReason: CompatLegacyReason?) : Status
+        /**
+         * Stop and tell (design 1-4). [setAsidePath]: where a corrupt file went; null when it was not touched.
+         * [newerFile]: version 18 or newer (a newer app's data): nothing is offered to restore.
+         */
+        data class Stopped(val reason: String, val setAsidePath: String?, val newerFile: Boolean = false) : Status
+        /** Failed this time (an upgrade statement, an I/O error); the next read tries again. */
+        data class Failed(val message: String) : Status
+    }
+
+    internal class Entry(val key: String, val file: File, val status: MutableStateFlow<Status>) {
+        val gate = StoreOpenGate()
+        var attempt: Deferred<CompatOpenedDatabase>? = null
+        var opened: CompatOpenedDatabase? = null
+        var identity: FileIdentity? = null
+        var leases = 0
+        var detached = false
+        /**
+         * Started by [start] (the app, the background work): the registry itself holds one lease once it opened, for
+         * the process. Otherwise, at 14, the sources' choices give the file back at once, the count reaches 0, the
+         * file closes, and the next store runs the whole sequence again (the 14 -> 15 attempt and its failure count
+         * twice, a second SavedThreadRepository deciding its place anew).
+         */
+        var held = false
+    }
+
+    internal data class FileIdentity(val exists: Boolean, val inode: Long?)
+
+    private val lock = Any()
+    private val entries = HashMap<String, Entry>()
+    /** Per file, across its entries (a retry or a replaced file makes a new entry; the screens keep one flow). */
+    private val statuses = HashMap<String, MutableStateFlow<Status>>()
+    /** Per file: the move's progress while it runs (design 1-4, "準備中"), null otherwise. */
+    private val progresses = HashMap<String, MutableStateFlow<CompatMigrationProgress?>>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Files [restore] is putting back: nothing opens them meanwhile (start does nothing, a store's first read stops). */
+    private val restoring = HashSet<String>()
+
+    /** Tests: replaces the opener (space, checkpoints). Called with the context, the file name and the forced-helper flag. */
+    @Volatile internal var openerForTest: ((Context, String, Boolean, (File) -> Unit) -> CompatDatabaseOpener)? = null
+
+    /** Starts opening [databaseName] in the background unless it is open, opening or stopped already. */
+    fun start(context: Context, databaseName: String = DEFAULT_NAME) {
+        synchronized(lock) {
+            if (key(context.applicationContext, databaseName, forceHelper = false) in restoring) return
+            val entry = entryLocked(context.applicationContext, databaseName, forceHelper = false)
+            if (!entry.held) {
+                entry.held = true
+                if (entry.opened != null) entry.leases++
+            }
+            if (entry.attempt == null) startLocked(entry, context.applicationContext, databaseName, forceHelper = false)
+        }
+    }
+
+    fun status(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<Status> = synchronized(lock) {
+        entryLocked(context.applicationContext, databaseName, forceHelper = false).status.asStateFlow()
+    }
+
+    /** The move to Room while it runs (design 1-4); null when no move runs. The screens show "準備中" after 1 s. */
+    fun migrationProgress(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<CompatMigrationProgress?> = synchronized(lock) {
+        progressLocked(key(context.applicationContext, databaseName, forceHelper = false)).asStateFlow()
+    }
+
+    private fun progressLocked(key: String) = progresses.getOrPut(key) { MutableStateFlow(null) }
+
+    /** Opened when the database opened, failed with the reason when it stopped (StoreOpenGate of 12-S0). */
+    fun gate(context: Context, databaseName: String = DEFAULT_NAME): StoreOpenGate = synchronized(lock) {
+        entryLocked(context.applicationContext, databaseName, forceHelper = false).gate
+    }
+
+    /**
+     * For background work (design 1-4): starts the database if needed and waits up to [timeoutMillis]. True once it
+     * is open; false when it stopped, failed this time, or is still opening: the work then does nothing this run.
+     */
+    suspend fun awaitOpen(
+        context: Context,
+        databaseName: String = DEFAULT_NAME,
+        timeoutMillis: Long = BACKGROUND_WAIT_MILLIS,
+    ): Boolean {
+        start(context, databaseName)
+        val flow = status(context, databaseName)
+        val settled = withTimeoutOrNull(timeoutMillis) { flow.first { it !is Status.Opening } }
+        return settled is Status.Open
+    }
+
+    /** "もう一度試す" after a stop: forgets the stop and opens the file again from the start. */
+    fun retry(context: Context, databaseName: String = DEFAULT_NAME) {
+        synchronized(lock) {
+            val key = key(context.applicationContext, databaseName, forceHelper = false)
+            val entry = entries[key]
+            if (entry != null && entry.status.value is Status.Stopped) dropLocked(entry)
+        }
+        start(context, databaseName)
+    }
+
+    /** The user's database's files, for the stop screen. */
+    fun asideDirectory(context: Context): File = File(context.applicationContext.noBackupFilesDir, ASIDE_DIRECTORY)
+
+    /** The user's database's daily backups (design 1-5). */
+    fun backupDirectory(context: Context): File = File(context.applicationContext.noBackupFilesDir, CompatUserDataBackup.DIRECTORY)
+
+    private fun preRoomDirectory(context: Context) = File(context.applicationContext.noBackupFilesDir, PRE_ROOM_DIRECTORY)
+
+    private fun numberFile(context: Context) = MigrationNumberFile(File(context.applicationContext.noBackupFilesDir, NUMBER_FILE_NAME))
+
+    /**
+     * "控えから戻す": what the user's database would be restored from; null when there is nothing (design 1-5). Once
+     * `pre-room/` was deleted ([PreRoomCleanup]) only the daily backups are left, and a backup that would need a
+     * deleted source back is not offered.
+     */
+    fun restoreCandidate(context: Context): CompatDatabaseRestore.Source? {
+        if (newerFileStopped(context.applicationContext)) return null
+        return CompatDatabaseRestore.candidate(backupDirectory(context), preRoomDirectory(context), numberFile(context), userDatabaseSources(context))
+    }
+
+    /** A newer app's file (version 18 and up) stopped the user's database: no restore is offered or done for it. */
+    private fun newerFileStopped(app: Context): Boolean = synchronized(lock) {
+        (statuses[key(app, DEFAULT_NAME, forceHelper = false)]?.value as? Status.Stopped)?.newerFile == true
+    }
+
+    /**
+     * The user's database's sources (design 1-3), for [PreRoomCleanup] and "控えから戻す": futacha's history (12-S3; its
+     * files are where [com.valoser.futacha.shared.state.room.compat.HistoryStoreChoice] reads them), the app's
+     * auto-save index (12-S2, [SavedThreadIndexChoice]), futacha's own-post marks and the notified ledger (12-S4).
+     */
+    internal fun userDatabaseSources(context: Context): List<PreRoomCleanup.Source> {
+        val files = com.valoser.futacha.shared.util.AndroidFileSystem(context.applicationContext)
+        return listOf(
+            PreRoomCleanup.Source(com.valoser.futacha.shared.state.room.history.HistoryTables.SOURCE) {
+                com.valoser.futacha.shared.state.room.history.FileHistorySourceMover.RELATIVE_PATHS.any { File(files.resolveAbsolutePath(it)).exists() }
+            },
+            // 12-S2: the app's auto-save index (index.json, its backup, the delete operations' backups).
+            PreRoomCleanup.Source(com.valoser.futacha.shared.state.room.savedthread.SavedThreadTables.SOURCE) {
+                val directory = SavedThreadIndexChoice.autoSaveDirectory(context.applicationContext)
+                SavedThreadIndexChoice.autoSaveIndexFiles(directory).any(File::exists) ||
+                    SavedThreadIndexChoice.autoSaveOperationBackups(directory).isNotEmpty()
+            },
+            // 12-S4: futacha's own-post marks (the DataStore value, kept under pre-room/<number>/own_post/ once moved)
+            // and the background work's notified ledger (its preference file). The patrol results are not a source
+            // here: they move inside the database, and every copy and backup carries them, imported or not.
+            PreRoomCleanup.Source(com.valoser.futacha.shared.state.room.rowset.RowSetTables.SOURCE_OWN_POST) {
+                OwnPostChoice.inPlace(context.applicationContext)
+            },
+            PreRoomCleanup.Source(com.valoser.futacha.shared.state.room.rowset.RowSetTables.SOURCE_WATCH_ALERT_LEDGER) {
+                WatchAlertLedgerChoice.inPlace(context.applicationContext)
+            },
+            // 12-S6 (design §5-6): the AppState board list (boards_json, kept under pre-room/<number>/app_boards/).
+            PreRoomCleanup.Source(AppBoardsSource.SOURCE) { AppBoardsSource.inPlace(context.applicationContext) },
+        )
+    }
+
+    private val preRoomCleanupRan = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Held by the daily backup's copy and by [eraseCopiesHoldingHistory], so no copy made before a clear lands after it. */
+    private val copiesLock = java.util.concurrent.locks.ReentrantLock()
+
+    internal fun <T> withCopiesLock(block: () -> T): T {
+        copiesLock.lock()
+        try { return block() } finally { copiesLock.unlock() }
+    }
+
+    /**
+     * P12-15 / R-5 / S-3 (owner, 2026-12-06): after every mode's "clear all history", the copies of the user's data
+     * that still hold the history go too - the daily backups (`db-backup/`), the files set aside after a corruption
+     * (`db-aside/`) and the copies and sources from before the move to Room (`pre-room/` and the `*_skipped` tables).
+     * "控えから戻す" then has nothing older to offer until the next daily backup. A failure is logged; the clear itself
+     * already happened.
+     */
+    suspend fun eraseCopiesHoldingHistory(context: Context) {
+        val app = context.applicationContext
+        kotlinx.coroutines.withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+            withCopiesLock {
+                listOf(backupDirectory(app), asideDirectory(app)).forEach { directory ->
+                    if (!directory.deleteRecursively() && directory.exists()) Logger.w(TAG, "Could not delete ${directory.name}/")
+                }
+            }
+            val lease = runCatching { acquire(app, DEFAULT_NAME, forceHelper = false) }.getOrElse {
+                Logger.w(TAG, "pre-room erase skipped: ${it::class.simpleName}")
+                return@withContext
+            }
+            try {
+                val opened = lease.database as? CompatOpenedDatabase.OnRoom
+                runCatching {
+                    withCopiesLock {
+                        val cleanup = PreRoomCleanup(preRoomDirectory(app), userDatabaseSources(app))
+                        if (opened != null) {
+                            cleanup.eraseNow(opened.database.openHelper.writableDatabase)
+                        } else if (!preRoomDirectory(app).deleteRecursively() && preRoomDirectory(app).exists()) {
+                            error("could not delete $PRE_ROOM_DIRECTORY")
+                        }
+                    }
+                }.onFailure { Logger.w(TAG, "pre-room erase failed: ${it::class.simpleName}") }
+            } finally {
+                lease.release()
+            }
+        }
+    }
+
+    /**
+     * 12-S3 (design part 2, 1-3): once per process, after the gate opened and after the start's daily backup, counts
+     * the start and deletes `pre-room/` and empties the `*_skipped` tables once every source has been done for 30
+     * days and 10 starts ([PreRoomCleanup]). Nothing at 14 (no source is done there).
+     *
+     * 12-S4: first the own-post marks and the notified ledger are imported if they were not - they are otherwise
+     * imported on their first use (a thread's own posts in futacha, the background work), and a source nobody uses
+     * would keep `pre-room/` for ever. A failure there is counted by the import and told by the settings. 12-S5: the
+     * app's auto-save index likewise (first use: an auto-save repository's first index operation).
+     */
+    suspend fun cleanUpPreRoomIfDue(context: Context) {
+        if (!preRoomCleanupRan.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        val lease = acquire(app, DEFAULT_NAME, forceHelper = false)
+        try {
+            val opened = lease.database as? CompatOpenedDatabase.OnRoom ?: return
+            importRowSetsIfDue(app)
+            val outcome = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                // Gemini 12-07 r2 R2-H6: under the copies' lock, as the erase (same order: lease, lock, connection).
+                withCopiesLock {
+                    PreRoomCleanup(preRoomDirectory(app), userDatabaseSources(app)).runAtStart(opened.database.openHelper.writableDatabase)
+                }
+            }
+            Logger.i(TAG, "pre-room: $outcome")
+        } finally {
+            lease.release()
+        }
+    }
+
+    private suspend fun importRowSetsIfDue(app: Context) {
+        try {
+            OwnPostChoice.choose(app, OwnPostChoice.source(app, com.valoser.futacha.shared.state.createPlatformStateStorage(app)), DEFAULT_NAME)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Logger.w(TAG, "The own-post marks were not decided at the start: ${failure.message}")
+        }
+        try {
+            WatchAlertLedgerChoice.choose(app, DEFAULT_NAME)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Logger.w(TAG, "The notified ledger was not decided at the start: ${failure.message}")
+        }
+        // 12-S5: the app's auto-save index too - it is otherwise imported on the first use of an auto-save repository,
+        // and a person who never opens anything that auto-saves would keep pre-room/ (and index.json) for ever.
+        try {
+            val files = com.valoser.futacha.shared.util.AndroidFileSystem(app)
+            SavedThreadIndexChoice.choose(
+                app,
+                com.valoser.futacha.shared.state.room.StoreFactory.savedThreadRepository(files, com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY),
+                DEFAULT_NAME,
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Logger.w(TAG, "The auto-save index was not decided at the start: ${failure.message}")
+        }
+    }
+
+    /**
+     * "控えから戻す" after the person confirmed: only while the user's database is stopped (nothing has it open). The
+     * caller then calls [retry]. The current file is set aside, never deleted.
+     */
+    fun restore(context: Context, source: CompatDatabaseRestore.Source, nowMillis: Long = System.currentTimeMillis()) {
+        val app = context.applicationContext
+        val key = key(app, DEFAULT_NAME, forceHelper = false)
+        synchronized(lock) {
+            val entry = entries[key]
+            check(entry == null || entry.status.value is Status.Stopped || entry.opened == null) {
+                "the database is open; restoring is only offered on the stop screen"
+            }
+            check(entry?.attempt?.isActive != true) { "the database is being opened" }
+            check((entry?.status?.value as? Status.Stopped)?.newerFile != true) { "a newer app's file is not restored over" }
+            check(restoring.add(key)) { "a restore is running" }
+        }
+        try {
+            restoreFiles(app, source, nowMillis)
+        } finally {
+            synchronized(lock) { restoring.remove(key) }
+        }
+    }
+
+    private fun restoreFiles(app: Context, source: CompatDatabaseRestore.Source, nowMillis: Long) {
+        CompatDatabaseRestore.restore(
+            source = source,
+            database = app.getDatabasePath(DEFAULT_NAME),
+            asideDirectory = asideDirectory(app),
+            preRoomDirectory = preRoomDirectory(app),
+            dataDirectory = checkNotNull(app.filesDir.parentFile),
+            numberFile = numberFile(app),
+            nowMillis = nowMillis,
+            checkpoint = { restoreCheckpointForTest(it) },
+        )
+    }
+
+    /** Tests: called at each point of [restore]. */
+    @Volatile internal var restoreCheckpointForTest: (CompatDatabaseRestore.Point) -> Unit = {}
+
+    /** Tests: called on the thread that writes the reset, right before it. */
+    @Volatile internal var resetSchemaFailuresCheckpointForTest: () -> Unit = {}
+
+    /**
+     * The settings' "もう一度試す" after 10 failed changes to 15 (design 1-3's table): the count goes back to 0, so the
+     * next start tries again. Written on the file's open connection (today's helper at 14). False when it is not
+     * open at 14.
+     */
+    suspend fun resetSchemaFailures(context: Context, databaseName: String = DEFAULT_NAME): Boolean {
+        val app = context.applicationContext
+        val status = status(app, databaseName)
+        val open = status.value as? Status.Open ?: return false
+        if (open.legacyReason !is CompatLegacyReason.SchemaChangeFailed) return false
+        // R-2: the settings call this from the main thread; the one connection can be held for seconds by another
+        // writer (the daily backup copies every user table in one transaction), so the write runs off the main thread.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val lease = acquire(app, databaseName, forceHelper = false)
+            try {
+                resetSchemaFailuresCheckpointForTest()
+                lease.database.writeSql().execSQL("UPDATE ${com.valoser.futacha.shared.state.room.MigrationStamp.TABLE} SET schema_failures=0 WHERE id=1")
+            } finally {
+                lease.release()
+            }
+        }
+        synchronized(lock) {
+            val flow = statuses[key(app, databaseName, forceHelper = false)]
+            if (flow != null && flow.value == open) flow.value = Status.Open(false, CompatLegacyReason.SchemaChangeFailed(0, tried = false))
+        }
+        return true
+    }
+
+    internal class Lease(private val entry: Entry, val database: CompatOpenedDatabase) {
+        private var released = false
+
+        fun release() {
+            val toClose = synchronized(lock) {
+                if (released) return
+                released = true
+                entry.leases--
+                if (entry.leases > 0) return
+                if (entries[entry.key] === entry) entries.remove(entry.key)
+                entry.opened.also { entry.opened = null; entry.attempt = null; entry.detached = true }
+            }
+            toClose?.let { db -> runCatching { db.close() }.onFailure { Logger.w(TAG, "Closing ${entry.file.name} failed") } }
+        }
+    }
+
+    /** A store's first read or write: waits for the file to open. Throws CompatDatabaseStoppedException on a stop. */
+    internal suspend fun acquire(context: Context, databaseName: String, forceHelper: Boolean): Lease {
+        while (true) {
+            val (entry, attempt) = synchronized(lock) {
+                if (key(context.applicationContext, databaseName, forceHelper) in restoring) {
+                    throw CompatDatabaseStoppedException("the database is being restored", null)
+                }
+                val entry = entryLocked(context.applicationContext, databaseName, forceHelper)
+                // Stopped after it opened (set aside mid-session): the finished attempt only holds the old connection.
+                val stop = entry.status.value as? Status.Stopped
+                if (stop != null && entry.attempt != null) {
+                    throw CompatDatabaseStoppedException(stop.reason, stop.setAsidePath?.let(::File), newerFile = stop.newerFile)
+                }
+                entry to (entry.attempt ?: startLocked(entry, context.applicationContext, databaseName, forceHelper))
+            }
+            val database = try {
+                attempt.await()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            }
+            synchronized(lock) {
+                // Released by its last store between the open and this caller: open it again.
+                if (entry.detached && entries[entry.key] !== entry) return@synchronized null
+                entry.leases++
+                Lease(entry, database)
+            }?.let { return it }
+        }
+    }
+
+    /**
+     * Device tests only (RoomPragmaInstrumentedTest): the values of [pragmas] on the connection a store of
+     * [databaseName] writes through - FutachaDatabase's, or today's helper's with [forceHelper].
+     */
+    suspend fun connectionPragmasForTest(
+        context: Context,
+        databaseName: String,
+        pragmas: List<String>,
+        forceHelper: Boolean = false,
+    ): Map<String, String> {
+        val lease = acquire(context.applicationContext, databaseName, forceHelper)
+        try {
+            val sql = lease.database.writeSql()
+            return pragmas.associateWith { pragma ->
+                sql.rawQuery("PRAGMA $pragma", null).use { it.moveToFirst(); it.getString(0) }
+            }
+        } finally {
+            lease.release()
+        }
+    }
+
+    private fun key(context: Context, databaseName: String, forceHelper: Boolean): String =
+        context.getDatabasePath(databaseName).absolutePath + if (forceHelper) "#helper" else ""
+
+    private fun identity(file: File): FileIdentity = FileIdentity(
+        exists = file.exists(),
+        inode = if (!file.exists()) null else runCatching { android.system.Os.stat(file.path).st_ino }.getOrNull()?.takeIf { it != 0L },
+    )
+
+    private fun entryLocked(context: Context, databaseName: String, forceHelper: Boolean): Entry {
+        val key = key(context, databaseName, forceHelper)
+        entries[key]?.let { entry ->
+            val recorded = entry.identity ?: return entry
+            val now = identity(entry.file)
+            val replaced = !now.exists || (recorded.inode != null && now.inode != null && recorded.inode != now.inode)
+            val stillStopped = entry.status.value is Status.Stopped && now == recorded
+            // R-3: moved aside right now (renamed, the stop not recorded yet): the same entry, which stops in a moment.
+            if (!replaced || stillStopped || com.valoser.futacha.shared.state.room.SetAsideInProgress.contains(entry.file)) return entry
+            // Deleted or replaced under this entry: the next store opens the new file. Holders keep the old one.
+            val held = entry.held
+            dropLocked(entry)
+            // Held for the process by start(): the new file's entry is held too, without waiting for another start().
+            return newEntryLocked(context, databaseName, key).also { it.held = held }
+        }
+        return newEntryLocked(context, databaseName, key)
+    }
+
+    private fun newEntryLocked(context: Context, databaseName: String, key: String): Entry {
+        val status = statuses.getOrPut(key) { MutableStateFlow(Status.Opening) }
+        return Entry(key, context.getDatabasePath(databaseName), status).also { entries[key] = it }
+    }
+
+    /**
+     * Forgets [entry] (its file was replaced, or "もう一度試す" after a stop). The registry's own held lease goes with it:
+     * kept, the count never reached 0 and the old connection stayed open for the process. Stores still holding it keep
+     * it; the last one's release closes it.
+     */
+    private fun dropLocked(entry: Entry) {
+        if (entries[entry.key] === entry) entries.remove(entry.key)
+        entry.detached = true
+        if (entry.held && entry.opened != null) entry.leases--
+        entry.held = false
+        if (entry.leases == 0) {
+            entry.opened?.let { db -> val _ = runCatching { db.close() }.onFailure { Logger.w(TAG, "Closing ${entry.file.name} failed") } }
+            entry.opened = null
+        }
+    }
+
+    private fun startLocked(entry: Entry, context: Context, databaseName: String, forceHelper: Boolean): Deferred<CompatOpenedDatabase> {
+        entry.status.value = Status.Opening
+        val onSetAside: (File) -> Unit = { aside ->
+            // The file's identity now (gone): kept, entryLocked took the vanished file for a replaced one, dropped this
+            // stop, and the next status()/start()/acquire() opened the path again and lost setAsidePath (P12-01).
+            synchronized(lock) {
+                entry.identity = identity(entry.file)
+                entry.status.value = Status.Stopped("the database was corrupt and was set aside as ${aside.name}", aside.path)
+            }
+            entry.gate.fail("corrupt: set aside as ${aside.path}")
+        }
+        val progress = progressLocked(entry.key)
+        // Lazy, so the attempt is recorded before it can finish (a quick failure clears it again).
+        val attempt = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val opener = openerForTest?.invoke(context, databaseName, forceHelper, onSetAside)
+                ?: defaultOpener(context, databaseName, forceHelper, onSetAside)
+            opener.onProgress = { progress.value = it }
+            try {
+                val opened = opener.open()
+                synchronized(lock) {
+                    entry.opened = opened
+                    entry.identity = identity(entry.file)
+                    if (entry.held) entry.leases++
+                }
+                entry.status.value = Status.Open(opened is CompatOpenedDatabase.OnRoom, (opened as? CompatOpenedDatabase.OnHelper)?.reason)
+                entry.gate.open()
+                opened
+            } catch (stopped: CompatDatabaseStoppedException) {
+                Logger.e(TAG, "The compatibility database stopped: ${stopped.reason}", stopped)
+                synchronized(lock) { entry.identity = identity(entry.file) }
+                entry.status.value = Status.Stopped(stopped.reason, stopped.setAside?.path, stopped.newerFile)
+                entry.gate.fail(stopped.reason, stopped)
+                throw stopped
+            } catch (failure: Throwable) {
+                Logger.e(TAG, "Opening the compatibility database failed; the next read tries again", failure)
+                synchronized(lock) { if (entry.attempt === coroutineContext[kotlinx.coroutines.Job]) entry.attempt = null }
+                entry.status.value = Status.Failed(failure.message ?: failure.javaClass.simpleName)
+                throw failure
+            } finally {
+                progress.value = null
+            }
+        }
+        entry.attempt = attempt
+        attempt.start()
+        return attempt
+    }
+
+    private fun defaultOpener(context: Context, databaseName: String, forceHelper: Boolean, onSetAside: (File) -> Unit) =
+        CompatDatabaseOpener(
+            context = context,
+            databaseName = databaseName,
+            numberFile = if (databaseName == DEFAULT_NAME) MigrationNumberFile(File(context.noBackupFilesDir, NUMBER_FILE_NAME)) else null,
+            preRoomDirectory = File(context.noBackupFilesDir, PRE_ROOM_DIRECTORY),
+            asideDirectory = File(context.noBackupFilesDir, ASIDE_DIRECTORY),
+            forceHelperForTest = forceHelper,
+            onSetAside = onSetAside,
+            backupDirectory = if (databaseName == DEFAULT_NAME) backupDirectory(context) else null,
+        )
+
+    private const val TAG = "CompatDatabases"
+}

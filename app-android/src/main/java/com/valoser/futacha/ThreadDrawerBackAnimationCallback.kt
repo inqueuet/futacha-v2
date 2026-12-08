@@ -35,7 +35,7 @@ internal class ThreadDrawerBackAnimationCallback(private val onBack: () -> Unit)
         if (request != null) {
             // A screen disposed or blocked during the gesture rejects the
             // captured request. Drop it rather than navigating its successor.
-            request()
+            val _ = request()
         } else {
             onBack()
         }

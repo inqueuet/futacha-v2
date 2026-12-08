@@ -16,15 +16,9 @@ import com.valoser.futacha.shared.network.aimoge.AimogeRequestLedger
 import com.valoser.futacha.shared.network.aimoge.AimogeSecretStorage
 import com.valoser.futacha.shared.network.aimoge.AimogeWriteApi
 import com.valoser.futacha.shared.network.aimoge.AimogeWriteRepository
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
@@ -61,16 +55,18 @@ private class Memory(var text: String? = null) : AimogeSecretStorage {
     override fun write(value: String) { text = value }
 }
 
-/** The repository's writes with MockEngine only: nothing is ever sent to the real site. */
+/** The repository's writes with a fake server only (FakeHttp over OkHttp): nothing is ever sent to the real site. */
 class AimogeWriteFlowTest {
-    private val requests = mutableListOf<HttpRequestData>()
+    private fun pic(bytes: ByteArray, name: String) =
+        com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(bytes, name))
+    private val requests = mutableListOf<FakeRequest>()
     private val bodies = mutableListOf<String>()
     private var beforePost: suspend () -> Unit = {}
-    private var postStatus = HttpStatusCode.Created
+    private var postStatus = 201
     private var postBody = """{"threadId":"$WTHREAD","postId":"$OP_UUID","seq":0,"status":"public"}"""
     private var threadJson = AimogeFixtures.THREAD
     private var stateJson = """{"newPosts":[],"postStates":[]}"""
-    private var voteStatus = HttpStatusCode.OK
+    private var voteStatus = 200
     private var policyJson: String? = null
     private var limitsJson: String? = null
     private var presigns = 0
@@ -80,21 +76,21 @@ class AimogeWriteFlowTest {
         """{"algorithm":"SHA-256","challenge":"$hex","maxnumber":50,"salt":"salt","signature":"sig"}"""
     }
 
-    private fun client() = HttpClient(MockEngine { request ->
+    private fun client() = FakeHttp(HttpStack.OkHttp) { request ->
         requests += request
-        bodies += ((request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString()).orEmpty()
-        val path = request.url.encodedPath
-        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        bodies += request.bodyText
+        val path = request.encodedPath
+        val json = mapOf("Content-Type" to "application/json")
         when {
-            path == "/client-policy" -> policyJson?.let { respond(it, HttpStatusCode.OK, json) } ?: respond("{}", HttpStatusCode.NotFound, json)
-            path.startsWith("/thread-limits/") -> limitsJson?.let { respond(it, HttpStatusCode.OK, json) } ?: respond("{}", HttpStatusCode.NotFound, json)
-            path == "/attachments/presign" -> respond("""{"attachmentId":"11111111-1111-4111-8111-11111111111${presigns++}","uploadUrl":null}""", HttpStatusCode.OK, json)
-            path.endsWith("/close") -> respond("{}", HttpStatusCode.OK, json)
-            path == "/threads/ai2" && request.method == HttpMethod.Post -> respond(postBody, postStatus, json)
-            path == "/altcha" -> respond(altcha, HttpStatusCode.OK, json)
-            path.startsWith("/threads/") && path.endsWith("/state") -> respond(stateJson, HttpStatusCode.OK, json)
-            path.startsWith("/thread/") -> respond(threadJson, HttpStatusCode.OK, json)
-            path.endsWith("/posts") && request.method == HttpMethod.Post -> {
+            path == "/client-policy" -> policyJson?.let { respond(it, 200, json) } ?: respond("{}", 404, json)
+            path.startsWith("/thread-limits/") -> limitsJson?.let { respond(it, 200, json) } ?: respond("{}", 404, json)
+            path == "/attachments/presign" -> respond("""{"attachmentId":"11111111-1111-4111-8111-11111111111${presigns++}","uploadUrl":null}""", 200, json)
+            path.endsWith("/close") -> respond("{}", 200, json)
+            path == "/threads/ai2" && request.method == "POST" -> respond(postBody, postStatus, json)
+            path == "/altcha" -> respond(altcha, 200, json)
+            path.startsWith("/threads/") && path.endsWith("/state") -> respond(stateJson, 200, json)
+            path.startsWith("/thread/") -> respond(threadJson, 200, json)
+            path.endsWith("/posts") && request.method == "POST" -> {
                 beforePost()
                 respond(postBody, postStatus, json)
             }
@@ -102,11 +98,11 @@ class AimogeWriteFlowTest {
                 """{"isClosed":false,"selectedOptionId":"o1","results":{"totalVotes":1,"options":[{"optionId":"o1","voteCount":1}]}}""",
                 voteStatus, json
             )
-            path.contains("/reactions/") -> respond("{}", HttpStatusCode.OK, json)
-            path.endsWith("/report") -> respond("{}", HttpStatusCode.Created, json)
-            else -> respond("{}", HttpStatusCode.NotFound, json)
+            path.contains("/reactions/") -> respond("{}", 200, json)
+            path.endsWith("/report") -> respond("{}", 201, json)
+            else -> respond("{}", 404, json)
         }
-    })
+    }
 
     private fun secrets(consented: Boolean, key: String? = KEY) = buildString {
         append("""{"credential":{"credential":"$TOKEN","credentialId":"c1","expiresAtMillis":${Long.MAX_VALUE},"boardSlug":"ai2"}""")
@@ -117,7 +113,7 @@ class AimogeWriteFlowTest {
 
     private var ids = 0
     private fun repo(storage: Memory, ledgerStorage: AimogeSecretStorage = Memory()): AimogeBoardRepository {
-        val http = client()
+        val http = client().http
         AimogeAuthRegistry.auth = AimogeAuth(storage, AimogeAuthApi(http), persistPending = true)
         val r = AimogeBoardRepository(http)
         r.writerOverride = AimogeWriteRepository(
@@ -134,7 +130,7 @@ class AimogeWriteFlowTest {
         AimogeAuthRegistry.auth = null; AimogeNotices.clear(); AimogePollLinks.handler = null
     }
 
-    private fun sent(path: String) = requests.indices.filter { requests[it].url.encodedPath.endsWith(path) }
+    private fun sent(path: String) = requests.indices.filter { requests[it].encodedPath.endsWith(path) }
 
     @Test
     fun aSuccessfulPostStaysSuccessfulWhenTheDeviceLocksBeforeLedgerCleanup() = runTest {
@@ -147,10 +143,37 @@ class AimogeWriteFlowTest {
             }
         }
         val r = repo(Memory(secrets(consented = true)), ledgerStore)
-        val number = r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true)
+        val number = r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true)
         assertEquals("100493594", number)
         assertEquals(1, sent("/posts").size)
         assertTrue(durable!!.contains("requestId"), "the original durable id stays available for idempotent recovery")
+    }
+
+    /**
+     * Audit 87: an IDEMPOTENCY_CONFLICT used to drop the record and set "confirm first" in two saves. When the second
+     * save was lost, the next send got a fresh requestId with no confirmation (a possible duplicate post).
+     */
+    @Test
+    fun aConflictNeverLosesBothTheRecordAndTheConfirmation() = runTest {
+        var durable: String? = null
+        var writesAfterPost = 0
+        val ledgerStore = object : AimogeSecretStorage {
+            override fun read(): String? = durable
+            override fun write(value: String) {
+                if (sent("/posts").isNotEmpty() && ++writesAfterPost >= 2) error("process died")
+                durable = value
+            }
+        }
+        val writer = repo(Memory(secrets(consented = true)), ledgerStore).writerOverride!!
+        postStatus = 409
+        postBody = """{"error":{"code":"IDEMPOTENCY_CONFLICT","message":"x"}}"""
+        runCatching { writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文")) }
+        writesAfterPost = -100
+        postStatus = 201
+        postBody = """{"threadId":"$WTHREAD","postId":"$OP_UUID","seq":0}"""
+        val again = writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文"))
+        val ids = sent("/posts").map { Json.parseToJsonElement(bodies[it]).jsonObject["requestId"] }
+        assertTrue(again is AimogeWriteOutcome.ConfirmFirst || ids.distinct().size == 1, "$again $ids")
     }
 
     @Test
@@ -178,6 +201,21 @@ class AimogeWriteFlowTest {
     }
 
     @Test
+    fun aRejectedTokenDropsTheStoredApproval() = runTest {
+        for ((status, code) in listOf(401 to "TOKEN_EXPIRED", 422 to "TOKEN_INVALID")) {
+            val storage = Memory(secrets(consented = true))
+            val writer = repo(storage).writerOverride!!
+            postStatus = status
+            postBody = """{"error":{"code":"$code","message":"x"}}"""
+            val outcome = writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文"))
+            assertTrue(outcome is AimogeWriteOutcome.Failed && outcome.needsApproval, "$outcome")
+            assertFalse(storage.text!!.contains(TOKEN))
+            AimogeAuthRegistry.auth!!.refresh()
+            assertFalse(AimogeAuthRegistry.auth!!.status.value.approved)
+        }
+    }
+
+    @Test
     fun aRecordedReplyCanBeResentWithTheSameId() = runTest {
         val writer = repo(Memory(secrets(consented = true))).writerOverride!!
         postBody = "{}"
@@ -195,7 +233,7 @@ class AimogeWriteFlowTest {
             override fun read(): String? = error("Keychain locked")
             override fun write(value: String) = error("must not overwrite")
         })
-        assertFailsWith<NetworkException> { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true) }
+        assertFailsWith<NetworkException> { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
         assertTrue(sent("/posts").isEmpty())
         assertTrue(sent("/altcha").isEmpty())
     }
@@ -204,14 +242,14 @@ class AimogeWriteFlowTest {
     fun aReplyCarriesTheTokenTheBoardKeyAndNoNameOrScreenKey() = runTest {
         val r = repo(Memory(secrets(consented = true)))
         val number = withContext(Dispatchers.Default) {
-            r.replyToThread(WBOARD, WTHREAD, "名無し", "sage", "題", "  本文  ", "futaba-key", null, null, textOnly = true)
+            r.replyToThread(WBOARD, WTHREAD, "名無し", "sage", "題", "  本文  ", "futaba-key", null, textOnly = true)
         }
         assertEquals("100493594", number, "the new post's number is read back")
         val i = sent("/posts").single()
         val req = requests[i]
-        assertEquals(TOKEN, req.headers["x-aimg-token"])
-        assertEquals("ai2", req.headers["X-Board-Key"])
-        assertNull(req.headers["x-aimg-delete-key"], "a post sends the key in the body only")
+        assertEquals(TOKEN, req.header("x-aimg-token"))
+        assertEquals("ai2", req.header("X-Board-Key"))
+        assertNull(req.header("x-aimg-delete-key"), "a post sends the key in the body only")
         val body = Json.parseToJsonElement(bodies[i]).jsonObject
         assertEquals("本文", (body["body"] as JsonPrimitive).content)
         assertEquals(KEY, (body["deleteKey"] as JsonPrimitive).content, "the あいもげ key, not the screen's")
@@ -225,7 +263,7 @@ class AimogeWriteFlowTest {
     fun withoutConsentAndNoHostNothingIsSent() = runTest {
         val r = repo(Memory(secrets(consented = false)))
         val e = assertFailsWith<NetworkException> {
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true) }
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
         }
         assertEquals(AIMOGE_CONSENT_DECLINED_MESSAGE, e.message)
         assertTrue(sent("/posts").isEmpty() && sent("/altcha").isEmpty())
@@ -242,7 +280,7 @@ class AimogeWriteFlowTest {
                 assertEquals(AimogePromptRequest.DeleteKeyConsent, request)
                 answer.complete(true)
             }
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true) }
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
             answerer.await()
         } finally {
             AimogePrompts.detachHost()
@@ -256,15 +294,15 @@ class AimogeWriteFlowTest {
     @Test
     fun anUnknownResultIsNeverResentAndTheRetrySendsTheSameRequestId() = runTest {
         val r = repo(Memory(secrets(consented = true)))
-        postStatus = HttpStatusCode.InternalServerError
+        postStatus = 500
         postBody = """{"message":"oops"}"""
         assertFailsWith<AimogeUnconfirmedWriteException> {
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true) }
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
         }
         assertEquals(1, sent("/posts").size, "sent once, never again by itself")
-        postStatus = HttpStatusCode.Created
+        postStatus = 201
         postBody = """{"threadId":"$WTHREAD","postId":"$OP_UUID","seq":0,"status":"shadowed"}"""
-        withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true) }
+        withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
         val (a, b) = sent("/posts").map { Json.parseToJsonElement(bodies[it]).jsonObject["requestId"].toString() }
         assertEquals(a, b, "the person's retry sends the same requestId")
         assertTrue(AimogeNotices.message.value!!.isNotBlank(), "a held (shadowed) post is told")
@@ -277,9 +315,9 @@ class AimogeWriteFlowTest {
             r.voteSaidane(WBOARD, WTHREAD, "100493594")
             r.requestDeletion(WBOARD, WTHREAD, "100493594", "110")
         }
-        val reactions = requests.filter { it.url.encodedPath.contains("/reactions/") }
-        assertEquals(listOf("/posts/$OP_UUID/reactions/up", "/posts/$OP_UUID/reactions/del"), reactions.map { it.url.encodedPath })
-        assertTrue(reactions.all { it.headers["x-aimg-delete-key"] == KEY && it.headers["x-aimg-token"] == TOKEN })
+        val reactions = requests.filter { it.encodedPath.contains("/reactions/") }
+        assertEquals(listOf("/posts/$OP_UUID/reactions/up", "/posts/$OP_UUID/reactions/del"), reactions.map { it.encodedPath })
+        assertTrue(reactions.all { it.header("x-aimg-delete-key") == KEY && it.header("x-aimg-token") == TOKEN })
     }
 
     @Test
@@ -287,7 +325,7 @@ class AimogeWriteFlowTest {
         val r = repo(Memory(secrets(consented = true)))
         AimogeAvailability.sitesEnabled = false
         assertFailsWith<NetworkException> { withContext(Dispatchers.Default) { r.voteSaidane(WBOARD, WTHREAD, "100493594") } }
-        assertTrue(requests.none { it.method != HttpMethod.Get })
+        assertTrue(requests.none { it.method != "GET" })
     }
 
     @Test
@@ -313,7 +351,7 @@ class AimogeWriteFlowTest {
                 val vote = CoroutineScope(Dispatchers.Default).async { AimogePollLinks.handler!!(OP_UUID, "o1") }
                 val (prompt, answer) = AimogePrompts.current.filterNotNull().first()
                 assertEquals(AimogePromptRequest.Confirm("「はい」に投票しますか？"), prompt)
-                assertTrue(requests.none { it.url.encodedPath.endsWith("/poll/vote") })
+                assertTrue(requests.none { it.encodedPath.endsWith("/poll/vote") })
                 answer.complete(confirm)
                 val result = vote.await()
                 if (confirm) assertEquals(AIMOGE_POLL_VOTED_MESSAGE, result)
@@ -321,8 +359,8 @@ class AimogeWriteFlowTest {
         } finally {
             AimogePrompts.detachHost()
         }
-        val vote = requests.single { it.url.encodedPath.endsWith("/poll/vote") }
-        assertEquals(KEY, vote.headers["x-aimg-delete-key"])
+        val vote = requests.single { it.encodedPath.endsWith("/poll/vote") }
+        assertEquals(KEY, vote.header("x-aimg-delete-key"))
         assertNull(AimogePollLinks.parse("https://nijiurachan.net/b/ai2/"))
         // The public /state still has no answer; the vote's own answer shows the results (thread 01a1cd5d #72).
         val after = withContext(Dispatchers.Default) { r.getThread(WBOARD, WTHREAD) }.posts.first().messageHtml
@@ -356,10 +394,10 @@ class AimogeWriteFlowTest {
         } finally {
             AimogePrompts.detachHost()
         }
-        assertTrue(requests.none { it.url.encodedPath.contains("/reactions/") }, "a report sends no del")
+        assertTrue(requests.none { it.encodedPath.contains("/reactions/") }, "a report sends no del")
         val i = sent("/report").single()
-        assertEquals("/threads/$WTHREAD/report", requests[i].url.encodedPath)
-        assertEquals(KEY, requests[i].headers["x-aimg-delete-key"])
+        assertEquals("/threads/$WTHREAD/report", requests[i].encodedPath)
+        assertEquals(KEY, requests[i].header("x-aimg-delete-key"))
         val body = Json.parseToJsonElement(bodies[i]).jsonObject
         assertEquals("illegal", (body["reason"] as JsonPrimitive).content)
         assertEquals("詳細", (body["detail"] as JsonPrimitive).content)
@@ -374,7 +412,7 @@ class AimogeWriteFlowTest {
         policyJson = policy
         val r = repo(Memory(secrets(consented = true)))
         suspend fun refused(body: String, file: ByteArray?) = assertFailsWith<NetworkException> {
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", body, "", file, file?.let { "a" }, file == null) }
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", body, "", file?.let { com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(it, "a")) }, file == null) }
         }.message!!
         assertTrue("10字まで" in refused("12345678901", null))
         val gif = "GIF89a".encodeToByteArray() + ByteArray(8)
@@ -382,7 +420,7 @@ class AimogeWriteFlowTest {
         assertTrue("JPG・PNG" in type, type)
         assertTrue("100B" in refused("本文", png + ByteArray(200)))
         assertTrue(sent("/posts").isEmpty() && sent("/altcha").isEmpty(), "nothing is sent")
-        withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, null, true) }
+        withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
         assertTrue("秒待って" in refused("本文2", null), "the reply cooldown is kept")
         assertEquals(1, sent("/posts").size)
     }
@@ -391,8 +429,8 @@ class AimogeWriteFlowTest {
     fun twoMorePicturesGoUpInOrderAndThePostNamesAllThree() = runTest {
         val r = repo(Memory(secrets(consented = true)))
         val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()) + ByteArray(8)
-        withContext(Dispatchers.Default + AimogeExtraPictures(listOf(jpg to "b.jpg", png to "c.png"))) {
-            r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", png, "a.png", false)
+        withContext(Dispatchers.Default + AimogeExtraPictures(listOf(pic(jpg, "b.jpg"), pic(png, "c.png")))) {
+            r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false)
         }
         assertEquals(3, sent("/attachments/presign").size, "each picture is uploaded once")
         val names = sent("/attachments/presign").map { (Json.parseToJsonElement(bodies[it]).jsonObject["fileName"] as JsonPrimitive).content }
@@ -406,9 +444,9 @@ class AimogeWriteFlowTest {
     @Test
     fun picturesHeldByAPostScreenGoWithTheirFirstAndAreForgottenAfterThePost() = runTest {
         val r = repo(Memory(secrets(consented = true)))
-        AimogePendingExtras.set(WBOARD, listOf(png.copyOf() + 1 to "b.png"))
+        AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png")))
         try {
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", png, "a.png", false) }
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
             val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
             assertEquals(2, (body["attachmentIds"] as JsonArray).size)
             assertTrue(AimogePendingExtras.of(WBOARD).isEmpty(), "forgotten once posted")
@@ -417,20 +455,83 @@ class AimogeWriteFlowTest {
         }
     }
 
+    /** C-4: a second form picked while the first form's post was on its way: the post forgets only its own pictures. */
+    @Test
+    fun aPickMadeWhileAPostIsOnItsWayIsNotForgottenByThatPost() = runTest {
+        val r = repo(Memory(secrets(consented = true)))
+        AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png")))
+        val other = Any()
+        val picked = listOf(pic(png.copyOf() + 3, "d.png"), pic(png.copyOf() + 4, "e.png"))
+        beforePost = { AimogePendingExtras.set(WBOARD, picked, owner = other, first = com.valoser.futacha.shared.util.ImageData(png, "c.png")) }
+        try {
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
+            val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
+            assertEquals(2, (body["attachmentIds"] as JsonArray).size, "the post took its own pictures")
+            assertEquals(picked, AimogePendingExtras.of(WBOARD, other), "the newer pick stays for its form")
+        } finally {
+            beforePost = {}
+            AimogePendingExtras.clearAll()
+        }
+    }
+
+    /**
+     * Final audit F-1: futacha closes its form as the post is sent; the form's end forgot its pictures before the
+     * repository (after ensureWritable) read them, and the post went out with one picture. The post takes them when it
+     * is sent and hands them over with the request; they are forgotten once it went out.
+     */
+    @Test
+    fun picturesTakenWhenThePostIsSentGoAfterTheFormClosed() = runTest {
+        val r = repo(Memory(secrets(consented = true)))
+        val form = Any()
+        val first = com.valoser.futacha.shared.util.ImageData(png, "a.png")
+        AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png"), pic(png.copyOf() + 2, "c.png")), owner = form, first = first)
+        AimogePendingExtras.follow(form, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
+        try {
+            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            AimogePendingExtras.park(form, listOf("thread")) // the dialog closed on the next frame
+            withContext(Dispatchers.Default) {
+                withAimogeExtras(capture) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
+            }
+            val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
+            assertEquals(3, (body["attachmentIds"] as JsonArray).size, "the three pictures went")
+            AimogePendingExtras.follow(Any(), com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first), listOf("thread"))
+            assertTrue(AimogePendingExtras.forPost(WBOARD).isEmpty(), "forgotten once posted")
+        } finally {
+            AimogePendingExtras.clearAll()
+        }
+    }
+
+    /** Audit PST-01: a form's pictures go only while the form shows their first; a single picture posts alone. */
+    @Test
+    fun picturesOfAFormThatNoLongerShowsTheirFirstAreNotSent() = runTest {
+        val r = repo(Memory(secrets(consented = true)))
+        val form = Any()
+        val first = com.valoser.futacha.shared.util.ImageData(png, "a.png")
+        AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png"), pic(png.copyOf() + 2, "c.png")), owner = form, first = first)
+        try {
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "single.png")), false) }
+            val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
+            assertFalse("attachmentIds" in body, "only the picture on show goes")
+            assertEquals(1, sent("/attachments/presign").size)
+        } finally {
+            AimogePendingExtras.clearAll()
+        }
+    }
+
     @Test
     fun onePictureStillSendsTheSingleIdAndAFourthIsRefusedBeforeSending() = runTest {
         val r = repo(Memory(secrets(consented = true)))
-        withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", png, "a.png", false) }
+        withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
         val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
         assertTrue("attachmentId" in body && "attachmentIds" !in body)
         val before = requests.size
         val e = assertFailsWith<NetworkException> {
-            withContext(Dispatchers.Default + AimogeExtraPictures(List(3) { png to "x.png" })) {
-                r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文2", "", png, "a.png", false)
+            withContext(Dispatchers.Default + AimogeExtraPictures(List(3) { pic(png, "x.png") })) {
+                r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文2", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false)
             }
         }
         assertTrue("3個まで" in e.message.orEmpty(), e.message)
-        assertTrue(requests.drop(before).none { it.url.encodedPath == "/attachments/presign" || it.url.encodedPath.endsWith("/posts") })
+        assertTrue(requests.drop(before).none { it.encodedPath == "/attachments/presign" || it.encodedPath.endsWith("/posts") })
     }
 
     @Test
@@ -447,13 +548,13 @@ class AimogeWriteFlowTest {
                 assertTrue("PNG" in request.text, "the board's file rules are shown")
                 answer.complete(2)
             }
-            val id = withContext(Dispatchers.Default) { r.createThread(WBOARD, "", "", "", "本文", "", png, "a.png", false, false) }
+            val id = withContext(Dispatchers.Default) { r.createThread(WBOARD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
             answerer.await()
             assertEquals(WTHREAD, id)
         } finally {
             AimogePrompts.detachHost()
         }
-        val body = Json.parseToJsonElement(bodies[requests.indexOfLast { it.url.encodedPath == "/threads/ai2" }]).jsonObject
+        val body = Json.parseToJsonElement(bodies[requests.indexOfLast { it.encodedPath == "/threads/ai2" }]).jsonObject
         assertEquals("1:0", (body["duration"] as JsonPrimitive).content)
         assertEquals("1日2時間", com.valoser.futacha.shared.network.aimoge.aimogeDurationLabel(26 * 60))
         assertEquals("1:2:0", com.valoser.futacha.shared.network.aimoge.aimogeDurationWire(26 * 60, true))
@@ -473,10 +574,10 @@ class AimogeWriteFlowTest {
         // A board that takes no R18 thread: refused before anything is posted.
         limitsJson = limits.replace("%s", "false")
         val refused = assertFailsWith<NetworkException> {
-            withContext(Dispatchers.Default) { r.createThread(WBOARD, "", "r18", "", "本文", "", png, "a.png", false, false) }
+            withContext(Dispatchers.Default) { r.createThread(WBOARD, "", "r18", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
         }
         assertEquals(com.valoser.futacha.shared.repo.aimoge.AIMOGE_R18_NOT_ALLOWED_MESSAGE, refused.message)
-        assertTrue(requests.none { it.url.encodedPath == "/threads/ai2" && it.method == HttpMethod.Post })
+        assertTrue(requests.none { it.encodedPath == "/threads/ai2" && it.method == "POST" })
         // A board that does: the thread is sent with R-18 pictures allowed.
         limitsJson = limits.replace("%s", "true")
         AimogePrompts.attachHost()
@@ -485,12 +586,12 @@ class AimogeWriteFlowTest {
                 val (_, answer) = AimogePrompts.choice.filterNotNull().first()
                 answer.complete(0)
             }
-            withContext(Dispatchers.Default) { r.createThread(WBOARD, "", "r18", "", "本文", "", png, "a.png", false, false) }
+            withContext(Dispatchers.Default) { r.createThread(WBOARD, "", "r18", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
             answerer.await()
         } finally {
             AimogePrompts.detachHost()
         }
-        val body = Json.parseToJsonElement(bodies[requests.indexOfLast { it.url.encodedPath == "/threads/ai2" }]).jsonObject
+        val body = Json.parseToJsonElement(bodies[requests.indexOfLast { it.encodedPath == "/threads/ai2" }]).jsonObject
         val moderation = body["moderation"]!!.jsonObject
         assertEquals("off", (moderation["image"]!!.jsonObject["nsfw"] as JsonPrimitive).content)
         assertEquals("off", (moderation["text"]!!.jsonObject["sexual"] as JsonPrimitive).content)
@@ -502,12 +603,12 @@ class AimogeWriteFlowTest {
                 val (_, answer) = AimogePrompts.choice.filterNotNull().first()
                 answer.complete(0)
             }
-            withContext(Dispatchers.Default) { repo(Memory(secrets(consented = true))).createThread(WBOARD, "", "", "", "本文2", "", png, "a.png", false, false) }
+            withContext(Dispatchers.Default) { repo(Memory(secrets(consented = true))).createThread(WBOARD, "", "", "", "本文2", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
             answerer.await()
         } finally {
             AimogePrompts.detachHost()
         }
-        val plain = Json.parseToJsonElement(bodies[requests.indexOfLast { it.url.encodedPath == "/threads/ai2" }]).jsonObject
+        val plain = Json.parseToJsonElement(bodies[requests.indexOfLast { it.encodedPath == "/threads/ai2" }]).jsonObject
         assertTrue("moderation" !in plain)
     }
 
@@ -528,9 +629,9 @@ class AimogeWriteFlowTest {
         } finally {
             AimogePrompts.detachHost()
         }
-        val close = requests.single { it.url.encodedPath.endsWith("/close") }
-        assertEquals("/threads/$WTHREAD/close", close.url.encodedPath)
-        assertTrue(requests.none { it.method == HttpMethod.Delete }, "closing deletes nothing")
+        val close = requests.single { it.encodedPath.endsWith("/close") }
+        assertEquals("/threads/$WTHREAD/close", close.encodedPath)
+        assertTrue(requests.none { it.method == "DELETE" }, "closing deletes nothing")
         assertEquals(AIMOGE_CLOSED_MESSAGE, AimogeNotices.message.value)
     }
 
@@ -539,6 +640,6 @@ class AimogeWriteFlowTest {
         val r = repo(Memory(secrets(consented = true)))
         withContext(Dispatchers.Default) { r.getThread(WBOARD, WTHREAD) }
         assertFailsWith<NetworkException> { withContext(Dispatchers.Default) { r.closeOwnThread(WBOARD, WTHREAD) } }
-        assertTrue(requests.none { it.url.encodedPath.endsWith("/close") })
+        assertTrue(requests.none { it.encodedPath.endsWith("/close") })
     }
 }

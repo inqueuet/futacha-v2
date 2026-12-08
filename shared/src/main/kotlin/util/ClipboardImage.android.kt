@@ -17,15 +17,28 @@ internal fun rememberClipboardImageReader(): suspend () -> ImageData {
 }
 
 internal suspend fun readClipboardImage(context: Context): ImageData {
-    val uri = withContext(Dispatchers.Main.immediate) {
+    val uris = withContext(Dispatchers.Main.immediate) {
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-        (0 until (clip?.itemCount ?: 0)).firstNotNullOfOrNull { index ->
+        (0 until (clip?.itemCount ?: 0)).mapNotNull { index ->
             clip?.getItemAt(index)?.uri?.takeIf { it.scheme == "content" }
         }
-    } ?: error("コピーされた画像がありません。画像そのものをコピーしてから貼り付けてください")
+    }
+    if (uris.isEmpty()) error("コピーされた画像がありません。画像そのものをコピーしてから貼り付けてください")
     return withContext(Dispatchers.IO) {
-        val image = readImageDataFromUri(context, uri, COMPAT_POST_PICKER_MAX_BYTES)
-            ?: error("画像を読み込めませんでした。32MB以下の画像をもう一度コピーしてください")
-        clipboardImageData(image.bytes)
+        // Every item with an address is a candidate, pictures first (audit 62); the first that reads as one wins.
+        val types = uris.map { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+        var firstFailure: Exception? = null
+        for (index in clipboardImageCandidateOrder(types)) {
+            try {
+                val image = readImageDataFromUri(context, uris[index], COMPAT_POST_PICKER_MAX_BYTES)
+                    ?: error("画像を読み込めませんでした。32MB以下の画像をもう一度コピーしてください")
+                return@withContext clipboardImageData(image.bytes)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (firstFailure == null) firstFailure = failure
+            }
+        }
+        throw checkNotNull(firstFailure)
     }
 }

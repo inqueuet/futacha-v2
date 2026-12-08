@@ -39,10 +39,6 @@ java {
 tasks.test {
     val aar: FileCollection = guardedFoundationAar
     inputs.files(aar)
-    val repositoryRoot = rootDir.parentFile
-    inputs.file(repositoryRoot.resolve("app-android/src/main/java/com/valoser/futacha/text/SafeTextClassification.kt"))
-    inputs.file(repositoryRoot.resolve("app-wear/src/main/java/com/valoser/futacha/text/SafeTextClassification.kt"))
-    systemProperty("futacha.repositoryRoot", repositoryRoot.absolutePath)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Dfutacha.guardedFoundationAar=" + aar.singleFile.absolutePath)
     })

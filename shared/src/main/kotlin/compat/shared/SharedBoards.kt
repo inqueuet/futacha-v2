@@ -13,6 +13,8 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -260,6 +262,17 @@ suspend fun reconcileSharedBoards(
     compatBoards: List<CompatBoard>? = null,
     nowEpochMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ): Unit {
+    // 12-S6 (design §3-3): on a device whose boards were imported, the pass is the compatibility store's (a mode
+    // switch's pass of the side being left); none when the board store could not be chosen this start.
+    when (stateStore.boardRoute()) {
+        com.valoser.futacha.shared.state.AppStateBoardRoute.DataStore -> Unit
+        is com.valoser.futacha.shared.state.AppStateBoardRoute.Table -> {
+            val store = compat as com.valoser.futacha.compat.AndroidCompatibilityStore
+            SharedBoardsSync.lock.withLock { store.runBoardPass(side) }
+            return
+        }
+        is com.valoser.futacha.shared.state.AppStateBoardRoute.Unavailable -> return
+    }
     // Waited for before the lock: a load that never ends then holds up only this pass, not a restore or the other
     // passes waiting for the lock (audit D3). A store once loaded stays loaded.
     awaitCompatibilityLoaded(compat)
@@ -350,12 +363,15 @@ suspend fun synchronizeSharedBoards(
         SharedBoardSide.APP_STATE -> appStateBoards.collect { boards ->
             if (boards.isNotEmpty()) hasObservedBoards = true
             if (!hasObservedBoards) return@collect
-            pass { reconcileSharedBoards(stateStore, compat, side, appStateBoards = boards) }
+            // Gemini 12-07 whole-code audit: the collected list only starts the pass; the pass reads the list inside
+            // the lock. A list collected before another pass (a mode switch's) took the lock and recorded a board
+            // added since as seen would take that board for deleted, and its cascade would take its tabs and drafts.
+            pass { reconcileSharedBoards(stateStore, compat, side) }
         }
         SharedBoardSide.COMPAT -> compat.boards.collect { boards ->
             if (boards.isNotEmpty()) hasObservedBoards = true
             if (!hasObservedBoards) return@collect
-            pass { reconcileSharedBoards(stateStore, compat, side, compatBoards = boards) }
+            pass { reconcileSharedBoards(stateStore, compat, side) }
         }
     }
 }
@@ -377,9 +393,29 @@ suspend fun <T> withSharedBoardsRestore(
     restoredHistoryUrls: () -> Set<String> = { emptySet() },
     block: suspend () -> T
 ): T = SharedBoardsSync.lock.withLock {
-    val result = block()
-    if (keep(result)) {
-        runSuspendCatchingPreservingCancellation {
+    // 12-S6 (design §3-1, S6R-C2): the store's own passes do not take this lock, so they are held in the store for the
+    // restore (the person's writes still commit); the last end runs the held pass of the side in use once.
+    val holder = compat as? com.valoser.futacha.compat.AndroidCompatibilityStore
+    val held = holder != null && runSuspendCatchingPreservingCancellation { holder.beginRestoreHold() }
+        .onFailure { error -> Logger.e("SharedBoards", "Could not hold the board passes for the restore", error) }.isSuccess
+    try {
+        restoreHeld(compat, appStateStore, keep, historyStore, restoredHistoryUrls, block)
+    } finally {
+        if (held) withContext(NonCancellable) {
+            runSuspendCatchingPreservingCancellation { checkNotNull(holder).endRestoreHold() }
+                .onFailure { error -> Logger.e("SharedBoards", "The held board pass failed after the restore", error) }
+        }
+    }
+}
+
+/**
+ * Lifts the tombstones of every board the compatibility store holds after a restore. Tried twice (audit 2026-12-08
+ * G06: a single failure was only logged, and the held pass that runs after the restore could then delete the restored
+ * board); each failure is logged, false when both failed.
+ */
+internal suspend fun liftRestoredBoardTombstones(compat: CompatibilityStore): Boolean {
+    repeat(TOMBSTONE_LIFT_ATTEMPTS) { attempt ->
+        val lifted = runSuspendCatchingPreservingCancellation {
             val restored = compat.boards.first().mapTo(HashSet(), CompatBoard::key)
             val record = decodeSharedBoardsRecord(compat.loadSharedData()[SHARED_BOARDS_RECORD_KEY])
             if (record.tombstones.keys.any { it in restored }) {
@@ -387,7 +423,27 @@ suspend fun <T> withSharedBoardsRestore(
                     mapOf(SHARED_BOARDS_RECORD_KEY to encodeSharedBoardsRecord(record.copy(tombstones = record.tombstones - restored)))
                 )
             }
-        }.onFailure { error -> Logger.e("SharedBoards", "Failed to lift the tombstones of the restored boards", error) }
+        }.onFailure { error ->
+            Logger.e("SharedBoards", "Failed to lift the tombstones of the restored boards (attempt ${attempt + 1})", error)
+        }
+        if (lifted.isSuccess) return true
+    }
+    return false
+}
+
+private const val TOMBSTONE_LIFT_ATTEMPTS = 2
+
+private suspend fun <T> restoreHeld(
+    compat: CompatibilityStore,
+    appStateStore: AppStateStore?,
+    keep: (T) -> Boolean,
+    historyStore: AppStateStore?,
+    restoredHistoryUrls: () -> Set<String>,
+    block: suspend () -> T,
+): T {
+    val result = block()
+    if (keep(result)) {
+        val _ = liftRestoredBoardTombstones(compat)
         com.valoser.futacha.shared.ui.compat.mergeRestoredBoardsIntoAppState(compat, appStateStore)
         // The restored history in every mode at once, a row deleted earlier included (plan B3). In としあき(仮) the boards
         // are not merged here ([appStateStore] is null) but the history still is ([historyStore]).
@@ -406,7 +462,7 @@ suspend fun <T> withSharedBoardsRestore(
             }.onFailure { error -> Logger.e("SharedBoards", "Failed to move the restored あいもげ boards", error) }
         }
     }
-    result
+    return result
 }
 
 /**

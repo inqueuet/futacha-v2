@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -7,7 +8,7 @@ import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
@@ -32,11 +33,11 @@ internal fun buildThreadSaveRuntime(
 }
 
 internal fun buildThreadSaveRuntime(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     fileSystem: FileSystem
 ): ThreadSaveRuntime {
     // Read-only lookup of the auto-save index; the index file is replaced atomically.
-    val autoSaveIndex = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+    val autoSaveIndex = StoreFactory.savedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
     return buildThreadSaveRuntime(
         ThreadSaveService(
             httpClient = httpClient,
@@ -47,7 +48,7 @@ internal fun buildThreadSaveRuntime(
 }
 
 internal fun buildOptionalThreadSingleMediaSaveRunnerCallbacks(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     flatSave: () -> Boolean = { false }
 ): ThreadSingleMediaSaveRunnerCallbacks? {

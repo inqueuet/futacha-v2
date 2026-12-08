@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.ui.ftutter
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -18,11 +17,6 @@ class FtutterBoardsLookTest {
         assertNull(ftutterOpenUrlBoard("https://www.example.com/t/", listOf(neko)))
         assertNull(ftutterOpenUrlBoard("abc", listOf(neko)))
         assertNull(ftutterOpenUrlBoard("https://www.2chan.net/", listOf(neko)))
-    }
-
-    @Test fun theLegacySwitchIsOffByDefault() {
-        assertFalse(ftutterLegacyBoards(emptyMap()))
-        assertTrue(ftutterLegacyBoards(mapOf(FTUTTER_LEGACY_BOARDS_KEY to "true")))
     }
 
     @Test fun theMenuAccentIsReadableOnThePopupForEveryColour() {

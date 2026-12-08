@@ -9,8 +9,6 @@ import com.valoser.futacha.shared.ui.board.performThreadArchiveFallback
 import com.valoser.futacha.shared.ui.compat.fetchCompatArchiveThreadPage
 import com.valoser.futacha.shared.ui.compat.loadCompatThreadWithFallback
 import com.valoser.futacha.shared.ui.futaber.futaberArchivedThread
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -37,8 +35,8 @@ class FutabaArchiveFallbackRequestsTest {
 
     private fun record(name: String, call: suspend (FutabaRequestRecorder) -> Any?): String = runBlocking {
         val recorder = FutabaRequestRecorder { request ->
-            if (request.url.host.endsWith(".2chan.net") && request.url.encodedPath.contains("/res/")) {
-                respond("not found", HttpStatusCode.NotFound)
+            if (request.host.endsWith(".2chan.net") && request.encodedPath.contains("/res/")) {
+                respond("not found", 404)
             } else futabaFixtureResponse(request)
         }
         val outcome = try {
@@ -55,21 +53,21 @@ class FutabaArchiveFallbackRequestsTest {
     }
 
     private fun repository(recorder: FutabaRequestRecorder) =
-        createRemoteBoardRepository(recorder.client, CookieRepository(recorder.cookieStorage))
+        createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage))
 
     internal fun actual(): List<String> = listOf(
         record("performThreadArchiveFallback") {
-            performThreadArchiveFallback(it.client, repository(it), threadId, null, board, null, Json)
+            performThreadArchiveFallback(it.http, repository(it), threadId, null, board, null, Json)
         },
         record("futaberArchivedThread") {
-            futaberArchivedThread(it.client, repository(it), threadId, board, Json)
+            futaberArchivedThread(it.http, repository(it), threadId, board, Json)
         },
         record("tryRefreshHistoryEntryFromArchive") {
             tryRefreshHistoryEntryFromArchive(
                 entry = ThreadHistoryEntry(threadId = threadId, boardId = "may-b", title = "スレ", titleImageUrl = "",
                     boardName = "二次元裏", boardUrl = threadUrl, lastVisitedEpochMillis = 0L, replyCount = 1),
                 board = BoardSummary("may-b", "二次元裏", "", board, ""),
-                httpClient = it.client,
+                httpClient = it.http,
                 repository = repository(it),
                 fetchTimeoutMillis = 30_000L,
                 archiveSearchJson = Json,
@@ -84,7 +82,7 @@ class FutabaArchiveFallbackRequestsTest {
                 cacheBaseUrl = null,
                 loader = repository::getThreadByUrl,
                 expectedReplyCount = 1,
-                archiveLoader = { archiveUrl -> fetchCompatArchiveThreadPage(recorder.client, archiveUrl) }
+                archiveLoader = { archiveUrl -> fetchCompatArchiveThreadPage(recorder.http, archiveUrl) }
             ).exceptionOrNull()
         },
     )

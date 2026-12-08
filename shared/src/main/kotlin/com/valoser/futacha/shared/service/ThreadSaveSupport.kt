@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
 import com.valoser.futacha.shared.media.normalizeFutabaArchiveApuViewLabelHtml
-import io.ktor.http.ContentType
+import com.valoser.futacha.shared.network.web.ContentType
 import kotlin.text.RegexOption
 
 private val IMAGE_SRC_REGEX = Regex("""<img\b[^>]{0,700}\bsrc\s*=\s*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)

@@ -5,11 +5,8 @@ import com.valoser.futacha.shared.compat.CompatHistoryEntry
 import com.valoser.futacha.shared.compat.CompatPostSnapshot
 import com.valoser.futacha.shared.compat.CompatThreadSnapshot
 import com.valoser.futacha.shared.network.ArchiveSearchItem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,22 +21,18 @@ class CompatCatalogCacheSearchDialogTest {
 
     @Test
     fun legacyResponseUsesCatalogThumbnailFieldAndMapsMetadata() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler {
+        val client = FakeHttp(HttpStack.OkHttp) {
                     respond(
                         """
                         {"l":[{"u":"http://may.2chan.net/b/res/123.htm","t":"猫 test","C":"37","c":"http://may.2chan.net/b/thumb/123s.jpg","e":"120","f":"80"}]}
                         """.trimIndent(),
-                        HttpStatusCode.OK,
-                        headersOf("Content-Type", "application/json")
+                        200,
+                        mapOf("Content-Type" to "application/json")
                     )
-                }
-            }
         }
         try {
             val result = searchLegacyCompatCatalogCache(
-                client,
+                client.http,
                 "https://may.2chan.net/b/",
                 "猫"
             ).getOrThrow()
@@ -234,7 +227,7 @@ class CompatCatalogCacheSearchDialogTest {
         var legacyAsked = false
         val matched = mutableMapOf<String, MutableSet<String>>()
         val result = searchCompatCatalogCacheRemote(
-            httpClient = HttpClient(MockEngine) { engine { addHandler { error("no network") } } },
+            httpClient = FakeHttp(HttpStack.OkHttp) { error("no network") }.http,
             boardUrl = "https://may.2chan.net/b/futaba.php",
             query = "猫  鳥",
             searchArchive = { term, scope ->
@@ -265,13 +258,11 @@ class CompatCatalogCacheSearchDialogTest {
 
     @Test
     fun theOldServersForbiddenAnswerIsNeverWhatTheScreenShows() = runBlocking {
-        val forbidden = HttpClient(MockEngine) {
-            engine { addHandler { respond("Forbidden", HttpStatusCode.Forbidden) } }
-        }
+        val forbidden = FakeHttp(HttpStack.OkHttp) { respond("Forbidden", 403) }
         try {
             // The archive search finds nothing and the old server answers 403 (as it did on 2026-11-08): no error.
             val empty = searchCompatCatalogCacheRemote(
-                httpClient = forbidden,
+                httpClient = forbidden.http,
                 boardUrl = "https://may.2chan.net/b/",
                 query = "猫",
                 searchArchive = { _, _ -> emptyList() }
@@ -281,7 +272,7 @@ class CompatCatalogCacheSearchDialogTest {
 
             // The archive search fails too: its reason is shown, not the old server's 403.
             val failed = searchCompatCatalogCacheRemote(
-                httpClient = forbidden,
+                httpClient = forbidden.http,
                 boardUrl = "https://may.2chan.net/b/",
                 query = "猫",
                 searchArchive = { _, _ -> throw IllegalStateException("過去ログ検索に失敗しました (HTTP 503)") }
@@ -290,7 +281,7 @@ class CompatCatalogCacheSearchDialogTest {
 
             // When the old server answers again, its results are still used.
             val legacy = searchCompatCatalogCacheRemote(
-                httpClient = forbidden,
+                httpClient = forbidden.http,
                 boardUrl = "https://may.2chan.net/b/",
                 query = "猫",
                 searchArchive = { _, _ -> emptyList() },
@@ -308,7 +299,7 @@ class CompatCatalogCacheSearchDialogTest {
         var legacyAsked = false
         val started = kotlin.time.TimeSource.Monotonic.markNow()
         val result = searchCompatCatalogCacheRemote(
-            httpClient = HttpClient(MockEngine) { engine { addHandler { error("no network") } } },
+            httpClient = FakeHttp(HttpStack.OkHttp) { error("no network") }.http,
             boardUrl = "https://may.2chan.net/b/",
             query = "猫 鳥 犬",
             searchArchive = { term, _ -> asked += term; kotlinx.coroutines.awaitCancellation() },
@@ -322,7 +313,7 @@ class CompatCatalogCacheSearchDialogTest {
 
         // A board without an archive scope goes to the old server under the same limit.
         val legacyOnly = searchCompatCatalogCacheRemote(
-            httpClient = HttpClient(MockEngine) { engine { addHandler { error("no network") } } },
+            httpClient = FakeHttp(HttpStack.OkHttp) { error("no network") }.http,
             boardUrl = "tutorial",
             query = "猫",
             searchLegacy = { kotlinx.coroutines.awaitCancellation() },

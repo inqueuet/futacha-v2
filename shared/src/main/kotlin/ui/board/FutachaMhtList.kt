@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,17 +58,16 @@ import kotlinx.coroutines.launch
 internal fun FutachaMhtSection(
     library: FutaberMhtLibrary,
     onOpened: (FutaberMhtOpened) -> Unit,
+    modifier: Modifier = Modifier,
     /**
      * True where an opened file's pictures are kept by a tab (としあき(仮)): they are written to the folder that stays while the
      * tab refers to them, not to the viewer's cache that is cleaned up.
      */
-    keepMediaForTab: Boolean = false,
-    /** Where a message goes (the saved list's own bar); null shows it in this section. */
-    modifier: Modifier = Modifier
+    keepMediaForTab: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var entries by remember(library) { mutableStateOf<List<FutaberMhtEntry>>(emptyList()) }
-    var tick by remember(library) { mutableStateOf(0) }
+    var tick by remember(library) { mutableIntStateOf(0) }
     var busy by remember(library) { mutableStateOf<String?>(null) }
     var message by remember(library) { mutableStateOf<String?>(null) }
     var deleteTarget by remember(library) { mutableStateOf<FutaberMhtEntry?>(null) }

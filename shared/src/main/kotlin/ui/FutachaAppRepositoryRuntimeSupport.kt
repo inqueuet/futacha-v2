@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.createRemoteBoardRepository
@@ -12,7 +13,7 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.version.UpdateInfo
 import com.valoser.futacha.shared.version.UpdatePromptStyle
 import com.valoser.futacha.shared.version.VersionChecker
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
@@ -23,13 +24,13 @@ internal data class RepositoryHolder(
 
 internal data class FutachaRepositoryHolderInputs(
     val existingRepository: BoardRepository? = null,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val cookieRepository: com.valoser.futacha.shared.repository.CookieRepository?,
     val catalogFetchSettingsProvider: suspend () -> CatalogFetchSettings = { CatalogFetchSettings() },
-    val createSharedRepository: (HttpClient, com.valoser.futacha.shared.repository.CookieRepository?) -> BoardRepository =
+    val createSharedRepository: (FutachaHttp, com.valoser.futacha.shared.repository.CookieRepository?) -> BoardRepository =
         { client, cookies ->
             createRemoteBoardRepository(
-                httpClient = client,
+                api = com.valoser.futacha.shared.network.futabaBoardApiOver(client),
                 cookieRepository = cookies,
                 catalogFetchSettingsProvider = catalogFetchSettingsProvider
             )
@@ -55,7 +56,7 @@ internal data class FutachaHistoryRefresherInputs(
     val stateStore: AppStateStore,
     val repository: BoardRepository,
     val autoSavedThreadRepository: SavedThreadRepository?,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val shouldUseLightweightMode: Boolean
 )
@@ -85,7 +86,7 @@ internal fun buildFutachaAutoSavedThreadRepository(
     inputs: FutachaAutoSavedThreadRepositoryInputs
 ): SavedThreadRepository? {
     return inputs.existingRepository ?: inputs.fileSystem?.let {
-        SavedThreadRepository(it, baseDirectory = AUTO_SAVE_DIRECTORY)
+        StoreFactory.savedThreadRepository(it, baseDirectory = AUTO_SAVE_DIRECTORY)
     }
 }
 

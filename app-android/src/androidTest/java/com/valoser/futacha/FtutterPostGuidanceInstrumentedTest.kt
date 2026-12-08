@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
+
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
@@ -18,7 +20,14 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 
+private const val PROBE = "FtutterSheetProbe"
+
 class FtutterPostGuidanceInstrumentedTest {
+    // The screen draws thumbnails through the app's image loader, which every host of it provides.
+    private val testImageLoader by lazy {
+        coil3.ImageLoader.Builder(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext).build()
+    }
+    @After fun shutDownTestImageLoader() = testImageLoader.shutdown()
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private var originalAutomationFlags: Int? = null
 
@@ -30,8 +39,8 @@ class FtutterPostGuidanceInstrumentedTest {
         }
     }
 
-    @Test fun missingKeyCanBeSetWithoutLosingTheDraftWithConfirmation() = verifyMissingKey(true)
-    @Test fun missingKeyCanBeSetWithoutLosingTheDraftWithoutConfirmation() = verifyMissingKey(false)
+    @Test fun missingKeyCanBeSetWithoutLosingTheDraftInTheSheetWithConfirmation() = verifyMissingKey(true)
+    @Test fun missingKeyCanBeSetWithoutLosingTheDraftInTheSheetWithoutConfirmation() = verifyMissingKey(false)
 
     private fun verifyMissingKey(confirm: Boolean) {
         var sends = 0
@@ -40,13 +49,13 @@ class FtutterPostGuidanceInstrumentedTest {
         val initial = FtutterDraft(title = "題名", name = "名前", mail = "sage", comment = "残す本文")
         val png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=", 0)
         IncomingSharedAttachment.offer(ImageData(png, "retained.png"))
-        rule.setContent { FtutterTheme(null, FtutterBrightness.LIGHT) {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), "https://may.2chan.net/b/", "検証板",
                 initial, null, "", confirm, BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
                 onDeleteKeyChange = { savedKey = it }, onSaveDraft = { _, _ -> },
                 onSend = { sends++; submitted = it; Result.success("456") }, onSent = {}, onDismiss = {})
-        } }
+        } } }
         rule.onNodeWithTag("ftutter-post-key-required").assertIsDisplayed()
         rule.onNodeWithText("共有された画像を添付").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("retained.png").fetchSemanticsNodes().isNotEmpty() }
@@ -119,21 +128,54 @@ class FtutterPostGuidanceInstrumentedTest {
 
     private fun tapAboveKeyboard(tag: String, node: SemanticsNodeInteraction = rule.onNodeWithTag(tag)) {
         val origin = IntArray(2)
-        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isRoot())
-            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
-            .perform(object : androidx.test.espresso.ViewAction {
-                override fun getConstraints() = androidx.test.espresso.matcher.ViewMatchers.isRoot()
-                override fun getDescription() = "Locate the dialog on the device screen"
-                override fun perform(controller: androidx.test.espresso.UiController, view: android.view.View) {
-                    requireNotNull(view.findFocus()).getLocationOnScreen(origin)
-                }
-            })
-        val bounds = node.fetchSemanticsNode().boundsInRoot
+        var bounds = androidx.compose.ui.geometry.Rect.Zero
         val imeBounds = android.graphics.Rect()
-        InstrumentationRegistry.getInstrumentation().uiAutomation.windows.first {
-            it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
-        }.getBoundsInScreen(imeBounds)
-        assertTrue("$tag is hidden by the keyboard: ${bounds.bottom + origin[1]} > ${imeBounds.top}",
+        var windowIme = -1
+        var rootHeight = -1
+        var softInput = -1
+        val windowOrigin = IntArray(2)
+        fun measure() {
+            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.isRoot())
+                .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+                .perform(object : androidx.test.espresso.ViewAction {
+                    override fun getConstraints() = androidx.test.espresso.matcher.ViewMatchers.isRoot()
+                    override fun getDescription() = "Locate the dialog on the device screen"
+                    override fun perform(controller: androidx.test.espresso.UiController, view: android.view.View) {
+                        requireNotNull(view.findFocus()).getLocationOnScreen(origin)
+                        // What the dialog's own window was told about the keyboard (12-4 diagnosis).
+                        windowIme = androidx.core.view.ViewCompat.getRootWindowInsets(view)
+                            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: -1
+                        rootHeight = view.rootView.height
+                        // The window's actual soft input mode and its top on screen (a pan moves it up).
+                        softInput = (view.rootView.layoutParams as? android.view.WindowManager.LayoutParams)?.softInputMode ?: -1
+                        view.rootView.getLocationOnScreen(windowOrigin)
+                    }
+                })
+            bounds = node.fetchSemanticsNode().boundsInRoot
+            InstrumentationRegistry.getInstrumentation().uiAutomation.windows.first {
+                it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            }.getBoundsInScreen(imeBounds)
+        }
+        // The sheet follows the keyboard while it rises (12-4 cause B: on a loaded emulator the first measurement came
+        // before the sheet moved). Wait up to 5 s for the button to sit above the keyboard and stay put for 300 ms;
+        // the assertion below is unchanged.
+        val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+        var last = Float.NaN
+        var stableSince = 0L
+        val samples = ArrayDeque<String>()
+        while (true) {
+            measure()
+            val bottom = bounds.bottom + origin[1]
+            val now = android.os.SystemClock.uptimeMillis()
+            samples.addLast("${bottom.toInt()}/${imeBounds.top}/${imeBounds.height()}/w$windowIme/r$rootHeight/s0x${Integer.toHexString(softInput)}/y${windowOrigin[1]}")
+            if (samples.size > 12) samples.removeFirst()
+            if (bottom != last) { last = bottom; stableSince = now }
+            if ((bottom <= imeBounds.top && now - stableSince >= 300) || now > deadline) break
+            android.os.SystemClock.sleep(50)
+        }
+        android.util.Log.i(PROBE, "$tag ${samples.joinToString(" ")}")
+        assertTrue("$tag is hidden by the keyboard: ${bounds.bottom + origin[1]} > ${imeBounds.top} " +
+            "(last samples bottom/imeTop/imeHeight/windowIme/rootHeight/softInputMode/windowTop: ${samples.joinToString(" ")})",
             bounds.bottom + origin[1] <= imeBounds.top)
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val started = android.os.SystemClock.uptimeMillis()
@@ -150,14 +192,14 @@ class FtutterPostGuidanceInstrumentedTest {
     }
 
     private fun sourceAttachmentDraft(boardUrl: String) {
-        rule.setContent { FtutterTheme(null, FtutterBrightness.LIGHT) {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), boardUrl, "検証板",
                 FtutterDraft(comment = "取り込んだ本文", sourceAttachmentPath = "/imported/old.png"), null, "KEY", false,
                 BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
                 onDeleteKeyChange = {}, onSaveDraft = { _, _ -> },
                 onSend = { Result.success(null) }, onSent = {}, onDismiss = {})
-        } }
+        } } }
     }
 
     /** L15: the imported attachment notice appears once. */
@@ -180,13 +222,13 @@ class FtutterPostGuidanceInstrumentedTest {
     @Test fun cancellingKeySettingsKeepsTheUnsentDraftAndDoesNotStoreAKey() {
         var sends = 0
         var keyChanges = 0
-        rule.setContent { FtutterTheme(null, FtutterBrightness.LIGHT) {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), "https://may.2chan.net/b/", "検証板",
                 FtutterDraft(comment = "取消しても残す"), null, "", true, BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
                 onDeleteKeyChange = { keyChanges++ }, onSaveDraft = { _, _ -> },
                 onSend = { sends++; Result.success(null) }, onSent = {}, onDismiss = {})
-        } }
+        } } }
         rule.onNodeWithTag("ftutter-post-set-delete-key").performClick()
         rule.onNodeWithTag("ftutter-delete-key").performTextInput("DISCARD")
         rule.onNodeWithText("キャンセル").performClick()
@@ -199,13 +241,13 @@ class FtutterPostGuidanceInstrumentedTest {
     @Test fun missingBodyIsCheckedBeforeTheConfirmationAndExistingKeyIsNotReplaced() {
         var sends = 0
         var keyChanges = 0
-        rule.setContent { FtutterTheme(null, FtutterBrightness.LIGHT) {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), "https://may.2chan.net/b/", "検証板",
                 FtutterDraft(), null, "EXISTING", true, BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
                 onDeleteKeyChange = { keyChanges++ }, onSaveDraft = { _, _ -> },
                 onSend = { sends++; Result.success(null) }, onSent = {}, onDismiss = {})
-        } }
+        } } }
         rule.onNodeWithTag("ftutter-post-key-required").assertDoesNotExist()
         rule.onNodeWithTag("ftutter-post-send").performClick()
         rule.onNodeWithText("この内容で書き込みますか？").assertDoesNotExist()

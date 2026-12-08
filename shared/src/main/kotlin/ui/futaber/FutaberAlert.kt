@@ -179,7 +179,7 @@ private fun FutaberAlertTextField(field: FutaberAlertField) {
     val colors = LocalFutaberColors.current
     val focus = remember { FocusRequester() }
     // The field is ready to type in when the alert opens, as iOS's is.
-    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; val _ = runCatching { focus.requestFocus() } }
     BasicTextField(
         value = field.value,
         onValueChange = field.onValueChange,

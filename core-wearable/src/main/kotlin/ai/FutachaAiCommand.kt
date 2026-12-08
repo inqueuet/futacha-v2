@@ -213,14 +213,17 @@ fun FutachaAiCommand.requiresConfirmation(): Boolean {
         (isFromExternalLink() && action.changesPersistentSettings())
 }
 
-private const val FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT = 32
+/** The most parameters a command keeps; a caller that can report an error refuses more instead (audit 79). */
+const val FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT = 32
 private const val FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS = 64
 private const val FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS = 12_000
 
 fun sanitizeFutachaAiCommandParameters(parameters: Map<String, String>): Map<String, String> {
-    return parameters.entries
+    // Audit 79: the commandId comes first, so the count cap never drops it (a retry then got a new id and ran twice).
+    val (commandIds, others) = parameters.entries.filter { (key, _) -> key.isNotBlank() }
+        .partition { (key, _) -> key.normalizedAiIdentifier() == "commandid" }
+    return (commandIds + others)
         .asSequence()
-        .filter { (key, _) -> key.isNotBlank() }
         .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT)
         .mapNotNull { (key, value) ->
             val sanitizedKey = key

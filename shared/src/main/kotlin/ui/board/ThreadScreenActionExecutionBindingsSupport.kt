@@ -1,7 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.PerformanceTracker
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.service.HistoryRefresher
 import kotlinx.coroutines.CancellationException
@@ -20,7 +18,6 @@ internal data class ThreadScreenActionStateBindings(
 internal data class ThreadScreenActionDependencies(
     val currentTimeMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     val busyNoticeIntervalMillis: Long,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val showMessage: (String) -> Unit,
     val onDebugLog: (String) -> Unit,
     val onInfoLog: (String) -> Unit,
@@ -47,7 +44,6 @@ internal class ThreadScreenActionBindings(
             busyNoticeIntervalMillis = dependencies.busyNoticeIntervalMillis,
             successMessage = successMessage,
             failurePrefix = failurePrefix,
-            analyticsContext = dependencies.analyticsContext,
             callbacks = ThreadActionRuntimeCallbacks(
                 onActionInProgressChanged = stateBindings.setActionInProgress,
                 onSuccess = onSuccess,
@@ -152,6 +148,8 @@ internal fun resolveThreadScreenReplySubmitOutcome(
         )
     }
     val normalizedPassword = submitResolution.normalizedPassword ?: return ThreadScreenReplySubmitOutcome()
+    // Design 4-2: a restored picture the form has not taken yet is not sent (the open form takes it first).
+    if (state.draft.pendingInput != null) return ThreadScreenReplySubmitOutcome()
     return ThreadScreenReplySubmitOutcome(
         normalizedPassword = normalizedPassword,
         dismissedState = submitResolution.dismissedState,
@@ -175,38 +173,23 @@ internal fun buildThreadScreenHistoryRefreshBindings(
         handleHistoryRefresh = handleHistoryRefresh@{
             when (resolveThreadHistoryRefreshAvailability(stateBindings.currentIsHistoryRefreshing())) {
                 ThreadHistoryRefreshAvailability.Busy -> {
-                    AnalyticsTracker.event("history_refresh_result", mapOf("source" to "thread", "result" to "busy"))
                     return@handleHistoryRefresh
                 }
                 ThreadHistoryRefreshAvailability.Ready -> Unit
             }
-            AnalyticsTracker.event("history_refresh_started", mapOf("source" to "thread"))
             stateBindings.setIsHistoryRefreshing(true)
             coroutineScope.launch {
                 // Cleared before showing: the snackbar suspends until dismissed.
                 val message = try {
-                    PerformanceTracker.measureSuspend(
-                        traceName = "history_refresh_thread",
-                        attributes = mapOf("feature" to "history", "source" to "thread")
-                    ) {
+                    run {
                         onHistoryRefresh()
                     }
-                    AnalyticsTracker.event("history_refresh_result", mapOf("source" to "thread", "result" to "success"))
                     buildThreadHistoryRefreshSuccessMessage()
                 } catch (e: HistoryRefresher.RefreshAlreadyRunningException) {
-                    AnalyticsTracker.event("history_refresh_result", mapOf("source" to "thread", "result" to "busy"))
                     buildThreadHistoryRefreshAlreadyRunningMessage()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AnalyticsTracker.event(
-                        "history_refresh_result",
-                        mapOf(
-                            "source" to "thread",
-                            "result" to "failure",
-                            "error_type" to (e::class.simpleName ?: "unknown")
-                        )
-                    )
                     buildThreadHistoryRefreshFailureMessage(e)
                 } finally {
                     stateBindings.setIsHistoryRefreshing(false)
@@ -245,7 +228,6 @@ internal fun buildThreadScreenActionExecutionBindingsBundle(
             stateBindings = readAloudStateBindings,
             callbacks = readAloudCallbacks,
             dependencies = readAloudDependencies,
-            analyticsContext = actionDependencies.analyticsContext
         )
     )
 }

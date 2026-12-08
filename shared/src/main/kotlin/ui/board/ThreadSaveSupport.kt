@@ -19,21 +19,17 @@ internal fun isThreadSaveLocationPermissionIssue(error: Throwable): Boolean {
 }
 
 internal fun requiresThreadManualSaveLocationSelection(
-    isAndroidPlatform: Boolean,
     manualSaveLocation: SaveLocation?
 ): Boolean {
-    return isAndroidPlatform &&
-        manualSaveLocation !is SaveLocation.TreeUri &&
+    return manualSaveLocation !is SaveLocation.TreeUri &&
         manualSaveLocation !is SaveLocation.Path
 }
 
 internal fun shouldRequireAndroidManualSaveDirectoryChange(
-    isAndroidPlatform: Boolean,
     manualSaveLocation: SaveLocation?,
     manualSaveDirectory: String
 ): Boolean {
-    return isAndroidPlatform &&
-        manualSaveLocation is SaveLocation.Path &&
+    return manualSaveLocation is SaveLocation.Path &&
         isDefaultManualSaveRoot(manualSaveDirectory)
 }
 

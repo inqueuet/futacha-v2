@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.serialization.json.Json
 
 internal data class ThreadScreenRunnerBindings(
@@ -16,7 +16,7 @@ internal data class ThreadScreenRunnerBindings(
 
 internal fun buildThreadScreenRunnerBindings(
     repository: BoardRepository,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     threadId: String,
     threadTitle: String?,

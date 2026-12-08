@@ -73,6 +73,19 @@ class VoicevoxInstrumentedTest {
     @After fun cleanup() { runtime?.close(); runBlocking { assets.delete() }; root.deleteRecursively() }
     private fun runtime(): SpeechRuntime = SpeechRuntime(context, platform, assets).also { runtime = it }
 
+    // Audit 31: the bridge refuses an oversized input itself, before any session or engine is reached.
+    @Test fun theNativeBridgeRefusesOversizedInputBeforeTheEngine() {
+        Assume.assumeTrue(platform.available)
+        VoicevoxNative.ensureLoaded()
+        val huge = ByteArray(5 shl 20) { 'a'.code.toByte() }
+        val text = assertThrows(java.io.IOException::class.java) { VoicevoxNative.query(0L, huge) }
+        assertEquals("入力が長すぎます", text.message)
+        val query = assertThrows(java.io.IOException::class.java) { VoicevoxNative.synthesize(0L, huge) }
+        assertEquals("入力が長すぎます", query.message)
+        // A closed (zero) session is refused too, rather than handed to the engine.
+        assertThrows(java.io.IOException::class.java) { VoicevoxNative.query(0L, "あ".encodeToByteArray()) }
+    }
+
     @Test fun explicitDownloadSelectDeleteAndDownloadAgain() {
         runtime()
         var engine by mutableStateOf(SpeechSettings())

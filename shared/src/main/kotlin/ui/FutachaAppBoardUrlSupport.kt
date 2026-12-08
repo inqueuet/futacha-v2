@@ -4,9 +4,9 @@ import com.valoser.futacha.shared.compat.upgradeOfficialFutabaHttpUrl
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.http.URLBuilder
-import io.ktor.http.Url
-import io.ktor.http.encodedPath
+import com.valoser.futacha.shared.network.web.URLBuilder
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.encodedPath
 
 private const val FUTACHA_APP_RUNTIME_LOG_TAG = "FutachaApp"
 

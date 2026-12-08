@@ -28,7 +28,6 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.service.buildThreadStorageId
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SaveDirectorySelection
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield

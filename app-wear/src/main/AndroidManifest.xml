@@ -21,12 +21,20 @@
         android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION"
         tools:node="remove" />
 
+    <!-- Gemini 12-07 M-04: BridgingManager (wear-phone-interactions) binds the Wear OS app's bridging service by its
+         package; from API 30 that package must be visible, or the 12-7(b) bridging setting is never applied. -->
+    <queries>
+        <package android:name="com.google.android.wearable.app" />
+    </queries>
+
     <application
+        android:name=".FutachaWearApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.FutachaWear">
 
@@ -40,6 +48,7 @@
 
         <activity
             android:name=".WearMainActivity"
+            android:taskAffinity=""
             android:exported="true"
             android:theme="@style/Theme.FutachaWear">
             <intent-filter>
@@ -51,15 +60,19 @@
         <service
             android:name=".sync.WatchDataLayerListenerService"
             android:exported="true">
+            <!-- Only the paths the phone sends (Phase 5, P5-1): the watch's own ack, request and
+                 command items do not wake this service. State arrives as DataItems and the phone
+                 status and alerts as messages (Phase 9, 9-1). Keep in sync with
+                 WatchDataLayerListenerService and WatchListenerPathsSourceContractTest. -->
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
-                <!-- Only the paths the phone sends (Phase 5, P5-1): the watch's own ack, request and
-                     command items no longer wake this service. Keep in sync with
-                     WatchDataLayerListenerService and WatchListenerPathsSourceContractTest. -->
                 <data android:scheme="wear" android:host="*" />
                 <data android:path="/futacha/watch_snapshot" />
                 <data android:path="/futacha/read_aloud_status" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" />
                 <data android:path="/futacha/phone_status" />
                 <data android:path="/futacha/watch_alert" />
             </intent-filter>
@@ -69,7 +82,7 @@
             android:name=".tile.FutachaTileService"
             android:description="@string/tile_description"
             android:exported="true"
-            android:icon="@drawable/ic_launcher"
+            android:icon="@drawable/ic_stat_futacha"
             android:label="@string/tile_label"
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
@@ -77,7 +90,26 @@
             </intent-filter>
             <meta-data
                 android:name="androidx.wear.tiles.PREVIEW"
-                android:resource="@drawable/ic_launcher" />
+                android:resource="@drawable/tile_preview" />
+        </service>
+
+        <!-- The unread count for watch faces (Phase 9, 9-3). Pushed by WatchSnapshotStore, never polled. -->
+        <service
+            android:name=".complication.UnreadComplicationService"
+            android:exported="true"
+            android:icon="@drawable/ic_unread"
+            android:label="@string/complication_unread_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="900" />
+            <!-- Pushed on every snapshot; the 15-minute period only lets "N" age into "N?" (audit 1). -->
         </service>
     </application>
 </manifest>

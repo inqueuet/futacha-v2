@@ -34,7 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -56,8 +56,6 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.theme.LocalFutachaChromeColors
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
 import com.valoser.futacha.shared.compat.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.HistoryArchivePayloadStatus
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
@@ -118,7 +116,7 @@ internal fun HistoryDrawerContent(
     isVisible: Boolean = true
 ) {
     val sharedFeatures = LocalFutachaSharedFeatures.current
-    val tabs = sharedFeatures?.store?.tabs?.collectAsState(emptyList())?.value.orEmpty()
+    val tabs = sharedFeatures?.store?.tabs?.collectAsStateWithLifecycle(emptyList())?.value.orEmpty()
     val tabsByUrl = remember(tabs) { tabs.associateBy { it.canonicalUrl } }
     val currentSelection = rememberUpdatedState(onHistoryEntrySelected)
     val currentDismissal = rememberUpdatedState(onHistoryEntryDismissed)
@@ -438,7 +436,7 @@ private fun HistoryBottomBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HistoryBottomIcon(Icons.Rounded.Home, "板", onBoardClick, modifier = Modifier.weight(1f))
+                HistoryBottomIcon(Icons.Rounded.Home, "板", onClick = onBoardClick, modifier = Modifier.weight(1f))
                 HistoryBottomIcon(
                     icon = Icons.Rounded.Refresh,
                     label = if (isRefreshing) "更新中" else "更新",
@@ -455,16 +453,16 @@ private fun HistoryBottomBar(
                     modifier = Modifier.weight(1f),
                     badgeCount = activeFilterCount
                 )
-                HistoryBottomIcon(Icons.Rounded.DeleteSweep, "一括削除", onBatchDeleteClick, modifier = Modifier.weight(1f))
-                HistoryBottomIcon(Icons.Rounded.Settings, "設定", onSettingsClick, modifier = Modifier.weight(1f))
+                HistoryBottomIcon(Icons.Rounded.DeleteSweep, "一括削除", onClick = onBatchDeleteClick, modifier = Modifier.weight(1f))
+                HistoryBottomIcon(Icons.Rounded.Settings, "設定", onClick = onSettingsClick, modifier = Modifier.weight(1f))
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HistoryBottomIcon(Icons.Rounded.FileUpload, "エクスポート", onExportClick, modifier = Modifier.weight(1f))
-                HistoryBottomIcon(Icons.Rounded.FileDownload, "インポート", onImportClick, modifier = Modifier.weight(1f))
+                HistoryBottomIcon(Icons.Rounded.FileUpload, "エクスポート", onClick = onExportClick, modifier = Modifier.weight(1f))
+                HistoryBottomIcon(Icons.Rounded.FileDownload, "インポート", onClick = onImportClick, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -474,8 +472,8 @@ private fun HistoryBottomBar(
 private fun HistoryBottomIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    onClick: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onClick: () -> Unit = {},
     badgeCount: Int = 0,
     enabled: Boolean = true,
     showProgress: Boolean = false,
@@ -484,10 +482,6 @@ private fun HistoryBottomIcon(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.heightIn(min = 48.dp).clickable(enabled = enabled) {
-            AnalyticsTracker.uiControl(
-                control = "history_bottom_bar",
-                label = "履歴下部メニュー: $label"
-            )
             onClick()
         }.padding(vertical = 4.dp)
     ) {
@@ -597,43 +591,31 @@ internal fun HistoryArchiveActionDialog(
     onDismiss: () -> Unit,
     onAllClick: () -> Unit,
     onExportThenClearClick: (() -> Unit)?,
-    onSelectedClick: () -> Unit,
-    /** False for a mode that sends no analytics (ふたばー風); the other callers keep the default. */
-    trackAnalytics: Boolean = true
+    onSelectedClick: () -> Unit
 ) {
     val title = if (action == HistoryArchiveAction.Export) "履歴エクスポート" else "履歴インポート"
     val allLabel = if (action == HistoryArchiveAction.Export) "最新${com.valoser.futacha.shared.repository.MAX_HISTORY_ARCHIVE_ENTRIES}件までエクスポート" else "すべてインポート"
     val selectedLabel = if (action == HistoryArchiveAction.Export) "選択してエクスポート（最大${com.valoser.futacha.shared.repository.MAX_HISTORY_ARCHIVE_ENTRIES}件）" else "選択してインポート"
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            historyArchiveUiControl(trackAnalytics, "history_archive_dialog", "履歴アーカイブ選択を閉じる")
             onDismiss()
         },
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
-                    historyArchiveUiControl(trackAnalytics, 
-                        "history_archive_dialog",
-                        if (action == HistoryArchiveAction.Export) "全履歴をエクスポート" else "全履歴をインポート"
-                    )
                     onAllClick()
                 }) {
                     Text(allLabel)
                 }
                 if (onExportThenClearClick != null) {
                     TextButton(onClick = {
-                        historyArchiveUiControl(trackAnalytics, "history_archive_dialog", "履歴をエクスポートして全削除")
                         onExportThenClearClick()
                     }) {
                         Text("全件を書き出せる場合に一括削除")
                     }
                 }
                 TextButton(onClick = {
-                    historyArchiveUiControl(trackAnalytics, 
-                        "history_archive_dialog",
-                        if (action == HistoryArchiveAction.Export) "履歴を選択してエクスポート" else "履歴を選択してインポート"
-                    )
                     onSelectedClick()
                 }) {
                     Text(selectedLabel)
@@ -643,7 +625,6 @@ internal fun HistoryArchiveActionDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = {
-                historyArchiveUiControl(trackAnalytics, "history_archive_dialog", "履歴アーカイブ選択を閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")
@@ -656,8 +637,7 @@ internal fun HistoryArchiveActionDialog(
 internal fun HistoryExportSelectionDialog(
     history: List<ThreadHistoryEntry>,
     onDismiss: () -> Unit,
-    onExport: (List<ThreadHistoryEntry>) -> Unit,
-    trackAnalytics: Boolean = true
+    onExport: (List<ThreadHistoryEntry>) -> Unit
 ) {
     // Keyed by thread identity and kept while the dialog is open: history
     // changes (visits, refreshes) shift indices and used to reset the choice.
@@ -672,7 +652,6 @@ internal fun HistoryExportSelectionDialog(
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            historyArchiveUiControl(trackAnalytics, "history_export_selection", "履歴エクスポート選択を閉じる")
             onDismiss()
         },
         title = { Text("エクスポートする履歴") },
@@ -681,17 +660,11 @@ internal fun HistoryExportSelectionDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         history.forEach { selectedKeys[buildHistoryExportSelectionKey(it)] = true }
-                        historyArchiveUiControl(trackAnalytics, 
-                            "history_export_selection",
-                            "履歴エクスポート対象を全選択",
-                            mapOf("selection_count_bucket" to analyticsCountBucket(selectedKeys.size))
-                        )
                     }) {
                         Text("全選択")
                     }
                     TextButton(onClick = {
                         selectedKeys.clear()
-                        historyArchiveUiControl(trackAnalytics, "history_export_selection", "履歴エクスポート対象を全解除")
                     }) {
                         Text("解除")
                     }
@@ -710,11 +683,6 @@ internal fun HistoryExportSelectionDialog(
                             checked = key in selectedKeys,
                             onCheckedChange = { checked ->
                                 if (checked) selectedKeys[key] = true else selectedKeys.remove(key)
-                                historyArchiveUiControl(trackAnalytics, 
-                                    "history_export_selection",
-                                    if (checked) "履歴をエクスポート対象に追加" else "履歴をエクスポート対象から除外",
-                                    mapOf("selection_count_bucket" to analyticsCountBucket(selectedKeys.size))
-                                )
                             }
                         )
                     }
@@ -728,11 +696,6 @@ internal fun HistoryExportSelectionDialog(
                     val selectedEntries = history.filter { entry ->
                         buildHistoryExportSelectionKey(entry) in selectedKeys
                     }
-                    historyArchiveUiControl(trackAnalytics, 
-                        "history_export_selection",
-                        "選択した履歴をエクスポート",
-                        mapOf("selection_count_bucket" to analyticsCountBucket(selectedEntries.size))
-                    )
                     onExport(selectedEntries)
                 }
             ) {
@@ -741,7 +704,6 @@ internal fun HistoryExportSelectionDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                historyArchiveUiControl(trackAnalytics, "history_export_selection", "履歴エクスポート選択を閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")
@@ -796,10 +758,9 @@ private fun HistoryEntrySelectionRow(
 }
 
 @Composable
-internal fun HistoryImportLoadingDialog(onDismiss: () -> Unit, trackAnalytics: Boolean = true) {
+internal fun HistoryImportLoadingDialog(onDismiss: () -> Unit) {
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            historyArchiveUiControl(trackAnalytics, "history_import_loading", "履歴インポート読み込みを閉じる")
             onDismiss()
         },
         title = { Text("履歴アーカイブ") },
@@ -815,7 +776,6 @@ internal fun HistoryImportLoadingDialog(onDismiss: () -> Unit, trackAnalytics: B
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = {
-                historyArchiveUiControl(trackAnalytics, "history_import_loading", "履歴インポート読み込みを閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")
@@ -827,19 +787,16 @@ internal fun HistoryImportLoadingDialog(onDismiss: () -> Unit, trackAnalytics: B
 @Composable
 internal fun HistoryImportErrorDialog(
     message: String,
-    onDismiss: () -> Unit,
-    trackAnalytics: Boolean = true
+    onDismiss: () -> Unit
 ) {
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            historyArchiveUiControl(trackAnalytics, "history_import_error", "履歴インポートエラーを閉じる")
             onDismiss()
         },
         title = { Text("履歴アーカイブ") },
         text = { Text(message) },
         confirmButton = {
             TextButton(onClick = {
-                historyArchiveUiControl(trackAnalytics, "history_import_error", "履歴インポートエラーを確認")
                 onDismiss()
             }) {
                 Text("OK")
@@ -852,15 +809,13 @@ internal fun HistoryImportErrorDialog(
 internal fun HistoryImportSelectionDialog(
     preview: FutachaHistoryArchivePreview,
     onDismiss: () -> Unit,
-    onImport: (Set<String>) -> Unit,
-    trackAnalytics: Boolean = true
+    onImport: (Set<String>) -> Unit
 ) {
     var selectedSnapshotIds by remember(preview) {
         mutableStateOf(preview.entries.mapTo(linkedSetOf()) { it.snapshotId })
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            historyArchiveUiControl(trackAnalytics, "history_import_selection", "履歴インポート選択を閉じる")
             onDismiss()
         },
         title = { Text("インポートする履歴") },
@@ -874,17 +829,11 @@ internal fun HistoryImportSelectionDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         selectedSnapshotIds = preview.entries.mapTo(linkedSetOf()) { it.snapshotId }
-                        historyArchiveUiControl(trackAnalytics, 
-                            "history_import_selection",
-                            "履歴インポート対象を全選択",
-                            mapOf("selection_count_bucket" to analyticsCountBucket(selectedSnapshotIds.size))
-                        )
                     }) {
                         Text("全選択")
                     }
                     TextButton(onClick = {
                         selectedSnapshotIds = linkedSetOf()
-                        historyArchiveUiControl(trackAnalytics, "history_import_selection", "履歴インポート対象を全解除")
                     }) {
                         Text("解除")
                     }
@@ -904,11 +853,6 @@ internal fun HistoryImportSelectionDialog(
                                 selectedSnapshotIds = selectedSnapshotIds.toMutableSet().also { ids ->
                                     if (checked) ids.add(entry.snapshotId) else ids.remove(entry.snapshotId)
                                 }.toCollection(linkedSetOf())
-                                historyArchiveUiControl(trackAnalytics, 
-                                    "history_import_selection",
-                                    if (checked) "履歴をインポート対象に追加" else "履歴をインポート対象から除外",
-                                    mapOf("selection_count_bucket" to analyticsCountBucket(selectedSnapshotIds.size))
-                                )
                             }
                         )
                     }
@@ -919,11 +863,6 @@ internal fun HistoryImportSelectionDialog(
             TextButton(
                 enabled = selectedSnapshotIds.isNotEmpty(),
                 onClick = {
-                    historyArchiveUiControl(trackAnalytics, 
-                        "history_import_selection",
-                        "選択した履歴をインポート",
-                        mapOf("selection_count_bucket" to analyticsCountBucket(selectedSnapshotIds.size))
-                    )
                     onImport(selectedSnapshotIds)
                 }
             ) {
@@ -932,18 +871,12 @@ internal fun HistoryImportSelectionDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                historyArchiveUiControl(trackAnalytics, "history_import_selection", "履歴インポート選択を閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")
             }
         }
     ) }
-}
-
-/** The history archive dialogs' analytics, skipped for a mode that sends none. */
-private fun historyArchiveUiControl(track: Boolean, control: String, label: String, params: Map<String, String> = emptyMap()) {
-    if (track) AnalyticsTracker.uiControl(control, label, params)
 }
 
 @Composable

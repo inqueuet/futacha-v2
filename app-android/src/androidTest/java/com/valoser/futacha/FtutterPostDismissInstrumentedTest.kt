@@ -2,13 +2,14 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
+
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import com.valoser.futacha.shared.network.BoardPostingCapabilities
 import com.valoser.futacha.shared.ui.board.IncomingSharedAttachment
@@ -20,8 +21,13 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
-/** Product dialog with real back/outside dismissal; send callbacks never use the network. */
+/** The product's post sheet with real back/outside dismissal; send callbacks never use the network. */
 class FtutterPostDismissInstrumentedTest {
+    // The screen draws thumbnails through the app's image loader, which every host of it provides.
+    private val testImageLoader by lazy {
+        coil3.ImageLoader.Builder(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext).build()
+    }
+    @After fun shutDownTestImageLoader() = testImageLoader.shutdown()
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private var dismisses = 0
     private var submitted: FtutterPostInput? = null
@@ -35,7 +41,7 @@ class FtutterPostDismissInstrumentedTest {
 
     private fun show(image: ImageData? = null, maxBytes: Long = 1_000_000) {
         image?.let(IncomingSharedAttachment::offer)
-        rule.setContent {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) {
             var visible by remember { mutableStateOf(true) }
             FtutterTheme(null, FtutterBrightness.LIGHT) {
                 if (visible) FtutterPostDialog(
@@ -48,7 +54,7 @@ class FtutterPostDismissInstrumentedTest {
                     onSent = { visible = false },
                     onDismiss = { dismisses++; visible = false })
             }
-        }
+        } }
         // 窓が出きってから操作する（出る前の戻るは、Espressoが窓のフォーカスを待って時々時間切れになった）。
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("ftutter-post-dialog").fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
@@ -60,9 +66,25 @@ class FtutterPostDismissInstrumentedTest {
         }
     }
 
+    /**
+     * Real Back keys to the focused window until what they should cause is seen. The sheet opens the keyboard on the
+     * comment, so the first Back may only close the keyboard: press up to three times, each after the last one settled.
+     */
+    private fun realBack(done: () -> Boolean) {
+        val device = androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation())
+        repeat(3) {
+            if (!done()) {
+                device.pressBack()
+                runCatching { rule.waitUntil(2_000) { done() } }
+            }
+        }
+        rule.waitUntil(10_000) { done() }
+    }
+
     @Test fun backWithImageAsksBeforeDiscardAndCancelKeepsTheActualAttachment() {
         show(ImageData(png, "retained.png"))
-        Espresso.pressBack()
+        // 12-4: real Back keys to the focused window; Espresso's pressBack picked the activity window and timed out (x86_64).
+        realBack { rule.onAllNodesWithText("添付ファイルを破棄して閉じますか？").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertIsDisplayed()
         assertEquals(0, dismisses)
         assertTrue(closeDrafts.isEmpty())
@@ -84,10 +106,10 @@ class FtutterPostDismissInstrumentedTest {
         tapOutsideDialog()
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertIsDisplayed()
         assertEquals(0, dismisses)
-        Espresso.pressBack()
+        realBack { rule.onAllNodesWithText("添付ファイルを破棄して閉じますか？").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertDoesNotExist()
         rule.onNodeWithText("drawing_retained.png").performScrollTo().assertExists()
-        rule.onNodeWithText("閉じる").performClick()
+        tapOutsideDialog()
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertIsDisplayed()
         rule.onNodeWithText("破棄して閉じる").performClick()
         rule.onNodeWithTag("ftutter-post-dialog").assertDoesNotExist()
@@ -101,7 +123,7 @@ class FtutterPostDismissInstrumentedTest {
     @Test fun pendingCompressionAlsoNeedsConsentBeforeClosing() {
         show(ImageData(png, "pending.png"), maxBytes = 32)
         rule.onNodeWithText("容量を超えています。圧縮しますか？").performScrollTo().assertExists()
-        rule.onNodeWithText("閉じる").performClick()
+        tapOutsideDialog()
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertIsDisplayed()
         rule.onNodeWithText("キャンセル").performClick()
         rule.onNodeWithText("容量を超えています。圧縮しますか？").performScrollTo().assertExists()
@@ -110,7 +132,7 @@ class FtutterPostDismissInstrumentedTest {
 
     @Test fun textOnlyBackStillSavesTheDraftAndClosesDirectly() {
         show()
-        Espresso.pressBack()
+        realBack { rule.onAllNodesWithTag("ftutter-post-dialog").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithTag("ftutter-post-dialog").assertDoesNotExist()
         rule.runOnIdle {
             assertEquals(1, dismisses)
@@ -119,13 +141,17 @@ class FtutterPostDismissInstrumentedTest {
         }
     }
 
+    /** A real tap on the dimmed screen above the sheet (the sheet is full width at the bottom). */
     private fun tapOutsideDialog() {
         rule.waitForIdle()
+        val sheetTop = rule.onNodeWithTag("ftutter-post-dialog").fetchSemanticsNode().positionOnScreen.y
+        assertTrue("no room above the sheet: $sheetTop", sheetTop > 40f)
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val started = android.os.SystemClock.uptimeMillis()
-        val outsideY = rule.activity.resources.displayMetrics.heightPixels / 2f
-        val down = MotionEvent.obtain(started, started, MotionEvent.ACTION_DOWN, 1f, outsideY, 0)
-        val up = MotionEvent.obtain(started, started + 60, MotionEvent.ACTION_UP, 1f, outsideY, 0)
+        val x = rule.activity.resources.displayMetrics.widthPixels / 2f
+        val outsideY = sheetTop / 2f
+        val down = MotionEvent.obtain(started, started, MotionEvent.ACTION_DOWN, x, outsideY, 0)
+        val up = MotionEvent.obtain(started, started + 60, MotionEvent.ACTION_UP, x, outsideY, 0)
         down.source = InputDevice.SOURCE_TOUCHSCREEN
         up.source = InputDevice.SOURCE_TOUCHSCREEN
         try {

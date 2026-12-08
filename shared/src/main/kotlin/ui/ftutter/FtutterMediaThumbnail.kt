@@ -7,7 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +95,7 @@ internal fun FtutterMediaHighQualityThumbnail(post: CompatPostSnapshot, modifier
     Box(modifier.onSizeChanged { box = it }.privacyMediaFilter()) {
         if (box.width > 0 && box.height > 0) {
             val painter = rememberAsyncImagePainter(model = request, imageLoader = imageLoader)
-            val state by painter.state.collectAsState()
+            val state by painter.state.collectAsStateWithLifecycle()
             val decodedWidth = painter.intrinsicSize.width.takeIf { it.isFinite() }?.toInt()
             val decodedHeight = painter.intrinsicSize.height.takeIf { it.isFinite() }?.toInt()
             val plan = remember(post, mode, box, decodedWidth, decodedHeight, unmetered) {

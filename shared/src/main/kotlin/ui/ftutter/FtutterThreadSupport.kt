@@ -700,13 +700,13 @@ internal data class FtutterEndBand(val text: String, val state: FtutterEndState)
 internal const val FTUTTER_ARCHIVE_MISSING_BAND = "スレッドは落ちています（過去ログは見つかりませんでした）"
 
 internal fun ftutterEndBand(
-    expiresAtLabel: String?, fallen: Boolean, archived: Boolean, legacyFallen: Boolean = false, archiveMissing: Boolean = false
+    expiresAtLabel: String?, fallen: Boolean, archived: Boolean, archiveMissing: Boolean = false
 ): FtutterEndBand = when {
     archived -> FtutterEndBand("過去ログ取得済み", FtutterEndState.ARCHIVED)
     // 自動の過去ログ取得が空振りした時は、帯でそのことを伝える（何も出ないと「取得中のまま読めない」と見えた）。
-    fallen && archiveMissing -> FtutterEndBand(FTUTTER_ARCHIVE_MISSING_BAND, if (legacyFallen) FtutterEndState.DANGER else FtutterEndState.FALLEN)
-    // M23：原作の落ちた帯は「ここまで読んだ」と同じ地に赤い字。従来の動きは赤い地に白い字。
-    fallen -> FtutterEndBand("スレッドは落ちています", if (legacyFallen) FtutterEndState.DANGER else FtutterEndState.FALLEN)
+    fallen && archiveMissing -> FtutterEndBand(FTUTTER_ARCHIVE_MISSING_BAND, FtutterEndState.FALLEN)
+    // M23：原作の落ちた帯は「ここまで読んだ」と同じ地に赤い字。
+    fallen -> FtutterEndBand("スレッドは落ちています", FtutterEndState.FALLEN)
     else -> {
         val label = expiresAtLabel.orEmpty().trim()
         // 「もうすぐ消えます」の赤い太字は解析器が別に持たないため、文言で判断する。
@@ -747,35 +747,26 @@ internal fun ftutterSaidaneCounted(body: String): Boolean = body.trim() != "0"
 /** Thrown inside the そうだね action when the server answered "0". */
 internal class FtutterSaidaneNotCountedException : Exception("失敗しました")
 
-/** 従来の動き：そうだね・del・削除の結果を、サーバーの返事ではなく今までの文で知らせる（M87）。 */
-internal val FTUTTER_LEGACY_REMOTE_NOTICE_KEY: String get() = FtutterKeys.PREFIX + "legacyRemoteNotice"
-internal const val FTUTTER_LEGACY_REMOTE_NOTICE_LABEL = "そうだね・del・削除の結果を前の文で知らせる"
-internal const val FTUTTER_LEGACY_REMOTE_NOTICE_NOTE =
-    "原作はdel・削除の結果をサーバーの返事のまま出し、そうだねの失敗は「失敗しました」とだけ出します。ONにすると今までの説明の文で知らせます。"
-
 /** 原作のそうだねの失敗の知らせ（H12・M87）。 */
 internal const val FTUTTER_SOUDANE_FAILED = "失敗しました"
 
 /**
  * del・本人削除が成功した時の知らせ（M87）：原作はサーバーの返事をそのまま出す（例「<html><body>ok</body></html>」）。
- * 返事を返さない作り（模擬の板など）は空で、何も出さない。[legacy]の時は[legacyText]。
+ * 返事を返さない作り（模擬の板など）は空で、何も出さない。
  */
-internal fun ftutterRemoteSuccessNotice(body: String, legacy: Boolean, legacyText: String): String =
-    if (legacy) legacyText else body.trim()
+internal fun ftutterRemoteSuccessNotice(body: String): String = body.trim()
 
 /**
  * del・本人削除が失敗した時の知らせ（M87）：サーバーの返事がある時はそのまま（HTMLもHTTP 500の本文も）。
- * 返事が無い失敗（通信が届かない、読み取り専用等）と[legacy]の時はnull＝今までの文。
+ * 返事が無い失敗（通信が届かない、読み取り専用等）はnull＝今までの文。
  */
-internal fun ftutterRemoteFailureNotice(error: Throwable, legacy: Boolean): String? =
-    if (legacy) null else ftutterServerBody(error)?.trim()
+internal fun ftutterRemoteFailureNotice(error: Throwable): String? = ftutterServerBody(error)?.trim()
 
 /**
  * そうだねが失敗した時の知らせ（M87）：サーバーが答えた失敗（「0」・HTTPの失敗）は原作の「失敗しました」。
- * 届かなかった時と[legacy]の時はnull＝今までの文。
+ * 届かなかった時はnull＝今までの文。
  */
-internal fun ftutterSoudaneFailureNotice(error: Throwable, legacy: Boolean): String? {
-    if (legacy) return null
+internal fun ftutterSoudaneFailureNotice(error: Throwable): String? {
     var current: Throwable? = error
     var depth = 0
     while (current != null && depth < 8) {
@@ -787,12 +778,5 @@ internal fun ftutterSoudaneFailureNotice(error: Throwable, legacy: Boolean): Str
     return null
 }
 
-/** 従来の動き：落ちたスレを前の形（赤い地の帯、1度も読めていない時は中央の文と「再読み込み」、過去ログは自動）で出す（M23）。 */
-internal val FTUTTER_LEGACY_FALLEN_KEY: String get() = FtutterKeys.PREFIX + "legacyFallen"
-internal const val FTUTTER_LEGACY_FALLEN_LABEL = "落ちたスレを前の形で出す"
-internal const val FTUTTER_LEGACY_FALLEN_NOTE =
-    "原作は落ちたスレを「ここまで読んだ」と赤い字の「スレッドは落ちています」の帯だけで出し、1度も読めていない時はボタンも知らせも出しません。ONにすると今までの形（赤い帯、中央の文と再読み込み・過去ログの取得のボタン、知らせ）に戻します。"
-
 /** M23：1度も読めていないスレが落ちていた時、原作どおり帯だけを出すか（ボタン・知らせなし）。 */
-internal fun ftutterFallenBandsOnly(pageLoaded: Boolean, fallen: Boolean, legacy: Boolean): Boolean =
-    !pageLoaded && fallen && !legacy
+internal fun ftutterFallenBandsOnly(pageLoaded: Boolean, fallen: Boolean): Boolean = !pageLoaded && fallen

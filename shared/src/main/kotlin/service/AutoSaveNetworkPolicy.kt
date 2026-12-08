@@ -25,11 +25,11 @@ object AutoSaveNetworkPolicy {
      * check. Hosts call this at startup so background runs without a UI can tell
      * Wi-Fi from mobile data.
      */
-    fun install(platformContext: Any) {
+    fun install(platformContext: android.content.Context) {
         hostProbe = { isCompatWifiConnected(platformContext) }
     }
 
-    internal fun installForUi(platformContext: Any?): AutoCloseable {
+    internal fun installForUi(platformContext: android.content.Context?): AutoCloseable {
         val probe: () -> Boolean = { isCompatWifiConnected(platformContext) }
         uiProbe = probe
         return AutoCloseable { if (uiProbe === probe) uiProbe = null }

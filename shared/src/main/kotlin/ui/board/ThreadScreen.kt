@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.animation.core.Spring
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -73,11 +74,6 @@ import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsBoardKind
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ui.isAiCommandForThread
@@ -96,12 +92,11 @@ import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.findFutachaVisitedHistoryEntry
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.resolveThreadTitle
 import com.valoser.futacha.shared.watch.WatchReadAloudPlaybackState
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
@@ -132,14 +127,14 @@ fun ThreadScreen(
     threadTitle: String?,
     initialReplyCount: Int?,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     onScrollPositionPersist: (threadId: String, index: Int, offset: Int, postId: String?) -> Unit = { _, _, _, _ -> },
     onScrollPositionPersistImmediately: (threadId: String, index: Int, offset: Int, postId: String?) -> Unit = { _, _, _, _ -> },
     threadUrlOverride: String? = null,
     dependencies: ThreadScreenDependencies = ThreadScreenDependencies(),
     onRegisteredThreadUrlClick: (String) -> Boolean = { false },
     aiCommand: FutachaAiCommand? = null,
-    onAiCommandConsumed: (FutachaAiCommand) -> Unit = {},
-    modifier: Modifier = Modifier
+    onAiCommandConsumed: (FutachaAiCommand) -> Unit = {}
 ) {
     ThreadScreenContent(
         args = buildThreadScreenContentArgsFromContract(
@@ -169,6 +164,7 @@ fun ThreadScreen(
     threadId: String,
     threadTitle: String?,
     initialReplyCount: Int?,
+    modifier: Modifier = Modifier,
     threadUrlOverride: String? = null,
     onBack: () -> Unit,
     historyCallbacks: ScreenHistoryCallbacks = ScreenHistoryCallbacks(),
@@ -181,7 +177,7 @@ fun ThreadScreen(
     onScrollPositionPersistImmediately: (threadId: String, index: Int, offset: Int, postId: String?) -> Unit = { _, _, _, _ -> },
     dependencies: ThreadScreenDependencies = ThreadScreenDependencies(),
     repository: BoardRepository? = dependencies.repository,
-    httpClient: io.ktor.client.HttpClient? = dependencies.httpClient,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = dependencies.httpClient,
     fileSystem: FileSystem? = dependencies.fileSystem,
     cookieRepository: CookieRepository? = dependencies.cookieRepository,
     stateStore: com.valoser.futacha.shared.state.AppStateStore? = dependencies.stateStore,
@@ -190,8 +186,7 @@ fun ThreadScreen(
     preferencesCallbacks: ScreenPreferencesCallbacks = ScreenPreferencesCallbacks(),
     onRegisteredThreadUrlClick: (String) -> Boolean = { false },
     aiCommand: FutachaAiCommand? = null,
-    onAiCommandConsumed: (FutachaAiCommand) -> Unit = {},
-    modifier: Modifier = Modifier
+    onAiCommandConsumed: (FutachaAiCommand) -> Unit = {}
 ) {
     ThreadScreen(
         board = board,
@@ -311,7 +306,6 @@ private fun ThreadScreenContent(
     var sheetOverlayState by readAloudStateRefs.sheetOverlayState
     var currentReadAloudIndex by readAloudStateRefs.currentIndex
     var readAloudCancelRequestedByUser by readAloudStateRefs.cancelRequestedByUser
-    val isAndroidPlatform = remember { isAndroid() }
     val autoSaveRepository = screenSetupHandles.autoSaveRepository
     val manualSaveRepository = screenSetupHandles.manualSaveRepository
     var autoSaveJob by saveJobStateRefs.autoSaveJob
@@ -369,6 +363,7 @@ private fun ThreadScreenContent(
     var replyComment by formStateRefs.replyComment
     var replyPassword by formStateRefs.replyPassword
     var replyImageData by formStateRefs.replyImageData
+    var replyPendingInput by formStateRefs.replyPendingInput
     val readAloudStateBindings = buildThreadScreenReadAloudStateBindings(
         ThreadScreenReadAloudStateInputs(
             currentJob = { readAloudJob },
@@ -402,13 +397,6 @@ private fun ThreadScreenContent(
         ),
         messageNgInputs = ThreadScreenMessageNgInputs(
             coroutineScope = coroutineScope,
-            analyticsContext = mapOf(
-                "board_kind" to analyticsBoardKind(board.url),
-                "board_context" to analyticsSessionContextId("board", board.id, board.url),
-                "thread_context" to analyticsSessionContextId("thread", board.url, threadId),
-                "title_length_bucket" to analyticsTextLengthBucket(threadTitle),
-                "title_has_url" to analyticsTextHasUrl(threadTitle)
-            ),
             showSnackbar = snackbarHostState::showSnackbar,
             screenPreferencesCallbacks = preferencesCallbacks,
             stateStore = stateStore,
@@ -432,12 +420,14 @@ private fun ThreadScreenContent(
             currentReplyComment = { replyComment },
             currentReplyPassword = { replyPassword },
             currentReplyImageData = { replyImageData },
+            currentReplyPendingInput = { replyPendingInput },
             setReplyName = { replyName = it },
             setReplyEmail = { replyEmail = it },
             setReplySubject = { replySubject = it },
             setReplyComment = { replyComment = it },
             setReplyPassword = { replyPassword = it },
             setReplyImageData = { replyImageData = it },
+            setReplyPendingInput = { replyPendingInput = it },
             isReplyDialogVisible = { isReplyDialogVisible },
             setReplyDialogVisible = { isReplyDialogVisible = it }
         )
@@ -478,13 +468,6 @@ private fun ThreadScreenContent(
     )
     val actionDependencies = ThreadScreenActionDependencies(
         busyNoticeIntervalMillis = ACTION_BUSY_NOTICE_INTERVAL_MS,
-        analyticsContext = mapOf(
-            "board_kind" to analyticsBoardKind(board.url),
-            "board_context" to analyticsSessionContextId("board", board.id, board.url),
-            "thread_context" to analyticsSessionContextId("thread", board.url, threadId),
-            "title_length_bucket" to analyticsTextLengthBucket(threadTitle),
-            "title_has_url" to analyticsTextHasUrl(threadTitle)
-        ),
         showMessage = showMessage,
         onDebugLog = { message -> Logger.d(THREAD_ACTION_LOG_TAG, message) },
         onInfoLog = { message -> Logger.i(THREAD_ACTION_LOG_TAG, message) },
@@ -622,8 +605,7 @@ private fun ThreadScreenContent(
         manualSaveRepository = manualSaveRepository,
         compatibilityStore = compatibilityStore,
         asyncRuntimeBindingsBundle = asyncRuntimeBindingsBundle,
-        preferencesState = preferencesState,
-        isAndroidPlatform = isAndroidPlatform
+        preferencesState = preferencesState
     )
     val asyncHandles = resolveThreadScreenAsyncHandles(asyncBindingsBundle)
     val threadDeleteByUserActionCallbacks = asyncHandles.threadDeleteByUserActionCallbacks
@@ -703,7 +685,7 @@ private fun ThreadScreenContent(
             runtimeLifecycleBindings.onScreenDispose()
         }
     }
-    PlatformBackHandler {
+    BackHandler {
         runtimeLifecycleBindings.onBackPressed()
     }
 
@@ -930,7 +912,6 @@ private fun ThreadScreenContent(
         }
         onDispose { registration.unregister() }
     }
-
     val firstVisibleSegmentIndex = derivedRuntimeState.firstVisibleSegmentIndex
 
     val currentPage = derivedUiState.currentPage
@@ -943,7 +924,7 @@ private fun ThreadScreenContent(
     val postHighlightRanges = derivedRuntimeState.postHighlightRanges
     var jumpHighlightedPostId by remember(threadId) { mutableStateOf<String?>(null) }
     LaunchedEffect(jumpHighlightedPostId) { if (jumpHighlightedPostId != null) { kotlinx.coroutines.delay(2500); jumpHighlightedPostId = null } }
-    var postScrollRequestSequence by remember(threadId) { mutableStateOf(0L) }
+    var postScrollRequestSequence by remember(threadId) { mutableLongStateOf(0L) }
     var postScrollRequest by remember(threadId) { mutableStateOf<ThreadPostScrollRequest?>(null) }
     val requestPostScroll: (Post) -> Unit = { post ->
         jumpHighlightedPostId = post.id
@@ -974,9 +955,13 @@ private fun ThreadScreenContent(
         },
         // The local copy shown first may lack the saved post; restore again on
         // the network page instead of persisting a wrong position (C5).
-        isProvisionalContent = isShowingOfflineCopy && refreshThreadJob?.isActive == true
+        isProvisionalContent = isShowingOfflineCopy && refreshThreadJob?.isActive == true,
+        currentPage = currentPage
     )
     val jumpRows = displayedPostsLayout.posts
+    // 12-8: the post the continue-reading shortcut opened the thread at; the read-aloud continues from it once its
+    // segments are there (they are built when the read-aloud controls open).
+    var readAloudContinuePostId by remember(board.id, threadId) { mutableStateOf<String?>(null) }
     ThreadSearchJumpEffect(
         threadUrl = {
             com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(effectiveBoardUrl)
@@ -995,7 +980,12 @@ private fun ThreadScreenContent(
         },
         onUnavailable = { coroutineScope.launch { snackbarHostState.showSnackbar(THREAD_SEARCH_JUMP_UNAVAILABLE) } },
         matchesPost = { request, post -> request.matchesPost(post) },
-        onJump = { requestPostScroll(jumpRows[it]) }
+        onJump = { requestPostScroll(jumpRows[it]) },
+        onContinueReadAloud = { index ->
+            val post = jumpRows[index]
+            requestPostScroll(post)
+            readAloudContinuePostId = post.id
+        }
     )
     ThreadSearchIndexEffects(
         searchQuery = debouncedThreadSearchQuery,
@@ -1034,7 +1024,6 @@ private fun ThreadScreenContent(
     val interactionUiBindings = buildThreadScreenInteractionUiWiring(
         ThreadScreenInteractionUiWiringInputs(
             coroutineScope = coroutineScope,
-            analyticsContext = actionDependencies.analyticsContext,
             lazyListState = lazyListState,
             drawerState = drawerState,
             snackbarHostState = snackbarHostState,
@@ -1079,7 +1068,7 @@ private fun ThreadScreenContent(
             },
             isSelfPost = isSelfPost,
             onSaidaneLabelUpdated = { post, updatedLabel ->
-                saidaneOverrideBaseLabels.getOrPut(post.id) { post.saidaneLabel }
+                val _ = saidaneOverrideBaseLabels.getOrPut(post.id) { post.saidaneLabel }
                 saidaneOverrides[post.id] = updatedLabel
             },
             repository = activeRepository,
@@ -1093,13 +1082,6 @@ private fun ThreadScreenContent(
             },
             onTogglePrivacy = {
                 val enabled = !isPrivacyFilterEnabled
-                AnalyticsTracker.event(
-                    "preference_changed",
-                    mapOf(
-                        "preference" to "privacy_filter",
-                        "value" to if (enabled) "enabled" else "disabled"
-                    )
-                )
                 coroutineScope.launch {
                     stateStore?.setPrivacyFilterEnabled(enabled)
                 }
@@ -1128,6 +1110,47 @@ private fun ThreadScreenContent(
     val handleHistoryRefresh = interactionUiHandles.handleHistoryRefresh
     val startReadAloud = interactionUiHandles.startReadAloud
     val seekReadAloudToIndex = interactionUiHandles.seekReadAloudToIndex
+    LaunchedEffect(readAloudContinuePostId, readAloudSegments, derivedRuntimeState.readAloudSegmentsReady) {
+        val postId = readAloudContinuePostId ?: return@LaunchedEffect
+        val index = resolveReadAloudContinueIndex(
+            postId, readAloudSegments, derivedRuntimeState.readAloudSegmentsReady, readAloudStatus
+        ) ?: return@LaunchedEffect
+        readAloudContinuePostId = null
+        if (index >= 0) seekReadAloudToIndex(index, false)
+    }
+    // 9-4: the media session's buttons (notification, lock screen, Bluetooth, the watch's media controls) reach
+    // this screen while it reads or is paused, like the watch's own commands above.
+    com.valoser.futacha.shared.ui.ReadAloudMediaControlEffect(
+        key = Triple(board.id, effectiveBoardUrl, threadId),
+        state = {
+            val playing = when (readAloudStatus) {
+                is ReadAloudStatus.Speaking -> true
+                is ReadAloudStatus.Paused -> false
+                ReadAloudStatus.Idle -> null
+            }
+            playing?.let {
+                com.valoser.futacha.shared.audio.ReadAloudMediaControl.State(
+                    title = threadTitle?.takeIf { title -> title.isNotBlank() } ?: "No.$threadId",
+                    boardName = board.name,
+                    isPlaying = it,
+                    index = currentReadAloudIndex,
+                    total = readAloudSegments.size,
+                    threadUrl = com.valoser.futacha.shared.audio.readAloudThreadUrl(effectiveBoardUrl, threadId),
+                    // 12-8: the post being read, for the continue-reading shortcut (ふたちゃ mode only).
+                    postId = when (val status = readAloudStatus) {
+                        is ReadAloudStatus.Speaking -> status.segment.postId
+                        is ReadAloudStatus.Paused -> status.segment.postId
+                        ReadAloudStatus.Idle -> null
+                    } ?: readAloudSegments.getOrNull(currentReadAloudIndex)?.postId
+                )
+            }
+        },
+        onPlay = { if (readAloudStatus !is ReadAloudStatus.Speaking) startReadAloud() },
+        onPause = { if (readAloudStatus is ReadAloudStatus.Speaking) currentRemotePause() },
+        onStop = { currentRemoteStop() },
+        onNext = { seekReadAloudToIndex((currentReadAloudIndex + 1).coerceAtMost(readAloudSegments.lastIndex), true) },
+        onPrevious = { seekReadAloudToIndex((currentReadAloudIndex - 1).coerceAtLeast(0), true) }
+    )
     val handleMenuEntry = interactionUiHandles.handleMenuEntry
     val searchNavigationCallbacks = interactionUiHandles.searchNavigationCallbacks
     val postActionHandlers = interactionUiHandles.postActionHandlers
@@ -1599,6 +1622,7 @@ private fun ThreadScreenContent(
             ThreadScreenOverlayHost(
                 bindings = hostBindingsBundle.overlayBindings,
                 httpClient = httpClient,
+                onMessage = { saveResultMessage = it },
                 onShowPreviewPost = { entry ->
                     currentSuccessState?.page?.posts?.firstOrNull { it.id == entry.postId }?.let { post ->
                         restoreGalleryAfterMediaPreview = false
@@ -1626,7 +1650,6 @@ private fun ThreadScreenContent(
                                     saveResultMessage = "共有できませんでした: ${failure.message}"
                                 }
                             }
-                            Unit
                         }
                     }
                 )
@@ -1679,14 +1702,12 @@ private fun ThreadSaveLocationGuideDialog(
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("thread_save_location_guide", "スレッド保存先の案内を閉じる")
             onDismiss()
         },
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("thread_save_location_guide", "$confirmLabel を実行")
                 onConfirm()
             }) {
                 Text(confirmLabel)
@@ -1694,7 +1715,6 @@ private fun ThreadSaveLocationGuideDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("thread_save_location_guide", "スレッド保存先の案内をキャンセル")
                 onDismiss()
             }) {
                 Text("キャンセル")

@@ -6,6 +6,10 @@
     <cache-path
         name="compat_post_preview"
         path="compat_post_preview/" />
+    <!-- 画像のコピー（ImageClipboardAction.android.kt）。最後にコピーした1件だけを置く。 -->
+    <cache-path
+        name="clipboard_images"
+        path="clipboard_images/" />
     <external-files-path
         name="external_documents_saved_media"
         path="Documents/futacha/" />

@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
@@ -28,10 +30,6 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.ui.compat.CompatibilityApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.AndroidFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -50,7 +48,7 @@ class ToshiakiMhtInstrumentedTest {
     private val databaseName = "toshiaki_mht_${System.currentTimeMillis()}.db"
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var imageLoader: ImageLoader
-    private var client: HttpClient? = null
+    private var client: FakeHttp? = null
 
     @Before
     fun prepare() {
@@ -112,13 +110,13 @@ class ToshiakiMhtInstrumentedTest {
                 )
             )
         }
-        val http = HttpClient(MockEngine { respond("", HttpStatusCode.NotFound) }).also { client = it }
+        val http = FakeHttp(HttpStack.OkHttp) { respond("", status = 404) }.also { client = it }
         val files = AndroidFileSystem(context)
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
                     CompatibilityApp(
-                        store = store, repository = null, httpClient = http,
+                        store = store, repository = null, httpClient = http?.http,
                         fileSystem = files, savedThreadRepository = SavedThreadRepository(files),
                         initialThreadDeepLink = threadUrl,
                         onExitApplication = {}

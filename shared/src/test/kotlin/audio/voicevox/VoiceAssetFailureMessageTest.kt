@@ -2,27 +2,27 @@ package com.valoser.futacha.shared.audio.voicevox
 
 import com.valoser.futacha.shared.download.*
 import com.valoser.futacha.shared.media.analysis.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import okio.*
 import kotlin.random.Random
 import kotlin.test.*
 
-/** Real store and shared HTTP transport, with an in-process MockEngine only. */
+/** Real store and shared HTTP transport, with an in-process fake server only. */
 class VoiceAssetFailureMessageTest {
     @Test fun sharedImageHttpFailureKeepsItsContractWhileVoiceUsesAudioWords() = runBlocking {
-        fun client() = HttpClient(MockEngine { respond("", HttpStatusCode.ServiceUnavailable) }) { configureAssetDownloads() }
-        KtorModelDownloader(client()).use { model ->
+        val fake = assetDownloadFake(HttpStack.OkHttp) { respond("", 503) }
+        fun client() = fake.http
+        HttpModelDownloader(client()).use { model ->
             val failure = assertFailsWith<IOException> { model.download(
                 ModelDistribution("https://model.test/file", 1, "0".repeat(64)), Buffer()) }
             assertEquals("モデルを取得できません（HTTP 503）", failure.message)
         }
-        using({ KtorAssetDownloader(client()) }) { store ->
+        using({ HttpAssetDownloader(client()) }) { store ->
             assertFailsWith<IOException> { store.install() }
             assertEquals("音声データを取得できません（HTTP 503）。時間をおいて再試行してください", store.state.value.message)
         }
+        fake.close()
     }
 
     @Test fun rawNetworkAndStorageExceptionsNeverReachTheVoiceSettingsMessage() = runBlocking {

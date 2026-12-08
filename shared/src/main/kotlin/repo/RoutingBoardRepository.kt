@@ -100,15 +100,15 @@ class RoutingBoardRepository(
 
     override suspend fun replyToThread(
         board: String, threadId: String, name: String, email: String, subject: String, comment: String, password: String,
-        imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean
     ): String? = of(board).replyToThread(
-        board, threadId, name, email, subject, comment, password, imageFile, imageFileName, textOnly, handwriting
+        board, threadId, name, email, subject, comment, password, attachment, textOnly
     )
 
     override suspend fun createThread(
         board: String, name: String, email: String, subject: String, comment: String, password: String,
-        imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean
-    ): String? = of(board).createThread(board, name, email, subject, comment, password, imageFile, imageFileName, textOnly, handwriting)
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean
+    ): String? = of(board).createThread(board, name, email, subject, comment, password, attachment, textOnly)
 
     override fun close() {
         try {

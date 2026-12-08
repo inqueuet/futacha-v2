@@ -27,6 +27,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
@@ -38,8 +39,14 @@ private const val BILLING_CONNECT_TIMEOUT_MILLIS = 8_000L
 private const val BILLING_QUERY_TIMEOUT_MILLIS = 8_000L
 private val supportProductIds = listOf(GOOGLE_PLAY_SUPPORT_PRODUCT_ID)
 
+/** Support screens with a live client. The resume recovery stays out while one is open (it consumes the same purchases). */
+private val openScreenClients = java.util.concurrent.atomic.AtomicInteger(0)
+
+internal fun supportScreenClientOpen(): Boolean = openScreenClients.get() > 0
+
 class SupportPurchaseClient internal constructor(
-    private val context: Context
+    private val context: Context,
+    private val recoveryRun: Boolean = false
 ) {
     private var pendingPurchase: PendingGooglePurchase? = null
     private var productDetailsById: Map<String, ProductDetails> = emptyMap()
@@ -49,6 +56,16 @@ class SupportPurchaseClient internal constructor(
     // Maps each token to the purchase flow waiting for its result, if any.
     private val consumingTokens = mutableMapOf<String, String?>()
     private var unconsumedPurchasesRecovered = false
+    // Completed (on the main thread) when the last owned-purchase query has started its consumes.
+    private var recoveryQueryDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+    // Whether the last owned-purchase query came back OK (main thread).
+    private var recoveryQuerySucceeded = false
+    // Completed (main thread) when no consume is in flight after the query; a failed consume is remembered.
+    private val consumesSettled = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private var consumeFailed = false
+    // Set (main thread) once the owned-purchase query has started its consumes; a consume from the purchase
+    // listener that ends earlier must not settle the recovery's wait.
+    private var recoveryConsumesStarted = false
 
     private val purchasesUpdatedListener = PurchasesUpdatedListener { billingResult, purchases ->
         when (billingResult.responseCode) {
@@ -58,7 +75,9 @@ class SupportPurchaseClient internal constructor(
                 val currentFlowPurchase = supportPurchases.getOrNull(
                     selectCurrentFlowPurchaseIndex(
                         accountIds = supportPurchases.map { it.accountIdentifiers?.obfuscatedAccountId },
-                        flowToken = currentFlowToken
+                        flowToken = currentFlowToken,
+                        purchaseTimes = supportPurchases.map { it.purchaseTime },
+                        flowStartedAtMillis = pendingPurchase?.startedAtMillis
                     )
                 )
                 // Completed purchases are consumed even when they belong to an earlier
@@ -98,12 +117,19 @@ class SupportPurchaseClient internal constructor(
                 resumePending(SupportPurchaseResult.Failed(SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE))
             }
             else -> {
-                resumePending(SupportPurchaseResult.Failed(billingResult.debugMessage.ifBlank {
-                    "Google Play Billing error ${billingResult.responseCode}"
-                }))
+                resumePending(SupportPurchaseResult.Failed(billingErrorMessage(billingResult.responseCode, "購入処理に失敗しました")))
             }
         }
     }
+
+    // Ends the connection once: at close, after the last consume reply, or at the deadline when a reply never comes.
+    private val connectionCloser = BillingConnectionCloser(
+        end = {
+            runCatching { billingClient.endConnection() }
+                .onFailure { error -> Logger.w(TAG, "Failed to end billing connection: ${error.message}") }
+        },
+        schedule = { delayMillis, action -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(action, delayMillis) }
+    )
 
     private val billingClient = BillingClient.newBuilder(context.applicationContext)
         .setListener(purchasesUpdatedListener)
@@ -139,7 +165,7 @@ class SupportPurchaseClient internal constructor(
                 }
             }
             require(response.billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                response.billingResult.debugMessage.ifBlank { "商品を取得できませんでした" }
+                billingErrorMessage(response.billingResult.responseCode, "商品を取得できませんでした")
             }
             val products = response.productDetailsResult.productDetailsList
             val purchasableProducts = products.filter { it.oneTimePurchaseOfferDetails != null }
@@ -205,7 +231,7 @@ class SupportPurchaseClient internal constructor(
                 }
                 suspendCancellableCoroutine<SupportPurchaseResult> { continuation ->
                     val flowToken = UUID.randomUUID().toString()
-                    pendingPurchase = PendingGooglePurchase(continuation, flowToken)
+                    pendingPurchase = PendingGooglePurchase(continuation, flowToken, System.currentTimeMillis())
                     continuation.invokeOnCancellation {
                         if (pendingPurchase?.continuation === continuation) pendingPurchase = null
                     }
@@ -226,9 +252,7 @@ class SupportPurchaseClient internal constructor(
                             recoverUnconsumedPurchases(force = true)
                             resumePending(SupportPurchaseResult.Failed(SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE))
                         } else if (billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
-                            resumePending(SupportPurchaseResult.Failed(billingResult.debugMessage.ifBlank {
-                                "購入画面を開けませんでした"
-                            }))
+                            resumePending(SupportPurchaseResult.Failed(billingErrorMessage(billingResult.responseCode, "購入画面を開けませんでした")))
                         }
                     } catch (error: Exception) {
                         Logger.e(TAG, "Failed to launch Google Play billing flow", error)
@@ -244,6 +268,35 @@ class SupportPurchaseClient internal constructor(
         }
     }
 
+    /**
+     * Connects, consumes support purchases that completed while no screen waited (an approved pending
+     * payment), and closes. For the app's resume; the consumes in flight end the connection when done.
+     * True only when the owned purchases were read, so a failed run (offline, Play unavailable) can be retried.
+     */
+    suspend fun recoverAndClose(): Boolean {
+        // The open support screen recovers on its own client; two clients consuming one token report
+        // a false failure to the screen's purchase flow.
+        if (supportScreenClientOpen()) { close(); return false }
+        return try {
+            withContext(Dispatchers.Main.immediate) {
+                ensureReady()
+                val queried = withTimeoutOrNull(BILLING_QUERY_TIMEOUT_MILLIS) { recoveryQueryDone.await() } != null &&
+                    recoveryQuerySucceeded
+                // A consume that failed (offline, Play error) leaves the purchase pending: not a finished run.
+                queried &&
+                    withTimeoutOrNull(BILLING_QUERY_TIMEOUT_MILLIS) { consumesSettled.await() } != null &&
+                    !consumeFailed
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Logger.w(TAG, "Support purchase recovery failed: ${error.message.orEmpty()}")
+            false
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) { close() }
+        }
+    }
+
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         pendingPurchase?.continuation?.let {
@@ -256,17 +309,14 @@ class SupportPurchaseClient internal constructor(
             }
         }
         // Ending the connection while a consume is in flight drops its callback and
-        // leaves the purchase unconsumed. The last consume callback ends it instead.
-        if (consumingTokens.isEmpty()) {
-            endConnectionIfReady()
-        }
+        // leaves the purchase unconsumed. The last consume callback ends it instead, or the deadline does
+        // when that reply never comes (audit 51).
+        connectionCloser.closeAfterConsumes(inFlight = consumingTokens.isNotEmpty())
     }
 
     private fun endConnectionIfReady() {
-        if (billingClient.isReady) {
-            runCatching { billingClient.endConnection() }
-                .onFailure { error -> Logger.w(TAG, "Failed to end billing connection: ${error.message}") }
-        }
+        // Also while still connecting: a client closed mid-connect otherwise stayed bound to Play.
+        connectionCloser.closeNow()
     }
 
     private suspend fun ensureReady() {
@@ -291,8 +341,14 @@ class SupportPurchaseClient internal constructor(
                 })
             }
         }
+        if (closed.get()) {
+            // Closed while the connection was being made: end it now that it is set up (again: the end at close
+            // may have come before the connection existed).
+            connectionCloser.endAgain()
+            throw CancellationException("SupportPurchaseClient closed")
+        }
         require(result.responseCode == BillingClient.BillingResponseCode.OK) {
-            result.debugMessage.ifBlank { "Google Play Billing に接続できませんでした" }
+            billingErrorMessage(result.responseCode, "Google Play Billing に接続できませんでした")
         }
         recoverUnconsumedPurchases(force = false)
     }
@@ -306,6 +362,7 @@ class SupportPurchaseClient internal constructor(
         if (closed.get() || !billingClient.isReady) return
         if (unconsumedPurchasesRecovered && !force) return
         unconsumedPurchasesRecovered = true
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>().also { recoveryQueryDone = it }
         val params = QueryPurchasesParams.newBuilder()
             .setProductType(BillingClient.ProductType.INAPP)
             .build()
@@ -313,19 +370,29 @@ class SupportPurchaseClient internal constructor(
             billingClient.queryPurchasesAsync(params) { billingResult, purchases ->
                 if (billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
                     Logger.w(TAG, "Failed to query owned purchases: ${billingResult.responseCode}")
-                    unconsumedPurchasesRecovered = false
+                    // Play calls back on its own thread; the flag is only touched on the main thread.
+                    runOnMain { unconsumedPurchasesRecovered = false; done.complete(Unit) }
                     return@queryPurchasesAsync
                 }
                 val owned = purchases.filter {
                     it.isSupportProduct() && it.purchaseState == Purchase.PurchaseState.PURCHASED
                 }
-                if (owned.isEmpty()) return@queryPurchasesAsync
                 runOnMain {
-                    owned.forEach { purchase -> consumePurchase(purchase, flowToken = null) }
+                    // A support screen that opened meanwhile consumes these itself. Skipping is not a finished
+                    // run (audit 52): the resume recovery then tries again instead of waiting about an hour.
+                    val consumeHere = supportRecoveryConsumesHere(recoveryRun, supportScreenClientOpen())
+                    recoveryQuerySucceeded = consumeHere
+                    if (consumeHere) {
+                        owned.forEach { purchase -> consumePurchase(purchase, flowToken = null) }
+                    }
+                    recoveryConsumesStarted = true
+                    if (consumingTokens.isEmpty()) consumesSettled.complete(Unit)
+                    done.complete(Unit)
                 }
             }
         }.onFailure { error ->
             unconsumedPurchasesRecovered = false
+            done.complete(Unit)
             Logger.w(TAG, "Failed to start owned purchase query: ${error.message}")
         }
     }
@@ -357,17 +424,18 @@ class SupportPurchaseClient internal constructor(
                 if (closed.get() && consumingTokens.isEmpty()) {
                     endConnectionIfReady()
                 }
-                if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                if (supportConsumeSucceeded(billingResult.responseCode, waitingFlowToken != null)) {
                     resumePendingForFlow(waitingFlowToken, SupportPurchaseResult.Success)
                 } else {
                     Logger.w(TAG, "Failed to consume support purchase: ${billingResult.responseCode}")
+                    consumeFailed = true
                     resumePendingForFlow(
                         waitingFlowToken,
-                        SupportPurchaseResult.Failed(billingResult.debugMessage.ifBlank {
-                            "購入の確定に失敗しました"
-                        })
+                        SupportPurchaseResult.Failed(billingErrorMessage(billingResult.responseCode, "購入の確定に失敗しました"))
                     )
                 }
+                // After the result is noted: the recovery run reads consumeFailed once this completes.
+                if (recoveryConsumesStarted && consumingTokens.isEmpty()) consumesSettled.complete(Unit)
             }
         }
     }
@@ -386,6 +454,68 @@ class SupportPurchaseClient internal constructor(
     }
 }
 
+/**
+ * A Japanese message for a Play Billing response code. Play's debugMessage is English developer text,
+ * so it is logged only and never shown.
+ */
+/** How long a closed client waits for the replies of its consumes before it ends the connection anyway. */
+internal const val SUPPORT_CONSUME_CLOSE_DEADLINE_MILLIS = 30_000L
+
+/**
+ * Ends the billing connection exactly once (main thread). A close with consumes in flight waits for their replies,
+ * but no longer than [SUPPORT_CONSUME_CLOSE_DEADLINE_MILLIS]: a reply that never came kept the client bound to Play.
+ */
+internal class BillingConnectionCloser(
+    private val end: () -> Unit,
+    private val schedule: (delayMillis: Long, action: () -> Unit) -> Unit,
+) {
+    private var ended = false
+
+    fun closeNow() {
+        if (ended) return
+        ended = true
+        end()
+    }
+
+    /** A connection set up after the close ended it (closed mid-connect) is ended again. */
+    fun endAgain() {
+        ended = true
+        end()
+    }
+
+    fun closeAfterConsumes(inFlight: Boolean) {
+        if (!inFlight) closeNow() else schedule(SUPPORT_CONSUME_CLOSE_DEADLINE_MILLIS) { closeNow() }
+    }
+}
+
+/**
+ * Whether this client consumes the owned purchases it just read. A resume recovery leaves them to a support screen
+ * opened meanwhile, and that run then counts as not finished, so it is retried on the next resume.
+ */
+internal fun supportRecoveryConsumesHere(recoveryRun: Boolean, supportScreenOpen: Boolean): Boolean =
+    !(recoveryRun && supportScreenOpen)
+
+internal fun billingErrorMessage(responseCode: Int, fallback: String): String = when (responseCode) {
+    BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE,
+    BillingClient.BillingResponseCode.SERVICE_DISCONNECTED,
+    BillingClient.BillingResponseCode.NETWORK_ERROR ->
+        "Google Play に接続できませんでした。通信を確かめて、もう一度お試しください"
+    BillingClient.BillingResponseCode.BILLING_UNAVAILABLE ->
+        "この端末では Google Play の購入を使えません（Play ストアのアカウントを確かめてください）"
+    BillingClient.BillingResponseCode.ITEM_UNAVAILABLE -> "この商品は現在購入できません"
+    BillingClient.BillingResponseCode.FEATURE_NOT_SUPPORTED -> "この端末の Google Play では購入できません"
+    BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE
+    else -> "$fallback（コード $responseCode）"
+}
+
+/**
+ * Whether a consume ended the purchase. ITEM_NOT_OWNED for a flow's own fresh purchase means another client
+ * (the resume recovery) consumed it first: the payment went through, so the flow reports success.
+ */
+internal fun supportConsumeSucceeded(responseCode: Int, forWaitingFlow: Boolean): Boolean =
+    responseCode == BillingClient.BillingResponseCode.OK ||
+        (forWaitingFlow && responseCode == BillingClient.BillingResponseCode.ITEM_NOT_OWNED)
+
 private const val SUPPORT_PURCHASE_PENDING_MESSAGE =
     "購入は保留中です。支払いが完了すると自動的に確定されます"
 private const val SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE =
@@ -399,26 +529,60 @@ private const val SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE =
  * one tagged with another token is an earlier flow's and is not taken.
  * -1 when none, or when no flow is open.
  */
-internal fun selectCurrentFlowPurchaseIndex(accountIds: List<String?>, flowToken: String?): Int {
+internal fun selectCurrentFlowPurchaseIndex(
+    accountIds: List<String?>,
+    flowToken: String?,
+    purchaseTimes: List<Long>? = null,
+    flowStartedAtMillis: Long? = null,
+): Int {
     if (flowToken == null) return -1
     val tagged = accountIds.indexOf(flowToken)
-    return if (tagged >= 0) tagged else accountIds.indexOfFirst { it.isNullOrBlank() }
+    if (tagged >= 0) return tagged
+    // Audit 53: an untagged purchase made before this flow opened is an earlier one's (its result is not this
+    // screen's to show). The slack allows for the device clock against Play's.
+    return accountIds.indices.firstOrNull { index ->
+        accountIds[index].isNullOrBlank() && (flowStartedAtMillis == null || purchaseTimes == null ||
+            (purchaseTimes.getOrNull(index) ?: Long.MAX_VALUE) >= flowStartedAtMillis - SUPPORT_FLOW_CLOCK_SLACK_MILLIS)
+    } ?: -1
 }
+
+/** How far Play's purchase time may lag the device clock and still count as this flow's purchase. */
+internal const val SUPPORT_FLOW_CLOCK_SLACK_MILLIS = 10 * 60 * 1000L
 
 private fun Purchase.isSupportProduct(): Boolean =
     products.any { it in supportProductIds }
 
 private data class PendingGooglePurchase(
     val continuation: CancellableContinuation<SupportPurchaseResult>,
-    val flowToken: String
+    val flowToken: String,
+    val startedAtMillis: Long
 )
+
+/** Builds a client for one recovery run (see [SupportPurchaseClient.recoverAndClose]). */
+fun newSupportPurchaseRecoveryClient(context: Context): SupportPurchaseClient =
+    SupportPurchaseClient(context, recoveryRun = true)
+
+/** The shortest gap between recovery runs on resume. */
+internal const val SUPPORT_PURCHASE_RECOVERY_INTERVAL_MILLIS = 60 * 60 * 1000L
+
+/**
+ * At most once an hour: whether a recovery run is due, given the last run's wall-clock time. Hourly, not daily:
+ * a purchase approved just after a run must not wait for the next day (Play refunds it after 3 days), and the
+ * owned-purchase query is answered from Play's local cache.
+ */
+fun isSupportPurchaseRecoveryDue(lastRunMillis: Long, nowMillis: Long): Boolean =
+    lastRunMillis <= 0L || nowMillis < lastRunMillis || nowMillis - lastRunMillis >= SUPPORT_PURCHASE_RECOVERY_INTERVAL_MILLIS
 
 @Composable
 fun rememberSupportPurchaseClient(): SupportPurchaseClient {
     val context = LocalContext.current
     val client = remember(context) { SupportPurchaseClient(context) }
     DisposableEffect(client) {
-        onDispose { client.close() }
+        openScreenClients.incrementAndGet()
+        onDispose {
+            openScreenClients.decrementAndGet()
+            client.close()
+        }
     }
     return client
 }

@@ -22,12 +22,12 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -41,7 +41,7 @@ internal fun ThreadAttachmentActionSheet(
     onOpenExternal: () -> Unit,
     onImageSearch: (() -> Unit)? = null
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val features = LocalFutachaSharedFeatures.current
     val context = LocalFutachaThreadProjection.current
     var imageNgOpen by remember { mutableStateOf(false) }
@@ -50,7 +50,6 @@ internal fun ThreadAttachmentActionSheet(
         "No.${target.post.id}", { imageNgOpen = false })
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("attachment_action_sheet_dismiss", "添付メニューを閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -80,7 +79,6 @@ internal fun ThreadAttachmentActionSheet(
                 headlineContent = { Text("表示する") },
                 supportingContent = { Text("プレビューを開きます") },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("attachment_preview", "添付を表示")
                     onPreview()
                 }
             )
@@ -92,7 +90,6 @@ internal fun ThreadAttachmentActionSheet(
                     headlineContent = { Text("No.${target.post.id} へ移動") },
                     supportingContent = { Text("対象レスまでスクロールします") },
                     modifier = Modifier.clickable {
-                        AnalyticsTracker.uiControl("attachment_jump_to_post", "添付元の投稿へ移動")
                         onJumpToPost()
                     }
                 )
@@ -104,7 +101,6 @@ internal fun ThreadAttachmentActionSheet(
                 headlineContent = { Text("保存") },
                 supportingContent = { Text("添付だけを保存します") },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("attachment_save", "添付を保存")
                     onSave()
                 }
             )
@@ -125,7 +121,6 @@ internal fun ThreadAttachmentActionSheet(
                 headlineContent = { Text("外部で開く") },
                 supportingContent = { Text("ブラウザや対応アプリで開きます") },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("attachment_open_external", "添付を外部で開く")
                     onOpenExternal()
                 }
             )

@@ -9,13 +9,9 @@ import com.valoser.futacha.shared.network.aimoge.aimogeApiException
 import com.valoser.futacha.shared.network.aimoge.aimogeBodyText
 import com.valoser.futacha.shared.network.aimoge.aimogeErrorText
 import com.valoser.futacha.shared.network.aimoge.aimogeThreadTitle
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,14 +26,14 @@ private const val THREAD = "01a1ab6e-57e8-755b-a01c-66792ff13aef"
 private val NOW = Instant.parse("2026-11-11T00:00:00Z").toEpochMilliseconds()
 
 class AimogeBoardRepositoryTest {
-    private val requests = mutableListOf<HttpRequestData>()
+    private val requests = mutableListOf<FakeRequest>()
 
-    private fun repo(status: HttpStatusCode = HttpStatusCode.OK, body: (String) -> String): AimogeBoardRepository {
-        val engine = MockEngine { request ->
+    private fun repo(status: Int = 200, body: (String) -> String): AimogeBoardRepository {
+        val engine = FakeHttp(HttpStack.OkHttp) { request ->
             requests += request
-            respond(body(request.url.encodedPath), status, headersOf(HttpHeaders.ContentType, "application/json"))
+            respond(body(request.encodedPath), status, mapOf("Content-Type" to "application/json"))
         }
-        return AimogeBoardRepository(HttpClient(engine), nowMillis = { NOW })
+        return AimogeBoardRepository(engine.http, nowMillis = { NOW })
     }
 
     @Test
@@ -52,11 +48,11 @@ class AimogeBoardRepositoryTest {
         assertEquals(100493594L, first.numericId())
         assertTrue(first.thumbnailUrl!!.startsWith("https://storage.nijiurachan.net/"))
         val request = requests.single()
-        assertEquals("api.nijiurachan.net", request.url.host)
-        assertEquals("/catalog/ai2", request.url.encodedPath)
-        assertEquals("replies", request.url.parameters["sort"])
-        assertEquals(AIMOGE_API_VERSION, request.headers["X-Api-Version"])
-        assertNull(request.headers[HttpHeaders.Cookie])
+        assertEquals("api.nijiurachan.net", request.host)
+        assertEquals("/catalog/ai2", request.encodedPath)
+        assertEquals("replies", request.queryParameter("sort"))
+        assertEquals(AIMOGE_API_VERSION, request.header("X-Api-Version"))
+        assertNull(request.header("Cookie"))
     }
 
     @Test
@@ -67,7 +63,7 @@ class AimogeBoardRepositoryTest {
             CatalogMode.Momentum to "momentum", CatalogMode.So to "soudane"
         ).forEach { (mode, sort) ->
             r.getCatalog(BOARD, mode)
-            assertEquals(sort, requests.last().url.parameters["sort"])
+            assertEquals(sort, requests.last().queryParameter("sort"))
         }
         val few = r.getCatalog(BOARD, CatalogMode.Few)
         assertEquals(few.map { it.replyCount }.sorted(), few.map { it.replyCount })
@@ -93,7 +89,7 @@ class AimogeBoardRepositoryTest {
         assertEquals(three.imageUrl, three.attachments.first().url)
         assertTrue(page.posts.any { "<font color=\"#789922\">&gt;" in it.messageHtml })
         assertTrue(page.posts.any { it.quoteReferences.isNotEmpty() }, "text quotes are resolved")
-        assertEquals("/thread/$THREAD", requests.single().url.encodedPath)
+        assertEquals("/thread/$THREAD", requests.single().encodedPath)
     }
 
     @Test
@@ -107,8 +103,8 @@ class AimogeBoardRepositoryTest {
     @Test
     fun aThreadPastItsExpiryComesBackArchivedWithItsPosts() = runTest {
         val later = Instant.parse("2026-11-20T00:00:00Z").toEpochMilliseconds()
-        val engine = MockEngine { respond(AimogeFixtures.THREAD, HttpStatusCode.OK) }
-        val page = AimogeBoardRepository(HttpClient(engine), nowMillis = { later }).getThread(BOARD, THREAD)
+        val engine = FakeHttp(HttpStack.OkHttp) { respond(AimogeFixtures.THREAD, 200) }
+        val page = AimogeBoardRepository(engine.http, nowMillis = { later }).getThread(BOARD, THREAD)
         assertTrue(page.archived)
         assertTrue(page.posts.isNotEmpty())
         assertEquals(null, page.expiresAtLabel, "a fallen thread says no end time")
@@ -117,12 +113,12 @@ class AimogeBoardRepositoryTest {
     @Test
     fun errorsKeepTheStatusAndTheCode() = runTest {
         val e = assertFailsWith<NetworkException> {
-            repo(HttpStatusCode.BadRequest) { AimogeFixtures.ERROR_SUCCESS_FALSE }.getThread(BOARD, THREAD)
+            repo(400) { AimogeFixtures.ERROR_SUCCESS_FALSE }.getThread(BOARD, THREAD)
         }
         assertEquals(400, e.statusCode)
         assertTrue(e.aimogeApiException() != null)
         val html = assertFailsWith<NetworkException> {
-            repo(HttpStatusCode.BadGateway) { AimogeFixtures.ERROR_PLAIN_HTML }.getThread(BOARD, THREAD)
+            repo(502) { AimogeFixtures.ERROR_PLAIN_HTML }.getThread(BOARD, THREAD)
         }
         assertEquals(502, html.statusCode)
         assertNull(html.serverBody)
@@ -164,7 +160,7 @@ class AimogeBoardRepositoryTest {
         val e = assertFailsWith<NetworkException> { r.voteSaidane(BOARD, THREAD, "1") }
         assertEquals(com.valoser.futacha.shared.network.aimoge.AIMOGE_SITES_OFF_MESSAGE, e.message)
         assertFailsWith<NetworkException> {
-            r.replyToThread(BOARD, THREAD, "", "", "", "本文", "key", null, null, true)
+            r.replyToThread(BOARD, THREAD, "", "", "", "本文", "key", null, true)
         }
         assertTrue(requests.isEmpty())
     }

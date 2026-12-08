@@ -8,6 +8,20 @@
             android:exported="false"
             android:process=":compat_snapshot_crash_test" />
 
+        <!-- Debug-only, separate-process kill tests for the migration's order (12-S0, throwaway files only). -->
+        <service
+            android:name=".MigrationKillTestService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":migration_kill_test" />
+
+        <!-- Debug-only: kills the app at one stop point of the real move when no_backup/migration-kill-at names it
+             (12-S5, tools/dev/seed/kill-points.sh). Without that file it hooks nothing. -->
+        <provider
+            android:name=".MigrationKillPointProvider"
+            android:authorities="${applicationId}.migrationkillpoint"
+            android:exported="false" />
+
         <!-- Debug-only, separate-process fault injector for profile journal recovery tests. -->
         <service
             android:name=".ProfileSwitchCrashTestService"

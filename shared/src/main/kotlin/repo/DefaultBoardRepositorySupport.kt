@@ -7,7 +7,7 @@ import com.valoser.futacha.shared.network.StoredCookie
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.isWithinEpochInterval
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException

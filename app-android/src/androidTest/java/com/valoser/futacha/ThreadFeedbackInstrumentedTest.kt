@@ -154,6 +154,7 @@ class ThreadFeedbackInstrumentedTest {
         var attached = 0
         rule.setContent { MaterialTheme { IncomingSharedAttachmentButton { received ->
             assertSame(image, received); attached++
+            true // G17 (51e6f9cc): the form says it took the picture, so the share is consumed
         } } }
         rule.runOnIdle { assertEquals(0, attached) }
         rule.onNodeWithText("共有された画像を添付").performClick()

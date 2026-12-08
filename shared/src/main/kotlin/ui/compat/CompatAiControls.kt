@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -23,9 +24,9 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun CompatAiSettingsControls(stateStore: AppStateStore?) {
-    val summary = stateStore?.isThreadSummaryModeEnabled?.collectAsState(false)?.value ?: false
-    val moderation = stateStore?.isAiPostFilterEnabled?.collectAsState(false)?.value ?: false
-    val aiCommand = stateStore?.isAiCommandEnabled?.collectAsState(false)?.value ?: false
+    val summary = stateStore?.isThreadSummaryModeEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
+    val moderation = stateStore?.isAiPostFilterEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
+    val aiCommand = stateStore?.isAiCommandEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
     val service = rememberSelectedAiService(LocalPlatformContext.current)
     var availability by remember(service) { mutableStateOf(AiAvailability(false, "AIを確認中です。")) }
     var error by remember { mutableStateOf<String?>(null) }

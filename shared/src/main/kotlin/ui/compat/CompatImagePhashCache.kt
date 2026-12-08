@@ -5,13 +5,13 @@ import com.valoser.futacha.shared.media.source.OriginalMediaRequest
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
 import com.valoser.futacha.shared.ui.image.isSharedOriginalImageUrl
 import com.valoser.futacha.shared.util.AppDispatchers
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 /** Reuse the exact cached bytes, never a resized memory bitmap or an unrelated image. */
 internal suspend fun readCompatCachedImageBytes(
-    client: HttpClient,
+    client: FutachaHttp,
     loader: ImageLoader?,
     url: String,
     maxBytes: Int

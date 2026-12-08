@@ -1,6 +1,10 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
+
+import androidx.compose.runtime.CompositionLocalProvider
+
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +26,11 @@ import org.junit.Test
 
 /** L64: removing an attachment on としあき(仮)'s post screen removes its folder too, not only the file. */
 class CompatPostAttachmentFolderInstrumentedTest {
+    // The screen draws thumbnails through the app's image loader, which every host of it provides.
+    private val testImageLoader by lazy {
+        coil3.ImageLoader.Builder(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext).build()
+    }
+    @After fun shutDownTestImageLoader() = testImageLoader.shutdown()
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val db = "l64-${System.nanoTime()}.db"
     private val boardUrl = "https://may.2chan.net/b/"
@@ -59,10 +68,10 @@ class CompatPostAttachmentFolderInstrumentedTest {
     }
 
     @Test fun removingTheAttachmentRemovesItsFolder() {
-        rule.setContent { CompatibilityProfileTheme("mono") {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { CompatibilityProfileTheme("mono") {
             CompatPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
                 fileSystem = fs, onToolbarEdit = {}, onPostSent = {}, onBack = {})
-        } }
+        } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-post-attachment-preview").fetchSemanticsNodes().isNotEmpty() }
         // The button is off while the draft's attachment is read back.
         val removeButton = hasContentDescription("添付削除") and isEnabled()

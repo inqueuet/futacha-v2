@@ -23,8 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
@@ -37,7 +35,6 @@ internal fun BoardSummaryCard(
 ) {
     Card(
         onClick = {
-            AnalyticsTracker.uiControl("board_card", "板を開く", boardCardAnalyticsParams(board))
             onClick()
         },
         modifier = Modifier.fillMaxWidth(),
@@ -74,7 +71,6 @@ internal fun DeleteBoardDialog(
 ) {
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("board_delete", "板の削除確認を閉じる", boardCardAnalyticsParams(board))
             onDismiss()
         },
         title = { Text("板を削除") },
@@ -84,7 +80,6 @@ internal fun DeleteBoardDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    AnalyticsTracker.uiControl("board_delete", "板を削除する", boardCardAnalyticsParams(board))
                     onConfirm()
                 },
                 colors = futachaDialogTextButtonColors()
@@ -95,7 +90,6 @@ internal fun DeleteBoardDialog(
         dismissButton = {
             TextButton(
                 onClick = {
-                    AnalyticsTracker.uiControl("board_delete", "板の削除をキャンセル", boardCardAnalyticsParams(board))
                     onDismiss()
                 },
                 colors = futachaDialogTextButtonColors()
@@ -124,7 +118,6 @@ internal fun BoardSummaryCardWithDelete(
             leadingContent = { BoardSummaryLeadingIcon(board = board) },
             trailingContent = {
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("board_card", "板の削除確認を開く", boardCardAnalyticsParams(board))
                     onDelete()
                 }) {
                     Icon(
@@ -169,7 +162,6 @@ internal fun BoardSummaryCardWithReorder(
                     Column {
                         IconButton(
                             onClick = {
-                                AnalyticsTracker.uiControl("board_reorder", "板を上へ移動", boardCardAnalyticsParams(board))
                                 onMoveUp()
                             },
                             enabled = canMoveUp
@@ -181,7 +173,6 @@ internal fun BoardSummaryCardWithReorder(
                         }
                         IconButton(
                             onClick = {
-                                AnalyticsTracker.uiControl("board_reorder", "板を下へ移動", boardCardAnalyticsParams(board))
                                 onMoveDown()
                             },
                             enabled = canMoveDown
@@ -198,11 +189,6 @@ internal fun BoardSummaryCardWithReorder(
     }
 }
 
-private fun boardCardAnalyticsParams(board: BoardSummary): Map<String, String> = mapOf(
-    "board_context" to analyticsSessionContextId("board", board.id, board.url),
-    "board_pinned" to if (board.pinned) "enabled" else "disabled"
-)
-
 @Composable
 private fun BoardPinToggleButton(
     board: BoardSummary,
@@ -210,11 +196,6 @@ private fun BoardPinToggleButton(
 ) {
     IconButton(
         onClick = {
-            AnalyticsTracker.uiControl(
-                "board_pinned",
-                if (board.pinned) "板のピン留めを解除" else "板をピン留め",
-                boardCardAnalyticsParams(board)
-            )
             onToggle()
         }
     ) {
@@ -268,7 +249,7 @@ private fun BoardSummaryCardContent(
 
 @Composable
 private fun BoardSummaryLeadingIcon(board: BoardSummary) {
-    if (!board.pinned && com.valoser.futacha.shared.ui.aimoge.AimogeBoardIcon(board.url, 40.dp)) return
+    if (!board.pinned && com.valoser.futacha.shared.ui.aimoge.aimogeBoardIcon(board.url, 40.dp)) return
     Surface(
         modifier = Modifier.size(40.dp),
         shape = CircleShape,

@@ -1,9 +1,10 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.HttpStatement
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.RetryOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
@@ -14,11 +15,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.isSuccess
-import io.ktor.utils.io.cancel
+import com.valoser.futacha.shared.network.web.HttpHeaders
 
 internal enum class HttpBoardApiTextReadMode {
     BODY,
@@ -38,15 +35,16 @@ internal data class HttpBoardApiTextGetRequest(
 )
 
 /** Header stalls have a shorter deadline; progressing bodies retain the overall budget. */
-internal suspend fun <T> HttpStatement.executeWithHeaderTimeout(
-    timeoutMillis: Long, block: suspend (HttpResponse) -> T
+internal suspend fun <T> FutachaHttp.executeWithHeaderTimeout(
+    request: HttpRequestSpec,
+    timeoutMillis: Long, block: suspend (HttpResponseView) -> T
 ): T = coroutineScope {
     val watchdog = launch {
         delay(timeoutMillis.coerceAtLeast(1L))
         throw httpBoardApiResponseReadTimeout("headers", timeoutMillis)
     }
     try {
-        execute { response ->
+        execute(request) { response ->
             watchdog.cancel()
             block(response)
         }
@@ -65,15 +63,16 @@ internal suspend fun <T> HttpStatement.executeWithHeaderTimeout(
  */
 internal suspend fun <T> executeWithHeaderHedge(
     hedgeAfterMillis: Long,
-    statement: suspend () -> HttpStatement,
-    block: suspend (HttpResponse) -> T
+    http: FutachaHttp,
+    request: HttpRequestSpec,
+    block: suspend (HttpResponseView) -> T
 ): T = supervisorScope {
     val headersOwner = CompletableDeferred<Int>()
     val requests = ArrayList<Deferred<T>>(2)
     fun start(): Deferred<T> {
         val index = requests.size
         return async {
-            statement().execute { response ->
+            http.execute(request) { response ->
                 if (!headersOwner.complete(index)) {
                     throw CancellationException("Another request received headers first")
                 }
@@ -100,7 +99,7 @@ internal suspend fun <T> executeWithHeaderHedge(
             }
         }
         if (headersOwner.isCompleted) {
-            requests[headersOwner.getCompleted()].await()
+            requests[headersOwner.await()].await()
         } else {
             // No request received headers: rethrow the failure that ended last.
             lastEnded.await()
@@ -111,25 +110,22 @@ internal suspend fun <T> executeWithHeaderHedge(
 }
 
 internal suspend fun executeHttpBoardApiTextGet(
-    client: HttpClient,
+    client: FutachaHttp,
     request: HttpBoardApiTextGetRequest,
     userAgent: String,
     accept: String,
     acceptLanguage: String,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?,
-    readResponseBodyAsString: suspend (HttpResponse) -> String,
-    readResponseHeadAsString: suspend (HttpResponse, Int) -> String
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?,
+    readResponseBodyAsString: suspend (HttpResponseView) -> String,
+    readResponseHeadAsString: suspend (HttpResponseView, Int) -> String
 ): String {
     // prepareGet/execute streams the body: a plain get() buffers the whole
     // response before returning, so the size limit and the head-only read
     // below could not stop an oversized or endless body from being received.
     return executeWithHeaderHedge(
         request.headerTimeoutMillis,
-        statement = {
-            client.prepareGet(request.url) {
-                applyHttpBoardApiTextGetHeaders(request, userAgent, accept, acceptLanguage)
-            }
-        }
+        client,
+        httpBoardApiTextGet(request, userAgent, accept, acceptLanguage)
     ) { response ->
         readHttpBoardApiTextResponse(response, request, readSmallResponseSummary,
             readResponseBodyAsString, readResponseHeadAsString)
@@ -144,35 +140,33 @@ internal suspend fun executeHttpBoardApiTextGet(
  * one-second granularity could hide a reply posted in the same second.
  */
 internal suspend fun executeHttpBoardApiConditionalTextGet(
-    client: HttpClient,
+    client: FutachaHttp,
     request: HttpBoardApiTextGetRequest,
     validators: HttpConditionalValidators?,
     userAgent: String,
     accept: String,
     acceptLanguage: String,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?,
-    readResponseBodyAsString: suspend (HttpResponse) -> String
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?,
+    readResponseBodyAsString: suspend (HttpResponseView) -> String
 ): ConditionalTextFetchResult {
     require(request.readMode == HttpBoardApiTextReadMode.BODY) { "Conditional GET reads whole bodies" }
     val sentValidators = validators?.takeUnless { it.isEmpty }
     return executeWithHeaderHedge(
         request.headerTimeoutMillis,
-        statement = {
-            client.prepareGet(request.url) {
-                applyHttpBoardApiTextGetHeaders(request, userAgent, accept, acceptLanguage)
-                val etag = sentValidators?.etag?.takeIf { it.isNotBlank() }
-                if (etag != null) {
-                    headers[HttpHeaders.IfNoneMatch] = etag
-                } else {
-                    sentValidators?.lastModified?.takeIf { it.isNotBlank() }?.let {
-                        headers[HttpHeaders.IfModifiedSince] = it
-                    }
+        client,
+        httpBoardApiTextGet(request, userAgent, accept, acceptLanguage, buildList {
+            val etag = sentValidators?.etag?.takeIf { it.isNotBlank() }
+            if (etag != null) {
+                add(HttpHeaders.IfNoneMatch to etag)
+            } else {
+                sentValidators?.lastModified?.takeIf { it.isNotBlank() }?.let {
+                    add(HttpHeaders.IfModifiedSince to it)
                 }
             }
-        }
+        })
     ) { response ->
-        if (sentValidators != null && response.status == HttpStatusCode.NotModified) {
-            runCatching { response.bodyAsChannel().cancel(null) }
+        if (sentValidators != null && response.status == 304) {
+            // The body is not read; the port closes the response when this block ends.
             return@executeWithHeaderHedge ConditionalTextFetchResult.NotModified
         }
         val body = readHttpBoardApiTextResponse(
@@ -186,40 +180,46 @@ internal suspend fun executeHttpBoardApiConditionalTextGet(
     }
 }
 
-private fun io.ktor.client.request.HttpRequestBuilder.applyHttpBoardApiTextGetHeaders(
+private fun httpBoardApiTextGet(
     request: HttpBoardApiTextGetRequest,
     userAgent: String,
     accept: String,
-    acceptLanguage: String
-) {
+    acceptLanguage: String,
+    extraHeaders: List<Pair<String, String>> = emptyList()
+): HttpRequestSpec = HttpRequestSpec(
+    method = HttpMethodName.GET,
+    url = request.url,
+    headers = buildList {
+        add(HttpHeaders.UserAgent to userAgent)
+        add(HttpHeaders.Accept to accept)
+        add(HttpHeaders.AcceptLanguage to acceptLanguage)
+        add(HttpHeaders.CacheControl to "no-cache")
+        add(HttpHeaders.Pragma to "no-cache")
+        request.referer?.let { add(HttpHeaders.Referrer to it) }
+        request.rangeHeader?.let { add(HttpHeaders.Range to it) }
+        addAll(extraHeaders)
+    },
     // HttpBoardApi owns a bounded retry loop around this entire request,
-    // including response-body reading. Suppress the platform retry plugin
+    // including response-body reading. Suppress the platform retry
     // so a closed Futaba keep-alive connection produces two attempts, not
     // two groups of three attempts that can outlive the screen loader.
-    attributes.put(HigherLayerRetryManaged, true)
-    headers[HttpHeaders.UserAgent] = userAgent
-    headers[HttpHeaders.Accept] = accept
-    headers[HttpHeaders.AcceptLanguage] = acceptLanguage
-    headers[HttpHeaders.CacheControl] = "no-cache"
-    headers[HttpHeaders.Pragma] = "no-cache"
-    request.referer?.let { headers[HttpHeaders.Referrer] = it }
-    request.rangeHeader?.let { headers[HttpHeaders.Range] = it }
-}
+    retry = RetryOwner.Caller,
+)
 
 private suspend fun readHttpBoardApiTextResponse(
-    response: HttpResponse,
+    response: HttpResponseView,
     request: HttpBoardApiTextGetRequest,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?,
-    readResponseBodyAsString: suspend (HttpResponse) -> String,
-    readResponseHeadAsString: suspend (HttpResponse, Int) -> String
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?,
+    readResponseBodyAsString: suspend (HttpResponseView) -> String,
+    readResponseHeadAsString: suspend (HttpResponseView, Int) -> String
 ): String {
-    try {
-        if (!response.status.isSuccess()) {
+    run {
+        if (response.status !in 200..299) {
             val detail = readSmallResponseSummary(response)
             val suffix = detail?.let { ": $it" }.orEmpty()
             val errorMsg =
-                "HTTP error ${response.status.value} when fetching ${request.errorLabel} from ${request.url}$suffix"
-            throw NetworkException(errorMsg, response.status.value)
+                "HTTP error ${response.status} when fetching ${request.errorLabel} from ${request.url}$suffix"
+            throw NetworkException(errorMsg, response.status)
         }
 
         if (request.readMode == HttpBoardApiTextReadMode.BODY) {
@@ -238,9 +238,6 @@ private suspend fun readHttpBoardApiTextResponse(
                 request.maxLines ?: error("maxLines is required for HEAD mode")
             )
         }
-    } finally {
-        if (request.readMode == HttpBoardApiTextReadMode.HEAD) {
-            runCatching { response.bodyAsChannel().cancel(null) }
-        }
     }
+    // HEAD mode leaves the rest of the body unread: the port closes (cancels) it when the execute block ends.
 }

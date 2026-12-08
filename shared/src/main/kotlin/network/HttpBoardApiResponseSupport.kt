@@ -3,17 +3,18 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.HttpHeaders
-import io.ktor.utils.io.cancel
-import io.ktor.utils.io.readAvailable
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.io.IOException
+import java.io.IOException
 import kotlinx.coroutines.yield
 import kotlin.coroutines.coroutineContext
 
@@ -24,6 +25,47 @@ private const val BOUNDED_HTTP_RESPONSE_ZERO_READ_BACKOFF_MILLIS = 25L
 private const val BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS = 30_000L
 
 /**
+ * A response body read chunk by chunk, so the bounded readers below run on the app's port
+ * ([HttpResponseView], 10-7; Ktor's HttpResponse until 10-9). [read] returns -1 at the end, null when no byte came within the idle time.
+ */
+internal interface BoundedBodyReader {
+    val contentLength: Long?
+    val contentType: String?
+    suspend fun read(buffer: ByteArray, idleMillis: Long): Int?
+    fun cancel()
+}
+
+/**
+ * The port's body is a blocking source: each read runs on IO, and a read that outlasts the idle time (or whose caller
+ * is cancelled or out of budget) is ended by closing the body, which fails the blocked read on either stack.
+ */
+private class ViewBodyReader(private val response: HttpResponseView) : BoundedBodyReader {
+    private val source by lazy { response.body }
+    override val contentLength: Long? get() = response.contentLength ?: response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    override val contentType: String? get() = response.headers[HttpHeaders.ContentType]
+    override suspend fun read(buffer: ByteArray, idleMillis: Long): Int? = coroutineScope {
+        val src = source
+        val pending = async(Dispatchers.IO) { runCatching { src.read(buffer, 0, buffer.size) } }
+        val result = try {
+            withTimeoutOrNull(idleMillis) { pending.await() }
+        } catch (e: CancellationException) {
+            close()
+            throw e
+        }
+        if (result == null) {
+            close()
+            null
+        } else {
+            result.getOrElse { failure -> throw failure }
+        }
+    }
+    private fun close() { val _ = runCatching { source.close() } }
+    override fun cancel() = close()
+}
+
+internal fun HttpResponseView.boundedReader(): BoundedBodyReader = ViewBodyReader(this)
+
+/**
  * Shared bounded body reader for non-BoardApi HTTP features.
  *
  * Checking Content-Length alone is insufficient because the header is optional
@@ -32,7 +74,13 @@ private const val BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS = 30_000L
  * ByteArray before the caller gets a chance to validate it.
  */
 internal suspend fun readBoundedHttpResponseBytes(
-    response: HttpResponse,
+    response: HttpResponseView,
+    maxBytes: Int,
+    totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
+): ByteArray = readBoundedHttpResponseBytes(response.boundedReader(), maxBytes, totalTimeoutMillis)
+
+internal suspend fun readBoundedHttpResponseBytes(
+    response: BoundedBodyReader,
     maxBytes: Int,
     totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
 ): ByteArray = readHttpBoardApiResponseBytesWithLimit(
@@ -45,18 +93,33 @@ internal suspend fun readBoundedHttpResponseBytes(
 )
 
 internal suspend fun readBoundedHttpResponseText(
-    response: HttpResponse,
+    response: HttpResponseView,
+    maxBytes: Int,
+    totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
+): String = readBoundedHttpResponseText(response.boundedReader(), maxBytes, totalTimeoutMillis)
+
+internal suspend fun readBoundedHttpResponseText(
+    response: BoundedBodyReader,
     maxBytes: Int,
     totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
 ): String {
     val bytes = readBoundedHttpResponseBytes(response, maxBytes, totalTimeoutMillis)
     return withContext(AppDispatchers.parsing) {
-        TextEncoding.decodeToString(bytes, response.headers[HttpHeaders.ContentType])
+        TextEncoding.decodeToString(bytes, response.contentType)
     }
 }
 
 internal suspend fun readHttpBoardApiResponseBodyAsString(
-    response: HttpResponse,
+    response: HttpResponseView,
+    maxBytes: Int,
+    responseReadBufferBytes: Int,
+    maxZeroReadRetries: Int,
+    zeroReadBackoffMillis: Long,
+    responseTotalTimeoutMillis: Long
+): String = readHttpBoardApiResponseBodyAsString(response.boundedReader(), maxBytes, responseReadBufferBytes, maxZeroReadRetries, zeroReadBackoffMillis, responseTotalTimeoutMillis)
+
+internal suspend fun readHttpBoardApiResponseBodyAsString(
+    response: BoundedBodyReader,
     maxBytes: Int,
     responseReadBufferBytes: Int,
     maxZeroReadRetries: Int,
@@ -72,12 +135,22 @@ internal suspend fun readHttpBoardApiResponseBodyAsString(
         responseTotalTimeoutMillis = responseTotalTimeoutMillis
     )
     return withContext(AppDispatchers.parsing) {
-        TextEncoding.decodeToString(bytes, response.headers[HttpHeaders.ContentType])
+        TextEncoding.decodeToString(bytes, response.contentType)
     }
 }
 
 internal suspend fun readHttpBoardApiResponseHeadAsString(
-    response: HttpResponse,
+    response: HttpResponseView,
+    maxLines: Int,
+    maxBytes: Int,
+    responseReadBufferBytes: Int,
+    maxZeroReadRetries: Int,
+    zeroReadBackoffMillis: Long,
+    responseTotalTimeoutMillis: Long
+): String = readHttpBoardApiResponseHeadAsString(response.boundedReader(), maxLines, maxBytes, responseReadBufferBytes, maxZeroReadRetries, zeroReadBackoffMillis, responseTotalTimeoutMillis)
+
+internal suspend fun readHttpBoardApiResponseHeadAsString(
+    response: BoundedBodyReader,
     maxLines: Int,
     maxBytes: Int,
     responseReadBufferBytes: Int,
@@ -95,12 +168,12 @@ internal suspend fun readHttpBoardApiResponseHeadAsString(
         responseTotalTimeoutMillis = responseTotalTimeoutMillis
     )
     return withContext(AppDispatchers.parsing) {
-        TextEncoding.decodeToString(bytes, response.headers[HttpHeaders.ContentType]).trimEnd('\n', '\r')
+        TextEncoding.decodeToString(bytes, response.contentType).trimEnd('\n', '\r')
     }
 }
 
 internal suspend fun readHttpBoardApiResponseBytesWithLimit(
-    response: HttpResponse,
+    response: BoundedBodyReader,
     maxBytes: Int,
     responseReadBufferBytes: Int,
     maxZeroReadRetries: Int,
@@ -111,7 +184,7 @@ internal suspend fun readHttpBoardApiResponseBytesWithLimit(
     require(responseReadBufferBytes > 0) { "responseReadBufferBytes must be positive" }
     require(maxZeroReadRetries > 0) { "maxZeroReadRetries must be positive" }
     require(responseTotalTimeoutMillis > 0L) { "responseTotalTimeoutMillis must be positive" }
-    val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+    val contentLength = response.contentLength
     if (contentLength != null && contentLength > maxBytes) {
         throw NetworkException("Response size exceeds maximum allowed ($maxBytes bytes)")
     }
@@ -121,7 +194,6 @@ internal suspend fun readHttpBoardApiResponseBytesWithLimit(
         // which callers rethrow as a cancellation of their own work (spinners
         // that never stop, a search that silently ends).
         withTimeoutOrNull(responseTotalTimeoutMillis) {
-            val channel = response.bodyAsChannel()
             val buffer = ByteArray(responseReadBufferBytes)
             var output = ByteArray(
                 initialHttpBoardApiResponseBodyBufferSize(
@@ -137,11 +209,7 @@ internal suspend fun readHttpBoardApiResponseBytesWithLimit(
             try {
                 while (true) {
                     coroutineContext.ensureActive()
-                    val read = withTimeoutOrNull(
-                        httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)
-                    ) {
-                        readResponseBody { channel.readAvailable(buffer, 0, buffer.size) }
-                    } ?: throw httpBoardApiResponseReadStalled("body")
+                    val read = response.read(buffer, httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)) ?: throw httpBoardApiResponseReadStalled("body")
                     if (read == -1) {
                         fullyConsumed = true
                         break
@@ -186,7 +254,7 @@ internal suspend fun readHttpBoardApiResponseBytesWithLimit(
                 }
             } finally {
                 if (!fullyConsumed) {
-                    runCatching { channel.cancel() }
+                    response.cancel()
                 }
             }
         } ?: throw httpBoardApiResponseReadTimeout("body", responseTotalTimeoutMillis)
@@ -208,7 +276,7 @@ internal fun httpBoardApiResponseReadTimeout(part: String, timeoutMillis: Long):
 }
 
 internal suspend fun readHttpBoardApiResponseHeadBytesWithLimit(
-    response: HttpResponse,
+    response: BoundedBodyReader,
     maxLines: Int,
     maxBytes: Int,
     responseReadBufferBytes: Int,
@@ -235,7 +303,6 @@ internal suspend fun readHttpBoardApiResponseHeadBytesWithLimit(
     val effectiveMaxLines = if (maxLines <= 0) Int.MAX_VALUE else maxLines
     return withContext(AppDispatchers.io) {
         withTimeoutOrNull(responseTotalTimeoutMillis) {
-            val channel = response.bodyAsChannel()
             val buffer = ByteArray(responseReadBufferBytes)
             var output = ByteArray(minOf(responseReadBufferBytes, maxBytes))
             var totalBytes = 0
@@ -246,11 +313,7 @@ internal suspend fun readHttpBoardApiResponseHeadBytesWithLimit(
             try {
                 reading@ while (true) {
                     coroutineContext.ensureActive()
-                    val read = withTimeoutOrNull(
-                        httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)
-                    ) {
-                        readResponseBody { channel.readAvailable(buffer, 0, buffer.size) }
-                    } ?: throw httpBoardApiResponseReadStalled("head")
+                    val read = response.read(buffer, httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)) ?: throw httpBoardApiResponseReadStalled("head")
                     if (read == -1) {
                         fullyConsumed = true
                         break
@@ -311,7 +374,7 @@ internal suspend fun readHttpBoardApiResponseHeadBytesWithLimit(
                 }
             } finally {
                 if (!fullyConsumed) {
-                    runCatching { channel.cancel() }
+                    response.cancel()
                 }
             }
         } ?: throw httpBoardApiResponseReadTimeout("head", responseTotalTimeoutMillis)
@@ -364,7 +427,15 @@ private fun httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis: Long
 }
 
 internal suspend fun readSmallHttpBoardApiResponseSummary(
-    response: HttpResponse,
+    response: HttpResponseView,
+    responseReadBufferBytes: Int,
+    maxZeroReadRetries: Int,
+    zeroReadBackoffMillis: Long,
+    responseTotalTimeoutMillis: Long
+): String? = readSmallHttpBoardApiResponseSummary(response.boundedReader(), responseReadBufferBytes, maxZeroReadRetries, zeroReadBackoffMillis, responseTotalTimeoutMillis)
+
+internal suspend fun readSmallHttpBoardApiResponseSummary(
+    response: BoundedBodyReader,
     responseReadBufferBytes: Int,
     maxZeroReadRetries: Int,
     zeroReadBackoffMillis: Long,
@@ -390,7 +461,15 @@ internal fun summarizeSmallHttpBoardApiResponseBody(decoded: String): String? =
 
 /** The decoded body of a small response (at most 64 KiB), or null when it cannot be read. */
 internal suspend fun readSmallHttpBoardApiResponseBody(
-    response: HttpResponse,
+    response: HttpResponseView,
+    responseReadBufferBytes: Int,
+    maxZeroReadRetries: Int,
+    zeroReadBackoffMillis: Long,
+    responseTotalTimeoutMillis: Long
+): String? = readSmallHttpBoardApiResponseBody(response.boundedReader(), responseReadBufferBytes, maxZeroReadRetries, zeroReadBackoffMillis, responseTotalTimeoutMillis)
+
+internal suspend fun readSmallHttpBoardApiResponseBody(
+    response: BoundedBodyReader,
     responseReadBufferBytes: Int,
     maxZeroReadRetries: Int,
     zeroReadBackoffMillis: Long,
@@ -417,7 +496,15 @@ internal suspend fun readSmallHttpBoardApiResponseBody(
  * server may already have applied must not read as "no text" when it is unknown (L83).
  */
 internal suspend fun readSmallHttpBoardApiResponseBodyOrThrow(
-    response: HttpResponse,
+    response: HttpResponseView,
+    responseReadBufferBytes: Int,
+    maxZeroReadRetries: Int,
+    zeroReadBackoffMillis: Long,
+    responseTotalTimeoutMillis: Long
+): String = readSmallHttpBoardApiResponseBodyOrThrow(response.boundedReader(), responseReadBufferBytes, maxZeroReadRetries, zeroReadBackoffMillis, responseTotalTimeoutMillis)
+
+internal suspend fun readSmallHttpBoardApiResponseBodyOrThrow(
+    response: BoundedBodyReader,
     responseReadBufferBytes: Int,
     maxZeroReadRetries: Int,
     zeroReadBackoffMillis: Long,
@@ -431,12 +518,21 @@ internal suspend fun readSmallHttpBoardApiResponseBodyOrThrow(
         zeroReadBackoffMillis = zeroReadBackoffMillis,
         responseTotalTimeoutMillis = responseTotalTimeoutMillis
     )
-    return TextEncoding.decodeToString(bytes, response.headers[HttpHeaders.ContentType])
+    return TextEncoding.decodeToString(bytes, response.contentType)
 }
 
 /** The first [maxBytes] of a body (fewer when it ends earlier), decoded; the rest is not received. */
 internal suspend fun readHttpBoardApiResponsePrefixAsString(
-    response: HttpResponse,
+    response: HttpResponseView,
+    maxBytes: Int,
+    responseReadBufferBytes: Int,
+    maxZeroReadRetries: Int,
+    zeroReadBackoffMillis: Long,
+    responseTotalTimeoutMillis: Long
+): String = readHttpBoardApiResponsePrefixAsString(response.boundedReader(), maxBytes, responseReadBufferBytes, maxZeroReadRetries, zeroReadBackoffMillis, responseTotalTimeoutMillis)
+
+internal suspend fun readHttpBoardApiResponsePrefixAsString(
+    response: BoundedBodyReader,
     maxBytes: Int,
     responseReadBufferBytes: Int,
     maxZeroReadRetries: Int,
@@ -459,6 +555,6 @@ internal suspend fun readHttpBoardApiResponsePrefixAsString(
     val lastNewline = if (bytes.size >= maxBytes) bytes.lastIndexOf('\n'.code.toByte()) else -1
     val complete = if (lastNewline >= 0) bytes.copyOf(lastNewline + 1) else bytes
     return withContext(AppDispatchers.parsing) {
-        TextEncoding.decodeToString(complete, response.headers[HttpHeaders.ContentType])
+        TextEncoding.decodeToString(complete, response.contentType)
     }
 }

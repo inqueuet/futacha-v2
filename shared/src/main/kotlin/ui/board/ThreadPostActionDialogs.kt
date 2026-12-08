@@ -27,7 +27,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,10 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -58,14 +57,12 @@ internal fun ThreadPostActionSheet(
     onSelectCopy: (() -> Unit)? = null,
     onSelectSearch: (() -> Unit)? = null
 ) {
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
     var showReportConfirmation by remember(post.id) { mutableStateOf(false) }
     var alsoNg by remember(post.id) { mutableStateOf(false) }
     val delAndNg = LocalDelPostAndNg.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("post_action_sheet_dismiss", "投稿メニューを閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -91,7 +88,6 @@ internal fun ThreadPostActionSheet(
                 headlineContent = { Text("引用") },
                 supportingContent = { Text("レス内容を返信欄にコピー") },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("post_action_quote", "投稿を引用")
                     onQuote()
                 }
             )
@@ -100,16 +96,12 @@ internal fun ThreadPostActionSheet(
                     Icon(Icons.Rounded.Block, contentDescription = null)
                 },
                 headlineContent = {
-                    Text(if (reviewComplianceEnabled) "この利用者をブロック" else "NG登録")
+                    Text("NG登録")
                 },
                 supportingContent = {
-                    Text(
-                        if (reviewComplianceEnabled) "ID・IP・名前を端末内で非表示"
-                        else "IDやワードをNG管理に追加"
-                    )
+                    Text("IDやワードをNG管理に追加")
                 },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("post_action_ng_register", "投稿をNG登録")
                     onNgRegister()
                 }
             )
@@ -124,7 +116,6 @@ internal fun ThreadPostActionSheet(
                     .clickable(
                         enabled = isSaidaneEnabled,
                         onClick = {
-                            AnalyticsTracker.uiControl("post_action_saidane", "そうだねを送信")
                             onSaidane()
                         }
                     )
@@ -134,11 +125,10 @@ internal fun ThreadPostActionSheet(
                     Icon(Icons.Outlined.Flag, contentDescription = null)
                 },
                 headlineContent = {
-                    Text(if (reviewComplianceEnabled) "不適切な投稿を通報" else "DEL 依頼")
+                    Text("DEL 依頼")
                 },
                 supportingContent = { Text("掲示板管理者へ削除依頼を送信") },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("post_action_del_request", "DEL依頼を送信")
                     showReportConfirmation = true
                 }
             )
@@ -149,7 +139,6 @@ internal fun ThreadPostActionSheet(
                 headlineContent = { Text("削除 (本人)") },
                 supportingContent = { Text("削除キーでレスまたは画像を削除") },
                 modifier = Modifier.clickable {
-                    AnalyticsTracker.uiControl("post_action_delete_by_user", "本人削除を開く")
                     onDelete()
                 }
             )
@@ -164,10 +153,10 @@ internal fun ThreadPostActionSheet(
     if (showReportConfirmation) FutachaAppLockAwareWindow {
         AlertDialog(
             onDismissRequest = { showReportConfirmation = false },
-            title = { Text(if (reviewComplianceEnabled) "不適切な投稿を通報" else "削除依頼 No.${post.id}") },
+            title = { Text("削除依頼 No.${post.id}") },
             text = {
                 Column {
-                    Text(futachaReportConfirmationBody(post.id, reviewComplianceEnabled))
+                    Text(futachaReportConfirmationBody(post.id))
                     if (delAndNg != null) Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = alsoNg, onCheckedChange = { alsoNg = it })
                         Text("このレスをNGにも登録")
@@ -204,17 +193,14 @@ internal fun DeleteByUserDialog(
 ) {
     val passwordInputState = rememberStableTextInputState(
         text = password,
-        onTextChange = onPasswordChange,
-        analyticsFieldLabel = "本人削除キー"
+        onTextChange = onPasswordChange
     )
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("delete_by_user_dismiss", "本人削除を閉じる")
             onDismiss()
         },
         confirmButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("delete_by_user_confirm", "本人削除を確定")
                 onConfirm()
             }) {
                 Text("削除")
@@ -222,7 +208,6 @@ internal fun DeleteByUserDialog(
         },
         dismissButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("delete_by_user_cancel", "本人削除をキャンセル")
                 onDismiss()
             }) {
                 Text("キャンセル")
@@ -234,15 +219,6 @@ internal fun DeleteByUserDialog(
                 OutlinedTextField(
                     value = passwordInputState.value,
                     onValueChange = { nextValue ->
-                        val wasFilled = passwordInputState.value.text.isNotBlank()
-                        val isFilled = nextValue.text.isNotBlank()
-                        if (wasFilled != isFilled) {
-                            AnalyticsTracker.uiControl(
-                                "delete_by_user_key_state",
-                                if (isFilled) "本人削除キーの入力を開始" else "本人削除キーを消去",
-                                mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                            )
-                        }
                         passwordInputState.onValueChange(nextValue)
                     },
                     label = { Text("削除キー") },
@@ -257,11 +233,6 @@ internal fun DeleteByUserDialog(
                     Checkbox(
                         checked = imageOnly,
                         onCheckedChange = {
-                            AnalyticsTracker.uiControl(
-                                "delete_by_user_image_only",
-                                "画像だけ削除を切替",
-                                mapOf("value" to if (it) "enabled" else "disabled")
-                            )
                             onImageOnlyChange(it)
                         }
                     )

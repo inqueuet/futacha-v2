@@ -19,8 +19,8 @@ class LiveArchiveSearchFallbackTest {
         val out = System.getenv("FUTACHA_LIVE_ARCHIVE_SEARCH") ?: return@runBlocking
         val log = File(out).also { it.writeText("") }
         fun w(s: String) { log.appendText(s + "\n"); println(s) }
-        val client = com.valoser.futacha.shared.network.createHttpClient()
-        val repo = createRemoteBoardRepository(client)
+        val http = createFutabaHttpClients(null, memoryCookies(), com.valoser.futacha.shared.network.http.createRootOkHttpClient()).http
+        val repo = createRemoteBoardRepository(futabaBoardApiOver(http))
         val json = Json { ignoreUnknownKeys = true }
         try {
             val words = (System.getenv("FUTACHA_LIVE_ARCHIVE_WORDS") ?: "SKYRIM,アニメ,zzzzqqqq存在しない語").split(",")
@@ -31,12 +31,12 @@ class LiveArchiveSearchFallbackTest {
                 val scope = extractArchiveSearchScope(board)
                 for (word in boardWords) {
                     delay(800)
-                    val items = runCatching { searchInqueuetArchiveThreads(client, json, word, scope, limit = 5) }
+                    val items = runCatching { searchInqueuetArchiveThreads(http, json, word, scope, limit = 5) }
                     w("SEARCH $board \"$word\" -> ${items.map { r -> r.size.toString() + " " + r.map { it.htmlUrl.substringAfter("//").substringBefore("/") }.distinct() }.getOrElse { "ERROR ${it.message}" }}")
                     for (item in items.getOrNull().orEmpty().take(3)) {
                         delay(800)
                         val opened = runCatching {
-                            performThreadArchiveFallback(client, repo, item.threadId, item.title, board, item.htmlUrl, json)
+                            performThreadArchiveFallback(http, repo, item.threadId, item.title, board, item.htmlUrl, json)
                         }
                         val summary = opened.map {
                             if (it is ArchiveFallbackOutcome.Success) "Success posts=${it.page.posts.size}" else it::class.simpleName

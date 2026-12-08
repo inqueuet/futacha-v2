@@ -233,17 +233,12 @@ internal val FTUTTER_TABLET_PERCENT_RANGE = 20..80
 internal fun ftutterIsTwoPane(settings: FtutterTabletSettings, widthDp: Float): Boolean =
     settings.enabled && widthDp > settings.minWidth
 
-internal val FTUTTER_LEGACY_TWO_PANE_EMPTY_KEY: String get() = FtutterKeys.PREFIX + "legacyTwoPaneEmpty"
-internal const val FTUTTER_LEGACY_TWO_PANE_EMPTY_LABEL = "二画面でカタログを開いた時はスレッドの側を空にする"
-internal const val FTUTTER_LEGACY_TWO_PANE_EMPTY_NOTE =
-    "ONにすると、二画面でカタログを開いた時、スレッドの側は「スレッドを選んでください」のまま。OFFは原作と同じ、その板で最後に開いたスレッド（タブに残っている時）を出します"
-
 /**
  * 二画面でカタログを開いた時にスレッドの側へ出すスレ番号（原作：最後に開いたスレッドを出す。板一覧へ戻っても、起動し直しても同じ）。
- * 最後に開いたタブがまだタブにあり、この板のスレの時だけ。従来の動きのスイッチがONなら出さない。
+ * 最後に開いたタブがまだタブにあり、この板のスレの時だけ。
  */
-internal fun ftutterTwoPaneReopenId(opening: String, tabs: List<String>, board: BoardSummary, legacy: Boolean): String? {
-    if (legacy || opening.isEmpty() || opening !in tabs) return null
+internal fun ftutterTwoPaneReopenId(opening: String, tabs: List<String>, board: BoardSummary): String? {
+    if (opening.isEmpty() || opening !in tabs) return null
     if (ftutterBoardForUrl(listOf(board), opening) == null) return null
     return ftutterThreadIdFromUrl(opening)
 }
@@ -254,9 +249,8 @@ internal fun ftutterTwoPaneReopenId(opening: String, tabs: List<String>, board: 
  */
 internal fun ftutterTwoPaneKeepsThread(
     twoPane: Boolean,
-    legacyEmpty: Boolean,
     shownBoardId: String,
     catalogBoardId: String,
     reopenId: String?,
     shownThreadId: String
-): Boolean = twoPane && !legacyEmpty && shownBoardId == catalogBoardId && reopenId != null && reopenId == shownThreadId
+): Boolean = twoPane && shownBoardId == catalogBoardId && reopenId != null && reopenId == shownThreadId

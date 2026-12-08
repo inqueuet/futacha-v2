@@ -1,11 +1,11 @@
 # ふたちゃ
 
-ふたば☆ちゃんねると、あいもげ（nijiurachan.net）を読み書きする Android 用の専用ブラウザです。Kotlin と Jetpack Compose（Compose Multiplatform のライブラリを含む）で作っています。Wear OS には、スマートフォンの履歴や監視の結果を見る連携アプリがあります。
+ふたば☆ちゃんねると、あいもげ（nijiurachan.net）を読み書きする Android 用の専用ブラウザです。Kotlin と Jetpack Compose で作っています。Wear OS には、スマートフォンの履歴や監視の結果を見る連携アプリがあります。
 
 ## 対応環境
 
 - Android：Android 8.0（API 26）以降。ブラウザ本体。
-- Wear OS：API 26 以降の Wear OS 端末。Android 版との連携アプリ。
+- Wear OS：API 30（Wear OS 3）以降の Wear OS 端末。Android 版との連携アプリ。
 
 ## 4つのモード
 
@@ -16,7 +16,7 @@
 - ふたばー風：iOS の futaber の見た目と操作に合わせたモード。
 - ふたったー風：ふたったーの見た目と操作に合わせたモード。
 
-ふたばー風・ふたったー風は元のアプリと同じ見た目と操作を基本にし、他のモードの機能は「設定 → このアプリ → 拡張機能」で足します。追加の項目は、長押しのシートや操作メニューの最後の「その他の機能」にまとめています。元のアプリと違う以前の動きは、設定の「従来の動き」で戻せます。
+ふたばー風・ふたったー風は元のアプリと同じ見た目と操作を基本にし、他のモードの機能は「設定 → このアプリ → 拡張機能」で足します。追加の項目は、長押しのシートや操作メニューの最後の「その他の機能」にまとめています。ふたばー風では、元のアプリと違う以前の動きを設定の「従来の動き」で戻せます。
 
 板・履歴・タブ・NG・下書きなどは4モードで共有します。どのモードで開いたスレッドも、切り替えずに他のモードの履歴とタブに出ます。
 
@@ -78,9 +78,11 @@
 
 ```text
 .
+├── ai-ort/          ONNX Runtime の入口（:feature_ai から使う）
 ├── app-android/     Android ホストアプリ、WorkManager、通知、端末連携
 ├── app-wear/        Wear OS アプリ、Tile、Data Layer 連携
 ├── core-wearable/   スマートフォンと時計で共有する同期の形式
+├── feature_ai/      AI の編集機能の実行部（Play では必要な時に取得、GitHub の 参考アプリ では同梱）
 ├── baselineprofile/ 起動最適化プロファイルの生成・性能計測
 ├── buildSrc/        文字選択の補強などのビルド処理
 ├── shared/          画面、状態、通信、解析、保存（Android ライブラリ）
@@ -93,13 +95,13 @@
 - `shared/src/test`：単体テスト
 - 主な画面の入口：`shared/src/main/kotlin/ui/FutachaApp.kt`（ふたちゃ）、`shared/src/main/kotlin/ui/compat/CompatibilityApp.kt`（としあき（仮））
 
-Release ビルドでは `baselineprofile/` が専用の API 35 エミュレーターで最適化プロファイルを作ります。4モードの起動と、板一覧からカタログ・スレッドを開く操作を集めます（ふたばー風・ふたったー風は画像一覧も）。
+最適化プロファイルは生成済みの物（`app-android/src/main/generated/baselineProfiles`）を Release ビルドに入れます。作り直す時は、リリースの前に `:app-android:generateBaselineProfile` を実行します。`baselineprofile/` が専用の API 35 エミュレーターで作ります。4モードの起動と、板一覧からカタログ・スレッドを開く操作を集めます（ふたばー風・ふたったー風は画像一覧も）。
 
 ## 主な技術要素
 
-- Kotlin 2.5 / Jetpack Compose / Compose Multiplatform のライブラリ
-- Ktor Client、kotlinx.coroutines、kotlinx.serialization
-- DataStore、SQLite
+- Kotlin 2.5 / Jetpack Compose
+- OkHttp、kotlinx.coroutines、kotlinx.serialization
+- DataStore、Room（SQLite）
 - Coil 3、Media3
 - ONNX Runtime、OpenCV（メディア編集・検出・追尾）、VOICEVOX CORE（ずんだもん）
 - WorkManager、Wear OS Data Layer

@@ -6,10 +6,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
-import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
-import com.valoser.futacha.shared.ui.aimoge.loadAimogeBoardsOffMain
 import com.valoser.futacha.shared.ui.aimoge.lookupAimogeBoard
-import com.valoser.futacha.shared.network.aimoge.createAimogeHttpClient
+import com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
@@ -49,8 +47,7 @@ internal fun rememberMixR18Confirmation(
             val boards = try {
                 val loader = latestLoadBoards
                 if (loader != null) loader() else {
-                    val repository = AimogeBoardRepository.owningClient({ createAimogeHttpClient(appVersion = "") })
-                    try { loadAimogeBoardsOffMain(repository) } finally { repository.close() }
+                    loadAimogeBoardsShared()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -274,7 +274,7 @@ internal fun futaberDeleteDraftFiles(scope: CoroutineScope, fileSystem: FileSyst
 /** What the sync remembers between its runs: the attachment that is already in the draft. */
 @Stable
 private class FutaberDraftAttachmentMemory {
-    var savedImage: ImageData? = null
+    var savedImage: com.valoser.futacha.shared.util.SanitizedAttachment? = null
     var adoptNext: Boolean = false
 }
 
@@ -370,7 +370,7 @@ internal fun FutaberDraftAttachmentSync(
             // is checked when it is written.
             scope.launch {
                 val locator = try {
-                    persistCompatPostAttachment(fileSystem, FUTABER_DRAFT_ATTACHMENT_OWNER, image).getOrThrow()
+                    persistCompatPostAttachment(fileSystem, FUTABER_DRAFT_ATTACHMENT_OWNER, image.image).getOrThrow()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {

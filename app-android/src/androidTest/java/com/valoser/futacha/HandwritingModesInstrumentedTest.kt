@@ -116,6 +116,8 @@ class HandwritingModesInstrumentedTest {
             CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
+        // Wait for the catalog before tapping スレ立て (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("手書き").performClick()
         drawAndSave("toshiaki")
@@ -131,6 +133,8 @@ class HandwritingModesInstrumentedTest {
             CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
+        // Wait for the catalog before tapping スレ立て (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("手書き").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-drawing-canvas").fetchSemanticsNodes().isNotEmpty() }
@@ -277,6 +281,8 @@ class HandwritingModesInstrumentedTest {
             CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
+        // The catalog's toolbar appears once the board has opened (12-4: looked up too early on the x86_64 emulator).
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("スレ立て").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("手書き").performClick()
         assertFalse(drawingHelpIsTheHandwritingSection())
@@ -355,6 +361,8 @@ class HandwritingModesInstrumentedTest {
             CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = fileSystem, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
+        // Wait for the catalog before tapping スレ立て (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("手書き").performClick()
         drawAndSave("toshiaki-copy-held")
@@ -398,15 +406,15 @@ class HandwritingModesInstrumentedTest {
     private fun ftutterPost(handwriting: Boolean, img: Boolean = false,
         onHandwritingSaved: suspend (com.valoser.futacha.shared.util.ImageData) -> String? = { null }) {
         val preferences = if (handwriting) mapOf(FtutterExtension.HANDWRITING.key to "true") else emptyMap()
-        rule.setContent { FtutterTheme(null, FtutterBrightness.LIGHT) {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides loader) { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"),
                 if (img) "https://img.2chan.net/b/" else "https://may.2chan.net/b/", "検証板",
                 FtutterDraft(comment = "残す本文"), null, "TEST", false,
                 BoardPostingCapabilities(1_000_000, setOf("png"), replyAttachmentsAllowed = !img),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null, {}, { _, _ -> },
-                onSend = { saved.add(checkNotNull(it.image)); Result.success("456") }, onSent = {}, onDismiss = {},
+                onSend = { saved.add(checkNotNull(it.image).image); Result.success("456") }, onSent = {}, onDismiss = {},
                 handwritingEnabled = FtutterExtension.HANDWRITING in parseFtutterExtensions(preferences),
                 onHandwritingSaved = onHandwritingSaved)
-        } }
+        } } }
     }
 }

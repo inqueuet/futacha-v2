@@ -1,42 +1,53 @@
 package com.valoser.futacha.shared.compat.aimoge
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.toByteArray
-import io.ktor.client.plugins.cookies.HttpCookies
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import com.valoser.futacha.shared.network.PersistentCookieStorage
+import com.valoser.futacha.shared.network.http.futabaUse
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
+import okhttp3.Interceptor
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * AM-B0: records every request a MockEngine client sends to the Futaba hosts, as text, for the request goldens.
+ * AM-B0: records every request the Futaba client sends to the Futaba hosts, as text, for the request goldens.
+ * 10-9: the client is the Futaba use of the OkHttp root over a [FakeHttp] (was a MockEngine client with HttpCookies);
+ * the line is taken from the OkHttp request as it leaves the app's interceptors (header names as sent, in order).
  *
  * The text is deterministic: multipart boundaries are replaced by `BOUNDARY`, the posting environment's
  * `pthc` (the current epoch millis, PostingBrowser.applyLegacyPostingEnvironment) by `<now>`, and bytes outside
  * printable ASCII are written as `%XX` (Shift_JIS bodies stay byte-exact without guessing an encoding).
  */
 internal class FutabaRequestRecorder(
-    private val respond: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { futabaFixtureResponse(it) }
+    private val respond: suspend FakeHttpScope.(FakeRequest) -> FakeResponse = { futabaFixtureResponse(it) }
 ) {
-    val lines = mutableListOf<String>()
+    // Parallel requests (supplement asks two archives at once on the IO dispatcher) append from two threads, and a
+    // plain ArrayList can drop one of the two lines.
+    private val recorded = mutableListOf<String>()
+    val lines: List<String> get() = synchronized(recorded) { recorded.toList() }
     val cookieStorage = PersistentCookieStorage(InMemoryFileSystem(), "private/cookies/am-b0.json")
 
-    val client: HttpClient = HttpClient(MockEngine { request ->
-        lines += render(request)
-        respond(request)
-    }) {
-        install(HttpCookies) { storage = cookieStorage }
-    }
+    val fake: FakeHttp = FakeHttp(HttpStack.OkHttp, okHttp = {
+        futabaUse(cookieStorage)
+        // After the Futaba use's own interceptor (cookies, hops), right before the fake answers.
+        addInterceptor(Interceptor { chain ->
+            val (line, request) = render(chain.request())
+            synchronized(recorded) { recorded += line }
+            chain.proceed(request)
+        })
+    }) { request -> respond(request) }
 
-    private suspend fun render(request: HttpRequestData): String {
-        val bytes = request.body.toByteArray()
-        val contentType = request.body.contentType?.toString()
+    /** The app's port over the fake. */
+    val http get() = fake.http
+
+    /** Renders [request]; the body is read once and handed on as bytes. */
+    private fun render(request: Request): Pair<String, Request> {
+        val original = request.body
+        val bytes = original?.let { b -> okio.Buffer().also { b.writeTo(it) }.readByteArray() } ?: ByteArray(0)
+        val contentType = original?.contentType()?.toString()
         val boundary = contentType?.substringAfter("boundary=", "")?.trim('"')?.takeIf { it.isNotEmpty() }
         var body = escape(bytes)
         var type = contentType
@@ -45,17 +56,24 @@ internal class FutabaRequestRecorder(
             type = type!!.replace(boundary, "BOUNDARY")
         }
         body = PTHC.replace(body) { "${it.groupValues[1]}<now>" }
-        val headers = request.headers.entries()
-            .filter { it.key != HttpHeaders.ContentLength }
-            .joinToString(", ") { (k, v) ->
+        val names = request.headers.names().let { set -> request.headers.map { it.first }.distinct().filter { it in set } }
+        val headers = names
+            // As the Ktor request the goldens were taken from: the body's type is the `type=` column (not a header), and
+            // the port's default `User-Agent: ktor-client` was the engine's, not part of the request (10-9).
+            .filter { !it.equals("Content-Length", true) && !it.equals("Content-Type", true) }
+            .filterNot { it.equals("User-Agent", true) && request.headers.values(it) == listOf("ktor-client") }
+            .joinToString(", ") { k ->
+                val v = request.headers.values(k)
                 // The cookie store's order differs by platform (iOS hashes); compare the cookies as a sorted set.
-                val value = if (k == HttpHeaders.Cookie) v.flatMap { it.split("; ") }.sorted().joinToString("; ") else v.joinToString("|")
+                val value = if (k.equals("Cookie", true)) v.flatMap { it.split("; ") }.sorted().joinToString("; ") else v.joinToString("|")
                 "$k=$value"
             }
-        return "${request.method.value} ${request.url} [$headers] type=$type body=$body"
+        val line = "${request.method} ${request.url} [$headers] type=$type body=$body"
+        val rebuilt = if (original == null) request else request.newBuilder().method(request.method, bytes.toRequestBody(original.contentType())).build()
+        return line to rebuilt
     }
 
-    fun close() = client.close()
+    fun close() = fake.close()
 
     companion object {
         private val PTHC = Regex("""(name="pthc"%0D%0A(?:[^%]*%0D%0A)*?%0D%0A)\d{13}""")
@@ -95,24 +113,24 @@ internal fun fixtureFormHtml(resto: String?) = """<form action="futaba.php?guid=
 </form>"""
 
 /** One fixed answer per Futaba endpoint; everything else (the archives) is a 404. */
-internal fun MockRequestHandleScope.futabaFixtureResponse(request: HttpRequestData): HttpResponseData {
-    val url = request.url
-    val html = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8")
-    if (!url.host.endsWith(".2chan.net")) return respond("missing", HttpStatusCode.NotFound)
-    val path = url.encodedPath
+internal fun FakeHttpScope.futabaFixtureResponse(request: FakeRequest): FakeResponse {
+    val html = mapOf("Content-Type" to "text/html; charset=UTF-8")
+    if (!request.host.endsWith(".2chan.net")) return respond("missing", 404)
+    val path = request.encodedPath
+    val mode = request.queryParameter("mode")
     return when {
-        url.parameters["mode"] == "catset" -> respond("<html>ok</html>", HttpStatusCode.OK, headersOf(
-            HttpHeaders.ContentType to listOf("text/html; charset=UTF-8"),
-            HttpHeaders.SetCookie to listOf("posttime=1762743600000; path=/; domain=.2chan.net")))
-        url.parameters["mode"] == "cat" -> respond(FIXTURE_CATALOG_HTML, HttpStatusCode.OK, html)
-        path.endsWith("/futaba.htm") -> respond("<html><body>${fixtureFormHtml(null)}</body></html>", HttpStatusCode.OK, html)
-        path.contains("/res/") -> respond(FIXTURE_THREAD_HTML, HttpStatusCode.OK, html)
-        path.endsWith("/sd.php") -> respond("1", HttpStatusCode.OK, html)
-        path.endsWith("/del.php") -> respond("<html>削除依頼を受け付けました</html>", HttpStatusCode.OK, html)
-        path.endsWith("/futaba.php") && url.parameters["mode"] == null ->
-            respond("""{"status":"ok","jumpto":1439323742,"thisno":1439323742}""", HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, "application/json"))
-        path.endsWith("/futaba.php") -> respond("<html>ok</html>", HttpStatusCode.OK, html)
-        else -> respond("missing", HttpStatusCode.NotFound)
+        mode == "catset" -> respondHeaders("<html>ok</html>", 200, listOf(
+            "Content-Type" to "text/html; charset=UTF-8",
+            "Set-Cookie" to "posttime=1762743600000; path=/; domain=.2chan.net"))
+        mode == "cat" -> respond(FIXTURE_CATALOG_HTML, 200, html)
+        path.endsWith("/futaba.htm") -> respond("<html><body>${fixtureFormHtml(null)}</body></html>", 200, html)
+        path.contains("/res/") -> respond(FIXTURE_THREAD_HTML, 200, html)
+        path.endsWith("/sd.php") -> respond("1", 200, html)
+        path.endsWith("/del.php") -> respond("<html>削除依頼を受け付けました</html>", 200, html)
+        path.endsWith("/futaba.php") && mode == null ->
+            respond("""{"status":"ok","jumpto":1439323742,"thisno":1439323742}""", 200,
+                mapOf("Content-Type" to "application/json"))
+        path.endsWith("/futaba.php") -> respond("<html>ok</html>", 200, html)
+        else -> respond("missing", 404)
     }
 }

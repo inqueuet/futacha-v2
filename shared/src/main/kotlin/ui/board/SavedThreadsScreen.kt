@@ -28,14 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 import kotlinx.datetime.TimeZone
@@ -56,12 +53,18 @@ fun SavedThreadsScreen(
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     recoverUnindexedThreads: Boolean = false,
     /** Extra content under the summary (ふたちゃ shows its MHT files here); null changes nothing. */
-    extraContent: (@Composable ColumnScope.() -> Unit)? = null
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
+    /**
+     * The list as last loaded, kept by the caller (the futacha mode keeps it with the back stack entry, 11-5). Null
+     * makes a fresh one with the screen, which loads as before.
+     */
+    listState: SavedThreadsListViewModel? = null
 ) {
-    var threads by remember(repository) { mutableStateOf<List<SavedThread>>(emptyList()) }
-    var isLoading by remember(repository) { mutableStateOf(true) }
-    var totalSize by remember(repository) { mutableStateOf(0L) }
-    var loadError by remember(repository) { mutableStateOf<String?>(null) }
+    val list = remember(listState, repository) { (listState ?: SavedThreadsListViewModel()).apply { bind(repository) } }
+    var threads by list::threads
+    var isLoading by list::isLoading
+    var totalSize by list::totalSize
+    var loadError by list::loadError
     var deleteConfirmTarget by remember(repository) { mutableStateOf<SavedThread?>(null) }
     var deletingThread by remember(repository) { mutableStateOf<SavedThread?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -75,11 +78,12 @@ fun SavedThreadsScreen(
             loadError = null
         }
         try {
-            if (recoverUnindexedThreads) repository.recoverUnindexedThreads().getOrThrow()
+            if (recoverUnindexedThreads) { val _ = repository.recoverUnindexedThreads().getOrThrow() }
             loadSavedThreadsSnapshot(repository).getOrThrow().let { snapshot ->
                 threads = snapshot.threads
                 totalSize = snapshot.totalSize
             }
+            list.loaded()
             return true
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             // A timeout from loadSavedThreadsSnapshot is a load failure, not a
@@ -110,11 +114,14 @@ fun SavedThreadsScreen(
 
     // System Back / the iOS edge swipe return to the caller like the toolbar button;
     // without this Android Back finished the Activity from the saved-thread list.
-    PlatformBackHandler(onBack = onBack)
+    BackHandler(onBack = onBack)
 
     // FIX: データ読み込みにタイムアウトとエラーハンドリングを追加
     LaunchedEffect(repository) {
-        reloadSavedThreads(showLoadingState = true, showAsScreenError = true)
+        // A list already loaded (back from a thread in the futacha mode) stays on show while it reloads; a failure
+        // then comes as a snackbar instead of replacing the list.
+        val shown = list.hasLoaded
+        reloadSavedThreads(showLoadingState = !shown, showAsScreenError = !shown)
     }
 
     // Read the summary state in this composition scope. Reading it only inside Scaffold's
@@ -133,7 +140,6 @@ fun SavedThreadsScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = {
-                        AnalyticsTracker.uiControl("saved_threads_back", "保存済みスレッド画面を戻る")
                         onBack()
                     }) {
                         Icon(
@@ -184,7 +190,6 @@ fun SavedThreadsScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                         Button(onClick = {
-                            AnalyticsTracker.uiControl("saved_threads_retry", "保存済みスレッドを再読み込み")
                             coroutineScope.launch {
                                 reloadSavedThreads(showLoadingState = true, showAsScreenError = true)
                             }
@@ -210,19 +215,9 @@ fun SavedThreadsScreen(
                             SavedThreadCard(
                                 thread = thread,
                                 onClick = {
-                                    AnalyticsTracker.uiControl(
-                                        "saved_thread_open",
-                                        "保存済みスレッドを開く",
-                                        savedThreadAnalyticsContext(thread)
-                                    )
                                     onThreadClick(thread)
                                 },
                                 onDeleteClick = {
-                                    AnalyticsTracker.uiControl(
-                                        "saved_thread_delete_open",
-                                        "保存済みスレッド削除を開く",
-                                        savedThreadAnalyticsContext(thread)
-                                    )
                                     deleteConfirmTarget = thread
                                 }
                             )
@@ -237,7 +232,6 @@ fun SavedThreadsScreen(
         deleteConfirmTarget?.let { thread ->
             FutachaAppLockAwareWindow { AlertDialog(
                 onDismissRequest = {
-                    AnalyticsTracker.uiControl("saved_thread_delete_dismiss", "保存済みスレッド削除を閉じる")
                     deleteConfirmTarget = null
                 },
                 title = { Text("スレッドを削除") },
@@ -251,11 +245,6 @@ fun SavedThreadsScreen(
                             // Close the dialog first (showSnackbar suspends for
                             // seconds) and ignore repeated taps while deleting.
                             if (deletingThread != null) return@TextButton
-                            AnalyticsTracker.uiControl(
-                                "saved_thread_delete_confirm",
-                                "保存済みスレッドを削除",
-                                savedThreadAnalyticsContext(thread)
-                            )
                             deletingThread = thread
                             deleteConfirmTarget = null
                             coroutineScope.launch {
@@ -282,7 +271,6 @@ fun SavedThreadsScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = {
-                        AnalyticsTracker.uiControl("saved_thread_delete_cancel", "保存済みスレッド削除をキャンセル")
                         deleteConfirmTarget = null
                     }) {
                         Text("キャンセル")
@@ -293,14 +281,6 @@ fun SavedThreadsScreen(
     }
     }
 }
-
-private fun savedThreadAnalyticsContext(thread: SavedThread): Map<String, String> = mapOf(
-    "board_context" to analyticsSessionContextId("saved_board", thread.boardId),
-    "thread_context" to analyticsSessionContextId("saved_thread", thread.boardId, thread.threadId),
-    "post_count_bucket" to analyticsCountBucket(thread.postCount),
-    "image_count_bucket" to analyticsCountBucket(thread.imageCount),
-    "video_count_bucket" to analyticsCountBucket(thread.videoCount)
-)
 
 /**
  * 保存済みスレッドカード

@@ -18,8 +18,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -42,7 +43,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,13 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
-import com.valoser.futacha.shared.ui.compat.compressCompatPostImage
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import coil3.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -87,8 +85,15 @@ internal fun ThreadFormDialog(
     onSubjectChange: (String) -> Unit,
     password: String,
     onPasswordChange: (String) -> Unit,
-    selectedImage: ImageData?,
-    onImageSelected: (ImageData?) -> Unit,
+    /** The attachment this form processed (SanitizedAttachment step 5). */
+    selectedImage: SanitizedAttachment?,
+    onImageSelected: (SanitizedAttachment?) -> Unit,
+    /**
+     * A picture read back from the stored draft and not processed yet (design 4-2): taken while the form is open, its
+     * place removed, then moved to [selectedImage] ([onPendingInputChange] null); shown as the attachment meanwhile.
+     */
+    pendingInput: ImageData?,
+    onPendingInputChange: (ImageData?) -> Unit,
     onDismiss: () -> Unit,
     onSubmit: () -> Unit,
     onClear: () -> Unit,
@@ -118,13 +123,12 @@ internal fun ThreadFormDialog(
         focusedIndicatorColor = MaterialTheme.colorScheme.primary,
         unfocusedIndicatorColor = MaterialTheme.colorScheme.outline
     )
-    val commentInputState = rememberStableTextInputState(comment, onCommentChange, "投稿本文")
-    val nameInputState = rememberStableTextInputState(name, onNameChange, "投稿者名")
-    val emailInputState = rememberStableTextInputState(email, onEmailChange, "投稿メール")
-    val subjectInputState = rememberStableTextInputState(subject, onSubjectChange, "投稿題名")
-    val passwordInputState = rememberStableTextInputState(password, onPasswordChange, "投稿削除キー")
+    val commentInputState = rememberStableTextInputState(comment, onCommentChange)
+    val nameInputState = rememberStableTextInputState(name, onNameChange)
+    val emailInputState = rememberStableTextInputState(email, onEmailChange)
+    val subjectInputState = rememberStableTextInputState(subject, onSubjectChange)
+    val passwordInputState = rememberStableTextInputState(password, onPasswordChange)
     val scope = rememberCoroutineScope()
-    var stripImageMetadata by rememberSaveable { mutableStateOf(true) }
     var attachmentProcessingError by remember { mutableStateOf<String?>(null) }
     var isSanitizingAttachment by remember { mutableStateOf(false) }
     var pendingCompression by remember { mutableStateOf<ImageData?>(null) }
@@ -146,19 +150,43 @@ internal fun ThreadFormDialog(
         attachmentJob[0] = null
         isSanitizingAttachment = false
     }
-    fun processAttachment(failureMessage: String, block: suspend () -> Result<ImageData>) {
+    val currentPendingInput by androidx.compose.runtime.rememberUpdatedState(pendingInput)
+    val latestPendingInputChange by androidx.compose.runtime.rememberUpdatedState(onPendingInputChange)
+    /** The restored picture the running processing is taking (design 4-2); null while a pick is processed. */
+    val processingPending = remember { arrayOfNulls<ImageData>(1) }
+    /**
+     * [pending]: the restored picture this processing takes (design 4-2 (a)/(b)): taken, or dropped with the picture on
+     * failure, unless another one came meanwhile. Without it the processing is a new pick, which replaces a restored
+     * picture not taken yet (c).
+     */
+    fun processAttachment(
+        failureMessage: String,
+        clearOnFailure: Boolean = false,
+        pending: ImageData? = null,
+        block: suspend () -> Result<SanitizedAttachment>
+    ) {
         cancelAttachmentProcessing()
+        if (pending == null && currentPendingInput != null) latestPendingInputChange(null)
+        processingPending[0] = pending
         isSanitizingAttachment = true
         attachmentJob[0] = scope.launch {
             val job = coroutineContext[Job]
             try {
                 val result = block()
                 if (attachmentJob[0] !== job) return@launch
-                result.onSuccess(onImageSelected)
-                    .onFailure { attachmentProcessingError = it.message ?: failureMessage }
+                val pendingStill = pending != null && currentPendingInput === pending
+                if (pending != null && !pendingStill) return@launch
+                result.onSuccess { onImageSelected(it) }
+                    .onFailure {
+                        attachmentProcessingError = it.message ?: failureMessage
+                        // Gemini 12-07 M-07: the attachment already there is not left as picked under a box shown on.
+                        if (clearOnFailure) onImageSelected(null)
+                    }
+                if (pendingStill) latestPendingInputChange(null)
             } finally {
                 if (attachmentJob[0] === job) {
                     attachmentJob[0] = null
+                    processingPending[0] = null
                     isSanitizingAttachment = false
                 }
             }
@@ -171,52 +199,90 @@ internal fun ThreadFormDialog(
         onClear()
     }
     val dismissAfterUpload = { if (!videoUploadInProgress) onDismiss() }
-    fun selectAttachment(image: ImageData?) {
+    fun selectAttachment(image: SanitizedAttachment?) {
         cancelAttachmentProcessing()
+        if (currentPendingInput != null) latestPendingInputChange(null)
         onImageSelected(image)
     }
-    fun finishPickedImage(image: ImageData) {
+    fun finishPickedImage(image: ImageData, replacing: Boolean = false) {
         attachmentProcessingError = null
-        if (image.isHandwriting || !stripImageMetadata || image.fileName.isVideoAttachmentName()) {
-            selectAttachment(image)
+        // SanitizedAttachment step 3 (owner 2026-12-07, N1): every attachment loses its place; the switch is gone.
+        // SanitizedAttachment step 2 (N3): handwriting is checked too (the app's own drawing comes back as it is).
+        if (image.isHandwriting) {
+            processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = replacing) {
+                SanitizedAttachment.locationOnly(image)
+            }
             return
         }
-        processAttachment("画像の位置情報を削除できませんでした") {
-            compressCompatPostImage(
-                attachment = image,
-                maxBytes = max(image.bytes.size, 8 * 1024 * 1024)
+        if (image.fileName.isVideoAttachmentName()) {
+            // S-2: a video loses its location boxes without re-encoding (MP4/MOV/M4V/3GP; WebM as it is); a picture
+            // named like a video loses its GPS in place (step 2, 7a).
+            processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = replacing) {
+                SanitizedAttachment.video(image)
+            }
+            return
+        }
+        processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = replacing) {
+            SanitizedAttachment.metadataDropped(
+                image = image,
+                maxBytes = max(image.bytes.size, 8 * 1024 * 1024),
+                stripGifMetadata = true
             )
         }
     }
-    fun acceptPickedImage(image: ImageData) {
+    // Gemini 12-07 M-07: a form opened with an attachment it did not process (a draft's) sent the picture with its place.
+    // SanitizedAttachment step 5 (design 4-2): such a picture now waits as [pendingInput], watched for as long as the
+    // form is open (a slow draft read may bring it after the form opened); each one loses its place and becomes the
+    // attachment, or goes on failure (R2-M05: a picture that cannot be redrawn is taken off, as before). What the form
+    // processed itself is never processed again here (design 4-1). As any processing, the send waits for it.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { currentPendingInput }.collect { input ->
+            if (input == null) return@collect
+            if (attachmentJob[0] != null && processingPending[0] == null) {
+                // A pick being processed is the newer choice: it replaces the restored picture (design 4-2 (c)).
+                latestPendingInputChange(null)
+                return@collect
+            }
+            processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = true, pending = input) {
+                SanitizedAttachment.locationOnly(input)
+            }
+        }
+    }
+    /** True when the picture is taken (being processed); false when refused or a question is asked first (G13). */
+    fun acceptPickedImage(image: ImageData): Boolean {
         val isAimoge = com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE
         val attachmentAllowed = !isReply || postingCapabilities.replyAttachmentsAllowed
         when (val ups = com.valoser.futacha.shared.ui.compat.compatVideoUpsOffer(image, postingCapabilities.supportedExtensions, isAimoge, attachmentAllowed)) {
-            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Offer -> { attachmentProcessingError = null; pendingUps = image to ups.message; return }
-            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Refuse -> { attachmentProcessingError = ups.message; return }
+            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Offer -> { attachmentProcessingError = null; pendingUps = image to ups.message; return false }
+            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Refuse -> { attachmentProcessingError = ups.message; return false }
             null -> Unit
         }
         if (isReply && !postingCapabilities.replyAttachmentsAllowed && !image.isHandwriting) {
             attachmentProcessingError = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
-            return
+            return false
         }
         // Files above the old 8 MB picker cap always go through the size decision.
         // (A format the board does not take, such as WebP on img, always goes through the decision to be converted.)
         if (sharedFeatures == null && image.bytes.size <= com.valoser.futacha.shared.util.MAX_PICKED_IMAGE_BYTES &&
             com.valoser.futacha.shared.ui.compat.compatPostAttachmentExtension(image.fileName) in postingCapabilities.supportedExtensions.map(String::lowercase)
         ) {
-            finishPickedImage(image); return
+            finishPickedImage(image); return true
         }
         val limit = postingCapabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val decision = com.valoser.futacha.shared.ui.compat.decideCompatPostAttachment(image, limit, postingCapabilities.supportedExtensions)
-        when (decision) {
-            com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision.Accept -> finishPickedImage(image)
-            com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision.AskImageCompression -> pendingCompression = image
-            com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision.ConvertToJpeg ->
+        return when (decision) {
+            com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision.Accept -> { finishPickedImage(image); true }
+            com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision.AskImageCompression -> { pendingCompression = image; false }
+            com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision.ConvertToJpeg -> {
                 processAttachment("JPEGに変換できませんでした") {
-                    compressCompatPostImage(image, limit, forceJpeg = true)
+                    SanitizedAttachment.metadataDropped(image, limit, forceJpeg = true, stripGifMetadata = false)
                 }
-            else -> attachmentProcessingError = com.valoser.futacha.shared.ui.compat.compatPostAttachmentDecisionMessage(decision, image.fileName, limit)
+                true
+            }
+            else -> {
+                attachmentProcessingError = com.valoser.futacha.shared.ui.compat.compatPostAttachmentDecisionMessage(decision, image.fileName, limit)
+                false
+            }
         }
     }
     val latestComment by androidx.compose.runtime.rememberUpdatedState(comment)
@@ -232,7 +298,12 @@ internal fun ThreadFormDialog(
             videoUploadInProgress = true
             scope.launch {
                 try {
-                    attachmentProcessingError = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(video,
+                    // S-2: the video goes up without its location boxes.
+                    val sent = SanitizedAttachment.video(video).getOrElse {
+                        attachmentProcessingError = "画像の位置情報を削除できませんでした"
+                        return@launch
+                    }
+                    attachmentProcessingError = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(sent,
                         client?.let { c -> { v -> com.valoser.futacha.shared.ui.compat.uploadCompatUps(c, v, "", key, features.appVersion).getOrThrow() } },
                         appendName = { latestCommentChange(com.valoser.futacha.shared.ui.compat.appendCompatPostText(latestComment, it)) })
                 } finally {
@@ -245,7 +316,7 @@ internal fun ThreadFormDialog(
         confirmButton = { TextButton(onClick = {
             pendingCompression = null
             processAttachment("圧縮できませんでした") {
-                compressCompatPostImage(image, postingCapabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                SanitizedAttachment.metadataDropped(image, postingCapabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), stripGifMetadata = false)
             }
         }) { Text("圧縮") } }, dismissButton = { TextButton(onClick = { pendingCompression = null }) { Text("キャンセル") } }) } }
     // Read up to the compat picker limit (32 MB) so a large photo reaches the
@@ -261,11 +332,6 @@ internal fun ThreadFormDialog(
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { attachmentProcessingError = it },
         onImageSelected = { image ->
-            AnalyticsTracker.uiControl(
-                "thread_form_attachment_selection",
-                "投稿画像を選択",
-                mapOf("attachment_kind" to "画像", "selection_result" to "選択")
-            )
             acceptPickedImage(image)
         }
     )
@@ -276,11 +342,6 @@ internal fun ThreadFormDialog(
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { attachmentProcessingError = it },
         onImageSelected = { image ->
-            AnalyticsTracker.uiControl(
-                "thread_form_attachment_selection",
-                "投稿動画を選択",
-                mapOf("attachment_kind" to "動画", "selection_result" to "選択")
-            )
             attachmentProcessingError = null
             acceptPickedImage(image)
         }
@@ -294,6 +355,7 @@ internal fun ThreadFormDialog(
         onDismissRequest = dismissAfterUpload,
         properties = threadFormDialogProperties()
     ) {
+        ThreadFormDialogSoftInputMode()
         ProvideThreadTextSizeTypography(bodyTextSize) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -326,7 +388,6 @@ internal fun ThreadFormDialog(
                     },
                     navigationIcon = {
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_form_back", "投稿フォームを閉じる")
                             dismissAfterUpload()
                         }) {
                             Icon(
@@ -337,7 +398,6 @@ internal fun ThreadFormDialog(
                     },
                     actions = {
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_form_overflow_open", "投稿フォームのその他メニューを開く")
                             overflowMenuExpanded = true
                         }) {
                             Icon(
@@ -355,7 +415,6 @@ internal fun ThreadFormDialog(
                             DropdownMenuItem(
                                 text = { Text("キャンセル") },
                                 onClick = {
-                                    AnalyticsTracker.uiControl("thread_form_cancel", "投稿フォームをキャンセル")
                                     overflowMenuExpanded = false
                                     dismissAfterUpload()
                                 }
@@ -382,12 +441,6 @@ internal fun ThreadFormDialog(
                             value = commentInputState.value,
                             visualTransformation = imeCompositionHighlight(commentInputState.value.composition),
                             onValueChange = { nextValue ->
-                                trackThreadFormFieldState(
-                                    fieldLabel = "投稿本文",
-                                    previous = commentInputState.value.text,
-                                    next = nextValue.text,
-                                    includeLengthBucket = true
-                                )
                                 commentInputState.onValueChange(nextValue)
                             },
                             modifier = Modifier
@@ -406,7 +459,6 @@ internal fun ThreadFormDialog(
                             trailingIcon = {
                                 if (comment.isNotBlank()) {
                                     IconButton(onClick = {
-                                        AnalyticsTracker.uiControl("thread_form_comment_clear", "投稿本文をクリア")
                                         onCommentChange("")
                                     }) {
                                         Icon(
@@ -433,7 +485,6 @@ internal fun ThreadFormDialog(
                         value = nameInputState.value,
                             visualTransformation = imeCompositionHighlight(nameInputState.value.composition),
                         onValueChange = { nextValue ->
-                            trackThreadFormFieldState("おなまえ", nameInputState.value.text, nextValue.text)
                             nameInputState.onValueChange(nextValue)
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -449,7 +500,6 @@ internal fun ThreadFormDialog(
                             value = emailInputState.value,
                             visualTransformation = imeCompositionHighlight(emailInputState.value.composition),
                             onValueChange = { nextValue ->
-                                trackThreadFormFieldState("メール", emailInputState.value.text, nextValue.text)
                                 emailInputState.onValueChange(nextValue)
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -470,7 +520,6 @@ internal fun ThreadFormDialog(
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .clickable {
-                                            AnalyticsTracker.uiControl("thread_form_email_preset", "メール欄の定型値を選択")
                                             onEmailChange(preset)
                                         }
                                         .padding(start = if (index == 0) 0.dp else 8.dp)
@@ -484,12 +533,6 @@ internal fun ThreadFormDialog(
                             value = subjectInputState.value,
                             visualTransformation = imeCompositionHighlight(subjectInputState.value.composition),
                             onValueChange = { nextValue ->
-                                trackThreadFormFieldState(
-                                    fieldLabel = "題名",
-                                    previous = subjectInputState.value.text,
-                                    next = nextValue.text,
-                                    includeLengthBucket = true
-                                )
                                 subjectInputState.onValueChange(nextValue)
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -505,7 +548,6 @@ internal fun ThreadFormDialog(
                         TextField(
                             value = passwordInputState.value,
                             onValueChange = { nextValue ->
-                                trackThreadFormFieldState("削除キー", passwordInputState.value.text, nextValue.text)
                                 passwordInputState.onValueChange(nextValue)
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -521,7 +563,8 @@ internal fun ThreadFormDialog(
                         )
                     }
 
-                    selectedImage?.let { image ->
+                    // Design 4-2: the restored picture not taken yet is shown as the attachment meanwhile.
+                    (pendingInput ?: selectedImage?.image)?.let { image ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -572,7 +615,6 @@ internal fun ThreadFormDialog(
                                     )
                                 }
                                 IconButton(onClick = {
-                                    AnalyticsTracker.uiControl("thread_form_attachment_remove", "投稿添付を削除")
                                     selectAttachment(null)
                                 }) {
                                     Icon(
@@ -582,25 +624,6 @@ internal fun ThreadFormDialog(
                                 }
                             }
                         }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("thread-form-strip-metadata")
-                            .clickable(enabled = !isSanitizingAttachment) {
-                                stripImageMetadata = !stripImageMetadata
-                            },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = stripImageMetadata,
-                            onCheckedChange = { stripImageMetadata = it },
-                            enabled = !isSanitizingAttachment
-                        )
-                        Text(
-                            text = if (isSanitizingAttachment) "位置情報・EXIFを削除中…" else "位置情報・EXIFを削除",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
                     }
                     attachmentProcessingError?.let { message ->
                         Text(
@@ -630,7 +653,10 @@ internal fun ThreadFormDialog(
                             attachmentPickerPreference = attachmentPickerPreference,
                             preferredFileManagerPackage = preferredFileManagerPackage,
                             currentAttachment = selectedImage,
-                            attachmentAllowed = !isReply || postingCapabilities.replyAttachmentsAllowed
+                            attachmentAllowed = !isReply || postingCapabilities.replyAttachmentsAllowed,
+                            // P12-12: the 2nd and 3rd あいもげ pictures lose their place as the first one does.
+                            prepareExtra = { image -> SanitizedAttachment.picked(image) },
+                            aimogeFormKey = isReply,
                         )
                     } else Row(
                         modifier = Modifier
@@ -643,7 +669,6 @@ internal fun ThreadFormDialog(
                     ) {
                         IconButton(
                             onClick = {
-                                AnalyticsTracker.uiControl("thread_form_submit", sendDescription)
                                 if (!videoUploadInProgress) onSubmit()
                             },
                             enabled = attachmentsEnabled && !isSanitizingAttachment && !clipboardPaste.busy && !videoUploadInProgress
@@ -655,7 +680,6 @@ internal fun ThreadFormDialog(
                             )
                         }
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_form_image_picker", "投稿画像を選択")
                             chooseNormalAttachment(imagePickerLauncher)
                         }) {
                             Icon(
@@ -665,7 +689,6 @@ internal fun ThreadFormDialog(
                             )
                         }
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_form_video_picker", "投稿動画を選択")
                             chooseNormalAttachment(videoPickerLauncher)
                         }) {
                             Icon(
@@ -675,7 +698,6 @@ internal fun ThreadFormDialog(
                             )
                         }
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_form_clear", "投稿フォームをクリア")
                             clearForm()
                         }, enabled = !videoUploadInProgress) {
                             Icon(
@@ -686,7 +708,6 @@ internal fun ThreadFormDialog(
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_form_more", "投稿フォームを閉じる")
                             dismissAfterUpload()
                         }) {
                             Icon(
@@ -705,29 +726,6 @@ internal fun ThreadFormDialog(
 
 internal fun String.isVideoAttachmentName(): Boolean =
     substringAfterLast('.', missingDelimiterValue = "").lowercase() in setOf("webm", "mp4", "mov", "m4v")
-
-/** Records only the field state; the typed text, email address, and password are never included. */
-private fun trackThreadFormFieldState(
-    fieldLabel: String,
-    previous: String,
-    next: String,
-    includeLengthBucket: Boolean = false
-) {
-    val wasFilled = previous.isNotBlank()
-    val isFilled = next.isNotBlank()
-    if (wasFilled == isFilled) return
-
-    val stateLabel = if (isFilled) "入力あり" else "空にした"
-    AnalyticsTracker.uiControl(
-        "thread_form_field_state",
-        "${fieldLabel}を$stateLabel",
-        buildMap {
-            put("field_label", fieldLabel)
-            put("input_state", stateLabel)
-            if (includeLengthBucket) put("text_length_bucket", analyticsTextLengthBucket(next))
-        }
-    )
-}
 
 private fun utf8ByteLength(value: String): Int {
     var total = 0

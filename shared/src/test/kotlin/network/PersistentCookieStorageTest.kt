@@ -3,8 +3,8 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.http.Cookie
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Cookie
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -21,6 +21,26 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class PersistentCookieStorageTest {
+    // Audit 28: each Set-Cookie header of one response wrote the whole cookie file again (and its backup).
+    @Test fun theSetCookieHeadersOfOneResponseAreWrittenOnce() = runBlocking {
+        val files = InMemoryFileSystem()
+        var writes = 0
+        val counting = object : FileSystem by files {
+            override suspend fun writeString(path: String, content: String): Result<Unit> {
+                if (path == "cookies.json") writes++
+                return files.writeString(path, content)
+            }
+        }
+        val storage = PersistentCookieStorage(counting, "cookies.json")
+        storage.save("https://may.2chan.net/b/res/1.htm", listOf(
+            "posttime=1; Path=/", "pwdc=abc; Path=/", "cxyl=15x10x5; Path=/", "namec=; Max-Age=0; Path=/",
+        ), null)
+
+        assertEquals(1, writes)
+        val reloaded = PersistentCookieStorage(files, "cookies.json").get(Url("https://may.2chan.net/b/"))
+        assertEquals(setOf("posttime", "pwdc", "cxyl"), reloaded.map { it.name }.toSet())
+    }
+
     @Test fun aServerCookieReplacesOnlyTheBackupsScopeLessFallback() = runBlocking {
         val files = InMemoryFileSystem()
         val storage = PersistentCookieStorage(files)
@@ -503,6 +523,28 @@ class PersistentCookieStorageTest {
         assertFalse("t0" in names)
         assertTrue("t1" in names)
         assertTrue("t256" in names)
+    }
+
+    /** P12-17: a full jar lets go of other sites' cookies (the reverse image search's) before the boards' own. */
+    @Test
+    fun aFullJarKeepsTheBoardsCookiesOverOtherSites() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val boards = listOf(
+            """{"name":"posttime","value":"1","domain":"may.2chan.net","path":"/","createdAtMillis":0}""",
+            """{"name":"ptmt","value":"2","domain":"2chan.net","path":"/","createdAtMillis":1}""",
+            """{"name":"session","value":"3","domain":"nijiurachan.net","path":"/","createdAtMillis":2}"""
+        )
+        val others = (0 until 256).map { index ->
+            """{"name":"s$index","value":"v","domain":"x$index.search.example","path":"/","createdAtMillis":${10 + index}}"""
+        }
+        fileSystem.writeString(STORAGE_PATH, """{"version":1,"cookies":[${(boards + others).joinToString(",")}]}""").getOrThrow()
+
+        val names = PersistentCookieStorage(fileSystem, STORAGE_PATH).listCookies().map { it.name }.toSet()
+
+        assertEquals(256, names.size)
+        assertTrue(setOf("posttime", "ptmt", "session").all { it in names }, names.toString())
+        assertFalse("s0" in names || "s1" in names || "s2" in names)
+        assertTrue("s3" in names && "s255" in names)
     }
 
     companion object {

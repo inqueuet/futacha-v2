@@ -14,11 +14,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
-class SavedThreadRepositoryRobustnessTest {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val tree = SaveLocation.TreeUri("content://tree/root")
-
-    private fun savedThread(threadId: String, boardId: String = "b") = SavedThread(
+/**
+ * 12-S2 (design part 2, 4-3, 4-5 and 4-6): the cases of [SavedThreadRepositoryRobustnessTest] on a path root. They run on
+ * the index each subclass gives: index.json, or the auto-save index tables (SavedThreadRepositoryRobustnessRoomTest).
+ */
+abstract class SavedThreadRepositoryRobustnessCases {
+    protected val json = Json { ignoreUnknownKeys = true }
+    protected fun savedThread(threadId: String, boardId: String = "b") = SavedThread(
         threadId = threadId,
         boardId = boardId,
         boardName = "board",
@@ -33,7 +35,7 @@ class SavedThreadRepositoryRobustnessTest {
         status = SaveStatus.COMPLETED
     )
 
-    private fun metadata(threadId: String, boardId: String = "b") = SavedThreadMetadata(
+    protected fun metadata(threadId: String, boardId: String = "b") = SavedThreadMetadata(
         threadId = threadId,
         boardId = boardId,
         boardName = "board",
@@ -46,70 +48,7 @@ class SavedThreadRepositoryRobustnessTest {
         totalSize = 10L
     )
 
-    /** A document tree whose exists() reports a provider failure as "absent", as Android's does. */
-    private class FlakyTreeFileSystem(private val delegate: InMemoryFileSystem) : FileSystem by delegate {
-        var hideIndexFromExists = false
-        var failListing = false
-
-        override suspend fun exists(base: SaveLocation, relativePath: String): Boolean =
-            if (hideIndexFromExists && relativePath.startsWith("index.json")) false
-            else delegate.exists(base, relativePath)
-
-        override suspend fun listFilesOrThrow(base: SaveLocation, directory: String): List<String> {
-            if (failListing) throw IllegalStateException("provider unavailable")
-            return delegate.listFilesOrThrow(base, directory)
-        }
-    }
-
-    @Test
-    fun indexIsNotReplacedByAnEmptyOneWhenTheDocumentTreeCannotAnswerRightNow() = runBlocking {
-        val files = FlakyTreeFileSystem(InMemoryFileSystem())
-        val writer = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
-        writer.addThreadToIndex(savedThread("1")).getOrThrow()
-        writer.addThreadToIndex(savedThread("2")).getOrThrow()
-        val before = files.readString(tree, "index.json").getOrThrow()
-
-        // A fresh instance has no cached index; the provider reports index.json as absent.
-        files.hideIndexFromExists = true
-        val reader = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
-        assertFailsWith<IllegalStateException> { reader.loadIndex() }
-        assertTrue(reader.addThreadToIndex(savedThread("3")).isFailure)
-
-        files.hideIndexFromExists = false
-        assertEquals(before, files.readString(tree, "index.json").getOrThrow())
-        assertEquals(setOf("1", "2"), reader.getAllThreads().map { it.threadId }.toSet())
-    }
-
-    @Test
-    fun aFailedListingIsRetriedInsteadOfStartingFromAnEmptyIndex() = runBlocking {
-        val files = FlakyTreeFileSystem(InMemoryFileSystem())
-        files.failListing = true
-        val repository = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
-        assertFailsWith<IllegalStateException> { repository.loadIndex() }
-        assertTrue(repository.addThreadToIndex(savedThread("1")).isFailure)
-
-        files.failListing = false
-        repository.addThreadToIndex(savedThread("1")).getOrThrow()
-        assertEquals(listOf("1"), repository.getAllThreads().map { it.threadId })
-    }
-
-    @Test
-    fun aGenuinelyNewOrIndexlessLocationStillStartsEmpty() = runBlocking {
-        val files = FlakyTreeFileSystem(InMemoryFileSystem())
-        val fresh = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
-        assertTrue(fresh.loadIndex().threads.isEmpty())
-
-        // Saved thread folders but no index file: not transient, and recoverable by scanning.
-        val other = SaveLocation.TreeUri("content://tree/other")
-        files.createDirectory(other, buildThreadStorageId("b", "9")).getOrThrow()
-        files.writeString(other, "unrelated.txt", "x").getOrThrow()
-        val withFolders = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = other)
-        assertTrue(withFolders.loadIndex().threads.isEmpty())
-        withFolders.addThreadToIndex(savedThread("1")).getOrThrow()
-        assertEquals(listOf("1"), withFolders.getAllThreads().map { it.threadId })
-    }
-
-    private class MetadataReadCountingFileSystem(
+    internal class MetadataReadCountingFileSystem(
         val delegate: InMemoryFileSystem
     ) : FileSystem by delegate {
         var metadataReads = 0
@@ -201,4 +140,72 @@ class SavedThreadRepositoryRobustnessTest {
         assertTrue(repository.addThreadToIndex(savedThread("1")).isFailure)
         assertEquals(emptyList(), repository.getAllThreads().map { it.threadId })
     }
+}
+
+class SavedThreadRepositoryRobustnessTest : SavedThreadRepositoryRobustnessCases() {
+    private val tree = SaveLocation.TreeUri("content://tree/root")
+
+    /** A document tree whose exists() reports a provider failure as "absent", as Android's does. */
+    private class FlakyTreeFileSystem(private val delegate: InMemoryFileSystem) : FileSystem by delegate {
+        var hideIndexFromExists = false
+        var failListing = false
+
+        override suspend fun exists(base: SaveLocation, relativePath: String): Boolean =
+            if (hideIndexFromExists && relativePath.startsWith("index.json")) false
+            else delegate.exists(base, relativePath)
+
+        override suspend fun listFilesOrThrow(base: SaveLocation, directory: String): List<String> {
+            if (failListing) throw IllegalStateException("provider unavailable")
+            return delegate.listFilesOrThrow(base, directory)
+        }
+    }
+
+    @Test
+    fun indexIsNotReplacedByAnEmptyOneWhenTheDocumentTreeCannotAnswerRightNow() = runBlocking {
+        val files = FlakyTreeFileSystem(InMemoryFileSystem())
+        val writer = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
+        writer.addThreadToIndex(savedThread("1")).getOrThrow()
+        writer.addThreadToIndex(savedThread("2")).getOrThrow()
+        val before = files.readString(tree, "index.json").getOrThrow()
+
+        // A fresh instance has no cached index; the provider reports index.json as absent.
+        files.hideIndexFromExists = true
+        val reader = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
+        assertFailsWith<IllegalStateException> { reader.loadIndex() }
+        assertTrue(reader.addThreadToIndex(savedThread("3")).isFailure)
+
+        files.hideIndexFromExists = false
+        assertEquals(before, files.readString(tree, "index.json").getOrThrow())
+        assertEquals(setOf("1", "2"), reader.getAllThreads().map { it.threadId }.toSet())
+    }
+
+    @Test
+    fun aFailedListingIsRetriedInsteadOfStartingFromAnEmptyIndex() = runBlocking {
+        val files = FlakyTreeFileSystem(InMemoryFileSystem())
+        files.failListing = true
+        val repository = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
+        assertFailsWith<IllegalStateException> { repository.loadIndex() }
+        assertTrue(repository.addThreadToIndex(savedThread("1")).isFailure)
+
+        files.failListing = false
+        repository.addThreadToIndex(savedThread("1")).getOrThrow()
+        assertEquals(listOf("1"), repository.getAllThreads().map { it.threadId })
+    }
+
+    @Test
+    fun aGenuinelyNewOrIndexlessLocationStillStartsEmpty() = runBlocking {
+        val files = FlakyTreeFileSystem(InMemoryFileSystem())
+        val fresh = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
+        assertTrue(fresh.loadIndex().threads.isEmpty())
+
+        // Saved thread folders but no index file: not transient, and recoverable by scanning.
+        val other = SaveLocation.TreeUri("content://tree/other")
+        files.createDirectory(other, buildThreadStorageId("b", "9")).getOrThrow()
+        files.writeString(other, "unrelated.txt", "x").getOrThrow()
+        val withFolders = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = other)
+        assertTrue(withFolders.loadIndex().threads.isEmpty())
+        withFolders.addThreadToIndex(savedThread("1")).getOrThrow()
+        assertEquals(listOf("1"), withFolders.getAllThreads().map { it.threadId })
+    }
+
 }

@@ -75,14 +75,6 @@ class FtutterDesignPageInstrumentedTest {
         assertNull(prefs[FtutterKeys.PRIVACY_CATALOG])
     }
 
-    @Test fun theLegacySwitchKeepsTheCirclesAndFiveRowsOnThePage() {
-        prefs[FTUTTER_LEGACY_DIALOGS_KEY] = "true"
-        design()
-        rule.onNodeWithTag("ftutter-main-color-ff800000").assertExists()
-        rule.onNodeWithTag("ftutter-settings-page-design-list").performScrollToNode(hasTestTag("ftutter-setting-${FtutterKeys.PRIVACY_THREAD}"))
-        rule.onNodeWithTag("ftutter-setting-${FtutterKeys.PRIVACY_THREAD}").assertExists()
-    }
-
     @Test fun theColourPageResetsEverythingAfterAsking() {
         prefs[FtutterKeys.colorOverride("henshin")] = (0xFF123456L).toString()
         rule.setContent { MaterialTheme { FtutterTheme(null, FtutterBrightness.LIGHT) {

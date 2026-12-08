@@ -4,19 +4,13 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.plugins.HttpRequestRetry
-import com.valoser.futacha.shared.network.HigherLayerRetryManaged
-import com.valoser.futacha.shared.network.shouldUseClientAutomaticRetry
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.FutabaHopInterceptor
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -86,11 +80,9 @@ class ThreadSaveServiceTest {
     fun saveThread_thumbnailsOnlyKeepsEarlierOriginalsWithoutDownloadingNewOnes() = runBlocking {
         val fileSystem = InMemoryFileSystem()
         val requestedPaths = mutableListOf<String>()
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
-                    requestedPaths += request.url.encodedPath
-                    val path = request.url.encodedPath
+        val engine = fake { request ->
+                    requestedPaths += request.encodedPath
+                    val path = request.encodedPath
                     when {
                         path.endsWith("/thumb/1s.jpg") || path.endsWith("/thumb/2s.jpg") -> binaryResponse(
                             body = "thumb".encodeToByteArray(),
@@ -102,10 +94,8 @@ class ThreadSaveServiceTest {
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
-                }
-            }
-        )
-        val service = ThreadSaveService(httpClient = HttpClient(engine), fileSystem = fileSystem)
+        }
+        val service = ThreadSaveService(httpClient = engine, fileSystem = fileSystem)
         suspend fun save(posts: List<Post>, downloadFullMedia: Boolean) = service.saveThread(
             threadId = "555",
             boardId = "b",
@@ -148,40 +138,27 @@ class ThreadSaveServiceTest {
     @Test
     fun saveThread_mediaRetriesAreOwnedBySaverNotTheClient() = runBlocking {
         var thumbnailRequests = 0
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
+        // Same automatic retry policy as the Android/iOS/JVM clients: the Futaba hop interceptor (reads retried twice).
+        val client = FakeHttp(
+            HttpStack.OkHttp,
+            okHttp = { addInterceptor(FutabaHopInterceptor(null, retryDelayMillis = { 1L })) }
+        ) { request ->
                     when {
-                        request.url.encodedPath.endsWith("/thumb/1s.jpg") -> {
+                        request.encodedPath.endsWith("/thumb/1s.jpg") -> {
                             thumbnailRequests += 1
-                            respond("busy", HttpStatusCode.ServiceUnavailable)
+                            respond("busy", status = 503)
                         }
-                        request.url.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
                             body = "image-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/res/321.htm") -> textResponse(
+                        request.encodedPath.endsWith("/res/321.htm") -> textResponse(
                             body = "<html><body></body></html>",
                             contentType = "text/html; charset=UTF-8"
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
-                }
-            }
-        )
-        // Same automatic retry policy as the Android/iOS/JVM clients.
-        val client = HttpClient(engine) {
-            install(HttpRequestRetry) {
-                maxRetries = 2
-                delayMillis { 1L }
-                retryIf(maxRetries) { request, response ->
-                    shouldUseClientAutomaticRetry(
-                        method = request.method,
-                        higherLayerRetryManaged = request.attributes.getOrNull(HigherLayerRetryManaged) == true
-                    ) && response.status.value in 500..599
-                }
-            }
-        }
+        }.also { fakes += it }.http
         val service = ThreadSaveService(httpClient = client, fileSystem = InMemoryFileSystem())
 
         service.saveThread(
@@ -293,7 +270,7 @@ class ThreadSaveServiceTest {
             clearExistingOutput = false,
             reuseExistingMedia = true
         )
-        suspend fun save(client: io.ktor.client.HttpClient) = ThreadSaveService(httpClient = client, fileSystem = fileSystem)
+        suspend fun save(client: FutachaHttp) = ThreadSaveService(httpClient = client, fileSystem = fileSystem)
             .saveThread(
                 threadId = "458",
                 boardId = "b",
@@ -356,7 +333,7 @@ class ThreadSaveServiceTest {
     fun saveThread_seedsMediaFromAnotherGenerationWithoutDownloading() = runBlocking {
         val fileSystem = InMemoryFileSystem()
         val previous = "b_460_generation_old"
-        suspend fun save(client: io.ktor.client.HttpClient, options: ThreadSaveStorageOptions) =
+        suspend fun save(client: FutachaHttp, options: ThreadSaveStorageOptions) =
             ThreadSaveService(httpClient = client, fileSystem = fileSystem).saveThread(
                 threadId = "460",
                 boardId = "b",
@@ -595,21 +572,27 @@ class ThreadSaveServiceTest {
         assertEquals("b/thumb/1s.jpg", metadata.posts.single().localThumbnailPath)
     }
 
-    private fun createClient(): HttpClient {
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
+    private val fakes = mutableListOf<FakeHttp>()
+
+    @kotlin.test.AfterTest
+    fun closeFakes() { fakes.forEach { it.close() } }
+
+    private fun fake(handler: suspend FakeHttpScope.(FakeRequest) -> FakeResponse): FutachaHttp =
+        FakeHttp(HttpStack.OkHttp, handler = handler).also { fakes += it }.http
+
+    private fun createClient(): FutachaHttp {
+        val engine = fake { request ->
                     when {
-                        request.url.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
                             body = "thumb-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
                             body = "image-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/res/123.htm") ||
-                            request.url.encodedPath.endsWith("/res/456.htm") -> textResponse(
+                        request.encodedPath.endsWith("/res/123.htm") ||
+                            request.encodedPath.endsWith("/res/456.htm") -> textResponse(
                             body = """
                                 <html>
                                   <head>
@@ -627,37 +610,31 @@ class ThreadSaveServiceTest {
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
-                }
-            }
-        )
-        return HttpClient(engine)
+        }
+        return engine
     }
 
-    private fun createPartialFailureClient(): HttpClient {
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
+    private fun createPartialFailureClient(): FutachaHttp {
+        val engine = fake { request ->
                     when {
-                        request.url.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
                             body = "thumb-1".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
                             body = "image-1".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/thumb/2s.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/thumb/2s.jpg") -> binaryResponse(
                             body = "thumb-2".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/src/2.jpg") -> respond(
-                            content = "missing",
-                            status = HttpStatusCode.NotFound,
-                            headers = Headers.build {
-                                append(HttpHeaders.ContentType, "text/plain")
-                            }
+                        request.encodedPath.endsWith("/src/2.jpg") -> respond(
+                            body = "missing",
+                            status = 404,
+                            headers = mapOf("Content-Type" to "text/plain")
                         )
-                        request.url.encodedPath.endsWith("/res/789.htm") -> textResponse(
+                        request.encodedPath.endsWith("/res/789.htm") -> textResponse(
                             body = """
                                 <html>
                                   <body>
@@ -672,73 +649,55 @@ class ThreadSaveServiceTest {
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
-                }
-            }
-        )
-        return HttpClient(engine)
+        }
+        return engine
     }
 
-    private fun createRawHtmlFailingClient(): HttpClient {
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
+    private fun createRawHtmlFailingClient(): FutachaHttp {
+        val engine = fake { request ->
                     when {
-                        request.url.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
                             body = "thumb-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
                             body = "image-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/res/999.htm") -> respond(
-                            content = "server error",
-                            status = HttpStatusCode.InternalServerError,
-                            headers = Headers.build {
-                                append(HttpHeaders.ContentType, "text/plain")
-                            }
+                        request.encodedPath.endsWith("/res/999.htm") -> respond(
+                            body = "server error",
+                            status = 500,
+                            headers = mapOf("Content-Type" to "text/plain")
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
-                }
-            }
-        )
-        return HttpClient(engine)
+        }
+        return engine
     }
 
-    private fun createFailingClient(): HttpClient {
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
+    private fun createFailingClient(): FutachaHttp {
+        val engine = fake { request ->
                     error("Unexpected request: ${request.url}")
-                }
-            }
-        )
-        return HttpClient(engine)
+        }
+        return engine
     }
 
-    private fun MockRequestHandleScope.binaryResponse(
+    private fun FakeHttpScope.binaryResponse(
         body: ByteArray,
         contentType: String
-    ): HttpResponseData = respond(
-        content = body,
-        status = HttpStatusCode.OK,
-        headers = Headers.build {
-            append(HttpHeaders.ContentType, contentType)
-            append(HttpHeaders.ContentLength, body.size.toString())
-        }
+    ): FakeResponse = respond(
+        body = body,
+        status = 200,
+        headers = mapOf("Content-Type" to contentType, "Content-Length" to body.size.toString())
     )
 
-    private fun MockRequestHandleScope.textResponse(
+    private fun FakeHttpScope.textResponse(
         body: String,
         contentType: String
-    ): HttpResponseData = respond(
-        content = body,
-        status = HttpStatusCode.OK,
-        headers = Headers.build {
-            append(HttpHeaders.ContentType, contentType)
-            append(HttpHeaders.ContentLength, body.encodeToByteArray().size.toString())
-        }
+    ): FakeResponse = respond(
+        body = body,
+        status = 200,
+        headers = mapOf("Content-Type" to contentType, "Content-Length" to body.encodeToByteArray().size.toString())
     )
 
     private fun samplePost(

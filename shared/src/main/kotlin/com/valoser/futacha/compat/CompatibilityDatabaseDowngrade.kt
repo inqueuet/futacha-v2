@@ -49,6 +49,15 @@ fun compatDowngradeIncompatibilities(
             val expectedNames = expectedColumns.mapTo(mutableSetOf()) { it.name.lowercase() }
             expectedColumns.filter { it.name.lowercase() !in actualNames }
                 .forEach { add("missing column $table.${it.name}") }
+            // A column this build knows that became NOT NULL without a default (audit 34): this build's inserts may
+            // leave it out or write null, as its own schema allows.
+            val expectedByName = expectedColumns.associateBy { it.name.lowercase() }
+            actualColumns.forEach { column ->
+                val known = expectedByName[column.name.lowercase()] ?: return@forEach
+                val stricter = column.notNull && !column.hasDefault && !column.primaryKey &&
+                    (!known.notNull || known.hasDefault)
+                if (stricter) add("stricter column $table.${column.name}")
+            }
             // Inserts from this build leave unknown columns empty.
             actualColumns.filter {
                 it.name.lowercase() !in expectedNames && it.notNull && !it.hasDefault && !it.primaryKey
@@ -56,6 +65,13 @@ fun compatDowngradeIncompatibilities(
         }
     }
 }
+
+/**
+ * Whether a column's declared default (PRAGMA table_info's `dflt_value`) fills it on an insert that leaves it out.
+ * `DEFAULT NULL` is reported as the text NULL and fills nothing (audit 33), so a NOT NULL column with it is required.
+ */
+fun compatColumnHasUsableDefault(declaredDefault: String?): Boolean =
+    declaredDefault != null && !declaredDefault.trim().trim('(', ')').trim().equals("NULL", ignoreCase = true)
 
 fun SQLiteDatabase.compatSchemaColumns(): Map<String, List<CompatSchemaColumn>> {
     val tables = rawQuery(
@@ -74,7 +90,7 @@ fun SQLiteDatabase.compatSchemaColumns(): Map<String, List<CompatSchemaColumn>> 
                         CompatSchemaColumn(
                             name = cursor.getString(name),
                             notNull = cursor.getInt(notNull) != 0,
-                            hasDefault = !cursor.isNull(default),
+                            hasDefault = compatColumnHasUsableDefault(if (cursor.isNull(default)) null else cursor.getString(default)),
                             primaryKey = cursor.getInt(primaryKey) != 0
                         )
                     )
@@ -125,15 +141,27 @@ fun SQLiteDatabase.clearCompatAppliedSchemaVersionUpTo(version: Int) {
     }
 }
 
-/** Renames the database and its journal files so their data stays recoverable. */
+/**
+ * Renames the database and its journal files so their data stays recoverable. They move together or not at all
+ * (audit 32): the journals go first and the database last, and when one cannot be moved the ones already moved are
+ * put back, so a fresh database never opens beside the old one's WAL and the old database never loses its journal.
+ */
 fun setAsideIncompatibleCompatibilityDatabase(databaseFile: File, version: Int, nowMillis: Long): File {
     val target = File(databaseFile.parentFile, "${databaseFile.name}.newer-v$version-$nowMillis")
-    listOf("", "-wal", "-shm", "-journal").forEach { suffix ->
+    val moved = mutableListOf<Pair<File, File>>()
+    listOf("-wal", "-shm", "-journal", "").forEach { suffix ->
         val source = File(databaseFile.path + suffix)
-        if (source.exists()) {
-            val destination = File(target.path + suffix)
-            check(source.renameTo(destination)) { "Could not set aside ${source.name}" }
+        if (!source.exists()) return@forEach
+        val destination = File(target.path + suffix)
+        if (!destination.exists() && source.renameTo(destination)) {
+            moved += source to destination
+            return@forEach
         }
+        val restored = moved.asReversed().all { (original, aside) -> aside.renameTo(original) }
+        error(
+            if (restored) "Could not set aside ${source.name}; nothing was moved"
+            else "Could not set aside ${source.name}, and the files moved could not all be put back"
+        )
     }
     return target
 }

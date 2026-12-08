@@ -87,3 +87,65 @@ internal fun unseenRetainedCrashLines(retained: String, lastStoredLine: String?)
     val index = lines.lastIndexOf(lastStoredLine)
     return (if (index < 0) lines else lines.drop(index + 1)).joinToString("\n")
 }
+
+/**
+ * What a release build prints to logcat: warnings and errors only, with addresses cut down to their host
+ * (another app with READ_LOGS, or a bug report, could read the full text). Null when the line is not printed.
+ */
+/**
+ * The text `Log.e(tag, message, throwable)` would print (message, newline, stack trace), with the stack trace's
+ * addresses cut to their host in release builds: exception texts (a Ktor timeout's "[url=...]") carry full URLs.
+ */
+internal fun androidLogcatErrorText(printedMessage: String, stackTrace: String?, debuggable: Boolean): String = when {
+    stackTrace == null -> printedMessage
+    debuggable -> printedMessage + "\n" + stackTrace
+    else -> printedMessage + "\n" + redactLogUrls(stackTrace)
+}
+
+/** A logcat entry is cut at about 4 KB (logd's limit, in UTF-8 bytes); stay below it with room for the header. */
+internal const val LOGCAT_ENTRY_MAX_BYTES = 4_000
+
+/**
+ * [text] in logcat-sized entries, broken at line ends like Log.e(tag, msg, throwable) does, so a long stack trace
+ * keeps its root cause. A single line over the limit is broken inside the line. Joined with newlines, the pieces
+ * give back [text] except at those inner breaks.
+ */
+internal fun androidLogcatEntries(text: String, maxBytes: Int = LOGCAT_ENTRY_MAX_BYTES): List<String> {
+    fun bytes(value: String) = value.encodeToByteArray().size
+    val pieces = text.split('\n').flatMap { line ->
+        if (bytes(line) <= maxBytes) listOf(line)
+        else buildList {
+            val current = StringBuilder()
+            var currentBytes = 0
+            var index = 0
+            while (index < line.length) {
+                val codePointLength = if (line[index].isHighSurrogate() && index + 1 < line.length) 2 else 1
+                val unit = line.substring(index, index + codePointLength)
+                val unitBytes = bytes(unit)
+                if (currentBytes + unitBytes > maxBytes) { add(current.toString()); current.clear(); currentBytes = 0 }
+                current.append(unit); currentBytes += unitBytes
+                index += codePointLength
+            }
+            add(current.toString())
+        }
+    }
+    val entries = mutableListOf<String>()
+    val current = StringBuilder()
+    var currentBytes = -1
+    for (piece in pieces) {
+        val pieceBytes = bytes(piece)
+        if (currentBytes >= 0 && currentBytes + 1 + pieceBytes > maxBytes) {
+            entries += current.toString(); current.clear(); currentBytes = -1
+        }
+        if (currentBytes >= 0) { current.append('\n'); currentBytes += 1 }
+        current.append(piece); currentBytes = maxOf(currentBytes, 0) + pieceBytes
+    }
+    entries += current.toString()
+    return entries
+}
+
+internal fun androidLogcatMessage(level: String, message: String, debuggable: Boolean): String? = when {
+    debuggable -> message
+    level == "DEBUG" || level == "INFO" -> null
+    else -> redactLogUrls(message)
+}

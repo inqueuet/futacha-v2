@@ -681,8 +681,12 @@ internal object ThreadHtmlParserCore {
             return null
         }
         val hostStart = schemeEnd + 3
-        val slashIndex = url.indexOf('/', startIndex = hostStart)
-        return if (slashIndex == -1) url else url.substring(0, slashIndex)
+        // SEC-05 (Gemini 12-07 whole-code audit): the authority also ends at '?', '#' and '\' (a browser and the HTTP
+        // client read `https://evil.example?.2chan.net/` as evil.example), and a user-info part is not the host
+        // (`https://x.2chan.net:1@evil.example/`). No 2chan or archive address has either, so nothing they use changes.
+        val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#', '\\'), startIndex = hostStart).let { if (it == -1) url.length else it }
+        val authority = url.substring(hostStart, authorityEnd).substringAfterLast('@')
+        return url.substring(0, hostStart) + authority
     }
 
     private fun buildThreadReferenceConfig(

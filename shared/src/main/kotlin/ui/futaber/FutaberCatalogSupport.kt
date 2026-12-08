@@ -211,7 +211,9 @@ internal data class FutaberCatalogFetchKey(
     val refreshTick: Int,
     val refreshSignal: Int,
     /** The words of "監視" (empty for the other orders): changing them fetches again (audit L23). */
-    val watchWords: List<String> = emptyList()
+    val watchWords: List<String> = emptyList(),
+    /** 「取得するスレッド数」: changing it fetches again at once, not after the 5-minute reuse (audit2 S12B-01). */
+    val threadCount: Int? = null
 )
 
 /** How long the catalog kept while a thread was open counts as current when coming back (no refetch, no spinner). */

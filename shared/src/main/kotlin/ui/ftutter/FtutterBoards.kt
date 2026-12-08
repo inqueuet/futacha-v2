@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,7 +33,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.foundation.clickable
@@ -56,11 +57,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.board.buildAddBoardValidationState
 import com.valoser.futacha.shared.ui.futaber.futaberDefaultBoardName
 import com.valoser.futacha.shared.util.TextEncoding
-import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
-import io.ktor.http.contentType
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -134,7 +131,7 @@ internal fun ftutterBoardNameFromPage(html: String, boardUrl: String): String? {
  * ページを読めない時（404 等の失敗・通信の失敗）は null：原作は読み込みの後にその板を足さない（H10）。
  */
 internal suspend fun fetchFtutterBoardName(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     boardUrl: String,
     aimogeBoards: (suspend () -> List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>)? = null
 ): String? {
@@ -144,9 +141,14 @@ internal suspend fun fetchFtutterBoardName(
     val fallback = futaberDefaultBoardName(boardUrl)
     val client = httpClient ?: return fallback
     return try {
-        val response = readResponseBody { client.get(ftutterBoardBaseUrl(boardUrl) + "futaba.htm") }
-        if (!response.status.isSuccess()) return null
-        val html = TextEncoding.decodeToString(readResponseBody { response.bodyAsBytes() }, response.contentType()?.toString())
+        // Streamed with a size limit: get() buffered the whole page first, however large.
+        val html = readResponseBody {
+            client.get(ftutterBoardBaseUrl(boardUrl) + "futaba.htm") { response ->
+                if (!response.isSuccess) return@get null
+                val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, FTUTTER_BOARD_PAGE_MAX_BYTES)
+                TextEncoding.decodeToString(bytes, response.headers[com.valoser.futacha.shared.network.web.HttpHeaders.ContentType])
+            }
+        } ?: return null
         ftutterBoardNameFromPage(html, boardUrl) ?: fallback
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -166,12 +168,7 @@ internal suspend fun fetchFtutterAimogeBoardName(
     val canonical = com.valoser.futacha.shared.compat.aimogeBoardOnlyShapeOf(boardUrl) ?: return null
     val slug = canonical.removeSuffix("/").substringAfterLast('/')
     val list = try {
-        if (aimogeBoards != null) aimogeBoards() else {
-            val repository = com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository.owningClient({
-                com.valoser.futacha.shared.network.aimoge.createAimogeHttpClient(appVersion = "")
-            })
-            try { repository.boards() } finally { repository.close() }
-        }
+        if (aimogeBoards != null) aimogeBoards() else com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
@@ -209,7 +206,7 @@ internal fun FtutterDividerCard(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun FtutterBoardListScreen(
     boards: List<BoardSummary>,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     onOpenBoard: (BoardSummary) -> Unit,
     onOpenSettings: () -> Unit,
     onEditBoards: ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
@@ -217,7 +214,6 @@ internal fun FtutterBoardListScreen(
     onOpenUrl: (String) -> Unit,
     onNotice: (String) -> Unit,
     boardsFromBottom: Boolean = false,
-    legacy: Boolean = true,
     onOpenAimogeCalendar: (() -> Unit)? = null,
     onOpenMix: (() -> Unit)? = null
 ) {
@@ -241,16 +237,16 @@ internal fun FtutterBoardListScreen(
             verticalArrangement = if (boardsFromBottom) androidx.compose.foundation.layout.Arrangement.Bottom else androidx.compose.foundation.layout.Arrangement.Top) {
             item(key = "favorites-header") { FtutterDividerCard("お気に入り") }
             items(favorites, key = { "fav-" + it.id }) { board ->
-                FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up }, legacy)
+                FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up })
             }
             item(key = "others-header") { FtutterDividerCard("2chan.net") }
             items(others, key = { "other-" + it.id }) { board ->
-                FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up }, legacy)
+                FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up })
             }
             if (aimogeOthers.isNotEmpty()) {
                 item(key = "aimoge-header") { FtutterDividerCard(FTUTTER_AIMOGE_SECTION) }
                 items(aimogeOthers, key = { "aimoge-" + it.id }) { board ->
-                    FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up }, legacy)
+                    FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up })
                 }
             }
             if (onOpenMix != null) {
@@ -301,11 +297,10 @@ internal fun FtutterBoardListScreen(
                 adding = false
             },
             onBulkAdd = onBulkAdd,
-            onNotice = onNotice,
-            legacy = legacy
+            onNotice = onNotice
         )
     }
-    if (!legacy) menuFor?.let { board ->
+    menuFor?.let { board ->
         // 原作の長押し：題も「閉じる」も無い、黒い文字の2行。
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { menuFor = null },
@@ -321,24 +316,6 @@ internal fun FtutterBoardListScreen(
                 }
             },
             confirmButton = {}
-        ) }
-    }
-    if (legacy) menuFor?.let { board ->
-        FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { menuFor = null },
-            title = { Text(board.name) },
-            text = {
-                Column {
-                    TextButton(onClick = { menuFor = null; onOpenUrl(ftutterBoardBaseUrl(board.url) + "futaba.htm") }, modifier = Modifier.fillMaxWidth()) {
-                        Text("ブラウザで開く", modifier = Modifier.fillMaxWidth())
-                    }
-                    TextButton(onClick = { menuFor = null; confirmDelete = board }, modifier = Modifier.fillMaxWidth().testTag("ftutter-board-delete")) {
-                        Text("削除", modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { menuFor = null }) { Text("閉じる") } }
         ) }
     }
     // 原作は確認なしで消す。誤操作で板を失わないよう確認を挟む（原作との差）。
@@ -404,13 +381,12 @@ private fun FtutterBoardRow(
     onOpenBoard: (BoardSummary) -> Unit,
     onEditBoards: ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
     onMenu: (BoardSummary) -> Unit,
-    onMoveToEnd: (BoardSummary, Boolean) -> Unit,
-    legacy: Boolean = true
+    onMoveToEnd: (BoardSummary, Boolean) -> Unit
 ) {
     val colors = LocalFtutterColors.current
     Row(
         Modifier.fillMaxWidth()
-            .then(if (legacy) Modifier else Modifier.heightIn(min = 72.dp))
+            .heightIn(min = 72.dp)
             .combinedClickable(onClick = { onOpenBoard(board) }, onLongClick = { onMenu(board) })
             .padding(vertical = 4.dp)
             .testTag("ftutter-board-row"),
@@ -423,13 +399,13 @@ private fun FtutterBoardRow(
             Icon(
                 if (board.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                 contentDescription = if (board.pinned) "お気に入りから外す" else "お気に入りに追加",
-                tint = if (!legacy && board.pinned) FtutterStarYellow else colors.text
+                tint = if (board.pinned) FtutterStarYellow else colors.text
             )
         }
-        Column(Modifier.weight(1f).padding(start = if (legacy) 4.dp else 16.dp), verticalArrangement = Arrangement.Center) {
-            Text(board.name, color = colors.text, fontSize = if (legacy) 16.sp else 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.Center) {
+            Text(board.name, color = colors.text, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (showUrl) {
-                Text(ftutterBoardBaseUrl(board.url), color = colors.headerText, fontSize = if (legacy) 12.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(ftutterBoardBaseUrl(board.url), color = colors.headerText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         FtutterLongPressIcon(
@@ -464,12 +440,11 @@ internal fun FtutterLongPressIcon(
 @Composable
 internal fun FtutterAddBoardDialog(
     existing: List<BoardSummary>,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     onDismiss: () -> Unit,
     onAdd: (BoardSummary) -> Unit,
     onBulkAdd: (suspend () -> Result<Int>)?,
     onNotice: (String) -> Unit,
-    legacy: Boolean = true,
     loadAimogeBoards: (suspend () -> List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>)? = null
 ) {
     var input by remember { mutableStateOf("") }
@@ -488,7 +463,7 @@ internal fun FtutterAddBoardDialog(
         title = { Text("板追加") },
         text = {
             Column {
-                if (!legacy) TextField(
+                TextField(
                     value = input,
                     onValueChange = { input = it; error = null },
                     placeholder = { Text("板または掲示板のURL") },
@@ -502,14 +477,6 @@ internal fun FtutterAddBoardDialog(
                     },
                     colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, errorContainerColor = Color.Transparent),
                     modifier = Modifier.fillMaxWidth().testTag("ftutter-add-board-input")
-                ) else OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it; error = null },
-                    placeholder = { Text("板または掲示板のURL") },
-                    singleLine = true,
-                    isError = error != null,
-                    supportingText = error?.let { message -> { Text(message) } },
-                    modifier = Modifier.fillMaxWidth().testTag("ftutter-add-board-input")
                 )
                 if (busy || aimogeAdder.busy) CircularProgressIndicator(Modifier.padding(top = 8.dp).size(24.dp))
             }
@@ -519,13 +486,13 @@ internal fun FtutterAddBoardDialog(
                 enabled = !busy && !aimogeAdder.busy,
                 onClick = {
                     // M62：原作は空なら黙って閉じ、形式が違えば閉じてトーストで知らせる。
-                    if (!legacy && input.isBlank()) {
+                    if (input.isBlank()) {
                         onDismiss()
                         return@TextButton
                     }
                     when (val kind = classifyFtutterBoardInput(input, existing)) {
                         FtutterBoardInput.AimogeBoards -> aimogeAdder.selectBoards()
-                        is FtutterBoardInput.Invalid -> if (legacy) error = kind.message else { onNotice(kind.message); onDismiss() }
+                        is FtutterBoardInput.Invalid -> { onNotice(kind.message); onDismiss() }
                         FtutterBoardInput.AllBoards -> {
                             val bulk = onBulkAdd
                             if (bulk == null) {
@@ -566,8 +533,11 @@ internal fun FtutterAddBoardDialog(
                     }
                 },
                 modifier = Modifier.testTag("ftutter-add-board-ok")
-            ) { Text(if (legacy) "追加" else "OK") }
+            ) { Text("OK") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("キャンセル") } }
     ) }
 }
+
+/** The board's front page is only read for its name; a larger answer is refused. */
+private const val FTUTTER_BOARD_PAGE_MAX_BYTES = 2 * 1024 * 1024

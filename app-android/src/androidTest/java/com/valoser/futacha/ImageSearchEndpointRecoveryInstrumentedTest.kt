@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -14,9 +16,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.ui.board.searchThreadImage
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -95,14 +94,14 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
         rule.onNodeWithText("保存").performClick()
         rule.waitUntil { runBlocking { store.preferences.first() }[COMPAT_ASCII2D_ENDPOINT_KEY] == corrected }
         var requested: String? = null
-        val client = HttpClient(MockEngine { request ->
-            requested = request.url.toString()
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requested = request.url
             respond("<a href=\"https://ascii2d.net/search/color/fixture\">result</a>")
-        })
+        }
         try {
             val preferences = runBlocking { store.preferences.first() }
             assertTrue(isCompatAscii2dRegistered(preferences))
-            val result = runBlocking { searchThreadImage(client, "https://may.2chan.net/b/src/fixture.png",
+            val result = runBlocking { searchThreadImage(client?.http, "https://may.2chan.net/b/src/fixture.png",
                 CompatImageSearchTarget.ASCII2D_URL, compatAscii2dEndpoint(preferences)) }
             assertTrue(result.toString(), result.isSuccess)
             assertEquals(corrected, requested)

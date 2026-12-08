@@ -5,24 +5,20 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * L-B10: what the screens leave to the system. iOS's edge swipe closes neither the board list (S27) nor the manage
- * panel (G36) — Android's Back still does both (look plan §1.6) — and the catalog's menus are futaber's popovers (V29),
+ * L-B10: what the screens leave to the system. Android's Back closes the board list (S27) and the manage panel (G36)
+ * (look plan §1.6), and the catalog's menus are futaber's popovers (V29),
  * not Material's drop-down menu. The panel's dates are this mode's own form (V35), the shared one stays as it is.
  */
 class FutaberPanelDrawerSourceTest {
     private fun source(name: String) = File("src/main/kotlin/ui/futaber/$name").readText()
 
     @Test
-    fun iosEdgeSwipesLeaveTheBoardListAndThePanelOpenAndAndroidBackStillClosesThem() {
+    fun androidBackClosesTheBoardListAndThePanel() {
         val app = source("FutaberApp.kt")
-        assertTrue("if (drawerOpen) PlatformBackHandler(enabled = true, iosEdgeGestureEnabled = false) { drawerOpen = false }" in app)
+        assertTrue("if (drawerOpen) BackHandler(enabled = true) { drawerOpen = false }" in app)
         val panel = source("FutaberManagePanel.kt")
-        assertTrue("FutaberBackHandler(onBack = onClose, iosEdgeGestureEnabled = false)" in panel)
-        assertTrue("PlatformBackHandler(onBack = onClose)" !in panel)
-        // The edge flag is iOS's only: the Android Back callback is registered whatever it is.
-        val android = File("src/main/kotlin/ui/util").walkTopDown().filter { it.isFile && it.name.startsWith("PlatformBackHandler") }
-            .map { it.readText() }.joinToString("\n")
-        assertTrue("BackHandler" in android && "iosEdgeGestureEnabled" in android, "the Android handler takes the flag and ignores it")
+        assertTrue("FutaberBackHandler(onBack = onClose)" in panel)
+        assertTrue(!Regex("(?<!Futaber)BackHandler\\(onBack = onClose\\)").containsMatchIn(panel))
     }
 
     @Test

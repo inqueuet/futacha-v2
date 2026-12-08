@@ -91,7 +91,7 @@ internal data class MosaicRegion(
         val trackedTime = trajectory?.takeIf { timeUs in it.firstTimeUs..it.lastTimeUs }?.let { it.timeAt(it.indexAt(timeUs)) }
         val found = keyframes.binarySearchBy(trackedTime ?: timeUs) { it.timeUs }
         if (found >= 0) return keyframes[found].bounds
-        if (trackedTime != null) return trajectory!!.boundsAt(trackedTime)
+        if (trackedTime != null) return trajectory.boundsAt(trackedTime)
         val insertion = -found - 1
         val next = if (insertion == keyframes.size) -1 else insertion
         if (next == 0) return keyframes.first().bounds

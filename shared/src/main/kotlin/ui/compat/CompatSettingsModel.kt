@@ -137,7 +137,6 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -234,7 +233,6 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.CompatibilityCacheLocation
 import com.valoser.futacha.shared.ui.image.getPlatformCacheAvailableBytes
 import com.valoser.futacha.shared.ui.image.isPlatformRemovableCacheAvailable
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.FileSystem
@@ -242,7 +240,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -484,7 +482,7 @@ internal fun compatStorageDirectorySummary(preferenceKey: String, rawValue: Stri
     val defaultSummary = if (preferenceKey == "dummyDrawingDir") {
         "未設定時: 一時保存。残す場合は保存先を設定"
     } else {
-        if (com.valoser.futacha.shared.util.isDesktop()) "未設定時：アプリのデータ保存先" else if (com.valoser.futacha.shared.util.isAndroid()) "未設定時：保存時にフォルダを選択" else "未設定時：ファイル > このiPhone内 > futacha"
+        "未設定時：保存時にフォルダを選択"
     }
     val raw = rawValue?.trim().orEmpty()
     if (raw.isBlank()) return defaultSummary
@@ -930,7 +928,7 @@ internal fun String.compatSettingsEntries(): List<CompatSettingEntry> = when (th
         CompatSettingEntry("画像ビューアのダブルタップで拡大", "OFF", preferenceKey = COMPAT_VIEWER_DOUBLE_TAP_ZOOM_KEY)
     )
     "storage" -> listOf(
-        CompatSettingEntry("保存ファイル", if (com.valoser.futacha.shared.util.isDesktop()) "未設定時：アプリのデータ保存先" else if (com.valoser.futacha.shared.util.isAndroid()) "未設定時：保存時にフォルダを選択" else "未設定時：ファイル > このiPhone内 > futacha", preferenceKey = "dummyDownloadDir"),
+        CompatSettingEntry("保存ファイル", "未設定時：保存時にフォルダを選択", preferenceKey = "dummyDownloadDir"),
         CompatSettingEntry("手書きファイル", "未設定時: 一時保存。残す場合は保存先を設定", preferenceKey = "dummyDrawingDir"),
         CompatSettingEntry("画像キャッシュ上限", "512MB", preferenceKey = "commonImageCache"),
         CompatSettingEntry("画像キャッシュの保存先", "端末ストレージ", preferenceKey = "dummyImageCacheLocation"),

@@ -238,6 +238,54 @@ internal suspend fun persistFutachaDraft(
  * One queue for every draft read and write, so a write handed over when a screen closes finishes before the screen
  * opened next reads the same record, and two writes of one draft never cross. The queue outlives the screens.
  */
+/**
+ * One enqueued draft write. When it was not kept (no tab / board yet, or a failure), the session forgets it was handed
+ * over, so the next edit or leaving the screen writes the same text again: after a failure the close used to see the
+ * same fields and skip the retry (audit 2026-12-08 G10).
+ */
+@Suppress("TooGenericExceptionCaught") // any write failure is told; a cancellation is rethrown
+internal suspend fun writeEnqueuedFutachaDraft(
+    session: FutachaDraftSession,
+    fields: FutachaDraftFields,
+    write: suspend () -> FutachaDraftWrite,
+    onFailure: (Throwable) -> Unit,
+) {
+    try {
+        // Typed before the screen made the tab: the next edit or leaving the screen tries again.
+        if (write() == FutachaDraftWrite.NoOwner && session.lastEnqueued == fields) session.lastEnqueued = null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        if (session.lastEnqueued == fields) session.lastEnqueued = null
+        onFailure(failure)
+    }
+}
+
+/**
+ * [typed] left in a form whose stored draft had not been read yet (the screen closed during the read): the stored draft
+ * is read again and [typed] merged with it as when the read finishes on screen, then written. A read that fails writes
+ * nothing, so the stored draft is not overwritten (audit 2026-12-08 G09).
+ */
+@Suppress("TooGenericExceptionCaught") // any read or write failure is told; a cancellation is rethrown
+internal suspend fun writeFutachaDraftTypedWhileLoading(
+    store: CompatibilityStore,
+    fileSystem: FileSystem?,
+    owner: FutachaDraftOwner,
+    session: FutachaDraftSession,
+    typed: FutachaDraftFields,
+    onFailure: (Throwable) -> Unit,
+) {
+    try {
+        val restored = loadFutachaDraft(store, fileSystem, owner, session)
+        val fields = restored?.let { mergeFutachaDraftFields(it.fields, typed) } ?: typed
+        val _ = persistFutachaDraft(store, fileSystem, owner, fields, session)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        onFailure(failure)
+    }
+}
+
 internal object FutachaDraftWriter {
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
     private val tasks = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -296,11 +344,14 @@ internal fun futachaReplyDraftFormBinding(
         isSubmitting = isSubmitting,
         read = {
             val draft = binding.currentState().draft
-            FutachaDraftFields(draft.name, draft.email, draft.subject, draft.comment, draft.imageData)
+            // SanitizedAttachment step 5 (design 3, 4-2): the picture kept is the restored one until the form took it.
+            FutachaDraftFields(draft.name, draft.email, draft.subject, draft.comment, draft.pendingInput ?: draft.imageData?.image)
         },
         isOpen = { binding.currentState().isVisible },
         restore = { stored ->
             val state = binding.currentState()
+            // Design 4-2 (d): the picture the form already processed stays as it is; any other one waits as the input.
+            val keepsProcessed = stored.image === state.draft.imageData?.image
             binding.setState(
                 state.copy(
                     draft = state.draft.copy(
@@ -308,7 +359,8 @@ internal fun futachaReplyDraftFormBinding(
                         email = state.draft.email.ifEmpty { stored.email },
                         subject = stored.subject,
                         comment = stored.comment,
-                        imageData = stored.image
+                        imageData = if (keepsProcessed) state.draft.imageData else null,
+                        pendingInput = if (keepsProcessed) null else stored.image
                     )
                 )
             )
@@ -318,16 +370,18 @@ internal fun futachaReplyDraftFormBinding(
 /** The new-thread form of the catalog (its draft and its picture are kept apart by the screen). */
 internal fun futachaCreateThreadDraftFormBinding(
     currentDraft: () -> CreateThreadDraft,
-    currentImage: () -> ImageData?,
+    currentImage: () -> com.valoser.futacha.shared.util.SanitizedAttachment?,
+    currentPendingImage: () -> ImageData?,
     setDraft: (CreateThreadDraft) -> Unit,
-    setImage: (ImageData?) -> Unit,
+    setImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
+    setPendingImage: (ImageData?) -> Unit,
     isOpen: () -> Boolean,
     isSubmitting: () -> Boolean = { false }
 ): FutachaDraftFormBinding = FutachaDraftFormBinding(
     isSubmitting = isSubmitting,
     read = {
         val draft = currentDraft()
-        FutachaDraftFields(draft.name, draft.email, draft.title, draft.comment, currentImage())
+        FutachaDraftFields(draft.name, draft.email, draft.title, draft.comment, currentPendingImage() ?: currentImage()?.image)
     },
     isOpen = isOpen,
     restore = { stored ->
@@ -340,7 +394,13 @@ internal fun futachaCreateThreadDraftFormBinding(
                 comment = stored.comment
             )
         )
-        setImage(stored.image)
+        // Design 4-2 (d), as the reply form.
+        if (stored.image !== currentImage()?.image) {
+            setImage(null)
+            setPendingImage(stored.image)
+        } else {
+            setPendingImage(null)
+        }
     }
 )
 
@@ -367,16 +427,7 @@ internal fun FutachaDraftPersistenceEffect(
         if (!session.loaded || fields == session.lastEnqueued) return
         session.lastEnqueued = fields
         FutachaDraftWriter.enqueue {
-            try {
-                if (persistFutachaDraft(store, fileSystem, owner, fields, session) == FutachaDraftWrite.NoOwner &&
-                    session.lastEnqueued == fields
-                ) {
-                    // Typed before the screen made the tab: the next edit or leaving the screen tries again.
-                    session.lastEnqueued = null
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
+            writeEnqueuedFutachaDraft(session, fields, write = { persistFutachaDraft(store, fileSystem, owner, fields, session) }) { failure ->
                 Logger.e(FUTACHA_DRAFT_TAG, "Failed to keep the draft", failure)
                 latestMessage("下書きを保存できませんでした")
             }
@@ -430,7 +481,20 @@ internal fun FutachaDraftPersistenceEffect(
     }
     DisposableEffect(owner, store) {
         onDispose {
-            if (latestEnabled && session.loaded && !formOfOwner.isSubmitting()) enqueueWrite(formOfOwner.read())
+            if (latestEnabled && session.loaded && !formOfOwner.isSubmitting()) {
+                enqueueWrite(formOfOwner.read())
+            } else if (latestEnabled && !session.loaded && !formOfOwner.isSubmitting()) {
+                // Left while the stored draft was still being read: what was typed is merged with it and written after
+                // that read, in the same queue (audit 2026-12-08 G09: it used to be dropped).
+                val typed = formOfOwner.read()
+                if (typed.hasDraftContent()) {
+                    FutachaDraftWriter.enqueue {
+                        writeFutachaDraftTypedWhileLoading(store, fileSystem, owner, session, typed) { failure ->
+                            Logger.e(FUTACHA_DRAFT_TAG, "Failed to keep the draft typed while it was read", failure)
+                        }
+                    }
+                }
+            }
             session.loaded = false
         }
     }

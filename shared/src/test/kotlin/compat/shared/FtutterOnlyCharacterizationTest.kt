@@ -44,7 +44,7 @@ import kotlin.test.assertTrue
  * is a promise the batches sharing the data keep. Its tabs, protection, posts read, drafts and NG list are its own
  * settings rows (`compat.ftutter.*`), keyed by the thread's address; the history is AppState's.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)open 
 class FtutterOnlyCharacterizationTest {
     private fun url(threadId: String) = SharedKeys.thread(may, threadId).ftutterThreadUrl
 

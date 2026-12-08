@@ -1,16 +1,9 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.toByteArray
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.formUrlEncode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.web.formUrlEncode
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,7 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Regression tests for the 2026-10-07 audit fixes in the network layer (MockEngine only). */
+/** Regression tests for the 2026-10-07 audit fixes in the network layer (in-process fake only). */
 class AuditFixesPostingTest {
     private fun form(threadId: String = "123", chrenc: String = "文字"): String = """
         <form id="fm"><input name="resto" value="$threadId"><input name="mode" value="regist"><input name="chrenc" value="$chrenc">
@@ -42,16 +35,16 @@ class AuditFixesPostingTest {
     @Test
     fun postWithoutPostingBrowserSendsLegacyEnvironmentInsteadOfJsOff() = runBlocking {
         var wire = ""
-        val client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Get) {
-                respond(form(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "GET") {
+                respond(form(), status = 200, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
             } else {
-                wire = (request.body as OutgoingContent).toByteArray().decodeToString()
-                respond("""{"status":"ok","thisno":124}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                wire = request.bodyText
+                respond("""{"status":"ok","thisno":124}""", status = 200, headers = mapOf("Content-Type" to "application/json"))
             }
-        })
+        }
         try {
-            HttpBoardApi(client).replyToThread("https://img.2chan.net/b/", "123", "", "", "", "draft", "key", null, null, true)
+            HttpBoardApi(fake.http).replyToThread("https://img.2chan.net/b/", "123", "", "", "", "draft", "key", null, true)
             assertEquals("on", field(wire, "js"))
             assertEquals("1080x1920x24", field(wire, "scsz"))
             assertEquals("123", field(wire, "ptua"))
@@ -59,7 +52,7 @@ class AuditFixesPostingTest {
             assertEquals("", field(wire, "pthd"))
             assertNotNull(field(wire, "pthc")?.toLongOrNull())
             assertEquals("server-hash", field(wire, "hash"))
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 
     @Test
@@ -76,9 +69,9 @@ class AuditFixesPostingTest {
 
     @Test
     fun nullResultFromThePostingBrowserBecomesAClearMessage() = runBlocking {
-        val client = HttpClient(MockEngine {
-            respond("// script", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/javascript"))
-        })
+        val fake = FakeHttp(HttpStack.OkHttp) {
+            respond("// script", status = 200, headers = mapOf("Content-Type" to "application/javascript"))
+        }
         val browser = object : PostingBrowser {
             override suspend fun userAgent() = "ua"
             override suspend fun evaluate(pageUrl: String, html: String, script: String) = "null"
@@ -86,29 +79,29 @@ class AuditFixesPostingTest {
         try {
             val error = assertFailsWith<NetworkException> {
                 prepareOfficialPostingEnvironment(
-                    client, browser, "https://img.2chan.net/b/futaba.htm",
+                    fake.http, browser, "https://img.2chan.net/b/futaba.htm",
                     HttpBoardApiPostingConfig(HttpBoardApiPostEncoding.SHIFT_JIS, "Shift_JIS"), "ua"
                 )
             }
             assertTrue(error.message.orEmpty().contains("投稿の準備に失敗"))
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 
     // ---- 5: the deletion key is sent in the board's charset, like the posting form ----
 
-    private suspend fun deleteBody(password: String, getStatus: HttpStatusCode = HttpStatusCode.OK): String {
+    private suspend fun deleteBody(password: String, getStatus: Int = 200): String {
         var body = ""
-        val client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Get) {
-                respond(form(), getStatus, headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "GET") {
+                respond(form(), status = getStatus, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
             } else {
-                body = (request.body as OutgoingContent).toByteArray().decodeToString()
-                respond("ok", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
+                body = request.bodyText
+                respond("ok", status = 200, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
             }
-        })
+        }
         try {
-            HttpBoardApi(client).deleteByUser("https://img.2chan.net/b/", "123", "321", password, imageOnly = false)
-        } finally { client.close() }
+            HttpBoardApi(fake.http).deleteByUser("https://img.2chan.net/b/", "123", "321", password, imageOnly = false)
+        } finally { fake.close() }
         return body
     }
 
@@ -123,7 +116,7 @@ class AuditFixesPostingTest {
 
     @Test
     fun nonAsciiDeletionKeyFallsBackToShiftJisWhenTheFormCannotBeFetched() = runBlocking {
-        val body = deleteBody("あ1", getStatus = HttpStatusCode.NotFound)
+        val body = deleteBody("あ1", getStatus = 404)
         assertTrue(body.contains("pwd=%82%A01"), body)
     }
 

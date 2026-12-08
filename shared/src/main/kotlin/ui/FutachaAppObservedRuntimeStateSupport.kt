@@ -69,7 +69,6 @@ internal data class FutachaObservedRuntimeState(
     val isThreadSummaryModeEnabled: Boolean,
     val isAiPostFilterEnabled: Boolean,
     val isAiCommandEnabled: Boolean,
-    val isTelemetryCollectionEnabled: Boolean,
     val appLockPasswordHash: String?,
     val aiAvailability: AiAvailability,
     val manualSaveDirectory: String,
@@ -99,7 +98,7 @@ internal fun rememberFutachaObservedRuntimeState(
     history: List<ThreadHistoryEntry>,
     versionChecker: VersionChecker?,
     fileSystem: FileSystem?,
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     isThreadScreenVisible: Boolean,
     initialThemeMode: ThemeMode,
     initialThemePalette: ThemePalette
@@ -127,10 +126,6 @@ internal fun rememberFutachaObservedRuntimeState(
     val isThreadSummaryModeEnabled by stateStore.isThreadSummaryModeEnabled.collectAsState(initial = false)
     val isAiPostFilterEnabled by stateStore.isAiPostFilterEnabled.collectAsState(initial = false)
     val isAiCommandEnabled by stateStore.isAiCommandEnabled.collectAsState(initial = false)
-    // Fail closed until the persisted preference arrives. Platform manifests
-    // also disable automatic SDK collection, so startup can never briefly
-    // re-enable telemetry before an existing OFF value is restored.
-    val isTelemetryCollectionEnabled by stateStore.isTelemetryCollectionEnabled.collectAsState(initial = false)
     val appLockPasswordHash by stateStore.appLockPasswordHash.collectAsState(initial = null)
     val aiService = rememberSelectedAiService(platformContext)
     val shouldContinuouslyRefreshAiAvailability = shouldContinuouslyRefreshFutachaAiAvailability(
@@ -279,7 +274,6 @@ internal fun rememberFutachaObservedRuntimeState(
         isThreadSummaryModeEnabled,
         isAiPostFilterEnabled,
         isAiCommandEnabled,
-        isTelemetryCollectionEnabled,
         appLockPasswordHash,
         aiAvailability,
         manualSaveDirectory,
@@ -313,7 +307,6 @@ internal fun rememberFutachaObservedRuntimeState(
             isThreadSummaryModeEnabled = isThreadSummaryModeEnabled,
             isAiPostFilterEnabled = isAiPostFilterEnabled && ALPHA_AI_POST_FILTER_ENABLED,
             isAiCommandEnabled = isAiCommandEnabled && ALPHA_AI_COMMAND_ENABLED,
-            isTelemetryCollectionEnabled = isTelemetryCollectionEnabled,
             appLockPasswordHash = appLockPasswordHash,
             aiAvailability = aiAvailability,
             manualSaveDirectory = manualSaveDirectory,

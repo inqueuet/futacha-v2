@@ -57,9 +57,12 @@ internal class RoutedAiService(
             isExternalService = isExternalService,
             summaryProviderLabel = a.providerLabel,
             moderationProviderLabel = moderationLabel,
-            externalSummary = externalSummary, externalModeration = externalModeration
+            externalSummary = externalSummary, externalModeration = externalModeration,
+            isModelDownloadable = a.isModelDownloadable || b.isModelDownloadable
         )
     }
+    /** The device model behind the summary (always the device AI); the moderation side shares it. */
+    override fun downloadModel() = summary.downloadModel()
     override suspend fun summaryAvailability(): AiAvailability {
         val a = availabilityOf(summary)
         val available = a.isAvailable && a.supportsThreadSummary

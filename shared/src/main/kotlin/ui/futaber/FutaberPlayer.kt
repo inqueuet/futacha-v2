@@ -82,7 +82,9 @@ internal fun FutaberPlayerWindow(startUrl: String, onClose: () -> Unit, modifier
             CompatReverseImageSearchWebView(
                 initialUrl = startUrl, initialHtml = null, baseUrl = null, initialCookies = emptyList(),
                 navigationCommand = command, modifier = Modifier.fillMaxWidth().fillMaxHeight().testTag("futaber-player-web"),
-                onStateChanged = { state = it }, onLinkLongPressed = {}, onCookiesChanged = { _, _ -> }
+                onStateChanged = { state = it }, onLinkLongPressed = {}, onCookiesChanged = { _, _ -> },
+                // Not under the app lock (audit2 S13-01); the background pause is the WebView's own.
+                paused = !com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
             )
         }
         Row(

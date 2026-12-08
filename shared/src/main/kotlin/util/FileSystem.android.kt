@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import androidx.core.net.toUri
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -42,6 +43,9 @@ class SaveProviderTimeoutException(message: String, cause: Throwable? = null) : 
 class AndroidFileSystem(
     private val context: Context
 ) : FileSystem {
+
+    /** 12-S2: the application context, for the user's database the auto-save index lives in (SavedThreadIndexRouting). */
+    internal val appContext: Context get() = context.applicationContext
 
     // FIX: 安全性チェックのための定数
     companion object {
@@ -178,8 +182,9 @@ class AndroidFileSystem(
                 }
             }
             // A hard link taken over from another save generation (linkOrCopy) must not be
-            // truncated in place, which would also damage the other generation (G4-6).
-            runCatching { java.nio.file.Files.deleteIfExists(file.toPath()) }
+            // truncated in place, which would also damage the other generation (G4-6). If it cannot
+            // be removed, the write stops here instead of truncating the shared contents (audit 15).
+            java.nio.file.Files.deleteIfExists(file.toPath())
             FileOutputStream(file, false).use { output ->
                 var totalWritten = 0L
                 val sink = object : FileWriteSink {
@@ -236,7 +241,7 @@ class AndroidFileSystem(
             runSuspendCatchingPreservingCancellation {
                 validatePath(path, "path")
                 val input = runInterruptible {
-                    if (path.startsWith("content://")) context.contentResolver.openInputStream(Uri.parse(path))
+                    if (path.startsWith("content://")) context.contentResolver.openInputStream(path.toUri())
                     else File(resolveAbsolutePath(path)).inputStream()
                 } ?: error("保存元のファイルを開けませんでした")
                 input.use {
@@ -250,6 +255,16 @@ class AndroidFileSystem(
                 }
             }
         }
+
+    override suspend fun <T> readByteStream(
+        base: SaveLocation,
+        relativePath: String,
+        block: suspend (FileReadSource) -> T
+    ): Result<T> {
+        // A file path for a folder location, a document URI for a picked tree: both are streamed by the reader above.
+        val source = resolveSavedFile(base, relativePath).getOrElse { return Result.failure(it) }
+        return readByteStream(source, block)
+    }
 
     override suspend fun readString(path: String): Result<String> {
         return readBytes(path).mapCatching { bytes ->
@@ -368,6 +383,10 @@ class AndroidFileSystem(
     override suspend fun getFileSize(path: String): Long = withContext(Dispatchers.IO) {
         val file = File(resolveAbsolutePath(path))
         if (file.exists()) file.length() else 0L
+    }
+
+    override suspend fun lastModifiedMillis(path: String): Long? = withContext(Dispatchers.IO) {
+        File(resolveAbsolutePath(path)).takeIf { it.isFile }?.lastModified()?.takeIf { it > 0L }
     }
 
     override suspend fun listFiles(directory: String): List<String> = withContext(Dispatchers.IO) {
@@ -496,7 +515,7 @@ class AndroidFileSystem(
         base: SaveLocation.TreeUri,
         requireWrite: Boolean = false
     ): DocumentFile {
-        val treeUri = Uri.parse(base.uri)
+        val treeUri = base.uri.toUri()
         val baseDir = DocumentFile.fromTreeUri(context, treeUri)
             ?: throw PermissionRevokedException(
                 "Cannot resolve tree URI: ${base.uri}. Please select the folder again."
@@ -986,7 +1005,9 @@ class AndroidFileSystem(
             is SaveLocation.Path -> runFsCatching { resolveSaveLocationPath(base.path, relativePath) }
             is SaveLocation.TreeUri -> runTreeUriCatching(base) { directory ->
                 val (parent, name) = resolveTreeParentDirectory(directory, relativePath, false)
-                (parent.findFile(name) ?: error("保存したファイルが見つかりません")).uri.toString()
+                // Inside a save batch the shared listing answers (11-1): since audit 25 streams every file of a ZIP
+                // through here, findFile listed the folder again for each one (1077 provider queries for 42 files).
+                (findTreeChild(parent, name) ?: error("保存したファイルが見つかりません")).uri.toString()
             }
             is SaveLocation.Bookmark -> Result.failure(IllegalArgumentException("Unsupported bookmark"))
         }
@@ -1368,6 +1389,12 @@ class AndroidFileSystem(
             }
         }
 
+        // Pictures picked several at once wait in their own folder under names the scan above does not take; a pick the
+        // process ended left them there, before their location strip, until the next multiple pick (audit 2026-12-08 G23).
+        deletedCount += runCatching {
+            PickedPicture.sweep(File(context.cacheDir, PICKED_PICTURES_DIRECTORY), nowMillis = now)
+        }.getOrDefault(0)
+
         if (deletedCount > 0) {
             Logger.i("AndroidFileSystem", "Cleaned up $deletedCount temp files")
         }
@@ -1448,8 +1475,8 @@ class AndroidFileSystem(
 /**
  * プラットフォーム固有のFileSystem実装を取得
  */
-fun createFileSystem(platformContext: Any? = null): FileSystem {
-    require(platformContext is Context) { "Android requires Context" }
+fun createFileSystem(platformContext: Context? = null): FileSystem {
+    require(platformContext != null) { "Android requires Context" }
     return AndroidFileSystem(platformContext.applicationContext)
 }
 

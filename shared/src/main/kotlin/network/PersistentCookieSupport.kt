@@ -2,7 +2,7 @@
 
 package com.valoser.futacha.shared.network
 
-import io.ktor.http.Cookie
+import com.valoser.futacha.shared.network.web.Cookie
 import com.valoser.futacha.shared.util.saturatingEpochAdd
 import kotlin.time.Duration.Companion.seconds
 
@@ -149,8 +149,9 @@ internal fun isPersistentCookieNameAllowed(name: String): Boolean {
 
 internal fun isPersistentCookieValueAllowed(value: String): Boolean {
     if (value.length > MAX_COOKIE_VALUE_LENGTH) return false
-    if (value.any { it == '\u0000' || it == '\r' || it == '\n' }) return false
-    return true
+    // SEC-01: only what OkHttp sends in a request header (tab and visible ASCII); a control or non-ASCII character,
+    // also one a URI-encoded value decodes to, would make every request to the cookie's host throw.
+    return value.all { it == '\t' || it in ' '..'~' }
 }
 
 internal fun isStoredPersistentCookieAllowed(stored: StoredCookie): Boolean {

@@ -14,6 +14,7 @@ import com.valoser.futacha.shared.compat.planModernHistoryImport
 import com.valoser.futacha.shared.compat.shared.SingleMode.may
 import com.valoser.futacha.shared.compat.shared.SingleMode.withStores
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
+import com.valoser.futacha.shared.state.AppStateHistoryStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.FutachaThreadHistoryContext
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
@@ -38,12 +39,17 @@ import kotlin.time.Clock
  * The history of the four modes as one list (plan B3, compat/shared/SharedHistory.kt): copied both ways whatever mode is
  * shown, never deleted by a difference, and a deletion does not come back.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class SharedHistorySyncTest {
-    private val now get() = Clock.System.now().toEpochMilliseconds()
+abstract class SharedHistorySyncCases {
+    protected val now get() = Clock.System.now().toEpochMilliseconds()
     private fun mayUrl(threadId: String) = SingleMode.threadUrl(may, threadId)
 
-    private fun visit(threadId: String, at: Long) = CompatHistoryEntry(
+    /** 12-S3 (design part 2, 3-5): the AppState history's store; null keeps the old single preference. */
+    internal abstract fun historyStore(): AppStateHistoryStore?
+
+    /** The compatibility store's statement logs keep the running subclass's name (compatSqlLogCheck). */
+    @get:org.junit.Rule val compatSqlLogTestClass: org.junit.rules.TestRule = com.valoser.futacha.shared.compat.CompatSqlLogForTest.testClassRule()
+
+    protected fun visit(threadId: String, at: Long) = CompatHistoryEntry(
         canonicalUrl = mayUrl(threadId), originalUrl = mayUrl(threadId),
         boardKey = compatBoardKey("https://may.2chan.net/b/"), boardName = "may", threadNo = threadId,
         title = "スレ$threadId", replyCount = 3, contentUpdatedAtEpochMillis = at, lastVisitedEpochMillis = at,
@@ -57,7 +63,7 @@ class SharedHistorySyncTest {
 
     /** Runs [block] with the shared history copy running, as the screen of any mode does. */
     private fun withSync(block: suspend CoroutineScope.(AndroidCompatibilityStore, AppStateStore, List<Throwable>) -> Unit) =
-        withStores { compat, state -> coroutineScope {
+        withStores(historyStore = historyStore()) { compat, state -> coroutineScope {
             val failures = CopyOnWriteArrayList<Throwable>()
             val sync = launch(Dispatchers.Default) {
                 synchronizeSharedHistory(state, compat, importDebounceMillis = 50) { _, failure -> failures += failure }
@@ -165,6 +171,35 @@ class SharedHistorySyncTest {
         assertTrue(failures.isEmpty(), failures.toString())
     }
 
+    @Test fun toshiakisDeletionOfOneRowTakesEveryAppStateRowOfThatThread() = withStores(historyStore = historyStore()) { compat, state ->
+        // The same thread under two board ids (the board's own and the address-derived one), as an old import left it.
+        val url = mayUrl("900")
+        state.importHistoryEntries(listOf(
+            ThreadHistoryEntry("900", "b", "スレ900", "", "may", url, now, replyCount = 2),
+            ThreadHistoryEntry("900", compatBoardKey("https://may.2chan.net/b/"), "スレ900", "", "may", url, now - 1, replyCount = 2)
+        ))
+        assertEquals(2, state.history.first().size)
+        val rows = com.valoser.futacha.shared.ui.findModernHistoryEntriesFor(state.history.first(), url)
+        assertEquals(2, rows.size)
+        com.valoser.futacha.shared.ui.dismissHistoryEntries(state, autoSavedThreadRepository = null, compatibilityStore = compat, entries = rows)
+        assertTrue(state.history.first().isEmpty(), "both rows go")
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "shared/src").isDirectory }
+        val app = File(root, "shared/src/main/kotlin/ui/compat/CompatibilityApp.kt").readText()
+        // One deletion uses the helper; the other (audit 2026-11-11 P2-M1) groups every AppState row of each thread in one pass.
+        assertEquals(1, Regex("findModernHistoryEntriesFor\\(").findAll(app).count(), "the single-row deletion of としあき(仮)")
+        assertTrue(".groupBy({ it.first }, { it.second })" in app && "found[entry.canonicalUrl].orEmpty()" in app, "the batch keeps every row of the thread")
+        assertTrue("findModernHistoryEntryFor(" !in app)
+    }
+}
+
+/**
+ * 12-S3 (design part 2, 3-5): the cases above on the AppState store they always ran on (the old single preference);
+ * SharedHistorySyncRoomTest runs them on the history tables.
+ */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+class SharedHistorySyncTest : SharedHistorySyncCases() {
+    override fun historyStore(): AppStateHistoryStore? = null
+
     @Test fun onePassOverTwentyThousandRowsIsQuick() {
         val boards = SingleMode.boards
         val modern = (1..20_000).map { i ->
@@ -194,25 +229,5 @@ class SharedHistorySyncTest {
         assertTrue("synchronizeSharedHistory" in bridge && "mergeCompatibilityHistory" !in bridge, "Android: the one copy")
         val activity = source("app-android/src/main/java/com/valoser/futacha/MainActivity.kt")
         assertEquals(1, Regex("importModernHistory\\(").findAll(activity).count(), "Android: only the switch imports")
-    }
-
-    @Test fun toshiakisDeletionOfOneRowTakesEveryAppStateRowOfThatThread() = withStores { compat, state ->
-        // The same thread under two board ids (the board's own and the address-derived one), as an old import left it.
-        val url = mayUrl("900")
-        state.importHistoryEntries(listOf(
-            ThreadHistoryEntry("900", "b", "スレ900", "", "may", url, now, replyCount = 2),
-            ThreadHistoryEntry("900", compatBoardKey("https://may.2chan.net/b/"), "スレ900", "", "may", url, now - 1, replyCount = 2)
-        ))
-        assertEquals(2, state.history.first().size)
-        val rows = com.valoser.futacha.shared.ui.findModernHistoryEntriesFor(state.history.first(), url)
-        assertEquals(2, rows.size)
-        com.valoser.futacha.shared.ui.dismissHistoryEntries(state, autoSavedThreadRepository = null, compatibilityStore = compat, entries = rows)
-        assertTrue(state.history.first().isEmpty(), "both rows go")
-        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "shared/src").isDirectory }
-        val app = File(root, "shared/src/main/kotlin/ui/compat/CompatibilityApp.kt").readText()
-        // One deletion uses the helper; the other (audit 2026-11-11 P2-M1) groups every AppState row of each thread in one pass.
-        assertEquals(1, Regex("findModernHistoryEntriesFor\\(").findAll(app).count(), "the single-row deletion of としあき(仮)")
-        assertTrue(".groupBy({ it.first }, { it.second })" in app && "found[entry.canonicalUrl].orEmpty()" in app, "the batch keeps every row of the thread")
-        assertTrue("findModernHistoryEntryFor(" !in app)
     }
 }

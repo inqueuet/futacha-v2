@@ -89,7 +89,7 @@ internal suspend fun futaberReceiveAiBridgeCommands(
  * its own, since consuming it restarts its effect.
  */
 @Composable
-internal fun FutaberAiCommandSink(
+internal fun rememberFutaberAiCommandSink(
     appLock: FutachaAppLockHolder,
     platformAiDeepLink: String?,
     onPlatformAiDeepLinkConsumed: (String) -> Unit,

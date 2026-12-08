@@ -156,7 +156,9 @@ class CompatDrawingStrokeCacheTest {
             }
         }
         // Compositing a premultiplied layer can differ by rounding only. Android's canvas rounds an Undo redrawn
-        // from a checkpoint copy up to 3 of 255 (desktop Skia: 2); approved 2026-11-25.
-        kotlin.test.assertTrue(maxDelta <= 3, "max channel delta $maxDelta")
+        // from a checkpoint copy up to 3 of 255 (desktop Skia: 2); approved 2026-11-25. On a Linux host the same
+        // Robolectric canvas rounds up to 4 (x86_64 Ubuntu, 2026-12-04); the owner approved 4 there on 2026-12-04.
+        val allowed = if (System.getProperty("os.name").orEmpty().startsWith("Linux")) 4 else 3
+        kotlin.test.assertTrue(maxDelta <= allowed, "max channel delta $maxDelta (allowed $allowed)")
     }
 }

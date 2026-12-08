@@ -1,14 +1,12 @@
 package com.valoser.futacha.shared.media.analysis
 
 import android.content.Context
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import com.valoser.futacha.shared.network.MainThreadSafeResponseCloseInterceptor
-import okhttp3.CookieJar
 import okio.Path
 import okio.Path.Companion.toPath
 
-internal fun createModelDownloadClient(): HttpClient = com.valoser.futacha.shared.download.createAssetDownloadClient()
+internal fun modelStoreDirectory(platformContext: Context?): Path =
+    requireNotNull(platformContext).applicationContext.noBackupFilesDir.absolutePath.toPath().resolve("analysis_models")
 
-internal fun modelStoreDirectory(platformContext: Any?): Path =
-    requireNotNull(platformContext as? Context).applicationContext.noBackupFilesDir.absolutePath.toPath().resolve("analysis_models")
+/** 11-8: whether any model file is on disk, unverified (the hint for fetching the runtime early). Blocking. */
+fun hasAnalysisModelFiles(context: Context): Boolean =
+    java.io.File(modelStoreDirectory(context).toString()).listFiles()?.any { it.isFile && it.name.endsWith(".onnx") } == true

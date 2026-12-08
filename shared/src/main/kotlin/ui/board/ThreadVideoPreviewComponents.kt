@@ -21,7 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,6 +32,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,7 +49,6 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.util.rememberUrlLauncher
@@ -66,7 +66,9 @@ internal fun VideoPreviewDialog(
     onSave: (() -> Unit)? = null,
     onShowPost: (() -> Unit)? = null,
     isSaveEnabled: Boolean = true,
-    isSaveInProgress: Boolean = false
+    isSaveInProgress: Boolean = false,
+    previousEntry: MediaPreviewEntry? = null,
+    nextEntry: MediaPreviewEntry? = null
 ) {
     var playbackState by remember(entry.url) { mutableStateOf(VideoPlayerState.Buffering) }
     var areControlsVisible by remember(entry.url) { mutableStateOf(true) }
@@ -74,7 +76,7 @@ internal fun VideoPreviewDialog(
     var volume by remember(entry.url) { mutableFloatStateOf(0.9f) }
     var videoSize by remember(entry.url) { mutableStateOf<IntSize?>(null) }
     var playbackError by remember(entry.url) { mutableStateOf<VideoPlaybackError?>(null) }
-    var controlPanelHeightPx by remember { mutableStateOf(0) }
+    var controlPanelHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val urlLauncher = rememberUrlLauncher()
     val platformContext = LocalPlatformContext.current
@@ -101,6 +103,9 @@ internal fun VideoPreviewDialog(
         onDismiss = onDismiss,
         onNavigateNext = onNavigateNext,
         onNavigatePrevious = onNavigatePrevious,
+        canNavigate = totalCount > 1,
+        previousPreview = previousEntry?.let { neighbour -> { ThreadMediaNeighborPreview(neighbour) } },
+        nextPreview = nextEntry?.let { neighbour -> { ThreadMediaNeighborPreview(neighbour) } },
         isSwipeNavigationEnabled = chromeState.showsControlPanel,
         isTapNavigationEnabled = chromeState.showsControlPanel,
         // Keep the explicit arrows, but never put a 72dp transparent sibling
@@ -215,7 +220,6 @@ internal fun VideoPreviewDialog(
                         )
                     }
                     TextButton(onClick = {
-                        AnalyticsTracker.uiControl("video_preview_open_external", "動画をブラウザで開く")
                         urlLauncher(entry.url)
                     }) {
                         Text("ブラウザで開く")
@@ -268,11 +272,6 @@ internal fun VideoPreviewDialog(
                                     IconButton(
                                         onClick = {
                                             val enabled = isMuted
-                                            AnalyticsTracker.uiControl(
-                                                "video_preview_mute",
-                                                if (enabled) "動画のミュートを解除" else "動画をミュート",
-                                                mapOf("value" to if (enabled) "disabled" else "enabled")
-                                            )
                                             isMuted = !isMuted
                                         },
                                         colors = IconButtonDefaults.iconButtonColors(
@@ -297,7 +296,6 @@ internal fun VideoPreviewDialog(
                                     )
                                 }
                                 TextButton(onClick = {
-                                    AnalyticsTracker.uiControl("video_preview_volume_reset", "動画音量をリセット")
                                     volume = 1f
                                     isMuted = false
                                 }) {
@@ -307,7 +305,7 @@ internal fun VideoPreviewDialog(
                                     )
                                 }
                             }
-                            Slider(
+                            ValueSlider(
                                 value = volume,
                                 onValueChange = {
                                     volume = it
@@ -316,18 +314,6 @@ internal fun VideoPreviewDialog(
                                     }
                                 },
                                 onValueChangeFinished = {
-                                    AnalyticsTracker.uiControl(
-                                        "video_preview_volume",
-                                        "動画音量を変更",
-                                        mapOf(
-                                            "volume_bucket" to when {
-                                                volume <= 0f -> "ミュート"
-                                                volume < 0.34f -> "小"
-                                                volume < 0.67f -> "中"
-                                                else -> "大"
-                                            }
-                                        )
-                                    )
                                 },
                                 valueRange = 0f..1f,
                                 colors = SliderDefaults.colors(
@@ -343,7 +329,6 @@ internal fun VideoPreviewDialog(
                                 ) {
                                     TextButton(
                                         onClick = {
-                                            AnalyticsTracker.uiControl("video_preview_save", "プレビュー動画を保存")
                                             onSave()
                                         },
                                         enabled = isSaveEnabled && !isSaveInProgress,

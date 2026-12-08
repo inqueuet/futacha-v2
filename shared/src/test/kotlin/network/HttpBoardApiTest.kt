@@ -2,24 +2,17 @@ package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.client.request.get
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.headersOf
-import io.ktor.http.parseQueryString
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.web.parseQueryString
 import kotlinx.coroutines.runBlocking
-import io.ktor.utils.io.ByteReadChannel
-import kotlinx.io.IOException
+import java.io.IOException
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +20,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HttpBoardApiTest {
+    private val fakes = mutableListOf<FakeHttp>()
+
+    @AfterTest fun closeFakes() = fakes.forEach { it.close() }
+
     @Test
     fun fetchThread_recoversFromClosedConnectionWithoutManualReload() = runBlocking {
         var attempts = 0
@@ -48,19 +45,19 @@ class HttpBoardApiTest {
 
     @Test
     fun fetchThreadIfModified_sendsValidatorsAndReportsNotModified() = runBlocking {
-        val requests = mutableListOf<HttpRequestData>()
+        val requests = mutableListOf<FakeRequest>()
         val api = createApi { request ->
             requests += request
-            if (request.headers[HttpHeaders.IfNoneMatch] == "\"v1\"") {
-                respond("", HttpStatusCode.NotModified)
+            if (request.header("If-None-Match") == "\"v1\"") {
+                respond("", 304)
             } else {
                 respond(
-                    content = "<html><body>page</body></html>",
-                    status = HttpStatusCode.OK,
-                    headers = headersOf(
-                        HttpHeaders.ContentType to listOf("text/html; charset=UTF-8"),
-                        HttpHeaders.ETag to listOf("\"v1\""),
-                        HttpHeaders.LastModified to listOf("Wed, 23 Sep 2026 10:00:00 GMT")
+                    body = "<html><body>page</body></html>",
+                    status = 200,
+                    headers = mapOf(
+                        "Content-Type" to "text/html; charset=UTF-8",
+                        "ETag" to "\"v1\"",
+                        "Last-Modified" to "Wed, 23 Sep 2026 10:00:00 GMT"
                     )
                 )
             }
@@ -74,13 +71,13 @@ class HttpBoardApiTest {
                 HttpConditionalValidators(etag = "\"v1\"", lastModified = "Wed, 23 Sep 2026 10:00:00 GMT"),
                 first.validators
             )
-            assertEquals(null, requests.single().headers[HttpHeaders.IfNoneMatch])
+            assertEquals(null, requests.single().header("If-None-Match"))
 
             val second = api.fetchThreadIfModified("https://may.2chan.net/b/", "123", first.validators)
 
             assertEquals(ConditionalTextFetchResult.NotModified, second)
             // An ETag wins; the second-granular date is not sent alongside it.
-            assertEquals(null, requests.last().headers[HttpHeaders.IfModifiedSince])
+            assertEquals(null, requests.last().header("If-Modified-Since"))
         } finally {
             api.close()
         }
@@ -88,7 +85,7 @@ class HttpBoardApiTest {
 
     @Test
     fun fetchThreadIfModified_treatsUnrequested304AsAnError(): Unit = runBlocking {
-        val api = createApi { respond("", HttpStatusCode.NotModified) }
+        val api = createApi { respond("", 304) }
         try {
             assertFailsWith<NetworkException> {
                 api.fetchThreadIfModified("https://may.2chan.net/b/", "123", validators = null)
@@ -118,15 +115,15 @@ class HttpBoardApiTest {
 
     @Test
     fun probeThreadExists_usesHeadAndClassifiesOnlySuccessfulStatusAsExisting() = runBlocking {
-        val requests = mutableListOf<HttpRequestData>()
+        val requests = mutableListOf<FakeRequest>()
         val api = createApi { request ->
             requests += request
             htmlResponse(
                 body = "",
-                status = if (request.url.encodedPath.endsWith("/100.htm")) {
-                    HttpStatusCode.NoContent
+                status = if (request.encodedPath.endsWith("/100.htm")) {
+                    204
                 } else {
-                    HttpStatusCode.NotFound
+                    404
                 }
             )
         }
@@ -134,8 +131,8 @@ class HttpBoardApiTest {
         try {
             assertTrue(api.probeThreadExists("https://may.2chan.net/b/res/100.htm"))
             assertFalse(api.probeThreadExists("https://may.2chan.net/b/res/101.htm"))
-            assertEquals(listOf(HttpMethod.Head, HttpMethod.Head), requests.map { it.method })
-            assertTrue(requests.all { it.headers[HttpHeaders.Referrer] == "https://may.2chan.net/b/res/" })
+            assertEquals(listOf("HEAD", "HEAD"), requests.map { it.method })
+            assertTrue(requests.all { it.header("Referer") == "https://may.2chan.net/b/res/" })
         } finally {
             api.close()
         }
@@ -144,11 +141,11 @@ class HttpBoardApiTest {
     @Test
     fun probeThreadGone_classifiesOnly404And410AsGone() = runBlocking {
         val api = createApi { request ->
-            val status = when (request.url.encodedPath.substringAfterLast('/')) {
-                "404.htm" -> HttpStatusCode.NotFound
-                "410.htm" -> HttpStatusCode.Gone
-                "500.htm" -> HttpStatusCode.InternalServerError
-                else -> HttpStatusCode.NoContent
+            val status = when (request.encodedPath.substringAfterLast('/')) {
+                "404.htm" -> 404
+                "410.htm" -> 410
+                "500.htm" -> 500
+                else -> 204
             }
             htmlResponse("", status)
         }
@@ -165,21 +162,18 @@ class HttpBoardApiTest {
 
     @Test
     fun boundedResponseReader_rejectsOversizedBodyWithoutContentLength() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler {
-                    respond(
-                        content = ByteReadChannel(ByteArray(1_025) { 1 }),
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/octet-stream")
-                    )
-                }
-            }
+        val client = FakeHttp(HttpStack.OkHttp) {
+            respondStream(
+                okio.Buffer().write(ByteArray(1_025) { 1 }),
+                status = 200,
+                headers = mapOf("Content-Type" to "application/octet-stream")
+            )
         }
         try {
-            val response = client.get("https://example.com/unbounded")
-            assertFailsWith<NetworkException> {
-                readBoundedHttpResponseBytes(response, maxBytes = 1_024)
+            client.http.get("https://example.com/unbounded") { response ->
+                assertFailsWith<NetworkException> {
+                    readBoundedHttpResponseBytes(response, maxBytes = 1_024)
+                }
             }
         } finally {
             client.close()
@@ -189,15 +183,15 @@ class HttpBoardApiTest {
 
     @Test
     fun createThread_extractsThreadIdFromHtmlResponse() = runBlocking {
-        val requests = mutableListOf<HttpRequestData>()
+        val requests = mutableListOf<FakeRequest>()
         val api = createApi { request ->
             requests += request
             when {
-                request.url.encodedPath.endsWith("/futaba.htm") -> htmlResponse(
+                request.encodedPath.endsWith("/futaba.htm") -> htmlResponse(
                     """<form id="fm"><input name="resto" value="777"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input type="hidden" name="chrenc" value="UTF-8"></form>"""
                 )
 
-                request.url.toString().contains("futaba.php?guid=on") -> htmlResponse(
+                request.url.contains("futaba.php?guid=on") -> htmlResponse(
                     """<html><body>書き込みました。<a href="res/123456.htm">jump</a></body></html>"""
                 )
 
@@ -213,8 +207,7 @@ class HttpBoardApiTest {
                 subject = "subject",
                 comment = "comment",
                 password = "1234",
-                imageFile = null,
-                imageFileName = null,
+                attachment = null,
                 textOnly = true
             )
 
@@ -222,7 +215,7 @@ class HttpBoardApiTest {
             assertEquals(2, requests.size)
             assertEquals(
                 "https://www.2chan.net/b/futaba.htm",
-                requests.last().headers[HttpHeaders.Referrer]
+                requests.last().header("Referer")
             )
         } finally {
             api.close()
@@ -231,25 +224,25 @@ class HttpBoardApiTest {
 
     @Test
     fun replyToThread_reusesCachedPostingConfig_andReturnsThisNo() = runBlocking {
-        val requests = mutableListOf<HttpRequestData>()
+        val requests = mutableListOf<FakeRequest>()
         var postingConfigFetchCount = 0
         val api = createApi { request ->
             requests += request
             when {
-                request.url.encodedPath.endsWith("/futaba.htm") -> {
+                request.encodedPath.endsWith("/futaba.htm") -> {
                     postingConfigFetchCount += 1
                     htmlResponse("""<form id="fm"><input name="resto" value="777"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input type="hidden" name="chrenc" value="UTF-8"></form>""")
                 }
 
-                request.url.toString().contains("futaba.php?guid=on") && request.headers[HttpHeaders.Referrer] == "https://www.2chan.net/b/futaba.htm" ->
+                request.url.contains("futaba.php?guid=on") && request.header("Referer") == "https://www.2chan.net/b/futaba.htm" ->
                     htmlResponse("""<html><body><meta http-equiv="refresh" content="0;URL=res/777.htm"></body></html>""")
 
-                request.url.encodedPath.endsWith("/res/777.htm") -> {
+                request.encodedPath.endsWith("/res/777.htm") -> {
                     postingConfigFetchCount += 1
                     htmlResponse("""<form id="fm"><input name="resto" value="777"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input type="hidden" name="chrenc" value="UTF-8"></form>""")
                 }
 
-                request.url.toString().contains("futaba.php?guid=on") && request.headers[HttpHeaders.Referrer] == "https://www.2chan.net/b/res/777.htm" ->
+                request.url.contains("futaba.php?guid=on") && request.header("Referer") == "https://www.2chan.net/b/res/777.htm" ->
                     jsonResponse("""{"status":"ok","thisno":888}""")
 
                 else -> error("Unexpected request: ${request.url} headers=${request.headers}")
@@ -264,8 +257,7 @@ class HttpBoardApiTest {
                 subject = "",
                 comment = "create",
                 password = "1234",
-                imageFile = null,
-                imageFileName = null,
+                attachment = null,
                 textOnly = true
             )
             val thisNo = api.replyToThread(
@@ -276,8 +268,7 @@ class HttpBoardApiTest {
                 subject = "",
                 comment = "reply",
                 password = "1234",
-                imageFile = null,
-                imageFileName = null,
+                attachment = null,
                 textOnly = true
             )
 
@@ -294,7 +285,7 @@ class HttpBoardApiTest {
         var postingConfigFetchCount = 0
         val api = createApi { request ->
             when {
-                request.url.encodedPath.endsWith("/res/777.htm") -> {
+                request.encodedPath.endsWith("/res/777.htm") -> {
                     postingConfigFetchCount += 1
                     htmlResponse(
                         """
@@ -305,8 +296,8 @@ class HttpBoardApiTest {
                     )
                 }
 
-                request.url.toString().contains("futaba.php?guid=on") &&
-                    request.headers[HttpHeaders.Referrer] == "https://www.2chan.net/b/res/777.htm" ->
+                request.url.contains("futaba.php?guid=on") &&
+                    request.header("Referer") == "https://www.2chan.net/b/res/777.htm" ->
                     jsonResponse("""{"status":"ok","thisno":888}""")
 
                 else -> error("Unexpected request: ${request.url} headers=${request.headers}")
@@ -322,8 +313,7 @@ class HttpBoardApiTest {
                 subject = "",
                 comment = "reply1",
                 password = "1234",
-                imageFile = null,
-                imageFileName = null,
+                attachment = null,
                 textOnly = true
             )
             api.replyToThread(
@@ -334,8 +324,7 @@ class HttpBoardApiTest {
                 subject = "",
                 comment = "reply2",
                 password = "1234",
-                imageFile = null,
-                imageFileName = null,
+                attachment = null,
                 textOnly = true
             )
 
@@ -349,16 +338,16 @@ class HttpBoardApiTest {
     fun createThread_includesHttpStatusAndSummaryWhenServerReturnsFailureStatus() = runBlocking {
         val api = createApi { request ->
             when {
-                request.url.encodedPath.endsWith("/futaba.htm") ->
+                request.encodedPath.endsWith("/futaba.htm") ->
                     htmlResponse("""<form id="fm"><input name="resto" value="777"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input type="hidden" name="chrenc" value="UTF-8"></form>""")
 
-                request.url.toString().contains("futaba.php?guid=on") ->
+                request.url.contains("futaba.php?guid=on") ->
                     htmlResponse(
                         body = """
                             サーバーが混雑しています
                             しばらくしてからやり直してください
                         """.trimIndent(),
-                        status = HttpStatusCode.InternalServerError
+                        status = 500
                     )
 
                 else -> error("Unexpected request: ${request.url}")
@@ -374,8 +363,7 @@ class HttpBoardApiTest {
                     subject = "",
                     comment = "comment",
                     password = "1234",
-                    imageFile = null,
-                    imageFileName = null,
+                    attachment = null,
                     textOnly = true
                 )
             }
@@ -391,10 +379,10 @@ class HttpBoardApiTest {
     fun replyToThread_throwsParsedServerErrorFromSuccessfulHttpResponse() = runBlocking {
         val api = createApi { request ->
             when {
-                request.url.encodedPath.endsWith("/res/777.htm") ->
+                request.encodedPath.endsWith("/res/777.htm") ->
                     htmlResponse("""<form id="fm"><input name="resto" value="777"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input type="hidden" name="chrenc" value="UTF-8"></form>""")
 
-                request.url.toString().contains("futaba.php?guid=on") ->
+                request.url.contains("futaba.php?guid=on") ->
                     htmlResponse("""<html><body><b>規制中です</b></body></html>""")
 
                 else -> error("Unexpected request: ${request.url}")
@@ -411,8 +399,7 @@ class HttpBoardApiTest {
                     subject = "",
                     comment = "reply",
                     password = "1234",
-                    imageFile = null,
-                    imageFileName = null,
+                    attachment = null,
                     textOnly = true
                 )
             }
@@ -428,10 +415,10 @@ class HttpBoardApiTest {
     fun replyToThread_appendsCookieRecoveryGuidanceWhenCookieResetLooksRequired() = runBlocking {
         val api = createApi { request ->
             when {
-                request.url.encodedPath.endsWith("/res/777.htm") ->
+                request.encodedPath.endsWith("/res/777.htm") ->
                     htmlResponse("""<form id="fm"><input name="resto" value="777"><input name="email"><textarea name="com"></textarea><input name="pwd"><input name="mode" value="regist"><input name="hash" value="server-hash"><input name="ptua" value="123"><input type="hidden" name="chrenc" value="UTF-8"></form>""")
 
-                request.url.toString().contains("futaba.php?guid=on") ->
+                request.url.contains("futaba.php?guid=on") ->
                     htmlResponse("""posttime の期限切れです""")
 
                 else -> error("Unexpected request: ${request.url}")
@@ -448,8 +435,7 @@ class HttpBoardApiTest {
                     subject = "",
                     comment = "reply",
                     password = "1234",
-                    imageFile = null,
-                    imageFileName = null,
+                    attachment = null,
                     textOnly = true
                 )
             }
@@ -464,7 +450,7 @@ class HttpBoardApiTest {
 
     @Test
     fun requestDeletion_sendsExpectedFormParametersAndReferer() = runBlocking {
-        lateinit var capturedRequest: HttpRequestData
+        lateinit var capturedRequest: FakeRequest
         val api = createApi { request ->
             capturedRequest = request
             htmlResponse("ok")
@@ -479,8 +465,8 @@ class HttpBoardApiTest {
             )
 
             val form = decodeFormBody(capturedRequest)
-            assertEquals("https://may.2chan.net/del.php", capturedRequest.url.toString())
-            assertEquals("https://may.2chan.net/b/res/777.htm", capturedRequest.headers[HttpHeaders.Referrer])
+            assertEquals("https://may.2chan.net/del.php", capturedRequest.url)
+            assertEquals("https://may.2chan.net/b/res/777.htm", capturedRequest.header("Referer"))
             assertEquals("post", form["mode"])
             assertEquals("b", form["b"])
             assertEquals("123", form["d"])
@@ -493,7 +479,7 @@ class HttpBoardApiTest {
 
     @Test
     fun fetchCatalogSetup_sendsExpectedFormParametersAndReferer() = runBlocking {
-        lateinit var capturedRequest: HttpRequestData
+        lateinit var capturedRequest: FakeRequest
         val api = createApi { request ->
             capturedRequest = request
             htmlResponse("ok")
@@ -503,12 +489,12 @@ class HttpBoardApiTest {
             api.fetchCatalogSetup("https://may.2chan.net/b/")
 
             val form = decodeFormBody(capturedRequest)
-            assertEquals("https://may.2chan.net/b/futaba.php?mode=catset", capturedRequest.url.toString())
-            assertEquals("https://may.2chan.net/b/futaba.php?mode=catset", capturedRequest.headers[HttpHeaders.Referrer])
+            assertEquals("https://may.2chan.net/b/futaba.php?mode=catset", capturedRequest.url)
+            assertEquals("https://may.2chan.net/b/futaba.php?mode=catset", capturedRequest.header("Referer"))
             assertEquals(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
-                capturedRequest.headers[HttpHeaders.UserAgent]
+                capturedRequest.header("User-Agent")
             )
             assertEquals("catset", form["mode"])
             assertEquals("5", form["cx"])
@@ -524,7 +510,7 @@ class HttpBoardApiTest {
 
     @Test
     fun fetchCatalogSetup_usesConfiguredFetchRows() = runBlocking {
-        lateinit var capturedRequest: HttpRequestData
+        lateinit var capturedRequest: FakeRequest
         val api = createApi { request ->
             capturedRequest = request
             htmlResponse("ok")
@@ -547,7 +533,7 @@ class HttpBoardApiTest {
 
     @Test
     fun fetchCatalogSetup_acceptsLegacyCompatibilityLayoutFor3000Threads() = runBlocking {
-        lateinit var capturedRequest: HttpRequestData
+        lateinit var capturedRequest: FakeRequest
         val api = createApi { request ->
             capturedRequest = request
             htmlResponse("ok")
@@ -575,7 +561,7 @@ class HttpBoardApiTest {
         val api = createApi {
             requestCount += 1
             if (requestCount == 1) {
-                htmlResponse("server error", status = HttpStatusCode.InternalServerError)
+                htmlResponse("server error", status = 500)
             } else {
                 htmlResponse("<html>catalog</html>")
             }
@@ -596,7 +582,7 @@ class HttpBoardApiTest {
         var requestCount = 0
         val api = createApi {
             requestCount += 1
-            htmlResponse("server error", status = HttpStatusCode.InternalServerError)
+            htmlResponse("server error", status = 500)
         }
 
         try {
@@ -612,7 +598,7 @@ class HttpBoardApiTest {
 
     @Test
     fun deleteByUser_sendsCompatibleDeletionFormFields() = runBlocking {
-        lateinit var capturedRequest: HttpRequestData
+        lateinit var capturedRequest: FakeRequest
         val api = createApi { request ->
             capturedRequest = request
             htmlResponse("ok")
@@ -628,8 +614,8 @@ class HttpBoardApiTest {
             )
 
             val form = decodeFormBody(capturedRequest)
-            assertEquals("https://may.2chan.net/img/futaba.php?guid=on", capturedRequest.url.toString())
-            assertEquals("https://may.2chan.net/img/res/555.htm", capturedRequest.headers[HttpHeaders.Referrer])
+            assertEquals("https://may.2chan.net/img/futaba.php?guid=on", capturedRequest.url)
+            assertEquals("https://may.2chan.net/img/res/555.htm", capturedRequest.header("Referer"))
             assertEquals("on", form["guid"])
             assertEquals("321", form["delete"])
             assertEquals("delete", form["321"])
@@ -647,7 +633,7 @@ class HttpBoardApiTest {
         val api = createApi { request ->
             htmlResponse(
                 body = "削除できませんでした\n時間を置いてください",
-                status = HttpStatusCode.BadRequest
+                status = 400
             )
         }
 
@@ -714,7 +700,7 @@ class HttpBoardApiTest {
     fun deletionResponsesReturnTheServersAnswerAndFailuresCarryItLikeTheOriginalShowsIt() = runBlocking {
         // M87: ふたったー風 shows the server's answer as it came; the other modes keep their messages.
         var body = "<html><body>ok</body></html>"
-        var status = HttpStatusCode.OK
+        var status = 200
         val api = createApi { _ -> htmlResponse(body, status = status) }
 
         try {
@@ -730,7 +716,7 @@ class HttpBoardApiTest {
             assertTrue(refused.message!!.contains("本人削除に失敗しました"), refused.message)
 
             body = "x\nsecond line"
-            status = HttpStatusCode.InternalServerError
+            status = 500
             val serverError = assertFailsWith<NetworkException> {
                 api.requestDeletionResponse("https://may.2chan.net/b/", "777", "123", "110")
             }
@@ -745,7 +731,7 @@ class HttpBoardApiTest {
 
     @Test
     fun voteSaidane_acceptsNumericResponseBody() = runBlocking {
-        lateinit var capturedRequest: HttpRequestData
+        lateinit var capturedRequest: FakeRequest
         val api = createApi { request ->
             capturedRequest = request
             htmlResponse("2")
@@ -758,8 +744,8 @@ class HttpBoardApiTest {
                 postId = "123"
             )
 
-            assertEquals("https://may.2chan.net/sd.php?b.123", capturedRequest.url.toString())
-            assertEquals("https://may.2chan.net/b/res/777.htm", capturedRequest.headers[HttpHeaders.Referrer])
+            assertEquals("https://may.2chan.net/sd.php?b.123", capturedRequest.url)
+            assertEquals("https://may.2chan.net/b/res/777.htm", capturedRequest.header("Referer"))
         } finally {
             api.close()
         }
@@ -799,34 +785,30 @@ class HttpBoardApiTest {
         }
     }
 
-    private fun createApi(handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData): HttpBoardApi {
-        val engine = MockEngine(MockEngineConfig().apply {
-            addHandler(handler)
-        })
-        return HttpBoardApi(HttpClient(engine))
+    private fun createApi(handler: suspend FakeHttpScope.(FakeRequest) -> FakeResponse): HttpBoardApi {
+        val fake = FakeHttp(HttpStack.OkHttp, handler = handler).also { fakes += it }
+        return HttpBoardApi(fake.http)
     }
 
-    private fun decodeFormBody(request: HttpRequestData): Parameters {
-        val content = request.body as? OutgoingContent.ByteArrayContent
-            ?: error("Expected ByteArrayContent but was ${request.body::class}")
-        return parseQueryString(content.bytes().decodeToString())
+    private fun decodeFormBody(request: FakeRequest): Parameters {
+        return parseQueryString(request.bodyText)
     }
 
-    private fun MockRequestHandleScope.htmlResponse(
+    private fun FakeHttpScope.htmlResponse(
         body: String,
-        status: HttpStatusCode = HttpStatusCode.OK
-    ): HttpResponseData = respond(
-        content = body,
+        status: Int = 200
+    ): FakeResponse = respond(
+        body = body,
         status = status,
-        headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8")
+        headers = mapOf("Content-Type" to "text/html; charset=UTF-8")
     )
 
-    private fun MockRequestHandleScope.jsonResponse(
+    private fun FakeHttpScope.jsonResponse(
         body: String,
-        status: HttpStatusCode = HttpStatusCode.OK
-    ): HttpResponseData = respond(
-        content = body,
+        status: Int = 200
+    ): FakeResponse = respond(
+        body = body,
         status = status,
-        headers = headersOf(HttpHeaders.ContentType, "application/json; charset=UTF-8")
+        headers = mapOf("Content-Type" to "application/json; charset=UTF-8")
     )
 }

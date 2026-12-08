@@ -111,7 +111,7 @@ internal fun compatForegroundPassKey(preferences: Map<String, String>): List<Str
 internal suspend fun runCompatForegroundRefreshLoop(
     store: CompatibilityStore,
     repository: BoardRepository,
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     preferences: () -> Map<String, String>,
     tabs: () -> List<CompatTab>,
     boards: () -> List<CompatBoard>,

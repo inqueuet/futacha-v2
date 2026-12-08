@@ -1,14 +1,16 @@
 package com.valoser.futacha.shared.ai
 
-import com.valoser.futacha.shared.util.readResponseBody
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.ResponseTooLargeException
+import com.valoser.futacha.shared.network.http.readBytesCapped
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
-import io.ktor.client.HttpClient
-import io.ktor.client.request.*
-import io.ktor.client.statement.*
-import io.ktor.http.*
-import io.ktor.utils.io.readAvailable
+import com.valoser.futacha.shared.network.web.Headers
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -39,7 +41,7 @@ internal class OpenAiFailure(
 internal class OpenAiService(
     private val store: AiConnectionStore,
     private val connection: AiConnectionState,
-    private val client: HttpClient = createOpenAiHttpClient()
+    private val http: FutachaHttp = sharedOpenAiHttp()
 ) : OnDeviceAiService {
     override val isExternalService = true
     override val automaticallyHideModeratedPosts get() = connection.moderationAutoHide
@@ -214,34 +216,22 @@ internal class OpenAiService(
 
     private suspend fun requestOnce(path: String, body: JsonObject?, credentialId: String, key: String): JsonObject {
         ensureCurrent()
-        return client.prepareRequest("https://api.openai.com/v1/$path") {
-            method = if (body == null) HttpMethod.Get else HttpMethod.Post
-            header(HttpHeaders.Authorization, "Bearer $key")
-            if (body != null) { contentType(ContentType.Application.Json); setBody(body.toString()) }
-        }.execute { response ->
+        val spec = HttpRequestSpec(
+            method = if (body == null) HttpMethodName.GET else HttpMethodName.POST,
+            url = "https://api.openai.com/v1/$path",
+            headers = listOf(HttpHeaders.Authorization to "Bearer $key"),
+            body = body?.let { HttpBodySpec.Text(it.toString(), "application/json") },
+        )
+        return http.execute(spec) { response ->
         // Bound the decoded response as well as Content-Length; never log server bodies.
-        val declared = response.contentLength()
-        if (declared != null && declared > OPENAI_MAX_RESPONSE_BYTES) {
-            response.bodyAsChannel().cancel(null)
+        val bytes = try {
+            response.readBytesCapped(OPENAI_MAX_RESPONSE_BYTES.toLong())
+        } catch (e: ResponseTooLargeException) {
             throw OpenAiFailure("OpenAIの応答が大きすぎます。解析は完了していません。")
         }
-        val channel = response.bodyAsChannel()
-        // Sized by Content-Length when known, otherwise grown on demand up to the limit.
-        var buffer = ByteArray(((declared ?: 0L) + 1).coerceIn(16_384L, OPENAI_MAX_RESPONSE_BYTES + 1L).toInt())
-        var size = 0
-        try {
-            while (true) {
-                if (size == buffer.size) {
-                    if (buffer.size > OPENAI_MAX_RESPONSE_BYTES) break
-                    buffer = buffer.copyOf(minOf(buffer.size * 2L, OPENAI_MAX_RESPONSE_BYTES + 1L).toInt())
-                }
-                val count = readResponseBody { channel.readAvailable(buffer, size, buffer.size - size) }
-                if (count < 0) break
-                size += count
-            }
-        } finally { channel.cancel(null) }
-        if (size > OPENAI_MAX_RESPONSE_BYTES) throw OpenAiFailure("OpenAIの応答が大きすぎます。解析は完了していません。")
-        val root = runCatching { json.parseToJsonElement(buffer.decodeToString(0, size)).jsonObject }.getOrNull()
+        val headers = Headers.build { response.headers.names.forEach { name -> appendAll(name, response.headers.values(name)) } }
+        val status = response.status
+        val root = runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()
         // "error" may be a string or null in proxies/unusual responses: never let it throw here.
         val error = root?.get("error") as? JsonObject
         val code = (error?.get("code") as? JsonPrimitive)?.contentOrNull
@@ -250,21 +240,21 @@ internal class OpenAiService(
         if (closed) throw CancellationException("AI connection changed")
         val permanentQuota = code in permanentCodes || errorType in permanentCodes
         // Recorded even if unrelated settings changed meanwhile; only a removed key is ignored.
-        store.recordResponse(credentialId, path == "moderations", response.status.value, response.headers, permanentQuota)
+        store.recordResponse(credentialId, path == "moderations", status, headers, permanentQuota)
         // A response from an obsolete configuration cannot be used as a result.
         ensureCurrent()
-        if (response.status.value !in 200..299) {
-            val tooLarge = response.status.value == 413 || code in setOf("context_length_exceeded", "string_above_max_length", "array_above_max_length", "too_many_inputs", "input_too_long")
-            val message = when (response.status.value) {
+        if (status !in 200..299) {
+            val tooLarge = status == 413 || code in setOf("context_length_exceeded", "string_above_max_length", "array_above_max_length", "too_many_inputs", "input_too_long")
+            val message = when (status) {
                 401 -> "OpenAIのAPIキーを確認してください。"
                 403 -> "このAPIキーではOpenAIの操作が許可されていません。"
                 429 -> "OpenAIの利用制限または残高上限に達しました。管理画面を確認して時間をおいて再実行してください。"
                 400, 404 -> "選択したモデル・APIの対応状況または入力容量を確認してください。"
-                else -> "OpenAIとの通信に失敗しました（HTTP ${response.status.value}）。"
+                else -> "OpenAIとの通信に失敗しました（HTTP ${status}）。"
             }
             throw OpenAiFailure(message, tooLarge,
-                retryableRateLimit = response.status.value == 429 && !permanentQuota,
-                retryAfterMillis = openAiRetryAfterMillis(response.headers[HttpHeaders.RetryAfter]), status = response.status.value)
+                retryableRateLimit = status == 429 && !permanentQuota,
+                retryAfterMillis = openAiRetryAfterMillis(headers[HttpHeaders.RetryAfter]), status = status)
         }
         ensureCurrent()
         root ?: throw OpenAiFailure("OpenAIの応答を読み取れませんでした。")
@@ -274,7 +264,7 @@ internal class OpenAiService(
     private fun ensureCurrent() {
         if (closed || !store.isCurrent(connection.revision)) throw CancellationException("AI connection changed")
     }
-    override fun close() { closed = true; client.close() }
+    override fun close() { closed = true }
     private suspend fun <T> safeResult(block: suspend () -> T): Result<T> = try { Result.success(block()) }
     catch (e: CancellationException) { throw e }
     catch (e: OpenAiFailure) { Result.failure(e) }
@@ -282,7 +272,7 @@ internal class OpenAiService(
     catch (_: Exception) { Result.failure(OpenAiFailure("OpenAIの解析に失敗しました。通信・接続設定を確認してください。")) }
 }
 
-private const val OPENAI_MAX_RESPONSE_BYTES = 4_000_000
+internal const val OPENAI_MAX_RESPONSE_BYTES = 4_000_000
 
 private data class ModerationPart(val id: String, val text: String) {
     /** Computed once per part: the SHA-256 is used for cache lookup, dedupe and storage. */

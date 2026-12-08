@@ -2,10 +2,12 @@
 package com.valoser.futacha.shared.ui.media
 
 import androidx.compose.foundation.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +73,7 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
     var discard by remember { mutableStateOf(false) }
     var nextId by remember { mutableIntStateOf(1) }
     var saved by remember { mutableStateOf<Pair<SaveLocation, String>?>(null) }
-    val persisted by stateStore.manualSaveLocation.collectAsState(initial = null)
+    val persisted by stateStore.manualSaveLocation.collectAsStateWithLifecycle(initialValue = null)
     var chosen by remember { mutableStateOf<SaveLocation?>(null) }
     val location = chosen ?: persisted
     val directoryPicker = rememberDirectoryPickerLauncher(onDirectorySelected = { selected ->
@@ -185,7 +187,7 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                                 val previous = output; output = null
                                 scope.launch { previous?.let { fs.delete(it).onFailure { error = "前の書き出し結果を削除できません" } } }
                             }) { Text("編集に戻る") }
-                            Button(enabled = !working && location != null && !requiresVisibleManualSaveDestination(isAndroid(), location), onClick = {
+                            Button(enabled = !working && location != null && !requiresVisibleManualSaveDestination(location), onClick = {
                                 val target = location ?: return@Button; val rendered = output ?: return@Button
                                 working = true; progress = Float.NaN; error = null; phase = "動画を保存しています"; cancelling = false
                                 job = scope.launch {
@@ -290,7 +292,7 @@ private fun VideoTimeLabel(info: VideoEditInfo, position: () -> Long) {
 
 @Composable
 private fun VideoTimeSlider(info: VideoEditInfo, position: () -> Long, enabled: Boolean, onSeek: (Long) -> Unit) {
-    Slider(position().toFloat(), { onSeek(info.frames.atOrBefore(it.toLong())) },
+    ValueSlider(position().toFloat(), { onSeek(info.frames.atOrBefore(it.toLong())) },
         valueRange = 0f..info.frames.timeAt(info.frames.size - 1).toFloat().coerceAtLeast(1f), enabled = enabled,
         modifier = Modifier.testTag("video-editor-timeline"))
 }
@@ -311,12 +313,12 @@ private fun VideoRegionControls(region: MosaicRegion, time: Long, info: VideoEdi
     }
     val bounds = region.boundsAt(time)
     Text("幅")
-    Slider(bounds.width, { value -> change({ it.withBounds(time, it.boundsAt(time).copy(width = value)) }, false) }, valueRange = .025f..1f, enabled = enabled, onValueChangeFinished = finish)
+    ValueSlider(bounds.width, { value -> change({ it.withBounds(time, it.boundsAt(time).copy(width = value)) }, false) }, valueRange = .025f..1f, enabled = enabled, onValueChangeFinished = finish)
     Text("高さ")
-    Slider(bounds.height, { value -> change({ it.withBounds(time, it.boundsAt(time).copy(height = value)) }, false) }, valueRange = .025f..1f, enabled = enabled, onValueChangeFinished = finish)
+    ValueSlider(bounds.height, { value -> change({ it.withBounds(time, it.boundsAt(time).copy(height = value)) }, false) }, valueRange = .025f..1f, enabled = enabled, onValueChangeFinished = finish)
     if (region.style == MosaicStyle.PIXELATE) {
         Text("粒度")
-        Slider(region.blockFraction, { value -> change({ it.copy(blockFraction = value) }, false) }, valueRange = .005f.. .2f, enabled = enabled, onValueChangeFinished = finish)
+        ValueSlider(region.blockFraction, { value -> change({ it.copy(blockFraction = value) }, false) }, valueRange = .005f.. .2f, enabled = enabled, onValueChangeFinished = finish)
     }
 }
 

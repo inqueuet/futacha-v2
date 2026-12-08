@@ -129,6 +129,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -148,7 +150,6 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -243,17 +244,16 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.CompatibilityCacheLocation
 import com.valoser.futacha.shared.ui.image.getPlatformCacheAvailableBytes
 import com.valoser.futacha.shared.ui.image.isPlatformRemovableCacheAvailable
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.ui.applyDesktopWheelZoom
-import com.valoser.futacha.shared.util.isDesktop
+import com.valoser.futacha.shared.ui.applyMouseWheelZoom
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -287,7 +287,7 @@ internal fun CompatViewerScreen(
     preferences: Map<String, String>,
     ngRules: List<CompatNgRule>,
     commonNgRules: List<CompatNgRule> = emptyList(),
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     cookieRepository: CookieRepository? = null,
     onToolbarEdit: () -> Unit,
@@ -307,14 +307,14 @@ internal fun CompatViewerScreen(
     DisposableEffect(Unit) { onDispose { screenPresent[0] = false } }
     val openUrl = rememberUrlLauncher()
     val share = rememberCompatShareLauncher()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val imageLoader = LocalFutachaImageLoader.current
     var loadedPosts by remember(tabKey, directMediaUrl, directSourcePosition, initialIndex, initialPostNo) {
         mutableStateOf<List<CompatPostSnapshot>?>(null)
     }
     val posts = loadedPosts.orEmpty()
     val pagerKeys = remember(posts) { compatUniqueMediaKeys(posts) }
-    var snapshotRevision by remember(tabKey) { mutableStateOf(tab.snapshotRevision) }
+    var snapshotRevision by remember(tabKey) { mutableLongStateOf(tab.snapshotRevision) }
     var chromeVisible by remember { mutableStateOf(true) }
     // may 1447447697: a mute for the viewer's videos, kept while the viewer is open.
     var videoMuted by remember { mutableStateOf(false) }
@@ -498,7 +498,7 @@ internal fun CompatViewerScreen(
     if (posts.isEmpty()) {
         // Never create a placeholder pager with pageCount=1: it can paint
         // page zero before the asynchronously loaded launch identity is applied.
-        PlatformBackHandler(onBack = onBack)
+        BackHandler(onBack = onBack)
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding()) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "戻る", tint = Color.White)
@@ -532,7 +532,7 @@ internal fun CompatViewerScreen(
     }
     val canDismissVertically = verticalSwipeCloseEnabled && !isZoomed
     ApplyCompatViewerSystemBars(hidden = !chromeVisible)
-    PlatformBackHandler(enabled = !chromeVisible) { chromeVisible = true }
+    BackHandler(enabled = !chromeVisible) { chromeVisible = true }
     LaunchedEffect(pagerState.currentPage) {
         val currentMediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
         isZoomed = currentMediaUrl?.let { viewerTransforms[it]?.scale ?: 1f }
@@ -1126,7 +1126,7 @@ internal fun CompatViewerScreen(
                     val videoCandidates = remember(mediaUrl, switchWebmToMp4) {
                         compatVideoPlaybackCandidates(mediaUrl, switchWebmToMp4)
                     }
-                    var videoCandidateIndex by remember(mediaUrl, switchWebmToMp4) { mutableStateOf(0) }
+                    var videoCandidateIndex by remember(mediaUrl, switchWebmToMp4) { mutableIntStateOf(0) }
                     var playbackState by remember(mediaUrl, switchWebmToMp4) { mutableStateOf(VideoPlayerState.Buffering) }
                     var playbackError by remember(mediaUrl, switchWebmToMp4) { mutableStateOf<VideoPlaybackError?>(null) }
                     val playingUrl = videoCandidates[videoCandidateIndex.coerceIn(0, videoCandidates.lastIndex)]
@@ -1150,7 +1150,7 @@ internal fun CompatViewerScreen(
                     }
                     val videoPromptMetadata = rememberGenerationMetadata(playingUrl,
                         visible = page == pagerState.currentPage && !threadPrivacyEnabled)
-                    val posterUrl = post?.thumbnailUrl
+                    val posterUrl = post.thumbnailUrl
                         ?.takeIf { it.isNotBlank() && it != mediaUrl }
                     val privacyOverlayAlpha = 1f - com.valoser.futacha.shared.ui.privacy.privacyImageContentAlpha(
                         compatPrivacyRenderAlpha(threadPrivacyEnabled, threadPrivacyAlpha)
@@ -1318,9 +1318,11 @@ internal fun CompatViewerScreen(
             }
         }
     }
-    val clipboardMediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
-        ?.takeIf { isCompatImageSearchableMediaUrl(it) }
-    val copyImage = com.valoser.futacha.shared.ui.image.rememberImageClipboardAction(clipboardMediaUrl, httpClient)
+    val copyImageUrl = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(httpClient) { message = it }
+    val quickMenuUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+    val copyImage: (() -> Unit)? = copyImageUrl
+        ?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(quickMenuUrl) }
+        ?.let { copy -> { quickMenuUrl?.let(copy) } }
     if (quickMenu) {
         CompatLegacyChoiceDialog(
             onDismiss = { quickMenu = false },
@@ -1342,7 +1344,7 @@ internal fun CompatViewerScreen(
             items = toolbarItems,
             actions = viewerActions,
             currentUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl),
-            onCopyUrl = { url -> clipboard.setText(AnnotatedString(url)); message = "URLをコピーしました" },
+            onCopyUrl = { url -> clipboard.setText(url) { message = "URLをコピーしました" } },
             onOpenUrl = openUrl,
             onShareUrl = { url -> share(url, "text/plain", null) },
             onShareImage = { saveCurrent(shareAfterSave = true) },
@@ -1462,7 +1464,7 @@ internal fun CompatViewerImagePage(
     var gestureActive by remember(mediaUrl) { mutableStateOf(false) }
     // Read localTransform only in the layer, gesture and semantics blocks:
     // a composition read recomposed this whole page for every pinch (E-11).
-    var displayMode by remember(mediaUrl) { mutableStateOf(0) }
+    var displayMode by remember(mediaUrl) { mutableIntStateOf(0) }
     val thumbnailUrl = compatViewerThumbnailFallbackUrl(post?.thumbnailUrl, mediaUrl)
     LaunchedEffect(resetKey, mediaUrl) {
         displayMode = 0
@@ -1693,47 +1695,43 @@ internal fun CompatViewerImagePage(
                 }
             }
             .then(
-                if (isDesktop()) {
-                    // Desktop has no two-finger pinch: the mouse wheel / trackpad scroll (with or
-                    // without Ctrl) zooms around the pointer. Dragging while zoomed pans and the
-                    // double click still cycles fit / width / original (those are unchanged).
-                    Modifier.pointerInput(mediaUrl, isCurrentPage, resetKey) {
-                        if (isCurrentPage) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type != PointerEventType.Scroll) continue
-                                    val change = event.changes.firstOrNull() ?: continue
-                                    val before = localTransform
-                                    val wheelResult = applyDesktopWheelZoom(
-                                        scale = before.scale,
-                                        translationX = before.translation.x,
-                                        translationY = before.translation.y,
-                                        scrollDeltaY = change.scrollDelta.y,
-                                        pointerX = change.position.x,
-                                        pointerY = change.position.y,
-                                        viewportWidthPx = viewportSize.width.toFloat(),
-                                        viewportHeightPx = viewportSize.height.toFloat(),
-                                        maxScale = COMPAT_VIEWER_MAX_ZOOM,
-                                        fitThreshold = COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                    ) ?: continue
-                                    val updated = CompatViewerTransform(
-                                        wheelResult.scale,
-                                        Offset(wheelResult.translationX, wheelResult.translationY)
-                                    )
-                                    localTransform = updated
-                                    val wasZoomed = before.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                    val nowZoomed = updated.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                    if (nowZoomed != wasZoomed) onZoomedChanged(nowZoomed)
-                                    // A wheel step is a complete gesture: persist it like a pinch's end.
-                                    onTransformChanged(updated.scale, updated.translation)
-                                    event.changes.forEach { it.consume() }
-                                }
+                // A mouse wheel or trackpad scroll (tablets, Chromebooks; with or without Ctrl)
+                // zooms around the pointer. Touch never sends scroll events, so pinch is unaffected. Dragging while zoomed pans and the
+                // double click still cycles fit / width / original (those are unchanged).
+                Modifier.pointerInput(mediaUrl, isCurrentPage, resetKey) {
+                    if (isCurrentPage) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type != PointerEventType.Scroll) continue
+                                val change = event.changes.firstOrNull() ?: continue
+                                val before = localTransform
+                                val wheelResult = applyMouseWheelZoom(
+                                    scale = before.scale,
+                                    translationX = before.translation.x,
+                                    translationY = before.translation.y,
+                                    scrollDeltaY = change.scrollDelta.y,
+                                    pointerX = change.position.x,
+                                    pointerY = change.position.y,
+                                    viewportWidthPx = viewportSize.width.toFloat(),
+                                    viewportHeightPx = viewportSize.height.toFloat(),
+                                    maxScale = COMPAT_VIEWER_MAX_ZOOM,
+                                    fitThreshold = COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
+                                ) ?: continue
+                                val updated = CompatViewerTransform(
+                                    wheelResult.scale,
+                                    Offset(wheelResult.translationX, wheelResult.translationY)
+                                )
+                                localTransform = updated
+                                val wasZoomed = before.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
+                                val nowZoomed = updated.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
+                                if (nowZoomed != wasZoomed) onZoomedChanged(nowZoomed)
+                                // A wheel step is a complete gesture: persist it like a pinch's end.
+                                onTransformChanged(updated.scale, updated.translation)
+                                event.changes.forEach { it.consume() }
                             }
                         }
                     }
-                } else {
-                    Modifier
                 }
             )
             // With the double-tap zoom: tap, then touch again and slide up (zoom in) or down (zoom out) with

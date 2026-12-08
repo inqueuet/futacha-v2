@@ -1,15 +1,15 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrlFromUrl
 import com.valoser.futacha.shared.network.readBoundedHttpResponseText
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Url
-import io.ktor.http.isSuccess
-import kotlinx.datetime.Instant
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -141,7 +141,7 @@ internal fun buildCompatCacheThreadUrl(sourceUrl: String, baseUrl: String?): Str
 }
 
 internal suspend fun probeCompatCacheServer(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     baseUrl: String,
     nowEpochMillis: Long,
     timeoutMillis: Long = CACHE_STATUS_TIMEOUT_MILLIS
@@ -152,22 +152,22 @@ internal suspend fun probeCompatCacheServer(
         withTimeout(timeoutMillis) {
             // Streamed: a misbehaving endpoint cannot make the client buffer a
             // huge body before the bounded reader applies its limit.
-            httpClient.prepareGet("$normalized/health/search") {
-                headers[HttpHeaders.Accept] = "application/json"
-                headers[HttpHeaders.CacheControl] = "no-cache"
-            }.execute { health ->
+            httpClient.get("$normalized/health/search", listOf(
+                HttpHeaders.Accept to "application/json",
+                HttpHeaders.CacheControl to "no-cache",
+            )) { health ->
                 readBoundedHttpResponseText(
                     health,
                     CACHE_STATUS_RESPONSE_MAX_BYTES,
                     timeoutMillis
                 )
-                if (health.status.isSuccess()) {
+                if (health.isSuccess) {
                     // The reference status API supplies a user-facing message;
                     // the current health endpoint supplies machine JSON instead.
                     // Keep the reference summary rather than exposing raw JSON.
                     CompatCacheServerStatus(true, "稼働中", nowEpochMillis)
                 } else {
-                    CompatCacheServerStatus(false, "Http ${health.status.value} Error", nowEpochMillis)
+                    CompatCacheServerStatus(false, "Http ${health.status} Error", nowEpochMillis)
                 }
             }
         }

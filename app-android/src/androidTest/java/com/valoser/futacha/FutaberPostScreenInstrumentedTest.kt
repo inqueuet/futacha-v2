@@ -113,6 +113,29 @@ class FutaberPostScreenInstrumentedTest {
     }
 
     private fun present(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * 12-4: the post screen focuses the comment and the rising keyboard moves the buttons. A click sent while it rose
+     * missed (the attach callout did not open in 3 of 20 alone on emulator-5580; logcat put the click inside the
+     * keyboard's show). Wait until the system shows the keyboard and [tag] has stayed in place for 300 ms, as
+     * Phase 11 did for the compat drawing tests (0c19128).
+     */
+    private fun waitForTheKeyboardToSettle(tag: String) {
+        val device = androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        )
+        rule.waitUntil(10_000) {
+            device.executeShellCommand("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
+        }
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        rule.waitUntil(10_000) {
+            val bounds = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+            val now = android.os.SystemClock.uptimeMillis()
+            if (bounds != last) { last = bounds; since = now }
+            now - since >= 300
+        }
+    }
     private fun bounds(tag: String): Rect = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
     /** Where a node starts and ends without the clip of the scrolling tools (an item off screen keeps its place). */
     private fun left(tag: String): Float = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
@@ -204,13 +227,13 @@ class FutaberPostScreenInstrumentedTest {
         assertEquals("PickVisualMedia", launched.last().first)
 
         // ファイル: the file picker of before (this preference: GET_CONTENT).
-        answer = { name, _ -> if (name == "GetContent") pngUri() else null }
+        answer = { name, _ -> if (name == "GetContentWithMimeList") pngUri() else null }
         rule.onNodeWithTag("futaber-post-attachment-remove").performClick()
         rule.onNodeWithTag("futaber-post-attach").performClick()
         rule.waitUntil(5_000) { present("futaber-callout-file") }
         rule.onNodeWithTag("futaber-callout-file").performClick()
         waitForAttachment()
-        assertEquals("GetContent", launched.last().first)
+        assertEquals("GetContentWithMimeList", launched.last().first)
 
         // A cancelled picker attaches nothing.
         answer = { _, _ -> null }
@@ -232,6 +255,7 @@ class FutaberPostScreenInstrumentedTest {
     @Test fun jpgCompressionDrawsAnAttachedPngAsJpegAndHighQualityKeepsIt() {
         show()
         answer = { name, _ -> if (name == "PickVisualMedia") pngUri() else null }
+        waitForTheKeyboardToSettle("futaber-post-attach")
         rule.onNodeWithTag("futaber-post-attach").performClick()
         rule.waitUntil(5_000) { present("futaber-callout-library") }
         rule.onNodeWithTag("futaber-callout-library").performClick()

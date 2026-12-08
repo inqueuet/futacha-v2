@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -71,15 +73,15 @@ internal fun openAiUsageLines(s: OpenAiUsageState, now: Long, includeWaitStatus:
 
 @Composable
 private fun rememberUsageNow(): Long {
-    var now by remember { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
+    var now by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = Clock.System.now().toEpochMilliseconds() } }
     return now
 }
 
 @Composable
 internal fun OpenAiUsageControls(store: AiConnectionStore) {
-    val usage by store.usage.state.collectAsState()
-    val connection by store.state.collectAsState()
+    val usage by store.usage.state.collectAsStateWithLifecycle()
+    val connection by store.state.collectAsStateWithLifecycle()
     val now = rememberUsageNow()
     val openUrl = rememberUrlLauncher()
     Column(Modifier.fillMaxWidth().testTag("openai-usage"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -110,9 +112,9 @@ internal fun OpenAiLimitNotice(enabled: Boolean, connectionStore: AiConnectionSt
     if (!enabled) return
     val context = LocalPlatformContext.current
     val store = connectionStore ?: remember(context) { getAiConnectionStore(context) }
-    val connection by store.state.collectAsState()
+    val connection by store.state.collectAsStateWithLifecycle()
     if (connection.moderationProvider == AiProvider.DEVICE) return
-    val usage by store.usage.state.collectAsState()
+    val usage by store.usage.state.collectAsStateWithLifecycle()
     var dismissed by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(usage.lastStatus) { if (usage.lastStatus in 200..299) dismissed = false }
     if (usage.lastStatus != 429 || dismissed) return

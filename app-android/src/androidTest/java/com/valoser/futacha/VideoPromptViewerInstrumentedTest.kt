@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import android.content.ClipboardManager
@@ -21,7 +23,7 @@ import org.hamcrest.CoreMatchers.equalTo
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import coil3.disk.DiskCache
-import coil3.network.ktor3.KtorNetworkFetcherFactory
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.media.*
@@ -36,10 +38,6 @@ import com.valoser.futacha.shared.ui.board.PlatformVideoPlayer
 import com.valoser.futacha.shared.ui.compat.CompatibilityApp
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.testing.video.VideoEditFixtures
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import okio.BufferedSink
 import okio.Path.Companion.toPath
@@ -66,14 +64,14 @@ class VideoPromptViewerInstrumentedTest {
         bitmap.eraseColor(0xff2468ac.toInt())
         ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray().also { bitmap.recycle() }
     }
-    private val client = HttpClient(MockEngine { request ->
-        val video = request.url.encodedPath.endsWith(".mp4")
+    private val client = FakeHttp(HttpStack.OkHttp) { request ->
+        val video = request.encodedPath.endsWith(".mp4")
         if (video) gets.incrementAndGet()
         val bytes = if (video) movie else thumbnail
-        respond(bytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf(if (video) "video/mp4" else "image/png"),
-            HttpHeaders.ContentLength to listOf(bytes.size.toString())))
-    })
-    private val session = createOriginalMediaSession(client).apply {
+        respond(bytes, status = 200, headers = mapOf("Content-Type" to (if (video) "video/mp4" else "image/png"),
+            "Content-Length" to bytes.size.toString()))
+    }
+    private val session = com.valoser.futacha.shared.network.createOriginalMediaSession(client.http).apply {
         configure(OriginalMediaCacheConfiguration(directory.path.toPath(), 1024 * 1024))
     }
     private val gate = MediaFeatureGate()
@@ -81,7 +79,7 @@ class VideoPromptViewerInstrumentedTest {
     private val prompts = PromptMediaSource(session, gate)
     private val images = ImageLoader.Builder(context).diskCache(null).components {
         addOriginalMediaSupport(prompts)
-        add(KtorNetworkFetcherFactory(httpClient = client))
+        add(OkHttpNetworkFetcherFactory(callFactory = { client.okHttpClient!! }))
     }.build()
     private val page = ThreadPage("1001", "動画生成情報確認", "END", null, (0..2).map { index ->
         Post((1001 + index).toString(), index, "としあき", null, "09/17 12:00", messageHtml = "VIDEO-PROMPT-BODY-$index",

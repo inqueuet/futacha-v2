@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.DataReader
 import androidx.media3.extractor.*
 import androidx.media3.extractor.mp4.Mp4Extractor
+import androidx.media3.extractor.text.SubtitleParser
 import com.valoser.futacha.shared.media.video.model.VideoFrameIndex
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,7 +18,8 @@ internal suspend fun readVideoMp4Timeline(path: String, fallbackDurationUs: Long
     RandomAccessFile(path, "r").use { file ->
         val data = DataReader { bytes, offset, length -> coroutine.ensureActive(); file.read(bytes, offset, length) }
         var input = DefaultExtractorInput(data, 0, file.length())
-        val extractor = Mp4Extractor(Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA)
+        // What the deprecated Mp4Extractor(flags) did: subtitles unsupported, the same flags.
+        val extractor = Mp4Extractor(SubtitleParser.Factory.UNSUPPORTED, Mp4Extractor.FLAG_DISABLE_ARTWORK_METADATA)
         try {
             if (!extractor.sniff(input)) return null
             input.resetPeekPosition()

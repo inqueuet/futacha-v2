@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,7 +71,6 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 import com.valoser.futacha.shared.ui.board.HistoryViewSettings
 import com.valoser.futacha.shared.ui.board.applyHistoryViewSettings
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
 
 /** The colour the original gives the chosen category's icon (saved box green, notices orange, favourites yellow, ...). */
 internal fun futaberCategoryColor(category: FutaberManageCategory, colors: FutaberColors): Color = when (category) {
@@ -163,7 +162,7 @@ internal fun FutaberManagePanel(
     val ownOverlay = remember { FutaberScreenOverlay() }
     val alerts = overlay ?: ownOverlay
     // G36: iOS's edge swipe does not close the panel (futaber's); Android's system Back still does (look doc §1.6).
-    FutaberBackHandler(onBack = onClose, iosEdgeGestureEnabled = false)
+    FutaberBackHandler(onBack = onClose)
     val count = when (category) {
         FutaberManageCategory.SavedBox -> mht.entries.size + if (savedBoxAvailable) savedBox.threads.size else 0
         FutaberManageCategory.Notifications -> notifications.size
@@ -468,7 +467,7 @@ private fun FutaberFavoritesBody(
     onAddBoardAndOpen: ((FutaberBoardAddRequest) -> Unit)?
 ) {
     val otherSource = remember(otherModeTabs) { otherModeTabs ?: kotlinx.coroutines.flow.flowOf(emptyList()) }
-    val otherTabs by otherSource.collectAsState(emptyList())
+    val otherTabs by otherSource.collectAsStateWithLifecycle(emptyList())
     val others = remember(otherTabs, boards) { futaberOtherModeFavorites(otherTabs, boards) }
     LazyColumn(Modifier.fillMaxSize().testTag("futaber-favorites-list")) {
         items(favorites, key = { "${it.favorite.boardId}:${it.favorite.threadId}" }) { view ->
@@ -507,7 +506,7 @@ private fun FutaberFavoritesBody(
                     deleteLabel = "",
                     rowTag = "futaber-other-favorite-row",
                     onOpen = {
-                        if (target != null && ref != null) onOpenOtherFavorite(target, ref)
+                        if (target != null) onOpenOtherFavorite(target, ref)
                         else addRequest?.let { onAddBoardAndOpen?.invoke(it) }
                     },
                     onDelete = {}

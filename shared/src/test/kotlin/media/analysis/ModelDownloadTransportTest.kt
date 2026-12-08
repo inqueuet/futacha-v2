@@ -1,26 +1,29 @@
 package com.valoser.futacha.shared.media.analysis
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
+import com.valoser.futacha.shared.download.assetDownloadFake
+import com.valoser.futacha.shared.network.http.testing.BothStacksTest
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import kotlin.test.*
 
-class ModelDownloadTransportTest {
+private typealias Handler = suspend FakeHttpScope.(FakeRequest) -> FakeResponse
+
+class ModelDownloadTransportTest(stack: HttpStack) : BothStacksTest(stack) {
     @Test fun resumeUsesValidatedRangeAndOnlyAppendsRemainingBytes() = runBlocking {
         using(handler = { request ->
-            assertEquals("bytes=2-", request.headers[HttpHeaders.Range])
-            respond("del", HttpStatusCode.PartialContent, headersOf(
-                HttpHeaders.ContentRange to listOf("bytes 2-4/5"), HttpHeaders.ContentLength to listOf("3")))
+            assertEquals("bytes=2-", request.header("Range"))
+            respond("del", 206, mapOf("Content-Range" to "bytes 2-4/5", "Content-Length" to "3"))
         }) { downloader ->
             val sink = Buffer().writeUtf8("mo")
             downloader.resumeDownload(spec, sink, 2L)
             assertEquals("model", sink.readUtf8())
         }
-        using(handler = { respond("wrong", HttpStatusCode.PartialContent,
-            headersOf(HttpHeaders.ContentRange, "bytes 0-4/5")) }) { downloader ->
+        using(handler = { respond("wrong", 206, mapOf("Content-Range" to "bytes 0-4/5")) }) { downloader ->
             val sink = Buffer().writeUtf8("mo")
             assertFails { downloader.resumeDownload(spec, sink, 2L) }
             assertEquals("mo", sink.readUtf8())
@@ -28,13 +31,11 @@ class ModelDownloadTransportTest {
     }
 
     @Test fun resumedResponsesThatCannotContinueThePartialRequestARestart() = runBlocking {
-        for (response in listOf<MockRequestHandler>(
-            { respond("", HttpStatusCode.RequestedRangeNotSatisfiable, headersOf(HttpHeaders.ContentRange, "bytes */5")) },
-            { respond("del", HttpStatusCode.PartialContent, headersOf(HttpHeaders.ContentRange, "bytes 2-4/9")) },
-            { respond("del", HttpStatusCode.PartialContent, headersOf(
-                HttpHeaders.ContentRange to listOf("bytes 2-4/5"), HttpHeaders.ContentLength to listOf("4"))) },
-            { respond("del", HttpStatusCode.PartialContent, headersOf(
-                HttpHeaders.ContentRange to listOf("bytes 2-4/5"), HttpHeaders.ContentEncoding to listOf("gzip"))) }
+        for (response in listOf<Handler>(
+            { respond("", 416, mapOf("Content-Range" to "bytes */5")) },
+            { respond("del", 206, mapOf("Content-Range" to "bytes 2-4/9")) },
+            { respond("del", 206, mapOf("Content-Range" to "bytes 2-4/5", "Content-Length" to "4")) },
+            { respond("del", 206, mapOf("Content-Range" to "bytes 2-4/5", "Content-Encoding" to "gzip")) }
         )) {
             using(handler = response) { downloader ->
                 val sink = Buffer().writeUtf8("mo")
@@ -43,29 +44,29 @@ class ModelDownloadTransportTest {
             }
         }
         // Transient server failures keep the partial for a later resume.
-        using(handler = { respond("", HttpStatusCode.ServiceUnavailable) }) { downloader ->
+        using(handler = { respond("", 503) }) { downloader ->
             val failure = assertFails { downloader.resumeDownload(spec, Buffer(), 2L) }
             assertFalse(failure is ModelResumeUnavailableException)
         }
     }
 
     private val spec = ModelDistribution("https://model.test/model", 5, "model".encodeUtf8().sha256().hex())
-    private suspend fun using(handler: MockRequestHandler, block: suspend (KtorModelDownloader) -> Unit) {
-        KtorModelDownloader(HttpClient(MockEngine(handler)) { configureModelDownloads() }).use { block(it) }
+    private suspend fun using(handler: Handler, block: suspend (HttpModelDownloader) -> Unit) {
+        assetDownloadFake(stack, handler).use { fake -> HttpModelDownloader(fake.http).use { block(it) } }
     }
 
     @Test fun redirectsDoNotCarryCredentialsCookiesOrMediaAndUnknownLengthIsBounded() = runBlocking {
         val requests = mutableListOf<String>()
         using(handler = { request ->
-            requests += request.url.toString()
-            assertEquals(HttpMethod.Get, request.method)
-            for (header in listOf(HttpHeaders.Cookie, HttpHeaders.Authorization, HttpHeaders.ProxyAuthorization, HttpHeaders.Referrer)) {
-                assertNull(request.headers[header])
+            requests += request.url
+            assertEquals("GET", request.method)
+            for (header in listOf("Cookie", "Authorization", "Proxy-Authorization", "Referer")) {
+                assertNull(request.header(header))
             }
-            assertEquals("identity", request.headers[HttpHeaders.AcceptEncoding])
+            assertEquals("identity", request.header("Accept-Encoding"))
             when (requests.size) {
-                1 -> respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location to listOf("/redirect"), HttpHeaders.SetCookie to listOf("session=private")))
-                2 -> respond("", HttpStatusCode.TemporaryRedirect, headersOf(HttpHeaders.Location, "https://cdn.test/file"))
+                1 -> respondHeaders("", 302, listOf("Location" to "/redirect", "Set-Cookie" to "session=private"))
+                2 -> respond("", 307, mapOf("Location" to "https://cdn.test/file"))
                 else -> respond("model")
             }
         }) { downloader ->
@@ -78,7 +79,7 @@ class ModelDownloadTransportTest {
     @Test fun refusesHttpDowngradeAndEmbeddedCredentialsBeforeFollowing() = runBlocking {
         for (target in listOf("http://model.test/file", "https://user:password@model.test/file")) {
             var requests = 0
-            using(handler = { requests++; respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, target)) }) { downloader ->
+            using(handler = { requests++; respond("", 302, mapOf("Location" to target)) }) { downloader ->
                 assertFails { downloader.download(spec, Buffer()) }
                 assertEquals(1, requests)
             }
@@ -86,12 +87,12 @@ class ModelDownloadTransportTest {
     }
 
     @Test fun rejectsUnexpectedStatusEncodingTruncationAndSizeWithoutRetry() = runBlocking {
-        data class Response(val text: String = "model", val status: HttpStatusCode = HttpStatusCode.OK, val headers: Headers = Headers.Empty)
+        data class Response(val text: String = "model", val status: Int = 200, val headers: Map<String, String> = emptyMap())
         for (response in listOf(
-            Response(status = HttpStatusCode.InternalServerError), Response(status = HttpStatusCode.PartialContent),
-            Response(headers = headersOf(HttpHeaders.ContentLength, "-1")),
-            Response(headers = headersOf(HttpHeaders.ContentLength, "6")),
-            Response(headers = headersOf(HttpHeaders.ContentEncoding, "gzip")),
+            Response(status = 500), Response(status = 206),
+            Response(headers = mapOf("Content-Length" to "-1")),
+            Response(headers = mapOf("Content-Length" to "6")),
+            Response(headers = mapOf("Content-Encoding" to "gzip")),
             Response(text = "part"), Response(text = "model extra")
         )) {
             var requests = 0
@@ -103,10 +104,10 @@ class ModelDownloadTransportTest {
 
     @Test fun redirectsAreLimitedAndMissingLocationIsRejected() = runBlocking {
         var requests = 0
-        using(handler = { requests++; respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/again")) }) { downloader ->
+        using(handler = { requests++; respond("", 302, mapOf("Location" to "/again")) }) { downloader ->
             assertFails { downloader.download(spec, Buffer()) }; assertEquals(6, requests)
         }
-        using(handler = { respond("", HttpStatusCode.Found) }) { downloader ->
+        using(handler = { respond("", 302) }) { downloader ->
             assertFails { downloader.download(spec, Buffer()) }
         }
     }

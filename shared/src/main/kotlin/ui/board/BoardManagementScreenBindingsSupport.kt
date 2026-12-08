@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 internal data class BoardManagementScaffoldBindings(
     val history: List<ThreadHistoryEntry>,
@@ -51,7 +51,7 @@ internal data class BoardManagementOverlayBindings(
     val onGlobalSettingsBack: () -> Unit,
     val onOpenCookieManagement: (() -> Unit)?,
     val onCookieManagementBack: () -> Unit,
-    val httpClient: HttpClient? = null
+    val httpClient: FutachaHttp? = null
 )
 
 internal data class BoardManagementScreenWiringInputs(
@@ -92,7 +92,7 @@ internal data class BoardManagementScreenWiringInputs(
     val autoSavedThreadRepository: SavedThreadRepository?,
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?,
-    val httpClient: HttpClient? = null
+    val httpClient: FutachaHttp? = null
 )
 
 internal data class BoardManagementScreenWiringBundle(

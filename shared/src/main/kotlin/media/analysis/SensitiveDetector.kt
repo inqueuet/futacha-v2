@@ -77,22 +77,24 @@ internal class SensitiveDetector internal constructor(
 
     companion object {
         /** Missing models stay missing. Only the explicit model-install UI may download them. */
-        suspend fun open(model: DetectorModel, store: ModelStore, gate: MediaFeatureGate, permit: MediaFeaturePermit): SensitiveDetector {
+        suspend fun open(model: DetectorModel, store: ModelStore, gate: MediaFeatureGate, permit: MediaFeaturePermit,
+            backend: () -> CpuInferenceBackend? = CpuInferenceBackends::current): SensitiveDetector {
             var undelivered: SensitiveDetector? = null
             try {
                 return withContext(AppDispatchers.io) {
                     require(permit.feature == MediaFeature.IMAGE_EDITOR || permit.feature == MediaFeature.VIDEO_EDITOR)
                     if (!gate.isCurrent(permit)) throw CancellationException("編集機能は無効になりました")
+                    val runtimes = requireCpuInferenceBackend(backend())
                     val verified = checkNotNull(store.verified(model.artifact, permit)) { "検出モデルを先に導入してください" }
                     currentCoroutineContext().ensureActive()
                     if (!gate.isCurrent(permit)) throw CancellationException("編集機能は無効になりました")
-                    val runtime = openCpuInferenceSession(verified.path.toString())
+                    val runtime = runtimes.openSession(verified.path.toString())
                     var input: InferenceTensor? = null
                     var output: InferenceTensor? = null
                     try {
                         check(runtime.inputNames == setOf("images") && runtime.outputNames == setOf("output0")) { "検出モデルの入出力が一致しません" }
-                        input = createInferenceTensor(listOf(1, 3, model.edge.toLong(), model.edge.toLong()))
-                        output = createInferenceTensor(listOf(1, (4 + model.classes).toLong(), model.candidates.toLong()))
+                        input = runtimes.createTensor(listOf(1, 3, model.edge.toLong(), model.edge.toLong()))
+                        output = runtimes.createTensor(listOf(1, (4 + model.classes).toLong(), model.candidates.toLong()))
                         SensitiveDetector(model, gate, permit, runtime, input, output).also { undelivered = it }
                     } catch (failure: Throwable) {
                         output?.close(); input?.close(); runtime.close(); throw failure

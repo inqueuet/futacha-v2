@@ -1,10 +1,8 @@
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
-import io.ktor.http.content.TextContent
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.web.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -32,8 +30,8 @@ class AiAuditFixesTest {
             repeat(keys) { store.saveApiKey(null, "接続${it + 1}", "test-audit-${it + 1}") }
             store.save(AiProvider.DEVICE, AiProvider.OPENAI, DEFAULT_OPENAI_SUMMARY_MODEL)
         }
-    private fun texts(request: io.ktor.client.request.HttpRequestData) =
-        Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray.map { it.jsonPrimitive.content }
+    private fun texts(request: com.valoser.futacha.shared.network.http.testing.FakeRequest) =
+        Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray.map { it.jsonPrimitive.content }
 
     // A4
     @Test fun unreadableSettingsRefuseSaveAndCanBeResetExplicitly() = runBlocking {
@@ -54,11 +52,11 @@ class AiAuditFixesTest {
         val store = store(clock, keys = 2)
         val calls = mutableListOf<String>()
         var limited = 2
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            calls += request.headers[HttpHeaders.Authorization]!!.removePrefix("Bearer ")
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            calls += request.header(HttpHeaders.Authorization)!!.removePrefix("Bearer ")
             if (limited-- > 0) respond("""{"error":{"type":"requests"}}""", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "2"))
             else respond(scores(1))
-        }))
+        })
         assertTrue(service.classifyPosts(PostModerationInput("t", listOf(post("1", "本文")))).isSuccess)
         assertEquals(listOf("test-audit-1", "test-audit-2", "test-audit-1"), calls)
         service.close()
@@ -69,10 +67,10 @@ class AiAuditFixesTest {
         val store = store()
         // The HIDE half comes first: keeping only the last split result would show this post.
         val body = "攻撃".repeat(700) + "\n" + "あ".repeat(1700)
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
             val inputs = texts(request)
             respond(scores(inputs.size) { inputs[it].contains("攻撃") })
-        }))
+        })
         val results = service.classifyPosts(PostModerationInput("t", listOf(post("1", body), post("2", body)))).getOrThrow()
         assertEquals(setOf("1", "2"), results.filter { it.shouldHide }.map { it.postId }.toSet())
         service.close()
@@ -82,12 +80,12 @@ class AiAuditFixesTest {
     @Test fun stringErrorFieldStillRecordsWaitAndSwitchesKey() = runBlocking {
         val store = store(keys = 2)
         val calls = mutableListOf<String>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            val key = request.headers[HttpHeaders.Authorization]!!.removePrefix("Bearer ")
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            val key = request.header(HttpHeaders.Authorization)!!.removePrefix("Bearer ")
             calls += key
             if (key == "test-audit-1") respond("""{"error":"rate limited"}""", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "600"))
             else respond(scores(1))
-        }))
+        })
         assertTrue(service.classifyPosts(PostModerationInput("t", listOf(post("1", "本文")))).isSuccess)
         assertEquals(listOf("test-audit-1", "test-audit-2"), calls)
         val first = store.state.value.apiKeys.first().id
@@ -103,10 +101,10 @@ class AiAuditFixesTest {
         store.saveApiKey(id, "改名")
         store.save(AiProvider.DEVICE, AiProvider.OPENAI, DEFAULT_OPENAI_SUMMARY_MODEL)
         assertEquals(revision, store.state.value.revision, "Non-effective changes must not recreate AI services")
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine {
+        val service = OpenAiService(store, store.state.value, openAiFake {
             store.save(AiProvider.DEVICE, AiProvider.OPENAI, DEFAULT_OPENAI_SUMMARY_MODEL, moderationThreshold = 0.5f)
             respond("{}", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "600"))
-        }))
+        })
         try { service.classifyPosts(PostModerationInput("t", listOf(post("1", "本文")))) } catch (_: CancellationException) {}
         assertNotEquals(revision, store.state.value.revision)
         assertEquals(429, store.usage.state.value.keys.getValue(id).lastStatus)

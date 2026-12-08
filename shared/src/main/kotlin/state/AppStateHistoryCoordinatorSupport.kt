@@ -11,7 +11,7 @@ import kotlinx.serialization.json.Json
 
 internal class AppStateHistoryCoordinator(
     private val storage: PlatformStateStorage,
-    private val historyFileStore: AppStateHistoryFileStore?,
+    private val historyFileStore: AppStateHistoryStore?,
     private val json: Json,
     private val tag: String,
     private val rethrowIfCancellation: (Throwable) -> Unit,

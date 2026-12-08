@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 12, 12-1: only the benchmarkRelease build has this receiver (the smoke journeys' watch alert). Like the
+     fixture receiver it needs DUMP, so only the shell (adb, the test runner) can send to it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name=".BenchmarkWatchAlertReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.valoser.futacha.action.POST_BENCHMARK_WATCH_ALERT" />
+            </intent-filter>
+        </receiver>
+        <!-- 12-2: one detection through the ONNX Runtime of the imported :feature_ai split. -->
+        <receiver
+            android:name=".BenchmarkDetectionReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.valoser.futacha.action.RUN_BENCHMARK_DETECTION" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

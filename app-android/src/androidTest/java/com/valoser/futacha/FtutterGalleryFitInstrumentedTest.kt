@@ -61,10 +61,4 @@ class FtutterGalleryFitInstrumentedTest {
         assertEquals(images[2].left, cards[2].left, 2f)
         assertEquals(images[2].top, cards[2].top, 2f)
     }
-
-    @Test fun theLegacySwitchKeepsTheSquareCrop() {
-        show(FtutterMediaSettings(legacyGallerySquare = true))
-        bounds("ftutter-gallery-cell").forEach { assertEquals(it.width, it.height, 2f) }
-        bounds("ftutter-gallery-image").forEach { assertEquals(it.width, it.height, 2f) }
-    }
 }

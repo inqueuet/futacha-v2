@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.runtime.mutableFloatStateOf
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
 import com.valoser.futacha.shared.model.ThemePalette
@@ -77,14 +76,14 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import com.valoser.futacha.shared.compat.modernBoardsToCompatibility
 import com.valoser.futacha.shared.ui.compat.fetchDefaultCompatBoardsFromMenu
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 @Composable
 internal fun AddBoardDialog(
     existingBoards: List<BoardSummary>,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     onDismiss: () -> Unit,
     onSubmit: (String, String) -> Unit,
     onBulkSubmit: (List<Pair<String, String>>) -> Unit,
@@ -104,13 +103,11 @@ internal fun AddBoardDialog(
     )
     val nameInputState = rememberStableTextInputState(
         text = name,
-        onTextChange = { name = it.take(BOARD_MANAGEMENT_NAME_MAX_CHARS) },
-        analyticsFieldLabel = "板の名前"
+        onTextChange = { name = it.take(BOARD_MANAGEMENT_NAME_MAX_CHARS) }
     )
     val urlInputState = rememberStableTextInputState(
         text = url,
-        onTextChange = { url = it.take(BOARD_MANAGEMENT_URL_MAX_CHARS) },
-        analyticsFieldLabel = "板のURL"
+        onTextChange = { url = it.take(BOARD_MANAGEMENT_URL_MAX_CHARS) }
     )
     val aimogeInput = remember(url) { com.valoser.futacha.shared.ui.aimoge.classifyAimogeBoardUrlInput(url) }
     val validationState = remember(name, url, existingBoards, aimogeInput) {
@@ -133,7 +130,6 @@ internal fun AddBoardDialog(
 
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("board_add_dismiss", "板追加を閉じる")
             onDismiss()
         },
         title = { Text(text = "板を追加") },
@@ -151,15 +147,6 @@ internal fun AddBoardDialog(
                 OutlinedTextField(
                     value = nameInputState.value,
                     onValueChange = { nextValue ->
-                        val wasFilled = nameInputState.value.text.isNotBlank()
-                        val isFilled = nextValue.text.isNotBlank()
-                        if (wasFilled != isFilled) {
-                            AnalyticsTracker.uiControl(
-                                "board_add_field_state",
-                                if (isFilled) "板の名前の入力を開始" else "板の名前を消去",
-                                mapOf("field_label" to "板の名前", "input_state" to if (isFilled) "入力あり" else "空")
-                            )
-                        }
                         nameInputState.onValueChange(nextValue)
                     },
                     label = { Text("板の名前") },
@@ -171,15 +158,6 @@ internal fun AddBoardDialog(
                 OutlinedTextField(
                     value = urlInputState.value,
                     onValueChange = { nextValue ->
-                        val wasFilled = urlInputState.value.text.isNotBlank()
-                        val isFilled = nextValue.text.isNotBlank()
-                        if (wasFilled != isFilled) {
-                            AnalyticsTracker.uiControl(
-                                "board_add_field_state",
-                                if (isFilled) "板のURLの入力を開始" else "板のURLを消去",
-                                mapOf("field_label" to "板のURL", "input_state" to if (isFilled) "入力あり" else "空")
-                            )
-                        }
                         urlInputState.onValueChange(nextValue)
                     },
                     label = { Text("板のURL") },
@@ -245,7 +223,6 @@ internal fun AddBoardDialog(
                         }
                         return@TextButton
                     }
-                    AnalyticsTracker.uiControl("board_add_confirm", "板を追加")
                     if (aimogeInput == com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards) {
                         aimogeAdder.selectBoards()
                         return@TextButton
@@ -265,7 +242,6 @@ internal fun AddBoardDialog(
         dismissButton = {
             TextButton(
                 onClick = {
-                    AnalyticsTracker.uiControl("board_add_cancel", "板追加をキャンセル")
                     onDismiss()
                 },
                 colors = futachaDialogTextButtonColors()
@@ -290,7 +266,6 @@ internal fun BoardManagementTopBar(
         navigationIcon = {
             if (chromeState.showsBackButton) {
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("board_management_back", "板一覧操作を戻る")
                     topBarCallbacks.onBackClick()
                 }) {
                     Icon(
@@ -300,7 +275,6 @@ internal fun BoardManagementTopBar(
                 }
             } else {
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("board_history_open", "履歴を開く")
                     topBarCallbacks.onNavigationClick()
                 }) {
                     Icon(
@@ -315,7 +289,6 @@ internal fun BoardManagementTopBar(
         },
         actions = {
             IconButton(onClick = {
-                AnalyticsTracker.uiControl("board_menu_open", "板一覧メニューを開く")
                 topBarCallbacks.onOpenMenu()
             }) {
                 Icon(
@@ -356,7 +329,6 @@ internal fun BoardManagementTopBar(
                     DropdownMenuItem(
                         text = { Text(action.label) },
                         onClick = {
-                            AnalyticsTracker.uiControl("board_menu_action", action.label)
                             topBarCallbacks.onMenuActionSelected(action)
                         }
                     )

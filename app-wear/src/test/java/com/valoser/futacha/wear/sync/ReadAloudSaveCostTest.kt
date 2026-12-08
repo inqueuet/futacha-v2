@@ -27,6 +27,7 @@ import org.robolectric.annotation.Config
 class ReadAloudSaveCostTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val prefs get() = context.getSharedPreferences("futacha_watch_snapshot", Context.MODE_PRIVATE)
+    private val readAloudPrefs get() = context.getSharedPreferences("futacha_watch_read_aloud", Context.MODE_PRIVATE)
 
     private fun resetMemory() {
         val field = WatchSnapshotStore::class.java.getDeclaredField("snapshotState").apply { isAccessible = true }
@@ -38,6 +39,7 @@ class ReadAloudSaveCostTest {
     fun reset() {
         resetMemory()
         prefs.edit().clear().commit()
+        readAloudPrefs.edit().clear().commit()
     }
 
     /** A full-size snapshot: 20 threads with 5 long previews each. */
@@ -58,11 +60,12 @@ class ReadAloudSaveCostTest {
     fun tenReadAloudUpdatesWriteLittleAndSurviveARestart() = runBlocking {
         val now = System.currentTimeMillis()
         WatchSnapshotStore.save(context, bigSnapshot(now))
+        val snapshotFile = prefs.all.mapValues { it.value.toString() }
         var writes = 0
         var bytes = 0L
         // Each changed value is a write of that value (SharedPreferences rewrites the whole file on commit,
         // so this undercounts the file size equally before and after).
-        var previous = prefs.all.mapValues { it.value.toString() }
+        var previous = readAloudPrefs.all.mapValues { it.value.toString() }
         var last: WatchReadAloudStatus? = null
         for (i in 1..10) {
             last = WatchReadAloudStatus(
@@ -73,13 +76,17 @@ class ReadAloudSaveCostTest {
             WatchSnapshotStore.applyReadAloudStatusUpdate(
                 context, WatchReadAloudStatusUpdate(last, now + i, sessionId = 7L, sequence = i.toLong())
             )
-            val current = prefs.all.mapValues { it.value.toString() }
+            val current = readAloudPrefs.all.mapValues { it.value.toString() }
             val changed = current.filter { (k, v) -> previous[k] != v }
             if (changed.isNotEmpty() || current.keys != previous.keys) writes++
             bytes += changed.values.sumOf { it.encodeToByteArray().size.toLong() }
             previous = current
         }
         println("READ_ALOUD_SAVE_COST writes=$writes bytes=$bytes")
+        // Audit 17: the snapshot's file (and the whole XML commit rewrites) is left as it was by every update; only
+        // the small statuses file changes.
+        assertEquals(snapshotFile, prefs.all.mapValues { it.value.toString() })
+        assertEquals(10, writes)
         val expected = WatchSnapshotStore.observe().value
         assertEquals(last, expected!!.threads.first { it.threadId == "3" }.readAloudStatus)
 
@@ -94,16 +101,32 @@ class ReadAloudSaveCostTest {
         WatchSnapshotStore.save(context, base)
         val status = WatchReadAloudStatus("may-b", "https://may.2chan.net/b/", "3", WatchReadAloudPlaybackState.Speaking, "1", 1, 100, now)
         WatchSnapshotStore.applyReadAloudStatusUpdate(context, WatchReadAloudStatusUpdate(status, now, 9L, 1L))
-        assertEquals(true, prefs.contains("read_aloud_overlay_json"))
+        assertEquals(true, readAloudPrefs.contains("read_aloud_overlay_json"))
+        assertEquals(false, prefs.contains("read_aloud_overlay_json"))
 
         val next = base.copy(generatedAtMillis = base.generatedAtMillis + 1)
         WatchSnapshotStore.save(context, next)
-        assertEquals(false, prefs.contains("read_aloud_overlay_json"))
-        assertEquals(false, prefs.contains("read_aloud_overlay_generated_at"))
+        assertEquals(false, readAloudPrefs.contains("read_aloud_overlay_json"))
+        assertEquals(false, readAloudPrefs.contains("read_aloud_overlay_generated_at"))
 
         // An overlay left for another snapshot must not be laid over this one.
-        prefs.edit().putString("read_aloud_overlay_json", "[null]").putLong("read_aloud_overlay_generated_at", 1L).commit()
+        readAloudPrefs.edit().putString("read_aloud_overlay_json", "[null]").putLong("read_aloud_overlay_generated_at", 1L).commit()
         resetMemory()
         assertEquals(next, WatchSnapshotStore.getSnapshot(context))
+    }
+
+    // Statuses an older build saved in the snapshot's file are still laid over their snapshot.
+    @Test
+    fun statusesSavedByAnOlderBuildAreStillRead() = runBlocking {
+        val now = System.currentTimeMillis()
+        val base = bigSnapshot(now)
+        WatchSnapshotStore.save(context, base)
+        val status = WatchReadAloudStatus("may-b", "https://may.2chan.net/b/", "3", WatchReadAloudPlaybackState.Speaking, "1", 1, 100, now)
+        WatchSnapshotStore.applyReadAloudStatusUpdate(context, WatchReadAloudStatusUpdate(status, now, 11L, 1L))
+        val overlay = readAloudPrefs.getString("read_aloud_overlay_json", null)!!
+        readAloudPrefs.edit().clear().commit()
+        prefs.edit().putString("read_aloud_overlay_json", overlay).putLong("read_aloud_overlay_generated_at", base.generatedAtMillis).commit()
+        resetMemory()
+        assertEquals(status, WatchSnapshotStore.getSnapshot(context)!!.threads.first { it.threadId == "3" }.readAloudStatus)
     }
 }

@@ -5,12 +5,8 @@ import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.writeByteStreamReplacingImpl
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
@@ -24,22 +20,18 @@ class ImageZipSaveServiceTest {
     @Test
     fun streamsDistinctImagesIntoAValidStoredZipShape() = runBlocking {
         val fileSystem = InMemoryFileSystem()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    val payload = when (request.url.encodedPath.substringAfterLast('/')) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    val payload = when (request.encodedPath.substringAfterLast('/')) {
                         "a.jpg" -> "abc".encodeToByteArray()
                         else -> "xyz".encodeToByteArray()
                     }
                     respond(
                         payload,
-                        HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentLength, payload.size.toString())
+                        status = 200,
+                        headers = mapOf("Content-Length" to payload.size.toString())
                     )
-                }
-            }
         }
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf(
                 "https://may.2chan.net/b/src/a.jpg",
                 "https://may.2chan.net/b/src/b.png",
@@ -70,25 +62,22 @@ class ImageZipSaveServiceTest {
     fun reportsFailedMediaUrlsAndEmitsPerItemProgress() = runBlocking {
         val fileSystem = InMemoryFileSystem()
         val failedUrl = "https://may.2chan.net/b/src/missing.webm"
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    if (request.url.toString() == failedUrl) {
-                        respond(ByteArray(0), HttpStatusCode.NotFound)
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    if (request.url == failedUrl) {
+                        respond(ByteArray(0), status = 404)
                     } else {
                         val payload = "mp4".encodeToByteArray()
                         respond(
                             payload,
-                            HttpStatusCode.OK,
-                            headersOf(HttpHeaders.ContentLength, payload.size.toString())
+                            status = 200,
+                            headers = mapOf("Content-Length" to payload.size.toString())
                         )
                     }
-                }
-            }
         }
-        val progress = mutableListOf<Pair<Int, Long>>()
+        // R-1a: items download in parallel, so the callback runs on several threads at once.
+        val progress = java.util.Collections.synchronizedList(mutableListOf<Pair<Int, Long>>())
 
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/ok.mp4", failedUrl),
             boardId = "b",
             threadId = "456",
@@ -109,22 +98,62 @@ class ImageZipSaveServiceTest {
         client.close()
     }
 
+    /**
+     * R-1a: the downloads overlap, so a failure can finish while another item is mid-read. Here the failed item
+     * finishes after the good one has read its bytes but before it is counted. Its completion must still reach the
+     * progress callback (the count goes 0, 1, 2 and never skips the failure).
+     */
+    @Test
+    fun aFailureThatFinishesMidReadOfAnotherItemIsStillCounted() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val failedUrl = "https://may.2chan.net/b/src/missing.webm"
+        val goodHasRead = java.util.concurrent.CountDownLatch(1)
+        val failureAnswered = java.util.concurrent.CountDownLatch(1)
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.url == failedUrl) {
+                goodHasRead.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                failureAnswered.countDown()
+                respond(ByteArray(0), status = 404)
+            } else {
+                val payload = "mp4".encodeToByteArray()
+                respond(payload, status = 200, headers = mapOf("Content-Length" to payload.size.toString()))
+            }
+        }
+        val progress = java.util.Collections.synchronizedList(mutableListOf<Pair<Int, Long>>())
+
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
+            mediaUrls = listOf("https://may.2chan.net/b/src/ok.mp4", failedUrl),
+            boardId = "b",
+            threadId = "457",
+            baseDirectory = "manual",
+            onProgress = { current, _, _, itemBytes, _ ->
+                progress += current to itemBytes
+                if (current == 0 && itemBytes == 3L) {
+                    goodHasRead.countDown()
+                    failureAnswered.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    Thread.sleep(200)
+                }
+            }
+        ).getOrThrow()
+
+        assertEquals(1, saved.failedItems)
+        val counts = progress.toList().map { it.first }.distinct().sorted()
+        assertEquals(listOf(0, 1, 2), counts, "progress: ${progress.toList()}")
+        client.close()
+    }
+
     @Test
     fun cancellationRemovesThePartialArchive() = runBlocking {
         val fileSystem = InMemoryFileSystem()
         val payload = ByteArray(1024) { it.toByte() }
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler {
+        val client = FakeHttp(HttpStack.OkHttp) {
                     respond(
                         payload,
-                        HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentLength, payload.size.toString())
+                        status = 200,
+                        headers = mapOf("Content-Length" to payload.size.toString())
                     )
-                }
-            }
         }
-        val service = ImageZipSaveService(client, fileSystem)
+        val service = ImageZipSaveService(client.http, fileSystem)
 
         kotlin.test.assertFailsWith<CancellationException> {
             service.save(
@@ -146,9 +175,9 @@ class ImageZipSaveServiceTest {
     fun existingArchiveSurvivesWhenEveryDownloadFails() = runBlocking {
         val fileSystem = InMemoryFileSystem()
         fileSystem.writeBytes("manual/b_1_media.zip", OLD_ARCHIVE).getOrThrow()
-        val client = zipTestClient(status = HttpStatusCode.InternalServerError)
+        val client = zipTestClient(status = 500)
 
-        val result = ImageZipSaveService(client, fileSystem).save(
+        val result = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/gone.jpg"),
             boardId = "b",
             threadId = "1",
@@ -168,7 +197,7 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         assertFailsWith<CancellationException> {
-            ImageZipSaveService(client, fileSystem).save(
+            ImageZipSaveService(client.http, fileSystem).save(
                 mediaUrls = listOf("https://may.2chan.net/b/src/cancel.mp4"),
                 boardId = "b",
                 threadId = "2",
@@ -190,7 +219,7 @@ class ImageZipSaveServiceTest {
         fileSystem.writeBytes("manual/b_3_media.zip", OLD_ARCHIVE).getOrThrow()
         val client = zipTestClient()
 
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "3",
@@ -211,7 +240,7 @@ class ImageZipSaveServiceTest {
         fileSystem.writeBytes("manual/b_4_media.zip", OLD_ARCHIVE).getOrThrow()
         val client = zipTestClient()
 
-        val result = ImageZipSaveService(client, fileSystem).save(
+        val result = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "4",
@@ -231,7 +260,7 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         assertFailsWith<CancellationException> {
-            ImageZipSaveService(client, fileSystem).save(
+            ImageZipSaveService(client.http, fileSystem).save(
                 mediaUrls = listOf("https://may.2chan.net/b/src/cancel.mp4"),
                 boardId = "b",
                 threadId = "5",
@@ -253,7 +282,7 @@ class ImageZipSaveServiceTest {
         fileSystem.writeBytes("manual/b_6_media.zip", OLD_ARCHIVE).getOrThrow()
         val client = zipTestClient()
 
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "6",
@@ -272,7 +301,7 @@ class ImageZipSaveServiceTest {
         fileSystem.writeBytes("manual/b_7_media.zip", OLD_ARCHIVE).getOrThrow()
         val client = zipTestClient()
 
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "7",
@@ -290,7 +319,7 @@ class ImageZipSaveServiceTest {
         fileSystem.writeBytes("manual/b_8_media.zip", OLD_ARCHIVE).getOrThrow()
         val client = zipTestClient()
 
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "8",
@@ -311,7 +340,7 @@ class ImageZipSaveServiceTest {
         fileSystem.writeBytes("$ZIP_STAGING_DIRECTORY/t1000-55-0.media", ByteArray(64)).getOrThrow()
         val client = zipTestClient()
 
-        val saved = ImageZipSaveService(client, fileSystem).save(
+        val saved = ImageZipSaveService(client.http, fileSystem).save(
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "7",
@@ -333,17 +362,13 @@ class ImageZipSaveServiceTest {
         assertFalse(isStaleZipStagingFile("", start, emptySet()))
     }
 
-    private fun zipTestClient(status: HttpStatusCode = HttpStatusCode.OK) = HttpClient(MockEngine) {
-        engine {
-            addHandler { request ->
-                val payload = request.url.encodedPath.substringAfterLast('/').encodeToByteArray() + ByteArray(512)
-                if (status == HttpStatusCode.OK) {
-                    respond(payload, status, headersOf(HttpHeaders.ContentLength, payload.size.toString()))
+    private fun zipTestClient(status: Int = 200) = FakeHttp(HttpStack.OkHttp) { request ->
+                val payload = request.encodedPath.substringAfterLast('/').encodeToByteArray() + ByteArray(512)
+                if (status == 200) {
+                    respond(payload, status, headers = mapOf("Content-Length" to payload.size.toString()))
                 } else {
-                    respond(ByteArray(0), status)
+                    respond(ByteArray(0), status = status)
                 }
-            }
-        }
     }
 
     private suspend fun zipTestFileNames(fileSystem: FileSystem): List<String> =

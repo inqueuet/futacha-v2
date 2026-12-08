@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,10 +27,6 @@ import com.valoser.futacha.shared.ui.futaber.FutaberApp
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.headersOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -58,7 +56,7 @@ class FutaberParityB9InstrumentedTest {
     private val database = "futaber_b9_ui_test.db"
     private val tutorial = BoardSummary(B9_BOARD_ID, "B9チュートリアル", "チュートリアル", B9_TUTORIAL_URL, "チュートリアル")
     private val repository = FakeBoardRepository()
-    private var client: HttpClient? = null
+    private var client: FakeHttp? = null
 
     @Before fun prepare() {
         rule.activity.deleteDatabase(database)
@@ -98,9 +96,9 @@ class FutaberParityB9InstrumentedTest {
 
     private fun host(preferences: Map<String, String>) {
         val bytes = jpegBytes()
-        val httpClient = HttpClient(MockEngine { respond(bytes, headers = headersOf("Content-Type", "image/jpeg")) }).also { client = it }
+        val httpClient = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/jpeg")) }.also { client = it }
         runBlocking { store.savePreferences(FUTABER_EXTENSIONS_OFF + preferences + ("compat.futaber.lastBoardId" to B9_BOARD_ID)) }
-        val services = FutaberMediaServices(store, httpClient, createFileSystem(rule.activity), null)
+        val services = FutaberMediaServices(store, httpClient?.http, createFileSystem(rule.activity), null)
         rule.setContent {
             val boards by appState.boards.collectAsState(emptyList())
             val history by appState.history.collectAsState(emptyList())

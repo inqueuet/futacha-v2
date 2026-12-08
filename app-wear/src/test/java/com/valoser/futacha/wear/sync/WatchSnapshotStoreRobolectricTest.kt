@@ -93,4 +93,52 @@ class WatchSnapshotStoreRobolectricTest {
         val badTotals = snapshot(System.currentTimeMillis()).copy(unreadTotal = 99)
         assertNull(WatchSnapshotStore.decodeSnapshot(json.encodeToString(WatchSnapshot.serializer(), badTotals)))
     }
+
+    /**
+     * Audit 03: a snapshot already saved through the Data Layer read at app open was never acknowledged when the
+     * listener delivered the same item, so the phone kept waiting for the ACK.
+     */
+    @Test
+    fun theSameSnapshotDeliveredAgainIsStillAcknowledged() = runBlocking {
+        val s = snapshot(System.currentTimeMillis() - 1_000L)
+        assertTrue(WatchSnapshotStore.save(context, s))
+        val acked = java.util.concurrent.CountDownLatch(1)
+        WatchSnapshotStore.saveEncodedAsync(context, json.encodeToString(WatchSnapshot.serializer(), s)) { acked.countDown() }
+        assertTrue(acked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    /**
+     * 12-7 (a): snapshots from one phone process are ordered by their send order, not by the phone clock, also after a
+     * cold start (the stored JSON keeps the mark). A late older one stays out (audit 04).
+     */
+    @Test
+    fun snapshotsOfOnePhoneProcessAreOrderedBySendOrder() = runBlocking {
+        val now = System.currentTimeMillis()
+        val first = snapshot(now - 1_000L, "1").copy(sessionId = 7L, sequence = 5L)
+        assertTrue(WatchSnapshotStore.save(context, first))
+        reset()
+        prefs.edit().putString("snapshot_json", json.encodeToString(WatchSnapshot.serializer(), first)).commit()
+        // Sent later, dated a minute earlier (the phone clock was set back): taken.
+        val afterClockSetBack = snapshot(now - 61_000L, "2").copy(sessionId = 7L, sequence = 6L)
+        assertTrue(WatchSnapshotStore.save(context, afterClockSetBack))
+        // Sent earlier, arriving late with a later date: refused.
+        assertFalse(WatchSnapshotStore.save(context, snapshot(now, "古い").copy(sessionId = 7L, sequence = 4L)))
+        assertEquals(afterClockSetBack, WatchSnapshotStore.observe().value)
+        // A new phone process falls back to the time comparison.
+        assertFalse(WatchSnapshotStore.save(context, snapshot(now - 120_000L, "別").copy(sessionId = 8L, sequence = 1L)))
+        assertTrue(WatchSnapshotStore.save(context, snapshot(now - 30_000L, "新").copy(sessionId = 8L, sequence = 1L)))
+    }
+
+    /** Audit 02: after a listener-only cold start (nothing in memory) an older snapshot must not replace the saved one. */
+    @Test
+    fun anOlderSnapshotAfterAColdStartDoesNotReplaceTheSavedOne() = runBlocking {
+        val now = System.currentTimeMillis()
+        val newer = snapshot(now - 1_000L, "新しい")
+        assertTrue(WatchSnapshotStore.save(context, newer))
+        reset()
+        prefs.edit().putString("snapshot_json", json.encodeToString(WatchSnapshot.serializer(), newer)).commit()
+        assertFalse(WatchSnapshotStore.save(context, snapshot(now - 60_000L, "古い")))
+        assertEquals(newer, WatchSnapshotStore.observe().value)
+        assertEquals(json.encodeToString(WatchSnapshot.serializer(), newer), prefs.getString("snapshot_json", null))
+    }
 }

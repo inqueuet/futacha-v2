@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.timeout
-import io.ktor.client.request.forms.prepareFormWithBinaryData
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.HttpHeaders
-import io.ktor.http.content.PartData
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.HttpTimeouts
+import com.valoser.futacha.shared.network.http.MultipartPart
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlin.coroutines.cancellation.CancellationException
 
 internal enum class HttpBoardApiPostResponseMode {
@@ -17,7 +19,7 @@ internal enum class HttpBoardApiPostResponseMode {
 internal data class HttpBoardApiBinarySubmitRequest(
     val url: String,
     val referer: String,
-    val formData: List<PartData>,
+    val formData: List<MultipartPart>,
     val failureMessage: String
 )
 
@@ -29,29 +31,31 @@ internal data class HttpBoardApiBinarySubmitRequest(
 internal const val HTTP_BOARD_API_MULTIPART_REQUEST_TIMEOUT_MILLIS = 5L * 60L * 1000L
 
 internal suspend fun <T> submitHttpBoardApiBinaryForm(
-    client: HttpClient,
+    client: FutachaHttp,
     request: HttpBoardApiBinarySubmitRequest,
     userAgent: String,
     accept: String,
     acceptLanguage: String,
-    handleResponse: suspend (HttpResponse) -> T
+    handleResponse: suspend (HttpResponseView) -> T
 ): T {
     var responseReceived = false
     return try {
         // Streamed: the response body is read by [handleResponse] with a bound
         // instead of being buffered whole by submitFormWithBinaryData().
-        client.prepareFormWithBinaryData(
+        client.execute(HttpRequestSpec(
+            method = HttpMethodName.POST,
             url = request.url,
-            formData = request.formData
-        ) {
-            timeout { requestTimeoutMillis = HTTP_BOARD_API_MULTIPART_REQUEST_TIMEOUT_MILLIS }
-            headers[HttpHeaders.UserAgent] = userAgent
-            headers[HttpHeaders.Accept] = accept
-            headers[HttpHeaders.AcceptLanguage] = acceptLanguage
-            headers[HttpHeaders.CacheControl] = "no-cache"
-            headers[HttpHeaders.Pragma] = "no-cache"
-            headers[HttpHeaders.Referrer] = request.referer
-        }.execute { response ->
+            headers = listOf(
+                HttpHeaders.UserAgent to userAgent,
+                HttpHeaders.Accept to accept,
+                HttpHeaders.AcceptLanguage to acceptLanguage,
+                HttpHeaders.CacheControl to "no-cache",
+                HttpHeaders.Pragma to "no-cache",
+                HttpHeaders.Referrer to request.referer,
+            ),
+            body = HttpBodySpec.Multipart(request.formData),
+            timeouts = HttpTimeouts(requestMillis = HTTP_BOARD_API_MULTIPART_REQUEST_TIMEOUT_MILLIS),
+        )) { response ->
             responseReceived = true
             handleResponse(response)
         }
@@ -81,8 +85,10 @@ internal fun resolveHttpBoardApiPostResponseOrThrow(
     if (redirectedId != null && isThreadPage) {
         return if (mode == HttpBoardApiPostResponseMode.CREATE_THREAD) redirectedId else null
     }
-    // An explicit refusal always wins over incidental links or a redirect URL.
-    extractHttpBoardApiServerError(responseBody)?.let { detail ->
+    // An explicit refusal always wins over incidental links or a redirect URL. A success page's own 「お待ち下さい」 is not
+    // one (isHttpBoardApiClearSuccessPage).
+    val clearSuccess = isHttpBoardApiClearSuccessPage(responseBody)
+    extractHttpBoardApiServerError(responseBody)?.takeUnless { clearSuccess }?.let { detail ->
         throw NetworkException(buildHttpBoardApiPostingFailureMessage(if (mode == HttpBoardApiPostResponseMode.REPLY) "返信に失敗しました" else "スレッド作成に失敗しました", detail), serverBody = responseBody)
     }
     return when (mode) {
@@ -99,7 +105,7 @@ internal fun resolveHttpBoardApiPostResponseOrThrow(
             if (jsonThreadId != null) {
                 return jsonThreadId
             }
-            val errorDetail = extractHttpBoardApiServerError(responseBody)
+            val errorDetail = extractHttpBoardApiServerError(responseBody)?.takeUnless { clearSuccess }
             val summary = summarizeHttpBoardApiResponse(responseBody)
             if (errorDetail != null) {
                 logHttpBoardApiPostingFailureClassification(

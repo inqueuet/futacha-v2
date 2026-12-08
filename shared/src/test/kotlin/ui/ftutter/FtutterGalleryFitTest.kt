@@ -25,10 +25,4 @@ class FtutterGalleryFitTest {
         // 最後の半端な行も、その行の画像だけで決める。
         assertEquals(0.5f, ftutterGalleryRowHeightFraction(listOf(tall, wide, wide), 2, 2))
     }
-
-    @Test
-    fun theLegacySwitchIsOffByDefault() {
-        assertEquals(false, parseFtutterMediaSettings(emptyMap()).legacyGallerySquare)
-        assertEquals(true, parseFtutterMediaSettings(mapOf(FTUTTER_LEGACY_GALLERY_SQUARE_KEY to "true")).legacyGallerySquare)
-    }
 }

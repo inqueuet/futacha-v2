@@ -1,9 +1,7 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -17,17 +15,17 @@ import kotlin.test.assertTrue
 class PostingBoardAddressTest {
     private suspend fun preparationFailure(pageUrl: String): NetworkException {
         var requests = 0
-        val client = HttpClient(MockEngine { requests++; respond("// script", HttpStatusCode.OK) })
+        val fake = FakeHttp(HttpStack.OkHttp) { requests++; respond("// script", status = 200) }
         val browser = object : PostingBrowser {
             override suspend fun userAgent() = "ua"
             override suspend fun evaluate(pageUrl: String, html: String, script: String) = error("not reached")
         }
         try {
             return assertFailsWith<NetworkException> {
-                prepareOfficialPostingEnvironment(client, browser, pageUrl,
+                prepareOfficialPostingEnvironment(fake.http, browser, pageUrl,
                     HttpBoardApiPostingConfig(HttpBoardApiPostEncoding.SHIFT_JIS, "Shift_JIS"), "ua")
             }.also { assertTrue(requests == 0, "nothing is fetched for such a board") }
-        } finally { client.close() }
+        } finally { fake.close() }
     }
 
     @Test

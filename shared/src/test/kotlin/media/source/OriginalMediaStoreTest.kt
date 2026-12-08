@@ -1,12 +1,10 @@
 package com.valoser.futacha.shared.media.source
 
+import com.valoser.futacha.shared.network.createOriginalMediaDownloader
+import com.valoser.futacha.shared.network.http.imageUse
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import coil3.disk.DiskCache
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.*
 import okio.FileHandle
 import okio.FileSystem
@@ -601,14 +599,14 @@ class OriginalMediaStoreTest {
 
     @Test fun httpStatusRetryAndSizeRejectionUseDifferentPolicies(): Unit = runBlocking {
         val calls = AtomicInteger()
-        val client = HttpClient(MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp, okHttp = { imageUse(null) }) {
             when (calls.incrementAndGet()) {
-                1 -> respond("busy", HttpStatusCode.ServiceUnavailable)
-                2 -> respond("done", HttpStatusCode.OK)
-                else -> respond("oversized", HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "9"))
+                1 -> respond("busy", 503)
+                2 -> respond("done", 200)
+                else -> respond("oversized", 200, mapOf("Content-Length" to "9"))
             }
-        })
-        val downloader = KtorOriginalMediaDownloader(client, maxBytes = 4, waitBeforeRetry = { _, _ -> })
+        }
+        val downloader = createOriginalMediaDownloader(client.http, maxBytes = 4, waitBeforeRetry = { _, _ -> })
         val fixture = Fixture(downloader = downloader)
         try {
             fixture.store.acquire(request).use { assertEquals("done", it.readAt(0, 4).decodeToString()) }

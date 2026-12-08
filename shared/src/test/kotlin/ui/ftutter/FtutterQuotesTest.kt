@@ -106,18 +106,11 @@ class FtutterQuotesTest {
     @Test
     fun theFirstPopupSitsAboveTheTapAndTheRestUnderTheBar() {
         // 1枚目：押した所(1000)のすぐ上。収まらなければバーの下(200)。
-        assertEquals(700f, ftutterPopupTop(0, 1000f, 300, 200f, pinTop = false, legacy = false))
-        assertEquals(200f, ftutterPopupTop(0, 300f, 300, 200f, pinTop = false, legacy = false))
+        assertEquals(700f, ftutterPopupTop(0, 1000f, 300, 200f, pinTop = false))
+        assertEquals(200f, ftutterPopupTop(0, 300f, 300, 200f, pinTop = false))
         // 返信数の一覧（M1）と2枚目から（M84）はバーの下。
-        assertEquals(200f, ftutterPopupTop(0, 1000f, 300, 200f, pinTop = true, legacy = false))
-        assertEquals(200f, ftutterPopupTop(1, 1000f, 300, 200f, pinTop = false, legacy = false))
-        // 従来の動き：どれも押した所のすぐ上。
-        assertEquals(700f, ftutterPopupTop(1, 1000f, 300, 200f, pinTop = true, legacy = true))
-    }
-
-    @Test
-    fun theLegacyPopupSwitchIsOffByDefault() {
-        assertEquals(false, ftutterLegacyPopups(emptyMap()))
+        assertEquals(200f, ftutterPopupTop(0, 1000f, 300, 200f, pinTop = true))
+        assertEquals(200f, ftutterPopupTop(1, 1000f, 300, 200f, pinTop = false))
     }
 
     @Test

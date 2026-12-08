@@ -28,9 +28,10 @@ internal class DamagedPreferencesRecovery(
 )
 
 internal const val APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY = "app_lock_password_hash"
+internal const val APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY = "app_lock_biometric_enabled"
 private const val ENTRY_TAG = 0x0A
 private const val MAX_RESYNC_KEY_LENGTH = 256
-private val appLockHashPattern = Regex("sha256-v1:[0-9a-f]{1,64}:[0-9a-f]{64}")
+private val appLockHashPattern = Regex("sha256-v1:[0-9a-f]{1,64}:[0-9a-f]{64}|pbkdf2-v1:[0-9]{1,7}:[0-9a-f]{32}:[0-9a-f]{64}")
 
 internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesRecovery {
     val values = LinkedHashMap<String, RecoveredPreference>()
@@ -55,10 +56,19 @@ internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesReco
     val lockValue = (values[APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY] as? RecoveredPreference.StringValue)?.value
     val lockLost = when {
         lockValue == null ->
-            containsAscii(bytes, APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY) || containsAscii(bytes, "sha256-v1:")
+            containsAscii(bytes, APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY) || containsAscii(bytes, "sha256-v1:") ||
+                containsAscii(bytes, "pbkdf2-v1:") || containsAscii(bytes, APP_LOCK_DEVICE_CREDENTIAL_MARKER)
         lockValue.isBlank() -> false
         else -> sanitizeAppLockPasswordHash(lockValue) == null
     }
+    // Biometrics only add to a password lock: with no usable hash a recovered "on" would silently
+    // apply to the next password with the old key (Phase 9 audit 3).
+    if (lockValue.isNullOrBlank() || sanitizeAppLockPasswordHash(lockValue) == null) {
+        values.remove(APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY)
+    }
+    // Owner 2026-12-07 (external review): a lost password does not turn the lock off. The marker keeps it set, and its
+    // screen asks for the device's screen lock and then a new password (no screen lock: unlocked with a notice).
+    if (lockLost) values[APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY] = RecoveredPreference.StringValue(APP_LOCK_DEVICE_CREDENTIAL_MARKER)
     return DamagedPreferencesRecovery(values, appLockPasswordLost = lockLost)
 }
 

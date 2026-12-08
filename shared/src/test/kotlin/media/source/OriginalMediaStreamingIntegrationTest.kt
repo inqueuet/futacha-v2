@@ -1,17 +1,17 @@
 package com.valoser.futacha.shared.media.source
 
+import com.valoser.futacha.shared.network.createOriginalMediaSession
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.prompt.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.*
-import io.ktor.utils.io.*
+import com.valoser.futacha.shared.network.http.imageUse
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import okio.FileSystem
+import okio.buffer
 import kotlin.random.Random
 import kotlin.test.*
 
@@ -21,20 +21,21 @@ class OriginalMediaStreamingIntegrationTest {
 
     private suspend fun verify(declared: Boolean): Unit = coroutineScope {
         val directory = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("original-http-stream-${Random.nextLong()}")
-        val body = ByteChannel(autoFlush = true)
+        val body = okio.Pipe(1024 * 1024)
+        val writer = body.sink.buffer()
         val calls = MutableStateFlow(0)
         val parses = MutableStateFlow(0)
         val request = OriginalMediaRequest("https://may.2chan.net/b/src/video.mp4?token=a%2Bb")
-        val client = HttpClient(MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp, okHttp = { imageUse(null) }) {
             calls.update { it + 1 }
-            assertEquals(request.url, it.url.toString())
-            assertNull(it.headers[HttpHeaders.Range])
-            respond(body, HttpStatusCode.OK, headers {
-                append(HttpHeaders.ContentType, "video/mp4")
-                if (declared) append(HttpHeaders.ContentLength, "12")
+            assertEquals(request.url, it.url)
+            assertNull(it.header("Range"))
+            respondStream(body.source, 200, buildMap {
+                put("Content-Type", "video/mp4")
+                if (declared) put("Content-Length", "12")
             })
-        })
-        val session = createOriginalMediaSession(client)
+        }
+        val session = createOriginalMediaSession(client.http)
         session.configure(OriginalMediaCacheConfiguration(directory, 1024 * 1024))
         val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(promptDisplayEnabled = true)) }
         val source = PromptMediaSource(session, gate) {
@@ -46,7 +47,7 @@ class OriginalMediaStreamingIntegrationTest {
             withTimeout(10_000) {
                 source.acquireForPlayback(request).use { player ->
                     assertEquals(if (declared) 12L else -1L, player.info().sizeBytes)
-                    body.writeFully("prefix".encodeToByteArray()); body.flush()
+                    writer.write("prefix".encodeToByteArray()); writer.flush()
                     assertEquals("prefix", player.readAt(0, 100).decodeToString())
                     assertEquals(0, parses.value)
                     val revision = source.changes.value
@@ -56,7 +57,7 @@ class OriginalMediaStreamingIntegrationTest {
                     val saving = async(start = CoroutineStart.UNDISPATCHED) { source.acquireForExport(request) }
                     assertFalse(tail.isCompleted); assertFalse(saving.isCompleted)
                     if (declared) gate.update(MediaFeatureSettings(promptDisplayEnabled = true))
-                    body.writeFully("suffix".encodeToByteArray()); body.flushAndClose()
+                    writer.write("suffix".encodeToByteArray()); writer.close()
                     assertEquals("suffix", tail.await().decodeToString())
                     player.complete().use { original -> saving.await().use { saved ->
                         assertEquals(original.identity, saved.identity)
@@ -75,7 +76,7 @@ class OriginalMediaStreamingIntegrationTest {
                 }
             }
         } finally {
-            body.cancel(null); source.close()
+            body.cancel(); source.close()
             withTimeout(5_000) { session.closeAndAwait() }
             client.close(); FileSystem.SYSTEM.deleteRecursively(directory, mustExist = false)
         }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.image
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import androidx.compose.runtime.*
 import coil3.ImageLoader
 import coil3.compose.AsyncImagePainter
@@ -25,8 +26,8 @@ internal fun rememberHistoryImageRepositories(
     autoSaveRepository: SavedThreadRepository?
 ): List<SavedThreadRepository> = remember(fileSystem, autoSaveRepository) {
     listOfNotNull(
-        autoSaveRepository ?: fileSystem?.let { SavedThreadRepository(it, AUTO_SAVE_DIRECTORY) },
-        fileSystem?.let { SavedThreadRepository(it, IMPORTED_HISTORY_DIRECTORY) }
+        autoSaveRepository ?: fileSystem?.let { StoreFactory.savedThreadRepository(it, AUTO_SAVE_DIRECTORY) },
+        fileSystem?.let { StoreFactory.savedThreadRepository(it, IMPORTED_HISTORY_DIRECTORY) }
     )
 }
 

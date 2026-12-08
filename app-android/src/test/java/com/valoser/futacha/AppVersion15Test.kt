@@ -1,0 +1,37 @@
+package com.valoser.futacha
+
+import com.valoser.futacha.shared.version.isNewerVersion
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Audit 2026-12-08 S16-05: a release still named 14.9 was never offered to 14.9 users by the GitHub update check,
+ * or offered for ever after a v15.0 tag. The phone and the watch are 15.0, with versionCode raised by one, and the
+ * check offers a v15.0 tag to 14.9 but not to 15.0.
+ */
+class AppVersion15Test {
+    private fun defaults(path: String): Pair<Long, String> {
+        val text = File(path).readText()
+        val code = Regex("""(?m)^\s*versionCode = ([0-9_]+)""").find(text)!!.groupValues[1].replace("_", "").toLong()
+        val name = Regex("""(?m)^\s*versionName = "([^"]+)"""").find(text)!!.groupValues[1]
+        return code to name
+    }
+
+    @Test
+    fun thePhoneAndTheWatchAre15() {
+        assertEquals(273L to "15.0", defaults("build.gradle.kts"))
+        assertEquals(100_000_040L to "15.0", defaults("../app-wear/build.gradle.kts"))
+    }
+
+    @Test
+    fun theUpdateCheckOffersAV15TagOnlyToOlderVersions() {
+        assertTrue(isNewerVersion("14.9", "v15.0".removePrefix("v")))
+        assertTrue(isNewerVersion("14.7", "15.0"))
+        assertFalse(isNewerVersion("15.0", "15.0"))
+        assertFalse(isNewerVersion("15.0", "14.9"))
+        assertTrue(isNewerVersion("15.0", "15.1"))
+    }
+}

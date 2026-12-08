@@ -230,6 +230,20 @@ class FutaberParityB1bTest {
         assertEquals("共有の準備中…", futaberMediaSaveStartedNotice(true))
     }
 
+    /** 9-7: with a client the extension also offers 画像をコピー, for still images only. */
+    @Test fun theImageMenuOffersCopyForImagesAndGif() {
+        val copied = mutableListOf<String>()
+        val saver = FutaberMediaSaver().apply { copyImage = { copied += it } }
+        val jpg = futaberImageMenuExtraActions(true, "https://may.2chan.net/b/src/1.jpg", saver)
+        assertEquals(listOf("image-save", "image-share", "image-copy"), jpg.map { it.id })
+        assertEquals("画像をコピー", jpg.last().label)
+        jpg.last().onClick()
+        assertEquals(listOf("https://may.2chan.net/b/src/1.jpg"), copied)
+        assertEquals(listOf("image-save", "image-share", "image-copy"), futaberImageMenuExtraActions(true, "https://may.2chan.net/b/src/1.gif", saver).map { it.id })
+        assertEquals(listOf("image-save", "image-share"), futaberImageMenuExtraActions(true, "https://may.2chan.net/b/src/1.webm", saver).map { it.id })
+        assertEquals(listOf("image-save", "image-share"), futaberImageMenuExtraActions(true, "https://may.2chan.net/b/src/1.jpg", FutaberMediaSaver()).map { it.id })
+    }
+
     /** 監査L21：板ごとのソートは共有の板キーで保存し、旧い板IDの記録も読む。 */
     @Test
     fun theSortPerBoardIsKeptUnderTheSharedKey() {

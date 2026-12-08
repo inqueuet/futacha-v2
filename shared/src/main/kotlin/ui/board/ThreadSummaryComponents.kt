@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,7 +59,7 @@ internal fun ThreadSummaryCard(
                         "要約を整形中"
                     )
                 }
-                var statusIndex by remember { mutableStateOf(0) }
+                var statusIndex by remember { mutableIntStateOf(0) }
                 LaunchedEffect(Unit) {
                     while (isActive) {
                         delay(1_200L)

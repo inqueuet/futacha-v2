@@ -20,6 +20,9 @@ class PromptMediaSource(
     /** A parse that ran out of time is retried after this, not remembered for good. */
     private val budgetRetryAfterMillis: Long = 30_000L,
     private val nowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+    /** Tests only: runs between seeing the gate OFF and dropping the work (the window of a stale OFF). */
+    @androidx.annotation.VisibleForTesting
+    private val afterOffSeenForTest: suspend () -> Unit = {},
     // Last so callers can pass it as a trailing lambda.
     private val readMetadata: suspend (OriginalMediaStore.Lease) -> GenerationMetadata = { lease ->
         // One file handle for the whole parse, not one per positional read.
@@ -43,12 +46,36 @@ class PromptMediaSource(
     private var epoch = 0L
     private var sourceEpoch = 0L
     private var clearsInProgress = 0
+    /** The PROMPT permit generation [results] and [budgetExceeded] were made under. */
+    private var resultsGeneration: Long? = null
+
+    /**
+     * A quick OFF→ON can be seen by the gate watcher only as ON, so results from before the OFF are
+     * dropped here when the permit generation changed (audit 3). Call under [mutex].
+     */
+    private fun dropResultsOfAnEarlierPermitLocked(permit: MediaFeaturePermit) {
+        if (resultsGeneration == permit.generation) return
+        if (resultsGeneration != null) {
+            epoch++
+            jobs.values.forEach { it.job.cancel() }
+            jobs.clear()
+            results.clear()
+            budgetExceeded.clear()
+            revision.value++
+        }
+        resultsGeneration = permit.generation
+    }
 
     init {
         scope.launch {
             gate.permits(MediaFeature.PROMPT).collect {
                 // An initial/queued OFF emission must not cancel work started after a new ON.
-                if (gate.permit(MediaFeature.PROMPT) == null) invalidate()
+                if (gate.permit(MediaFeature.PROMPT) == null) {
+                    afterOffSeenForTest()
+                    // Checked again under the lock: an OFF seen before a new ON (a delayed watcher)
+                    // must not drop the work started after it (audit 1, the 9-8 test timeout).
+                    invalidate(onlyIfStillOff = true)
+                }
             }
         }
     }
@@ -104,6 +131,7 @@ class PromptMediaSource(
         val permit = gate.permit(MediaFeature.PROMPT) ?: return
         mutex.withLock {
             if (startedIn != sourceEpoch || clearsInProgress > 0) return
+            if (gate.isCurrent(permit)) dropResultsOfAnEarlierPermitLocked(permit)
             val coolingDown = (budgetExceeded[identity] ?: Long.MIN_VALUE) > nowMillis()
             if (!gate.isCurrent(permit) || (!refresh && (results.containsKey(identity) || coolingDown))) return
             jobs[identity]?.let { previous ->
@@ -211,14 +239,16 @@ class PromptMediaSource(
     }
 
     suspend fun metadata(url: String): GenerationMetadata? = mutex.withLock {
-        if (gate.permit(MediaFeature.PROMPT) == null) null
-        else known[promptAliasKey(url).let { aliases[it] ?: it }]?.identity?.let { identity ->
+        val permit = gate.permit(MediaFeature.PROMPT)
+        if (permit == null) null
+        else known[promptAliasKey(url).let { aliases[it] ?: it }]?.identity?.also { dropResultsOfAnEarlierPermitLocked(permit) }?.let { identity ->
             results[identity] ?: budgetExceeded[identity]?.takeIf { it > nowMillis() }
                 ?.let { GenerationMetadata(coverage = MetadataCoverage.BUDGET_EXCEEDED) }
         }
     }
 
-    private suspend fun invalidate() = mutex.withLock {
+    private suspend fun invalidate(onlyIfStillOff: Boolean = false) = mutex.withLock {
+        if (onlyIfStillOff && gate.permit(MediaFeature.PROMPT) != null) return@withLock
         epoch++
         jobs.values.forEach { it.job.cancel() }
         jobs.clear()

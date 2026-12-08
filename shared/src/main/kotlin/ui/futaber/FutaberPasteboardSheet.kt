@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlin.math.roundToInt
 
 /**
@@ -87,7 +87,7 @@ internal fun FutaberPasteboardSheet(
     // Only the rows of the level on screen count as chosen (a row removed elsewhere drops out).
     val selected = chosen.filterTo(mutableSetOf()) { id -> rows.any { it.id == id } }
     fun choose(next: Set<String>) { chosen = next }
-    PlatformBackHandler(enabled = true) {
+    BackHandler(enabled = true) {
         when {
             openFolder != null && !editing -> folder = null
             editing -> { editing = false; choose(emptySet()) }

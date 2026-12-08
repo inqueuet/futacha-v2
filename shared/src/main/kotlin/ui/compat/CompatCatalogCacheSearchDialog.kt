@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,13 +45,9 @@ import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
 import kotlinx.serialization.json.Json
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.parameter
-import io.ktor.client.request.headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,7 +69,7 @@ import kotlin.coroutines.cancellation.CancellationException
 private const val LEGACY_COMPAT_CATALOG_CACHE_SEARCH_URL =
     "https://futabaapp.xsrv.jp/api/search/"
 private const val LEGACY_COMPAT_CACHE_USER_AGENT =
-    "Apache-HttpClient/4.4.1 (java 1.4)"
+    "Apache-FutachaHttp/4.4.1 (java 1.4)"
 internal const val COMPAT_CACHE_SEARCH_HISTORY_KEY =
     "compat.catalog.cacheSearchKeywordHistory"
 private const val COMPAT_CACHE_SEARCH_HISTORY_MAX_STORED = 50
@@ -91,7 +88,7 @@ internal fun compatCatalogCacheSearchModeLabel(mode: CompatCatalogCacheSearchMod
 /** The original reference app's server-side catalog-cache search, kept separate from archive search. */
 @Composable
 internal fun CompatCatalogCacheSearchDialog(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     store: CompatibilityStore,
     boardKey: String,
     boardUrl: String,
@@ -469,7 +466,7 @@ private val compatCacheSearchArchiveJson = Json { ignoreUnknownKeys = true }
  * failure is never what the screen shows.
  */
 internal suspend fun searchCompatCatalogCacheRemote(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     boardUrl: String,
     query: String,
     searchArchive: (suspend (String, ArchiveSearchScope) -> List<ArchiveSearchItem>)? = null,
@@ -543,7 +540,7 @@ internal suspend fun searchCompatCatalogCacheRemote(
 }
 
 internal suspend fun searchLegacyCompatCatalogCache(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     boardUrl: String,
     query: String
 ): Result<List<CatalogItem>> = runSuspendCatchingPreservingCancellation {
@@ -557,14 +554,17 @@ internal suspend fun searchLegacyCompatCatalogCache(
             append(board.encodedPath.trimEnd('/')).append('/')
         }
         // Streamed so the bounded reader applies before the body is buffered.
-        val body = httpClient.prepareGet(LEGACY_COMPAT_CATALOG_CACHE_SEARCH_URL) {
-            parameter("server", boardParameter)
-            parameter("keyword", query)
-            parameter("device", LEGACY_COMPAT_CACHE_USER_AGENT)
-            headers { append(HttpHeaders.UserAgent, LEGACY_COMPAT_CACHE_USER_AGENT) }
-        }.execute { response ->
+        val body = httpClient.get(
+            urlWithQuery(
+                LEGACY_COMPAT_CATALOG_CACHE_SEARCH_URL,
+                "server" to boardParameter,
+                "keyword" to query,
+                "device" to LEGACY_COMPAT_CACHE_USER_AGENT,
+            ),
+            listOf(HttpHeaders.UserAgent to LEGACY_COMPAT_CACHE_USER_AGENT),
+        ) { response ->
             val text = readBoundedHttpResponseText(response, COMPAT_CACHE_SEARCH_RESPONSE_MAX_BYTES)
-            check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+            check(response.isSuccess) { "HTTP ${response.status}" }
             text
         }
         withContext(AppDispatchers.parsing) {

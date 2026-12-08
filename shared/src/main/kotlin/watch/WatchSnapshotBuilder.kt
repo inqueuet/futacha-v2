@@ -101,10 +101,7 @@ class WatchSnapshotBuilder(
             boards = watchBoards,
             threads = threads,
             watchWords = normalizedWatchWords,
-            unreadTotal = threads
-                .sumOf { it.newReplyCount.toLong() }
-                .coerceAtMost(Int.MAX_VALUE.toLong())
-                .toInt(),
+            unreadTotal = watchUnreadTotal(threads),
             watchMatchTotal = threads.count { it.isWatchWordMatch }
         )
     }

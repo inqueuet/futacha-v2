@@ -36,6 +36,11 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
+/** The panel's auto-hide time for [autoHideMillis] (null: the platform player's own; 0: never hides). */
+@UnstableApi
+internal fun videoControllerShowTimeoutMillis(autoHideMillis: Int?): Int =
+    autoHideMillis ?: androidx.media3.ui.PlayerControlView.DEFAULT_SHOW_TIMEOUT_MS
+
 @UnstableApi
 @Composable
 internal fun NativePlatformVideoPlayer(
@@ -112,7 +117,12 @@ internal fun NativePlatformVideoPlayer(
         MediaItem.fromUri(if (playback == null) videoUrl else "futacha-original://media/asset.$extension")
     }
 
-    LaunchedEffect(mediaItem, player, editing, options.autoPlay) {
+    // Read when a video is prepared, not a reason to prepare it again (audit 64: changing the setting set the same
+    // video up from the start); the new value applies to the next video.
+    val currentAutoPlay by rememberUpdatedState(options.autoPlay)
+    // Read by the panel's listener, so a change of the setting takes effect on the open player (audit 65).
+    val currentFollowChrome by rememberUpdatedState(options.controlsFollowChrome)
+    LaunchedEffect(mediaItem, player, editing) {
         val activePlayer = player ?: return@LaunchedEffect
         currentCallback(VideoPlayerState.Buffering)
         // The legacy viewer opens a video on its first frame.  Preparing the
@@ -122,7 +132,7 @@ internal fun NativePlatformVideoPlayer(
         editing?.let { activePlayer.seekTo(((it.startUs - it.info.frames.timeAt(0)).coerceAtLeast(0)) / 1000) }
         val retry = softwareRetry
         if (retry != null && editing == null && retry.positionMs > 0) activePlayer.seekTo(retry.positionMs)
-        (videoAudio?.player ?: activePlayer).playWhenReady = editing != null || options.autoPlay || retry?.wasPlaying == true
+        (videoAudio?.player ?: activePlayer).playWhenReady = resolveVideoPlayWhenReady(editing != null, currentAutoPlay, retry?.wasPlaying)
         activePlayer.prepare()
     }
 
@@ -185,12 +195,11 @@ internal fun NativePlatformVideoPlayer(
             PlayerView(context).apply {
                 targetView = this
                 useController = editing == null
-                options.controlsAutoHideMillis?.let { controllerShowTimeoutMs = it }
-                if (options.controlsFollowChrome) {
-                    setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                        currentControlsCallback(visibility == android.view.View.VISIBLE)
-                    })
-                }
+                controllerShowTimeoutMs = videoControllerShowTimeoutMillis(options.controlsAutoHideMillis)
+                // Always set; it reports only while the panel follows the bars, read at each change (audit 65).
+                setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                    if (currentFollowChrome) currentControlsCallback(visibility == android.view.View.VISIBLE)
+                })
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 this.player = videoAudio?.player ?: player
                 setOnTouchListener { _, event ->
@@ -203,6 +212,9 @@ internal fun NativePlatformVideoPlayer(
             }
         },
         update = { view ->
+            // The auto-hide time follows the setting on the open player (audit 65), not only the one it opened with.
+            val timeout = videoControllerShowTimeoutMillis(options.controlsAutoHideMillis)
+            if (view.controllerShowTimeoutMs != timeout) view.controllerShowTimeoutMs = timeout
             val shown = videoAudio?.player ?: player
             if (view.player !== shown) {
                 view.player = shown
@@ -298,6 +310,13 @@ private fun isAndroidEmulator(): Boolean {
 }
 
 private class SoftwareDecoderRetry(val positionMs: Long, val wasPlaying: Boolean)
+
+/**
+ * Whether the (re)built player starts playing. A software-decoder retry keeps what the person had (audit 63: a
+ * paused video restarted with sound because auto-play is on); auto-play applies to a first start only.
+ */
+internal fun resolveVideoPlayWhenReady(editing: Boolean, autoPlay: Boolean, retryWasPlaying: Boolean?): Boolean =
+    editing || (retryWasPlaying ?: autoPlay)
 
 private val RETRYABLE_DECODER_ERRORS = setOf(
     PlaybackException.ERROR_CODE_DECODING_FAILED,

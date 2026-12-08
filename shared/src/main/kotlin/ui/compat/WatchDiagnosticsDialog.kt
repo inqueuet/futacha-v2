@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -18,8 +19,8 @@ import kotlinx.datetime.toLocalDateTime
 
 @Composable
 internal fun WatchDiagnosticsDialog(store: CompatibilityStore, repository: BoardRepository?, modernStore: AppStateStore? = null, onDismiss: () -> Unit) {
-    val preferences by store.preferences.collectAsState(emptyMap())
-    val boards by store.boards.collectAsState(emptyList())
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -30,9 +31,9 @@ internal fun WatchDiagnosticsDialog(store: CompatibilityStore, repository: Board
                 Text("対象板: " + boards.filter { compatWatchWordsForBoard(preferences, it.key).isNotEmpty() }.joinToString { it.name }.ifEmpty { "なし" })
                 Text("有効ワード: " + compatWatchRules(preferences).filter { it.enabled }.joinToString { it.word }.ifEmpty { "なし" })
             } else {
-                val modernBoards by modernStore.boards.collectAsState(emptyList())
-                val words by modernStore.watchWords.collectAsState(emptyList())
-                val boardWords by modernStore.boardWatchWords.collectAsState(emptyMap())
+                val modernBoards by modernStore.boards.collectAsStateWithLifecycle(emptyList())
+                val words by modernStore.watchWords.collectAsStateWithLifecycle(emptyList())
+                val boardWords by modernStore.boardWatchWords.collectAsStateWithLifecycle(emptyMap())
                 Text("登録板: " + modernBoards.joinToString { it.name })
                 Text("共通ワード: " + words.joinToString().ifEmpty { "なし" })
                 Text("板別ワード: " + boardWords.values.flatten().joinToString().ifEmpty { "共通を使用" })

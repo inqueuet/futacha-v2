@@ -5,8 +5,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -27,6 +30,8 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
     // Follow the gate: a permit captured once went stale after the feature was toggled
     // and every later download or import with it was rejected until the dialog reopened.
     val permits = remember(gate, feature) { gate.permits(feature) }
+    // collectAsState, not ...WithLifecycle: each restart of this cold flow (after the import picker) emits a new
+    // permit object, which reset the presence scan and showed installed models as missing.
     val livePermit by permits.collectAsState(initial = remember(gate, feature) { gate.permit(feature) })
     val permit = livePermit ?: return
     val scope = rememberCoroutineScope()
@@ -59,6 +64,7 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("analysis-model-dialog"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("導入したモデルで端末内の画像・動画を解析します。画像や動画は送信しません。モデルなしでも手動編集は使えます。")
+                AiFeatureInstallSection()
                 if (checking) Text("導入済みモデルを確認しています…")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("analysis-model-error")) }
                 for (spec in AnalysisModels.all) {
@@ -128,9 +134,9 @@ internal fun DetectionOptionsDialog(settings: DetectionSettings, onSettingsChang
             }
             TextButton(onClick = onModels, modifier = Modifier.testTag("$prefix-detection-models")) { Text("モデルの導入・確認") }
             Text("検出しきい値：${(settings.threshold * 100).roundToInt()}％（低いほど候補が増えます）")
-            Slider(settings.threshold, { onSettingsChanged(settings.copy(threshold = it)) }, valueRange = .05f.. .5f)
+            ValueSlider(settings.threshold, { onSettingsChanged(settings.copy(threshold = it)) }, valueRange = .05f.. .5f)
             Text("枠の余白：${(settings.margin * 100).roundToInt()}％")
-            Slider(settings.margin, { onSettingsChanged(settings.copy(margin = it)) }, valueRange = 0f.. .75f)
+            ValueSlider(settings.margin, { onSettingsChanged(settings.copy(margin = it)) }, valueRange = 0f.. .75f)
             AnalysisCheckbox("顔も検出する（実写モデル）", settings.faces) { onSettingsChanged(settings.copy(faces = it)) }
             AnalysisCheckbox("画像を分割して小さな候補も探す", settings.tiles) { onSettingsChanged(settings.copy(tiles = it)) }
             AnalysisCheckbox("輪郭に沿って配置する", settings.contours) { onSettingsChanged(settings.copy(contours = it)) }
@@ -147,5 +153,65 @@ private fun AnalysisCheckbox(label: String, selected: Boolean, onChange: (Boolea
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Checkbox(selected, onCheckedChange = null, modifier = Modifier.padding(12.dp))
         Text(label, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+    }
+}
+
+/**
+ * How long a fetch may stay at 準備中 / ダウンロード中 / インストール中 without news before 再試行 is offered
+ * (audit 2026-12-08 G32). The same as the Play installer's STALE_WAIT_MILLIS: counted here from when this state was
+ * shown, which is never before the installer's last news, so the installer takes the request by then.
+ */
+internal const val AI_FEATURE_INSTALL_STALE_WAIT_MILLIS = 60_000L
+
+/**
+ * 11-8: where the AI editors' runtime stands when the app has to fetch it from Play (shown only then): progress like a
+ * model's, and 取り込む / 再試行 / 確認する. Builds that carry the runtime show nothing.
+ */
+@Composable
+internal fun AiFeatureInstallSection(
+    installer: AiFeatureInstaller? = AiFeatureInstallers.current,
+    runtimePresent: () -> Boolean = { CpuInferenceBackends.current() != null }
+) {
+    if (installer == null) return
+    val state by installer.state.collectAsState()
+    val present = remember(state) { runtimePresent() }
+    if (present) return
+    val text = aiFeatureInstallText(state) ?: return
+    val inProgress = state == AiFeatureInstallState.Pending || state == AiFeatureInstallState.Installing ||
+        state is AiFeatureInstallState.Downloading
+    // G32: each new state (a download's progress too) is news and starts the wait again.
+    var stalled by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        if (inProgress) {
+            delay(AI_FEATURE_INSTALL_STALE_WAIT_MILLIS)
+            stalled = true
+        }
+    }
+    Column(Modifier.fillMaxWidth().testTag("ai-feature-install"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("AI の部品", style = MaterialTheme.typography.titleSmall)
+        Text(text, color = if (state is AiFeatureInstallState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified)
+        val downloading = state as? AiFeatureInstallState.Downloading
+        when {
+            downloading != null && downloading.totalBytes > 0 -> LinearProgressIndicator(
+                progress = { (downloading.bytes.toFloat() / downloading.totalBytes).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            state == AiFeatureInstallState.Pending || state == AiFeatureInstallState.Installing || downloading != null ->
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        when (val current = state) {
+            AiFeatureInstallState.Missing ->
+                TextButton(onClick = installer::install, modifier = Modifier.testTag("ai-feature-install-start")) { Text("取り込む") }
+            AiFeatureInstallState.NeedsConfirmation ->
+                TextButton(onClick = installer::confirm, modifier = Modifier.testTag("ai-feature-install-confirm")) { Text("確認する") }
+            // No retry where retrying cannot help: not a Play install, or installed and only waiting for a restart.
+            is AiFeatureInstallState.Failed -> if (current.reason != AiFeatureFailure.NOT_FROM_PLAY &&
+                current.reason != AiFeatureFailure.RESTART_NEEDED
+            ) {
+                TextButton(onClick = installer::install, modifier = Modifier.testTag("ai-feature-install-retry")) { Text("再試行") }
+            }
+            else -> if (inProgress && stalled) {
+                TextButton(onClick = installer::install, modifier = Modifier.testTag("ai-feature-install-retry")) { Text("再試行") }
+            }
+        }
+        HorizontalDivider()
     }
 }

@@ -19,7 +19,7 @@ import com.valoser.futacha.shared.media.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -80,7 +80,7 @@ internal const val THREAD_SAVE_READ_IDLE_TIMEOUT_MILLIS = 30_000L
  */
 @OptIn(ExperimentalTime::class)
 class ThreadSaveService(
-    private val httpClient: HttpClient,
+    private val httpClient: FutachaHttp,
     private val fileSystem: FileSystem,
     private val originalMediaSource: OriginalMediaSource? = httpClient.originalMediaSourceOrNull()
 ) {
@@ -496,7 +496,9 @@ class ThreadSaveService(
                     totalMediaCount = totalMediaCount,
                     isContentTruncated = isTruncated,
                     isHtmlMissing = rawHtmlOptions.enable && rawHtmlRelativePath == null && !threadGone,
-                    goneFailureCount = mediaDownloadResult.goneFailureCount
+                    goneFailureCount = mediaDownloadResult.goneFailureCount,
+                    mediaSize = evictableSavedMediaBytes(mediaKeyToFileInfoMap.values.map { it.relativePath to it.byteSize })
+                        .coerceAtMost(finalTotalSize)
                 )
             })
         } catch (e: CancellationException) {

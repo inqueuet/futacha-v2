@@ -112,7 +112,7 @@ class FutaberLookSourceContractTest {
 
     /**
      * L-B6 (M54・G34・V34): the operation menu is drawn in the thread's layer over the whole screen (its veil covers the
-     * bottom bar too), not inside the thread's body; iOS's edge swipe does not close it; no label is broken by hand.
+     * bottom bar too), not inside the thread's body; no label is broken by hand.
      */
     @Test
     fun theOperationMenuCoversTheBarLeavesTheEdgeSwipeAndBreaksLabelsByWidth() {
@@ -122,9 +122,8 @@ class FutaberLookSourceContractTest {
         val body = thread.substringBefore("    FutaberScreenLayer {")
         assertTrue("FutaberOperationMenu(" in layer, "the menu is not in the layer over the whole screen")
         assertTrue("FutaberOperationMenu(" !in body, "the menu is still drawn inside the thread's body")
-        assertTrue("PlatformBackHandler(enabled = menuOpen)" !in thread, "the menu's back is the menu's own (no edge swipe)")
+        assertTrue("BackHandler(enabled = menuOpen)" !in thread, "the menu's back is the menu's own (no edge swipe)")
         val menu = byName.getValue("FutaberOperationMenu.kt").readText()
-        assertTrue("iosEdgeGestureEnabled = false" in menu, "the menu lets iOS's edge swipe close it")
         val all = sources.joinToString("\n") { it.readText() }
         assertTrue("futaberBalancedLabel" !in all, "a label is still broken by hand")
         assertTrue("LineBreak.Simple" in menu, "the label is not broken by its width")

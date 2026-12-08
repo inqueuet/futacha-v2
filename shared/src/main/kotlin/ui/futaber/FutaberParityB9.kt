@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -25,7 +26,7 @@ import com.valoser.futacha.shared.ui.board.indexSavedThreadOrLog
 import com.valoser.futacha.shared.ui.board.rememberThreadAutoSaveEffectState
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 
@@ -130,7 +131,7 @@ private const val FUTABER_AUTO_SAVE_TAG = "FutaberAutoSave"
  */
 internal class FutaberAutoSaveLink(
     val repository: SavedThreadRepository,
-    val httpClient: HttpClient,
+    val httpClient: FutachaHttp,
     val fileSystem: FileSystem,
     /** As in ふたちゃ, only a thread with a history row is saved (deleting the row deletes its copy). */
     val inHistory: Boolean,
@@ -227,7 +228,7 @@ private fun FutaberThreadAutoSaveRunner(
 ) {
     val scope = rememberCoroutineScope()
     val job = remember { mutableStateOf<Job?>(null) }
-    val lastSavedAt = remember { mutableStateOf(0L) }
+    val lastSavedAt = remember { mutableLongStateOf(0L) }
     val lastSavedPosts = remember { mutableStateOf<String?>(null) }
     val unlocked = LocalFutachaAppUnlocked.current
     val active = link != null && unlocked
@@ -245,8 +246,8 @@ private fun FutaberThreadAutoSaveRunner(
             stateBindings = ThreadScreenAutoSaveStateBindings(
                 currentAutoSaveJob = { job.value },
                 setAutoSaveJob = { job.value = it },
-                currentLastAutoSaveTimestampMillis = { lastSavedAt.value },
-                setLastAutoSaveTimestampMillis = { lastSavedAt.value = it },
+                currentLastAutoSaveTimestampMillis = { lastSavedAt.longValue },
+                setLastAutoSaveTimestampMillis = { lastSavedAt.longValue = it },
                 currentLastAutoSavePosts = { lastSavedPosts.value },
                 setLastAutoSavePosts = { lastSavedPosts.value = it },
                 // A copy came on screen (or the app locked) after the wait began: nothing is started.
@@ -285,7 +286,7 @@ private fun FutaberThreadAutoSaveRunner(
         httpClient = link.httpClient,
         fileSystem = link.fileSystem,
         autoSaveJob = job.value,
-        lastAutoSaveTimestampMillis = lastSavedAt.value
+        lastAutoSaveTimestampMillis = lastSavedAt.longValue
     )
     ThreadAutoSaveLaunchEffect(
         threadId = ref.threadId,
@@ -294,7 +295,7 @@ private fun FutaberThreadAutoSaveRunner(
         httpClient = link.httpClient,
         fileSystem = link.fileSystem,
         autoSaveEffectState = effectState,
-        lastAutoSaveTimestampMillis = lastSavedAt.value,
+        lastAutoSaveTimestampMillis = lastSavedAt.longValue,
         onStartAutoSave = bindings.startAutoSave
     )
 }

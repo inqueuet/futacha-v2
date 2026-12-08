@@ -15,7 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,9 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.compat.AimogeAvailability
 import com.valoser.futacha.shared.compat.CompatibilityStore
@@ -71,17 +69,22 @@ fun aimogeSettingsVisible(): Boolean = AimogeAvailability.sitesEnabled && Aimoge
 fun AimogeSettingsDialog(store: CompatibilityStore, onDismiss: () -> Unit) {
     val auth = AimogeAuthRegistry.auth ?: return
     // The shared store holds the 4 modes' boards (D-B1), so every mode approves with the same board list.
-    val boards by store.boards.collectAsState(emptyList())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val slug = aimogeApprovalSlugOf(boards.flatMap { listOf(it.canonicalUrl, it.originalUrl) })
     AimogeSettingsContent(auth, slug, onDismiss)
 }
 
 @Composable
-private fun AimogeSettingsContent(auth: AimogeAuth, slug: String?, onDismiss: () -> Unit) {
-    val status by auth.status.collectAsState()
+internal fun AimogeSettingsContent(
+    auth: AimogeAuth,
+    slug: String?,
+    onDismiss: () -> Unit,
+    opener: AimogeApprovalOpener = rememberAimogeApprovalOpener()
+) {
+    val status by auth.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val opener = rememberAimogeApprovalOpener()
-    val clipboard = LocalClipboardManager.current
+    var beginning by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     var message by remember { mutableStateOf<String?>(null) }
     var keyShown by remember { mutableStateOf(false) }
     var editingKey by remember { mutableStateOf<String?>(null) }
@@ -113,22 +116,39 @@ private fun AimogeSettingsContent(auth: AimogeAuth, slug: String?, onDismiss: ()
                     },
                     modifier = Modifier.testTag("aimoge-settings-status")
                 )
+                if (status.unreadable) {
+                    var confirmReset by remember { mutableStateOf(false) }
+                    Text(
+                        "ロックを解いても読めない時は、初期化して承認し直せます。承認と削除キーは消えます。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(
+                        modifier = Modifier.testTag("aimoge-settings-reset"),
+                        onClick = {
+                            if (!confirmReset) confirmReset = true
+                            else scope.launch { saveFailed = !auth.resetUnreadable(); confirmReset = false }
+                        }
+                    ) { Text(if (confirmReset) "消して初期化する" else "初期化する") }
+                }
                 if (saveFailed) Text(AIMOGE_SAVE_FAILED_MESSAGE, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("aimoge-settings-save-failed"))
                 Text("書き込むにはブラウザであいもげの承認が要ります。承認した後に、何かを自動で送ることはありません。", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(
-                        enabled = slug != null,
+                        enabled = slug != null && !beginning,
                         modifier = Modifier.testTag("aimoge-settings-approve"),
                         onClick = {
                             val boardSlug = slug ?: return@TextButton
+                            // Audit 46: a second tap while the first approval starts would replace its pending state.
+                            if (beginning) return@TextButton
+                            beginning = true
                             scope.launch {
-                                when (val begin = auth.begin(boardSlug)) {
+                                try { when (val begin = auth.begin(boardSlug)) {
                                     is AimogeBeginResult.Failed -> message = begin.message
                                     is AimogeBeginResult.Open -> {
                                         val opened = opener.open(begin.authorizationUrl) { returned ->
                                             scope.launch {
                                                 if (returned == null) {
-                                                    auth.cancelPending()
+                                                    if (!auth.cancelPending()) message = com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE
                                                 } else when (val r = auth.handleReturn(returned)) {
                                                     AimogeReturnResult.Approved -> message = "あいもげの承認が済みました"
                                                     is AimogeReturnResult.Failed -> message = r.message
@@ -141,7 +161,7 @@ private fun AimogeSettingsContent(auth: AimogeAuth, slug: String?, onDismiss: ()
                                             message = "ブラウザを開けませんでした"
                                         }
                                     }
-                                }
+                                } } finally { beginning = false }
                             }
                         }
                     ) { Text(if (status.approved) "承認し直す" else "承認する") }
@@ -203,7 +223,7 @@ private fun AimogeSettingsContent(auth: AimogeAuth, slug: String?, onDismiss: ()
                                 else scope.launch { shownKey = auth.deleteKey(); keyShown = true }
                             }) { Text(if (keyShown) "隠す" else "表示") }
                             TextButton(onClick = {
-                                scope.launch { auth.deleteKey()?.let { clipboard.setText(AnnotatedString(it)) } }
+                                scope.launch { auth.deleteKey()?.let { key -> val _ = copySensitiveText(context, key) } }
                             }) { Text("コピー") }
                         }
                         TextButton(
@@ -250,5 +270,28 @@ private fun AimogeSettingsContent(auth: AimogeAuth, slug: String?, onDismiss: ()
             dismissButton = { TextButton(onClick = { confirmRevoke = false }) { Text("やめる") } }
         )
         }
+    }
+}
+
+/**
+ * Copies a secret with the sensitive flag, so Android 13+ does not show it in the copy preview. False when the system
+ * refused it (P12-29.3, as NAV-10 for PlainTextClipboard: a managed-profile SecurityException, a too-large
+ * transaction) instead of ending the app. Nothing is logged: auth sources never log (AimogeAuthSourceContractTest). [setClip]: tests only.
+ */
+internal fun copySensitiveText(
+    context: android.content.Context,
+    text: String,
+    setClip: ((android.content.ClipData) -> Unit)? = null
+): Boolean {
+    val clip = android.content.ClipData.newPlainText("", text)
+    clip.description.extras = android.os.PersistableBundle().apply {
+        putBoolean("android.content.extra.IS_SENSITIVE", true)
+    }
+    return try {
+        val set = setClip ?: (context.getSystemService(android.content.ClipboardManager::class.java) ?: return false)::setPrimaryClip
+        set(clip)
+        true
+    } catch (failure: Exception) {
+        false
     }
 }

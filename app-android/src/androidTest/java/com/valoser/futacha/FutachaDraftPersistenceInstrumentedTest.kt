@@ -114,7 +114,7 @@ class FutachaDraftPersistenceInstrumentedTest {
         override suspend fun getThreadContentByUrl(threadUrl: String) = ThreadPageContent(page())
         override suspend fun replyToThread(
             board: String, threadId: String, name: String, email: String, subject: String, comment: String,
-            password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean
+            password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean
         ): String? {
             replies.incrementAndGet()
             replyGate?.await()
@@ -129,13 +129,13 @@ class FutachaDraftPersistenceInstrumentedTest {
         rule.setContent { FutachaTheme(ThemeMode.Light, ThemePalette.Current) {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                 ProvideFutachaSharedFeatures(store, null, pageRepository, fs, null, "test") {
-                    if (shown) thread() else Box {}
+                    if (shown) ThreadUnderTest() else Box {}
                 }
             }
         } }
     }
 
-    @Composable private fun thread() {
+    @Composable private fun ThreadUnderTest() {
         ThreadScreen(board = BoardSummary("draft", "may/b", "test", boardUrl, ""), history = emptyList(),
             threadId = "1001", threadTitle = "下書きの確認", initialReplyCount = 2, repository = pageRepository,
             preferencesState = ScreenPreferencesState("test"), onBack = {})
@@ -161,9 +161,34 @@ class FutachaDraftPersistenceInstrumentedTest {
         bitmap.recycle()
         val uri = FileProvider.getUriForFile(rule.activity, "${rule.activity.packageName}.fileprovider", clipFile)
         rule.runOnUiThread { clipboard.setPrimaryClip(ClipData.newUri(rule.activity.contentResolver, "draft image", uri)) }
+        waitForTheKeyboardToSettle("投稿のその他")
         rule.onAllNodesWithContentDescription("投稿のその他").onFirst().performClick()
         rule.onNodeWithText("画像を貼り付け").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("thread-form-attachment-preview").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /**
+     * Text input brings the keyboard up and moves the form's toolbar with it; a tap sent while it moves missed the
+     * button (logcat: the keyboard was shown after the tap, the menu never opened or the reply was never sent)
+     * (11-1). Waits for the keyboard, then for the button to keep its place for 300 ms.
+     */
+    private fun waitForTheKeyboardToSettle(description: String) {
+        rule.waitUntil(10_000) {
+            var shown = false
+            rule.runOnUiThread {
+                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            shown
+        }
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        rule.waitUntil(10_000) {
+            val bounds = rule.onAllNodesWithContentDescription(description).onFirst().fetchSemanticsNode().boundsInWindow
+            val now = android.os.SystemClock.uptimeMillis()
+            if (bounds != last) { last = bounds; since = now }
+            now - since >= 300
+        }
     }
 
     private fun leaveAndReturn() {
@@ -196,6 +221,7 @@ class FutachaDraftPersistenceInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("thread-form-attachment-preview").fetchSemanticsNodes().isNotEmpty() }
 
         rule.onNode(hasSetTextAction() and hasText("削除キー")).performTextInput("delkey")
+        waitForTheKeyboardToSettle("送信する")
         rule.onAllNodesWithContentDescription("送信する").onFirst().performClick()
         rule.waitUntil(15_000) { replies.get() == 1 }
         rule.waitUntil(15_000) { runBlocking { store.loadDraft(tabKey) } == null }
@@ -227,6 +253,7 @@ class FutachaDraftPersistenceInstrumentedTest {
         replyGate = gate
         try {
             rule.onNode(hasSetTextAction() and hasText("削除キー")).performTextInput("delkey")
+            waitForTheKeyboardToSettle("送信する")
             rule.onAllNodesWithContentDescription("送信する").onFirst().performClick()
             rule.waitUntil(15_000) { replies.get() == 1 }
             // Sending: the stored draft is gone, and leaving the screen now does not write it again.

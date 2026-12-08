@@ -203,7 +203,12 @@ class FutachaSharedFeaturesInstrumentedTest {
     private fun gone(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty()
 
     private fun pressBackUntil(condition: () -> Boolean) {
-        androidx.test.espresso.Espresso.pressBack()
+        // 11-1: a real Back key to the focused window, as a person's. Espresso.pressBack picks a root first: right
+        // after the watcher manager closed, the results dialog had no focus yet, so Espresso picked the activity
+        // window and waited 10 s for focus that went to the dialog (5 of 20 alone on emulator-5580).
+        androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        ).pressBack()
         rule.waitUntil(10_000, condition)
     }
 
@@ -276,7 +281,9 @@ class FutachaSharedFeaturesInstrumentedTest {
         rule.onNodeWithText("共通の詳細設定").assertDoesNotExist()
         rule.onNodeWithText("操作").performScrollTo().performClick()
         rule.onNodeWithText("コントロール").performScrollTo().performClick()
-        rule.onNodeWithText("送信時の確認").performScrollTo().performClick()
+        // The control list is lazy: an off-screen row is not composed until the list scrolls to it.
+        rule.onNodeWithTag("compat-settings-list-control").performScrollToNode(hasText("送信時の確認"))
+        rule.onNodeWithText("送信時の確認").performClick()
         rule.waitUntil(5_000) { runBlocking { storage.preferences.first()["compat.control.controlPostConfirm"] == "OFF" } }
         rule.onNodeWithText("送信時の確認").onChildren().filter(isToggleable()).onFirst().assertIsOff()
         rule.waitForIdle()

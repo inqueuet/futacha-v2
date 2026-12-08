@@ -125,6 +125,7 @@ internal class FutaberReadAloud(
      * Starts from [firstVisibleRow] of [posts] (the list as shown). [scrollToRow] receives the
      * row index of each post as it is read.
      */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     fun start(posts: List<Post>, firstVisibleRow: Int, loadNewPosts: (suspend () -> List<Post>?)? = null, scrollToRow: suspend (Int) -> Unit) {
         if (isReading) return
         message = null
@@ -303,6 +304,7 @@ internal class FutaberReadAloud(
     }
 
     /** Ends the run in progress and reads on from [target] (the end of the run = waiting for new posts, for a live run). */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
     private fun relaunch(target: Int) {
         val run = ++generation
         val previous = job
@@ -361,8 +363,8 @@ internal class FutaberReadAloud(
             currentPostId = null
         }
         engine?.let {
-            runCatching { it.stop() }
-            runCatching { it.close() }
+            val _ = runCatching { it.stop() }
+            val _ = runCatching { it.close() }
         }
         engine = null
     }

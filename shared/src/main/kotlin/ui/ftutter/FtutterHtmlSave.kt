@@ -64,7 +64,7 @@ internal fun ftutterZipFailureReason(failure: Throwable): String = when (failure
 /** Archive the files from this save only; each media file is read separately and the ZIP is streamed to storage. */
 internal suspend fun ftutterZipSavedThread(fs: FileSystem, base: SaveLocation, id: String,
     mediaPaths: Set<String>): String = withContext(fs.saveBatchContext()) {
-    val metadata = Json { ignoreUnknownKeys = true }.decodeFromString<SavedThreadMetadata>(
+    val metadata = FtutterSavedMetadataJson.decodeFromString<SavedThreadMetadata>(
         fs.readString(base, "$id/metadata.json").getOrThrow())
     val paths = linkedSetOf("metadata.json").apply {
         metadata.rawHtmlPath?.let(::add)
@@ -80,14 +80,10 @@ internal suspend fun ftutterZipSavedThread(fs: FileSystem, base: SaveLocation, i
                 require(!path.startsWith('/') && path.split('/').none { it == ".." }) { "ZIPに含められないファイル名があります" }
                 val size = fs.getFileSize(base, "$id/$path")
                 require(size <= 64L * 1024 * 1024) { "ZIPに含めるファイルが大きすぎます" }
-                val bytes = fs.readBytes(base, "$id/$path").getOrThrow()
-                var at = 0
-                zip.writeEntry(path, 64L * 1024 * 1024) { buffer ->
-                    if (at == bytes.size) -1 else {
-                        val count = minOf(buffer.size, bytes.size - at)
-                        bytes.copyInto(buffer, 0, at, at + count); at += count; count
-                    }
-                }
+                // Streamed (audit 25): a video is no longer read whole into memory before it is copied in pieces.
+                val _ = fs.readByteStream(base, "$id/$path") { source ->
+                    zip.writeEntry(path, 64L * 1024 * 1024) { buffer -> source.read(buffer, 0, buffer.size) }
+                }.getOrThrow()
             }
             zip.finish()
         }.getOrThrow()
@@ -174,7 +170,9 @@ internal fun FtutterHtmlSaveDialog(features: FutachaSharedFeatures, page: Thread
             }
         }) { Text("保存") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } }
     ) }
-    if (job != null) FutachaAppLockAwareWindow { SaveProgressDialog(progress, onDismissRequest = {}, onCancelRequest = { job?.cancel() }, trackAnalytics = false) }
+    if (job != null) FutachaAppLockAwareWindow { SaveProgressDialog(progress, onDismissRequest = {}, onCancelRequest = { job?.cancel() }) }
     message?.let { FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, text = { Text(it) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } }) } }
 }
+
+private val FtutterSavedMetadataJson = Json { ignoreUnknownKeys = true }

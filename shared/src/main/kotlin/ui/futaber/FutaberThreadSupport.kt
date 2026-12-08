@@ -297,7 +297,7 @@ internal fun futaberSaidaneCount(label: String?): Int? {
  * (the archive of the board, then FTBucket, ふたばフォレスト and ふたポ); null when none has it or no connection is available.
  */
 internal suspend fun futaberArchivedThread(
-    httpClient: io.ktor.client.HttpClient?,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
     repository: com.valoser.futacha.shared.repo.BoardRepository,
     threadId: String,
     boardUrl: String,

@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -23,11 +25,6 @@ import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.ThreadScreen
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -35,7 +32,7 @@ import org.junit.Test
 class FutachaImageSearchInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private var images: ImageLoader? = null
-    private var client: HttpClient? = null
+    private var client: FakeHttp? = null
 
     @After fun close() {
         rule.runOnUiThread { rule.activity.setContent {} }
@@ -56,17 +53,17 @@ class FutachaImageSearchInstrumentedTest {
             override suspend fun getThreadContent(board: String, threadId: String) = content()
             override suspend fun getThreadContentByUrl(threadUrl: String) = content()
         }
-        val http = HttpClient(MockEngine { request ->
-            when (request.url.host) {
-                "search-test.invalid" -> respond(byteArrayOf(1, 2, 3), headers = headersOf("Content-Type", "image/png"))
+        val http = FakeHttp(HttpStack.OkHttp) { request ->
+            when (request.host) {
+                "search-test.invalid" -> respond(byteArrayOf(1, 2, 3), headers = mapOf("Content-Type" to "image/png"))
                 "iqdb.org" -> respond("<html><body>Fixture image search result</body></html>")
                 "futabaforest.net" -> respond("""<html><head><script>${'$'}data = `
                     <span class="cno">No.123</span><a href="/b/src/image.png"><img src="/b/thumb/image.png"></a>
                     <blockquote>フォレストから取得した本文</blockquote>`;</script></head><body><div id="res_body"></div></body></html>""",
-                    headers = headersOf("Content-Type", "text/html; charset=UTF-8"))
-                else -> respond("unavailable", HttpStatusCode.ServiceUnavailable)
+                    headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+                else -> respond("unavailable", status = 503)
             }
-        }).also { client = it }
+        }.also { client = it }
         val loader = ImageLoader(rule.activity).also { images = it }
         rule.runOnUiThread {
             rule.activity.setContent {
@@ -77,7 +74,7 @@ class FutachaImageSearchInstrumentedTest {
                                 if (useArchive) "https://may.2chan.net/b/" else "https://search-test.invalid/b/", ""),
                             history = emptyList(), threadId = "123", threadTitle = "検索テスト", initialReplyCount = 0,
                             preferencesState = ScreenPreferencesState("test"),
-                            repository = repo, httpClient = http, onBack = {}
+                            repository = repo, httpClient = http?.http, onBack = {}
                         )
                     }
                 }

@@ -30,7 +30,7 @@ import com.valoser.futacha.shared.ui.compat.CompatLicenseScreen
 import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
 import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 
 /** 設定の中の行き先。 */
 private sealed interface FtutterSettingsRoute {
@@ -84,9 +84,19 @@ internal fun FtutterSettingsHost(
     val fontActions = com.valoser.futacha.shared.ui.futaber.rememberFutaberCustomFontActions(services, appScope ?: fallbackScope, onNotice)
     fun push(route: FtutterSettingsRoute) { stack = stack + route }
     val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) else onBack() }
-    PlatformBackHandler(enabled = sharedPath == null, onBack = back)
+    BackHandler(enabled = sharedPath == null, onBack = back)
+    // 12-S1 (design part 2, 1-3): one row at the top while the data has not been moved.
+    val migrationNotice = com.valoser.futacha.shared.ui.board.rememberDataMigrationNotice()
     when (val route = stack.last()) {
         FtutterSettingsRoute.Root -> FtutterSettingsPage("設定", "ftutter-settings", onBack) {
+            if (migrationNotice != null) item(key = "data-migration") {
+                FtutterNavRow(
+                    migrationNotice.notice.title + "\n" + migrationNotice.notice.summary,
+                    com.valoser.futacha.shared.ui.board.DATA_MIGRATION_ROW_TAG,
+                    detail = if (migrationNotice.notice.canRetry) com.valoser.futacha.shared.ui.board.DATA_MIGRATION_RETRY_LABEL else null,
+                    onClick = migrationNotice.retry
+                )
+            }
             // 原作の行（M27）。見出しは置かず、原作の名前・並び・アイコン。
             FtutterSettingsPage.entries.forEach { page ->
                 item(key = page.tag) {
@@ -133,7 +143,7 @@ internal fun FtutterSettingsHost(
                     }
                 }
                 item { FtutterNavRow("ネットワーク", "ftutter-shared-network") { sharedPath = "network" } }
-                if (!com.valoser.futacha.shared.util.isDesktop()) item {
+                item {
                     val reportKey = com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
                     FtutterCheckRow(
                         com.valoser.futacha.shared.ui.board.VIEWED_THREAD_ARCHIVE_REPORT_LABEL,
@@ -260,7 +270,7 @@ private fun FtutterSharedSettingsHost(
     FutachaAppLockAwareWindow { Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalCompatibilityPalette provides palette) {
             Surface(Modifier.fillMaxSize().testTag("ftutter-shared-settings"), color = colors.background) {
-                PlatformBackHandler(onBack = back)
+                BackHandler(onBack = back)
                 when (val path = paths.last()) {
                     "help" -> CompatHelpScreen(appVersion = appVersion, onBack = back, onOpenChangeLog = { paths = paths + "changelog" })
                     "changelog" -> CompatChangeLogScreen(

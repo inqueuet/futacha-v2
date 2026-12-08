@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,10 +28,6 @@ import com.valoser.futacha.shared.compat.CompatToolbarSurface
 import com.valoser.futacha.shared.compat.compatToolbarMaster
 import com.valoser.futacha.shared.ui.compat.CompatPostScreen
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -48,7 +46,7 @@ class CompatPostNetworkSelectionRegressionTest {
     private val databaseName = "selection_network_diagnostic_${System.nanoTime()}.db"
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private val requestStarted = CompletableDeferred<Unit>()
     private val responseReady = CompletableDeferred<Unit>()
     private val body = "prefix " + "alpha beta ".repeat(8) + "gamma"
@@ -62,12 +60,12 @@ class CompatPostNetworkSelectionRegressionTest {
             })
         }
         loader = ImageLoader.Builder(context).build()
-        client = HttpClient(MockEngine {
-            check(it.url.host == "ipinfo.io")
+        client = FakeHttp(HttpStack.OkHttp) {
+            check(it.host == "ipinfo.io")
             requestStarted.complete(Unit)
             responseReady.await()
-            respond("example.test", headers = headersOf("Content-Type", "text/plain"))
-        })
+            respond("example.test", headers = mapOf("Content-Type" to "text/plain"))
+        }
     }
 
     @After fun cleanup() {
@@ -91,7 +89,7 @@ class CompatPostNetworkSelectionRegressionTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                 MaterialTheme {
                     CompatPostScreen(
-                        tab = tab, board = board, repository = null, httpClient = client,
+                        tab = tab, board = board, repository = null, httpClient = client?.http,
                         store = store, preferences = emptyMap(), appVersion = "10.5",
                         fileSystem = null, onToolbarEdit = {}, onBack = {}
                     )

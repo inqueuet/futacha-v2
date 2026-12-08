@@ -33,7 +33,21 @@ class SavedHtmlAccessInstrumentedTest {
         privateHtml.writeText("<html><body>private data</body></html>")
         try {
             ActivityScenario.launch<SavedHtmlViewerActivity>(viewIntent(uri(privateHtml))).use { scenario ->
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+                assertEquals(Lifecycle.State.DESTROYED, awaitFinished(scenario))
+            }
+        } finally { privateHtml.delete() }
+    }
+
+    /** `content://0@<authority>/...` opens the same provider; the user prefix must not make it look foreign. */
+    @Test fun userPrefixedAuthorityCannotExposeAnInternalHtmlDocument() {
+        val privateHtml = File(context.filesDir, "futacha/user-prefix-private-${System.nanoTime()}.html")
+        privateHtml.parentFile!!.mkdirs()
+        privateHtml.writeText("<html><body>private data</body></html>")
+        try {
+            val plain = uri(privateHtml)
+            val prefixed = plain.buildUpon().encodedAuthority("0@" + plain.encodedAuthority).build()
+            ActivityScenario.launch<SavedHtmlViewerActivity>(viewIntent(prefixed)).use { scenario ->
+                assertEquals(Lifecycle.State.DESTROYED, awaitFinished(scenario))
             }
         } finally { privateHtml.delete() }
     }
@@ -111,5 +125,17 @@ class SavedHtmlAccessInstrumentedTest {
         override fun hasGesture() = false
         override fun getMethod() = "GET"
         override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
+    /**
+     * The viewer refuses a private document after reading the provider's file descriptor off the main thread
+     * (SavedHtmlViewerActivity.loadSavedHtml), so it finishes shortly after it resumed, not before launch returns.
+     */
+    private fun awaitFinished(scenario: androidx.test.core.app.ActivityScenario<SavedHtmlViewerActivity>): Lifecycle.State {
+        val deadline = android.os.SystemClock.uptimeMillis() + 10_000
+        while (scenario.state != Lifecycle.State.DESTROYED && android.os.SystemClock.uptimeMillis() < deadline) {
+            android.os.SystemClock.sleep(50)
+        }
+        return scenario.state
     }
 }

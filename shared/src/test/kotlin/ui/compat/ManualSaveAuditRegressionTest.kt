@@ -81,10 +81,8 @@ class ManualSaveAuditRegressionTest {
 
     @Test
     fun initialAndroidSaveRequiresVisibleFolderAndIosDocumentsRemainsUsable() {
-        assertTrue(requiresVisibleManualSaveDestination(true, null))
-        assertTrue(requiresVisibleManualSaveDestination(true, SaveLocation.Path("Documents")))
-        assertFalse(requiresVisibleManualSaveDestination(true, SaveLocation.TreeUri("content://tree/folder")))
-        assertFalse(requiresVisibleManualSaveDestination(false, null))
-        assertFalse(requiresVisibleManualSaveDestination(false, SaveLocation.Bookmark("bookmark")))
+        assertTrue(requiresVisibleManualSaveDestination(null))
+        assertTrue(requiresVisibleManualSaveDestination(SaveLocation.Path("Documents")))
+        assertFalse(requiresVisibleManualSaveDestination(SaveLocation.TreeUri("content://tree/folder")))
     }
 }

@@ -11,6 +11,7 @@ import com.valoser.futacha.shared.compat.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.state.AppStateHistoryStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import com.valoser.futacha.shared.util.JvmFileSystem
@@ -55,15 +56,20 @@ internal object SingleMode {
 
     fun withStores(
         boards: List<BoardSummary> = this.boards,
+        /** 12-S3: the AppState history's store; null keeps the old single preference. */
+        historyStore: AppStateHistoryStore? = null,
         block: suspend (compat: AndroidCompatibilityStore, state: AppStateStore) -> Unit
     ) = runBlocking<Unit> {
         val root = Files.createTempDirectory("futacha-single-mode").toFile()
-        val state = AppStateStore(FakePlatformStateStorage())
+        var routed: AndroidCompatibilityStore? = null
+        val state = BoardRouteForTest.appStateStore(historyStore) { checkNotNull(routed) }
         try {
             // The tests write small, made-up times (closeTabs at 100, 5, ...). The Android store sweeps closed-tab
             // records older than 24 hours by its own clock, so its clock follows the same made-up timeline.
             val compat = androidCompatibilityStore(JvmFileSystem(root), nowMillis = { FIXTURE_NOW_MILLIS })
             compat.initialize()
+            routed = compat
+            BoardRouteForTest.started(state, compat)
             compat.importModernBoards(boards.filter { SharedKeys.board(it).isOfficial })
             state.setBoards(boards)
             block(compat, state)

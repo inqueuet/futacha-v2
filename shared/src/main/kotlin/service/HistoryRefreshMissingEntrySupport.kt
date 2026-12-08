@@ -4,12 +4,12 @@ import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 
 internal data class HistoryRefreshMissingEntryDependencies(
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val repository: BoardRepository,
     val archiveSearchJson: Json,
     val fetchTimeoutMillis: Long,

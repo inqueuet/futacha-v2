@@ -36,7 +36,7 @@ import com.valoser.futacha.shared.compat.toCompatPostSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 
 /** What the item picker opened from the post action sheet does with the chosen items. */
 internal enum class FutachaPostItemSelectionMode { COPY, SEARCH }
@@ -108,7 +108,7 @@ internal fun FutachaPostItemSelectionHost(
     selection: FutachaPostItemSelection?,
     onSelectionChange: (FutachaPostItemSelection?) -> Unit
 ) {
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = rememberUrlLauncher()
     var message by remember { mutableStateOf<String?>(null) }
     selection?.let { current ->
@@ -152,8 +152,7 @@ internal fun FutachaPostItemSelectionHost(
                     onClick = {
                         val text = futachaSelectedItemsText(current)
                         if (isCopy) {
-                            clipboard.setText(AnnotatedString(text))
-                            message = "クリップボードにコピーしました"
+                            clipboard.setText(text) { message = "クリップボードにコピーしました" }
                         } else {
                             futachaGoogleSearchUrl(text)?.let(openUrl)
                         }

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.web.HttpHeaders
 
 private const val MAX_CONDITIONAL_VALIDATOR_LENGTH = 256
 
@@ -24,7 +24,7 @@ sealed interface ConditionalTextFetchResult {
     data object NotModified : ConditionalTextFetchResult
 }
 
-internal fun HttpResponse.conditionalValidatorsOrNull(): HttpConditionalValidators? {
+internal fun HttpResponseView.conditionalValidatorsOrNull(): HttpConditionalValidators? {
     fun header(name: String): String? = headers[name]
         ?.trim()
         ?.takeIf { it.isNotEmpty() && it.length <= MAX_CONDITIONAL_VALIDATOR_LENGTH && '\n' !in it && '\r' !in it }

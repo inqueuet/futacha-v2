@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -55,14 +56,14 @@ internal fun buildThreadScreenEnvironmentBundle(
         }
     }
     val manualSaveRepository = repositories?.manualSaveRepository ?: fileSystem?.let { fs ->
-        SavedThreadRepository(
+        StoreFactory.savedThreadRepository(
             fs,
             baseDirectory = manualSaveDirectory,
             baseSaveLocation = manualSaveLocation
         )
     }
     val importedHistoryRepository = repositories?.importedHistoryRepository ?: fileSystem?.let { fs ->
-        SavedThreadRepository(
+        StoreFactory.savedThreadRepository(
             fs,
             baseDirectory = IMPORTED_HISTORY_DIRECTORY
         )
@@ -73,7 +74,7 @@ internal fun buildThreadScreenEnvironmentBundle(
         if (isCurrentDefaultPath) {
             null
         } else {
-            SavedThreadRepository(
+            StoreFactory.savedThreadRepository(
                 fs,
                 baseDirectory = DEFAULT_MANUAL_SAVE_ROOT,
                 baseSaveLocation = SaveLocation.Path(DEFAULT_MANUAL_SAVE_ROOT)

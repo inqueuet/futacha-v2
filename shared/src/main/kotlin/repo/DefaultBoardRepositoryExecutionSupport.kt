@@ -10,7 +10,7 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.isWithinEpochInterval
 import com.valoser.futacha.shared.util.safeEpochElapsedMillis
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
@@ -233,7 +233,9 @@ internal suspend fun <T> runDefaultBoardRepositoryWithInitializedCookies(
 ): T {
     ensureCookiesInitialized(board, true)
     val exec: suspend () -> T = { block() }
-    return cookieRepository?.commitOnSuccess { exec() } ?: exec()
+    // Not `?.commitOnSuccess { } ?: exec()`: a block whose result is null would make the elvis run it a second time
+    // (a reply that parses to null sent the request twice; audit 2026-12-08 S18-01).
+    return if (cookieRepository != null) cookieRepository.commitOnSuccess { exec() } else exec()
 }
 
 internal suspend fun <T> runDefaultBoardRepositoryPostingWithInitializedCookies(
@@ -247,7 +249,9 @@ internal suspend fun <T> runDefaultBoardRepositoryPostingWithInitializedCookies(
         block()
     }
     return try {
-        cookieRepository?.commitEvenOnFailure { exec() } ?: exec()
+        // Not `?.commitEvenOnFailure { } ?: exec()`: a post whose result is null would be sent a second time
+        // (audit 2026-12-08 S18-01).
+        if (cookieRepository != null) cookieRepository.commitEvenOnFailure { exec() } else exec()
     } catch (e: Exception) {
         if (e is CancellationException) throw e
         throw enrichDefaultBoardRepositoryPostingFailureWithPosttimeEstimate(

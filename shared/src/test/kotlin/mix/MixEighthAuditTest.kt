@@ -8,11 +8,8 @@ import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.ui.compat.computeCompatImagePhashFromBytes
 import com.valoser.futacha.shared.ui.compat.collectCompatImagePhashes
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.respondError
-import io.ktor.http.*
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -35,20 +32,20 @@ class MixEighthAuditTest {
         assertNotEquals(expected, computeCompatImagePhashFromBytes(thumb))
         val base = "https://may.2chan.net/b/audit-eight-cache-${System.nanoTime()}"
         var resolutions = 0
-        HttpClient(MockEngine { request ->
+        FakeHttp(HttpStack.OkHttp) { request ->
             when {
-                request.url.encodedPath.endsWith(".png") -> respond(original)
-                request.url.encodedPath.contains("thumb") -> respond(thumb)
-                else -> respondError(HttpStatusCode.NotFound)
+                request.encodedPath.endsWith(".png") -> respond(original)
+                request.encodedPath.contains("thumb") -> respond(thumb)
+                else -> respondError(404)
             }
-        }).use { client ->
+        }.use { client ->
             val candidates = listOf("row" to "$base/source.jpg")
             val entry = row("https://may.2chan.net/b/", "row", "$base/source.jpg", "$base/thumb.jpg")
-            val mix = collectCompatImagePhashes(client, candidates, fallbackImageUrl = { entry.item.thumbnailUrl },
+            val mix = collectCompatImagePhashes(client.http, candidates, fallbackImageUrl = { entry.item.thumbnailUrl },
                 resolveMissingUrl = { resolveMixMissingImageUrl(entry) { board, id ->
                     assertEquals(entry.board.url, board); assertEquals("row", id); "$base/source.png"
                 } })
-            val normal = collectCompatImagePhashes(client, candidates, fallbackImageUrl = { "$base/thumb.jpg" },
+            val normal = collectCompatImagePhashes(client.http, candidates, fallbackImageUrl = { "$base/thumb.jpg" },
                 resolveMissingUrl = { resolutions++; "$base/source.png" })
             assertEquals(0, resolutions)
             assertEquals(mix, normal)
@@ -62,20 +59,20 @@ class MixEighthAuditTest {
         val bytes = ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
         val base = "https://may.2chan.net/b/audit-eight-${System.nanoTime()}"
         val requested = mutableListOf<String>()
-        HttpClient(MockEngine { request ->
-            requested += request.url.toString()
-            if (request.url.encodedPath.endsWith(".png"))
-                respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/png"))
-            else respondError(HttpStatusCode.NotFound)
-        }).use { client ->
+        FakeHttp(HttpStack.OkHttp) { request ->
+            synchronized(requested) { requested += request.url }
+            if (request.encodedPath.endsWith(".png"))
+                respond(bytes, headers = mapOf("Content-Type" to "image/png"))
+            else respondError(404)
+        }.use { client ->
             // Same resolver used by FutachaMixScreen, on a cold cache.
-            val mix = collectCompatImagePhashes(client, listOf("mix" to "$base/mix.jpg"),
+            val mix = collectCompatImagePhashes(client.http, listOf("mix" to "$base/mix.jpg"),
                 fallbackImageUrl = { "$base/thumb-mix.jpg" },
                 resolveMissingUrl = { resolveMixMissingImageUrl(row("https://may.2chan.net/b/", "mix", "$base/mix.jpg", "$base/thumb-mix.jpg")) { _, _ -> "$base/mix.png" } })
             assertEquals(computeCompatImagePhashFromBytes(bytes), mix.getValue("mix"))
             assertTrue(requested.contains("$base/mix.png"))
             // The normal catalog supplies the thread-head resolver; use a distinct URL to avoid cache reuse.
-            val normal = collectCompatImagePhashes(client, listOf("normal" to "$base/normal.jpg"),
+            val normal = collectCompatImagePhashes(client.http, listOf("normal" to "$base/normal.jpg"),
                 fallbackImageUrl = { "$base/thumb-normal.jpg" },
                 resolveMissingUrl = { "$base/normal.png" })
             assertEquals(computeCompatImagePhashFromBytes(bytes), normal.getValue("normal"))

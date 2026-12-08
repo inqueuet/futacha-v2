@@ -4,10 +4,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.Job
 
 internal data class ThreadScreenMutableStateDefaults(
@@ -36,7 +39,8 @@ internal data class ThreadScreenMutableStateDefaults(
     val replySubject: String = "",
     val replyComment: String = "",
     val replyPassword: String = "",
-    val replyImageData: ImageData? = null,
+    val replyImageData: SanitizedAttachment? = null,
+    val replyPendingInput: ImageData? = null,
     val isRefreshing: Boolean = false,
     val manualRefreshGeneration: Long = 0L,
     val isHistoryRefreshing: Boolean = false,
@@ -93,7 +97,8 @@ internal data class ThreadScreenMutableStateBundle(
     val replySubject: MutableState<String>,
     val replyComment: MutableState<String>,
     val replyPassword: MutableState<String>,
-    val replyImageData: MutableState<ImageData?>,
+    val replyImageData: MutableState<SanitizedAttachment?>,
+    val replyPendingInput: MutableState<ImageData?>,
     val isRefreshing: MutableState<Boolean>,
     val manualRefreshGeneration: MutableState<Long>,
     val isHistoryRefreshing: MutableState<Boolean>,
@@ -151,7 +156,8 @@ internal data class ThreadScreenFormMutableStateRefs(
     val replySubject: MutableState<String>,
     val replyComment: MutableState<String>,
     val replyPassword: MutableState<String>,
-    val replyImageData: MutableState<ImageData?>
+    val replyImageData: MutableState<SanitizedAttachment?>,
+    val replyPendingInput: MutableState<ImageData?>
 )
 
 internal data class ThreadScreenRefreshMutableStateRefs(
@@ -224,7 +230,8 @@ internal fun resolveThreadScreenMutableStateRefs(
             replySubject = bundle.replySubject,
             replyComment = bundle.replyComment,
             replyPassword = bundle.replyPassword,
-            replyImageData = bundle.replyImageData
+            replyImageData = bundle.replyImageData,
+            replyPendingInput = bundle.replyPendingInput
         ),
         refresh = ThreadScreenRefreshMutableStateRefs(
             isRefreshing = bundle.isRefreshing,
@@ -250,27 +257,29 @@ internal fun rememberThreadScreenMutableStateBundle(
     val defaults = remember(threadUrlOverride) {
         buildThreadScreenMutableStateDefaults(threadUrlOverride)
     }
+    // The loaded content and refresh bookkeeping live with the thread's entry (11-5), the rest with the screen.
+    val runtime = rememberThreadRuntimeViewModel(boardId, threadId)
     return ThreadScreenMutableStateBundle(
         resolvedThreadUrlOverride = rememberSaveable(boardId, threadId) {
             mutableStateOf(defaults.resolvedThreadUrlOverride)
         },
-        uiState = remember(boardId, threadId) { mutableStateOf(defaults.uiState) },
+        uiState = runtime.uiState,
         readAloudJob = remember { mutableStateOf(null as Job?) },
         readAloudStatus = remember { mutableStateOf(defaults.readAloudStatus) },
         sheetOverlayState = remember { mutableStateOf(defaults.sheetOverlayState) },
-        currentReadAloudIndex = rememberSaveable(threadId) { mutableStateOf(defaults.currentReadAloudIndex) },
+        currentReadAloudIndex = rememberSaveable(threadId) { mutableIntStateOf(defaults.currentReadAloudIndex) },
         readAloudCancelRequestedByUser = remember { mutableStateOf(defaults.readAloudCancelRequestedByUser) },
         autoSaveJob = remember { mutableStateOf(null as Job?) },
         manualSaveJob = remember { mutableStateOf(null as Job?) },
         singleMediaSaveJob = remember { mutableStateOf(null as Job?) },
-        refreshThreadJob = remember { mutableStateOf(null as Job?) },
+        refreshThreadJob = runtime.refreshThreadJob,
         isManualSaveInProgress = remember { mutableStateOf(defaults.isManualSaveInProgress) },
         isSingleMediaSaveInProgress = remember { mutableStateOf(defaults.isSingleMediaSaveInProgress) },
-        lastAutoSaveTimestamp = rememberSaveable(threadId) { mutableStateOf(defaults.lastAutoSaveTimestamp) },
+        lastAutoSaveTimestamp = rememberSaveable(threadId) { mutableLongStateOf(defaults.lastAutoSaveTimestamp) },
         lastAutoSavePosts = remember(threadId) { mutableStateOf(defaults.lastAutoSavePosts) },
         isShowingOfflineCopy = rememberSaveable(threadId) { mutableStateOf(defaults.isShowingOfflineCopy) },
         actionInProgress = remember { mutableStateOf(defaults.actionInProgress) },
-        lastBusyActionNoticeAtMillis = remember { mutableStateOf(defaults.lastBusyActionNoticeAtMillis) },
+        lastBusyActionNoticeAtMillis = remember { mutableLongStateOf(defaults.lastBusyActionNoticeAtMillis) },
         saidaneOverrides = remember(threadId) { mutableStateMapOf<String, String>() },
         postOverlayState = remember(boardId, threadId) { mutableStateOf(defaults.postOverlayState) },
         isReplyDialogVisible = remember { mutableStateOf(defaults.isReplyDialogVisible) },
@@ -286,14 +295,15 @@ internal fun rememberThreadScreenMutableStateBundle(
         replyComment = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replyComment) },
         replyPassword = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replyPassword) },
         replyImageData = remember { mutableStateOf(defaults.replyImageData) },
-        isRefreshing = remember { mutableStateOf(defaults.isRefreshing) },
-        manualRefreshGeneration = remember { mutableStateOf(defaults.manualRefreshGeneration) },
+        replyPendingInput = remember { mutableStateOf(defaults.replyPendingInput) },
+        isRefreshing = runtime.isRefreshing,
+        manualRefreshGeneration = runtime.manualRefreshGeneration,
         isHistoryRefreshing = remember { mutableStateOf(defaults.isHistoryRefreshing) },
         saveProgress = remember { mutableStateOf(defaults.saveProgress) },
         hasRestoredInitialScroll = remember(threadId) { mutableStateOf(defaults.hasRestoredInitialScroll) },
         isSearchActive = rememberSaveable(threadId) { mutableStateOf(defaults.isSearchActive) },
         searchQuery = rememberSaveable(threadId) { mutableStateOf(defaults.searchQuery) },
-        currentSearchResultIndex = remember(threadId) { mutableStateOf(defaults.currentSearchResultIndex) },
+        currentSearchResultIndex = remember(threadId) { mutableIntStateOf(defaults.currentSearchResultIndex) },
         mediaPreviewState = remember { mutableStateOf(defaults.mediaPreviewState) }
     )
 }

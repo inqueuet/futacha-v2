@@ -163,9 +163,12 @@ class M57VideoSeekNavigationInstrumentedTest {
             }
         } }
         rule.onNodeWithTag("m57-image").performTouchInput { swipeLeft() }
+        // The page slides out before the index changes (ふたちゃ viewer animation).
+        rule.waitUntil(3000) { next.get() == 1 }
         assertEquals(1, next.get())
         val edgeX = 16f * rule.activity.resources.displayMetrics.density
         rule.onNodeWithTag("m57-image").performTouchInput { click(androidx.compose.ui.geometry.Offset(edgeX, height * .5f)) }
+        rule.waitUntil(3000) { previous.get() == 1 }
         assertEquals(1, previous.get())
     }
 

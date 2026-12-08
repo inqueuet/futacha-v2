@@ -16,7 +16,6 @@ internal data class ThreadScreenInteractionBindingsBundle(
 
 internal data class ThreadScreenMenuInteractionInputs(
     val isRefreshing: () -> Boolean,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val onOpenReplyDialog: () -> Unit,
     val onScrollTop: () -> Unit,
     val onScrollBottom: () -> Unit,
@@ -37,7 +36,6 @@ internal data class ThreadScreenSearchInteractionInputs(
     val coroutineScope: CoroutineScope,
     val currentSearchIndex: () -> Int,
     val currentSearchQuery: () -> String = { "" },
-    val analyticsContext: Map<String, String> = emptyMap(),
     val setCurrentSearchIndex: (Int) -> Unit,
     val currentSearchMatches: () -> List<ThreadSearchMatch>,
     val onScrollToSearchMatchPostIndex: (Int?) -> Unit,
@@ -80,7 +78,6 @@ internal fun buildThreadScreenInteractionBindingsBundle(
     return ThreadScreenInteractionBindingsBundle(
         menuEntryHandler = buildThreadScreenMenuEntryHandler(
             isRefreshing = menuInputs.isRefreshing,
-            analyticsContext = menuInputs.analyticsContext,
             onOpenReplyDialog = menuInputs.onOpenReplyDialog,
             onScrollTop = menuInputs.onScrollTop,
             onScrollBottom = menuInputs.onScrollBottom,
@@ -99,7 +96,6 @@ internal fun buildThreadScreenInteractionBindingsBundle(
         searchNavigationCallbacks = buildThreadScreenSearchNavigationCallbacks(
             currentIndex = searchInputs.currentSearchIndex,
             currentSearchQuery = searchInputs.currentSearchQuery,
-            analyticsContext = searchInputs.analyticsContext,
             setCurrentIndex = searchInputs.setCurrentSearchIndex,
             matches = searchInputs.currentSearchMatches,
             onScrollToPostIndex = searchInputs.onScrollToSearchMatchPostIndex

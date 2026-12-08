@@ -6,11 +6,12 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
-import io.ktor.client.plugins.cookies.CookiesStorage
-import io.ktor.http.Cookie
-import io.ktor.http.CookieEncoding
-import io.ktor.http.Url
-import io.ktor.util.date.GMTDate
+import com.valoser.futacha.shared.network.http.CookieStore
+import com.valoser.futacha.shared.network.web.Cookie
+import com.valoser.futacha.shared.network.web.CookieEncoding
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.parseServerSetCookieHeader
+import com.valoser.futacha.shared.network.web.GMTDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -55,6 +56,12 @@ private class CookieTransactionContext(val id: Long) : CoroutineContext.Element 
 }
 
 /**
+ * The cookie transaction ([PersistentCookieStorage.commitOnSuccess] and friends) the calling coroutine runs in, or
+ * null. 10-4: the Ktor facade over OkHttp passes it to the OkHttp thread with the request.
+ */
+suspend fun currentCookieTransaction(): Long? = coroutineContext[CookieTransactionContext]?.id
+
+/**
  * Persistent cookie storage for `.2chan.net` (shared across subdomains).
  * - Saves cookies to disk as JSON.
  * - Filters expired cookies on load/get.
@@ -63,7 +70,7 @@ private class CookieTransactionContext(val id: Long) : CoroutineContext.Element 
 class PersistentCookieStorage(
     private val fileSystem: FileSystem,
     private val storagePath: String = "private/cookies/cookies.json"
-) : CookiesStorage {
+) : CookieStore {
     private val transactionCoordinator =
         PersistentCookieTransactionCoordinator<CookieKey, StoredCookie>("PersistentCookieStorage")
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false; encodeDefaults = true }
@@ -77,22 +84,71 @@ class PersistentCookieStorage(
     private var lastPurgeTimeMillis = 0L
     private val purgeIntervalMillis = 5 * 60 * 1000L // 5分間隔
 
+    /**
+     * The committed cookies as of the last locked section, for [snapshotFor]'s synchronous read (a cookie staged
+     * inside an unfinished transaction is not in it). Empty until the file was first loaded by a suspend call.
+     */
+    @Volatile
+    private var memoryView: List<StoredCookie> = emptyList()
+
+    /** [mutex] around [block], then publishes [memoryView]. */
+    private suspend inline fun <T> locked(crossinline block: suspend () -> T): T = mutex.withLock {
+        try {
+            block()
+        } finally {
+            memoryView = cookies.values.toList()
+        }
+    }
+
     private suspend inline fun <T> withMutationSerialization(
         crossinline block: suspend () -> T
     ): T {
         return block()
     }
 
-    override suspend fun addCookie(requestUrl: Url, cookie: Cookie) = storeCookie(requestUrl, cookie, false)
+    /** Stores a parsed cookie for [requestUrl] (the Ktor HttpCookies bridge used it until 10-9; tests and imports now). */
+    suspend fun addCookie(requestUrl: Url, cookie: Cookie) {
+        storeCookie(requestUrl, cookie, false)?.let { persistSnapshotBestEffort(it, "storing a received cookie") }
+    }
 
-    suspend fun addImportedCookie(requestUrl: Url, cookie: Cookie) = storeCookie(requestUrl, cookie, true)
+    suspend fun addImportedCookie(requestUrl: Url, cookie: Cookie) {
+        storeCookie(requestUrl, cookie, true)?.let { persistSnapshotBestEffort(it, "storing a received cookie") }
+    }
 
-    private suspend fun storeCookie(requestUrl: Url, cookie: Cookie, importedWithoutScope: Boolean) {
+    /**
+     * [CookieStore.save]: parses each header as the Ktor client does today (`parseServerSetCookieHeader`; the
+     * OkHttp parser of 10-4 must give the same [StoredCookie], see SetCookieParsePinTest) and stores it in
+     * [transaction], or in the coroutine context's transaction when that is null.
+     */
+    override suspend fun save(requestUrl: String, setCookieHeaders: List<String>, transaction: Long?) {
+        val url = Url(requestUrl)
+        // Every header of the response is stored first and the file written once (audit 28), not once per header.
+        var latest: StoredCookieFile? = null
+        setCookieHeaders.forEach { header ->
+            val cookie = try {
+                parseServerSetCookieHeader(header)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w("PersistentCookieStorage", "Ignored an unparsable Set-Cookie header for host=${url.host.take(255)}")
+                return@forEach
+            }
+            storeCookie(url, cookie, false, transaction)?.let { latest = it }
+        }
+        latest?.let { persistSnapshotBestEffort(it, "storing a received cookie") }
+    }
+
+    private suspend fun storeCookie(
+        requestUrl: Url,
+        cookie: Cookie,
+        importedWithoutScope: Boolean,
+        explicitTransaction: Long? = null,
+    ): StoredCookieFile? {
         var saveSnapshot: StoredCookieFile? = null
         withMutationSerialization {
-            mutex.withLock {
+            locked {
                 saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
-                val transactionId = coroutineContext[CookieTransactionContext]?.id
+                val transactionId = explicitTransaction ?: coroutineContext[CookieTransactionContext]?.id
                 val targetCookies = mutableCookiesForTransactionLocked(transactionId)
                 val now = currentTimeMillis()
                 val domain = resolvePersistentCookieDomain(cookie.domain, requestUrl.host)
@@ -101,14 +157,14 @@ class PersistentCookieStorage(
                         "PersistentCookieStorage",
                         "Rejected cookie with invalid domain for host=${requestUrl.host.take(255)}"
                     )
-                    return@withLock
+                    return@locked
                 }
                 if (!isPersistentCookieNameAllowed(cookie.name) || !isPersistentCookieValueAllowed(cookie.value)) {
                     Logger.w(
                         "PersistentCookieStorage",
                         "Rejected cookie due to invalid size/format for host=${requestUrl.host.take(255)}"
                     )
-                    return@withLock
+                    return@locked
                 }
                 val path = normalizePersistentCookiePath(cookie.path)
                 if (!isPersistentCookiePathAllowed(path)) {
@@ -116,7 +172,7 @@ class PersistentCookieStorage(
                         "PersistentCookieStorage",
                         "Rejected cookie due to invalid path for host=${requestUrl.host.take(255)}"
                     )
-                    return@withLock
+                    return@locked
                 }
                 // A server response supplies the actual scope, including expiry/deletion. Drop only the backup's
                 // scope-less fallback, never another real host/path cookie with the same name (M39).
@@ -132,7 +188,7 @@ class PersistentCookieStorage(
                     if (removeCookieLocked(targetCookies, domain, path, cookie.name) || removedImported) {
                         saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
                     }
-                    return@withLock
+                    return@locked
                 }
                 val expiresAt = resolvePersistentCookieExpiresAt(cookie, now)
                 val key = CookieKey(domain, path, cookie.name)
@@ -157,48 +213,67 @@ class PersistentCookieStorage(
                     if (removedImported || hasUnpersistedSnapshotLocked()) {
                         saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
                     }
-                    return@withLock
+                    return@locked
                 }
                 targetCookies[key] = stored
                 enforceCookieCapacityLocked(targetCookies, now)
                 saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
             }
         }
-        saveSnapshot?.let { persistSnapshotBestEffort(it, "storing a received cookie") }
+        // The caller writes it, so the headers of one response are written together.
+        return saveSnapshot
     }
 
-    override suspend fun get(requestUrl: Url): List<Cookie> {
+    /** The cookies to send to [requestUrl], as Ktor cookies (for the bridge and the repository). */
+    suspend fun get(requestUrl: Url): List<Cookie> {
         val now = currentTimeMillis()
+        return matching(requestUrl, now).map { stored ->
+            Cookie(
+                name = stored.name,
+                value = stored.value,
+                encoding = CookieEncoding.RAW,
+                maxAge = stored.expiresAtMillis?.let { persistentCookieMaxAgeSeconds(it, now) },
+                expires = stored.expiresAtMillis?.let { GMTDate(it) },
+                domain = stored.domain,
+                path = stored.path,
+                secure = stored.secure,
+                httpOnly = stored.httpOnly,
+                extensions = stored.extensions
+            )
+        }
+    }
+
+    override suspend fun cookiesFor(url: String): List<StoredCookie> = matching(Url(url), currentTimeMillis())
+
+    /**
+     * 10-4: [cookiesFor] inside an explicit cookie [transaction] (the OkHttp hop interceptor has no coroutine
+     * context to carry it); null reads the caller's context as before.
+     */
+    override suspend fun cookiesFor(url: String, transaction: Long?): List<StoredCookie> =
+        matching(Url(url), currentTimeMillis(), transaction)
+
+    override fun snapshotFor(url: String): List<StoredCookie> {
+        val requestUrl = Url(url)
+        val now = currentTimeMillis()
+        return memoryView.filter { matches(it, requestUrl, now) }
+    }
+
+    private fun matches(stored: StoredCookie, requestUrl: Url, now: Long): Boolean =
+        !isExpiredAt(now, stored) &&
+            persistentCookieDomainMatches(requestUrl.host.lowercase(), stored.domain, stored.hostOnly) &&
+            pathMatches(normalizePersistentCookiePath(requestUrl.encodedPath), stored.path) &&
+            (!stored.secure || requestUrl.isSecure())
+
+    private suspend fun matching(requestUrl: Url, now: Long, explicitTransaction: Long? = null): List<StoredCookie> {
         var saveSnapshot: StoredCookieFile? = null
-        val result = mutex.withLock {
+        val result = locked {
             saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
-            val transactionId = coroutineContext[CookieTransactionContext]?.id
+            val transactionId = explicitTransaction ?: coroutineContext[CookieTransactionContext]?.id
             val sourceCookies = mutableCookiesForTransactionLocked(transactionId)
             if (purgeExpiredLocked(sourceCookies, now)) {
                 saveSnapshot = snapshotIfPersistingLocked(transactionId, sourceCookies)
             }
-            val host = requestUrl.host.lowercase()
-            val path = normalizePersistentCookiePath(requestUrl.encodedPath)
-            val isSecure = requestUrl.isSecure()
-            sourceCookies.values.filter { stored ->
-                !isExpiredAt(now, stored) &&
-                persistentCookieDomainMatches(host, stored.domain, stored.hostOnly) &&
-                    pathMatches(path, stored.path) &&
-                    (!stored.secure || isSecure)
-            }.map { stored ->
-                Cookie(
-                    name = stored.name,
-                    value = stored.value,
-                    encoding = CookieEncoding.RAW,
-                    maxAge = stored.expiresAtMillis?.let { persistentCookieMaxAgeSeconds(it, now) },
-                    expires = stored.expiresAtMillis?.let { GMTDate(it) },
-                    domain = stored.domain,
-                    path = stored.path,
-                    secure = stored.secure,
-                    httpOnly = stored.httpOnly,
-                    extensions = stored.extensions
-                )
-            }
+            sourceCookies.values.filter { matches(it, requestUrl, now) }
         }
         saveSnapshot?.let { persistSnapshotBestEffort(it, "purging expired cookies") }
         return result
@@ -211,7 +286,7 @@ class PersistentCookieStorage(
     suspend fun hasValidCookieFor(requestUrl: Url, preferredNames: Set<String> = emptySet()): Boolean {
         val now = currentTimeMillis()
         var saveSnapshot: StoredCookieFile? = null
-        val result = mutex.withLock {
+        val result = locked {
             saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
             val transactionId = coroutineContext[CookieTransactionContext]?.id
             val sourceCookies = mutableCookiesForTransactionLocked(transactionId)
@@ -237,13 +312,13 @@ class PersistentCookieStorage(
         return result
     }
 
-    override fun close() {
+    fun close() {
         // no-op
     }
 
     /** Explicit local imports need a durable result; received network cookies remain best effort. */
     suspend fun flushPendingChanges() {
-        val snapshot = mutex.withLock {
+        val snapshot = locked {
             ensureLoadedLocked()
             if (hasUnpersistedSnapshotLocked()) createSnapshotLocked(cookies) else null
         }
@@ -252,7 +327,7 @@ class PersistentCookieStorage(
 
     suspend fun listCookies(): List<StoredCookie> {
         var saveSnapshot: StoredCookieFile? = null
-        val result = mutex.withLock {
+        val result = locked {
             saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
             if (purgeExpiredLocked(cookies, currentTimeMillis())) {
                 saveSnapshot = createSnapshotLocked(cookies)
@@ -266,7 +341,7 @@ class PersistentCookieStorage(
     suspend fun removeCookie(domain: String, path: String, name: String) {
         var saveSnapshot: StoredCookieFile? = null
         withMutationSerialization {
-            mutex.withLock {
+            locked {
                 saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
                 val transactionId = coroutineContext[CookieTransactionContext]?.id
                 val targetCookies = mutableCookiesForTransactionLocked(transactionId)
@@ -280,7 +355,7 @@ class PersistentCookieStorage(
     suspend fun clearAll() {
         var saveSnapshot: StoredCookieFile? = null
         withMutationSerialization {
-            mutex.withLock {
+            locked {
                 saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
                 val transactionId = coroutineContext[CookieTransactionContext]?.id
                 val targetCookies = mutableCookiesForTransactionLocked(transactionId)
@@ -300,7 +375,7 @@ class PersistentCookieStorage(
             return block()
         }
         var saveSnapshot: StoredCookieFile? = null
-        val transactionId = mutex.withLock {
+        val transactionId = locked {
             saveSnapshot = ensureLoadedLocked()
             transactionCoordinator.begin(cookies)
         }
@@ -327,7 +402,7 @@ class PersistentCookieStorage(
             return block()
         }
         var saveSnapshot: StoredCookieFile? = null
-        val transactionId = mutex.withLock {
+        val transactionId = locked {
             saveSnapshot = ensureLoadedLocked()
             transactionCoordinator.begin(cookies)
         }
@@ -372,7 +447,7 @@ class PersistentCookieStorage(
 
     private suspend fun persistTransaction(transactionId: Long?) {
         var saveSnapshot: StoredCookieFile? = null
-        mutex.withLock {
+        locked {
             saveSnapshot = transactionCoordinator.commit(
                 transactionId = transactionId,
                 applyChanges = { baseSnapshot, stagedSnapshot ->
@@ -388,7 +463,7 @@ class PersistentCookieStorage(
     }
 
     private suspend fun rollbackTransaction(transactionId: Long?) {
-        mutex.withLock {
+        locked {
             transactionCoordinator.rollback(transactionId)
         }
     }
@@ -581,9 +656,19 @@ class PersistentCookieStorage(
         }
     }
 
+    /**
+     * P12-17: the reverse image search pours every site's cookies into this jar, so a full jar first lets go of the
+     * oldest cookie that is not the boards' own (2chan.net, nijiurachan.net); theirs go only when nothing else is left.
+     */
     private fun evictOldestCookieLocked(targetCookies: MutableMap<CookieKey, StoredCookie>) {
-        val oldest = targetCookies.entries.minByOrNull { it.value.createdAtMillis }?.key ?: return
+        val oldest = (targetCookies.entries.filterNot { isBoardCookieDomain(it.key.domain) }.ifEmpty { targetCookies.entries })
+            .minByOrNull { it.value.createdAtMillis }?.key ?: return
         targetCookies.remove(oldest)
+    }
+
+    private fun isBoardCookieDomain(domain: String): Boolean {
+        val host = domain.trimStart('.').lowercase()
+        return BOARD_COOKIE_DOMAINS.any { host == it || host.endsWith(".$it") }
     }
 
     private fun pathMatches(requestPath: String, cookiePath: String): Boolean {
@@ -615,6 +700,7 @@ class PersistentCookieStorage(
         private const val MAX_COOKIES_TOTAL = 256
         private const val MAX_COOKIES_PER_DOMAIN = 64
         private const val MAX_COOKIE_FILE_BYTES = 1_048_576L // 1 MiB
+        private val BOARD_COOKIE_DOMAINS = listOf("2chan.net", "nijiurachan.net")
     }
 }
 

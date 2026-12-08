@@ -31,8 +31,6 @@ internal data class GlobalSettingsBehaviorSectionBindings(
     val onAiPostFilterChanged: (Boolean) -> Unit = {},
     val isAiCommandEnabled: Boolean = false,
     val onAiCommandChanged: (Boolean) -> Unit = {},
-    val isTelemetryCollectionEnabled: Boolean = true,
-    val onTelemetryCollectionChanged: (Boolean) -> Unit = {},
     val isAppLockEnabled: Boolean = false,
     val onAppLockPasswordChanged: (String) -> Unit = {},
     val onAppLockCleared: () -> Unit = {},
@@ -113,7 +111,6 @@ internal data class GlobalSettingsLinksSectionBindings(
 
 internal data class GlobalSettingsScaffoldBindings(
     val appVersion: String,
-    val isAndroidPlatform: Boolean,
     val behavior: GlobalSettingsBehaviorSectionBindings,
     val catalogMenu: GlobalSettingsCatalogMenuSectionBindings,
     val threadMenu: GlobalSettingsThreadMenuSectionBindings,
@@ -140,7 +137,6 @@ internal data class GlobalSettingsScaffoldBindingInputs(
     val cacheCallbacks: GlobalSettingsCacheCallbacks,
     val linkCallbacks: GlobalSettingsLinkCallbacks,
     val snackbarHostState: SnackbarHostState,
-    val isAndroidPlatform: Boolean,
     val onBack: () -> Unit
 )
 
@@ -165,8 +161,6 @@ internal fun buildGlobalSettingsBehaviorSectionBindings(
         onAiPostFilterChanged = preferencesCallbacks.onAiPostFilterChanged,
         isAiCommandEnabled = preferencesState.isAiCommandEnabled,
         onAiCommandChanged = preferencesCallbacks.onAiCommandChanged,
-        isTelemetryCollectionEnabled = preferencesState.isTelemetryCollectionEnabled,
-        onTelemetryCollectionChanged = preferencesCallbacks.onTelemetryCollectionChanged,
         isAppLockEnabled = preferencesState.isAppLockEnabled,
         onAppLockPasswordChanged = preferencesCallbacks.onAppLockPasswordChanged,
         onAppLockCleared = preferencesCallbacks.onAppLockCleared,
@@ -233,7 +227,6 @@ internal fun buildGlobalSettingsScaffoldBindings(
 ): GlobalSettingsScaffoldBindings {
     return GlobalSettingsScaffoldBindings(
         appVersion = inputs.preferencesState.appVersion,
-        isAndroidPlatform = inputs.isAndroidPlatform,
         behavior = buildGlobalSettingsBehaviorSectionBindings(
             preferencesState = inputs.preferencesState,
             preferencesCallbacks = inputs.preferencesCallbacks,

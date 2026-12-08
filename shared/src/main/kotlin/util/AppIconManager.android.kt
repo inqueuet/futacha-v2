@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import androidx.core.content.edit
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ComponentName
@@ -33,12 +34,13 @@ private var lastRequestedVariant: AppIconVariant? = null
 // system then closes the task that is on screen even with DONT_KILL_APP, so
 // selecting an icon in settings closed the app (G-12). A request made from a
 // visible Activity is held and applied once the app's tasks are hidden.
-private const val FIRST_SDK_CLOSING_TASK_ON_ALIAS_CHANGE = 37
+// B-3 (c): older versions close the task too when the change disables the alias it was started from (an old icon -
+// ミッドナイト, ふたちゃ（仮） - put back to the chosen one on the first start after an update), so every version holds it.
 @Volatile
 private var deferredVariant: AppIconVariant? = null
 
-internal fun shouldDeferLauncherAliasChange(sdkInt: Int, requestedFromActivity: Boolean): Boolean =
-    requestedFromActivity && sdkInt >= FIRST_SDK_CLOSING_TASK_ON_ALIAS_CHANGE
+@Suppress("UNUSED_PARAMETER")
+internal fun shouldDeferLauncherAliasChange(sdkInt: Int, requestedFromActivity: Boolean): Boolean = requestedFromActivity
 
 /**
  * True when a held icon change may be applied as the launcher Activity stops:
@@ -49,14 +51,41 @@ internal fun shouldDeferLauncherAliasChange(sdkInt: Int, requestedFromActivity: 
  */
 internal fun shouldApplyDeferredIconOnStop(
     isChangingConfigurations: Boolean,
-    anyAppTaskVisible: Boolean
-): Boolean = !isChangingConfigurations && !anyAppTaskVisible
+    anyAppTaskVisible: Boolean,
+    resultsAwaited: Int = 0
+): Boolean = !isChangingConfigurations && !anyAppTaskVisible && resultsAwaited == 0 // r2 R2-H5
+
+/**
+ * Gemini 12-07 H-06: below API 32 TaskInfo.isVisible does not exist, and every stop counted as "nothing visible", so a
+ * picker, SavedHtmlViewerActivity or a mode switch's new root lost its task to the alias change. There the app counts as
+ * visible while any of its Activities is started ([processStarted], ProcessLifecycleOwner, which reports the stop late,
+ * so the check after DEFERRED_ICON_RECHECK_DELAY_MILLIS is the one that applies) or while an app task has another
+ * package's Activity on top (a document or photo picker shown in the app's task, [topActivityPackages]).
+ */
+internal fun appLooksVisibleBelowApi32(
+    processStarted: Boolean,
+    topActivityPackages: List<String?>,
+    ownPackage: String
+): Boolean = processStarted || topActivityPackages.any { it == null || it != ownPackage } // r2 R2-H5: unknown counts as shown
+
+/**
+ * Gemini 12-07 r2 R2-H5: the results the launcher Activity still waits for (a picker, a camera, a browser sign-in).
+ * One opened in its own task leaves the app's task hidden, and the change would close it under the picker, losing the
+ * result: a held change waits for every result to come back.
+ */
+private val awaitedActivityResults = java.util.concurrent.atomic.AtomicInteger(0)
+
+fun noteActivityResultAwaited() { awaitedActivityResults.incrementAndGet() }
+
+fun noteActivityResultReturned() { awaitedActivityResults.updateAndGet { if (it > 0) it - 1 else 0 } }
+
+internal fun activityResultsAwaited(): Int = awaitedActivityResults.get()
 
 fun applyAppIconVariant(
-    platformContext: Any?,
+    platformContext: Context?,
     variant: AppIconVariant
 ) {
-    val context = (platformContext as? Context)?.applicationContext ?: return
+    val context = platformContext?.applicationContext ?: return
     if (shouldDeferLauncherAliasChange(Build.VERSION.SDK_INT, platformContext is Activity)) {
         deferredVariant = variant
         return
@@ -98,14 +127,18 @@ private const val DEFERRED_ICON_RECHECK_DELAY_MILLIS = 1_000L
 private fun tryApplyDeferredAppIconVariant(activity: Activity): Boolean {
     if (deferredVariant == null) return true
     val anyTaskVisible = runCatching {
-        activity.getSystemService(ActivityManager::class.java)
-            ?.appTasks
-            // TaskInfo.isVisible is API 32+. Below that the call used to fail inside runCatching and count as
-            // "not visible"; keep exactly that result without the failing call.
-            ?.any { task -> android.os.Build.VERSION.SDK_INT >= 32 && runCatching { task.taskInfo?.isVisible == true }.getOrDefault(false) }
-            ?: false
+        val tasks = activity.getSystemService(ActivityManager::class.java)?.appTasks.orEmpty()
+        if (Build.VERSION.SDK_INT >= 32) {
+            tasks.any { task -> runCatching { task.taskInfo?.isVisible == true }.getOrDefault(false) }
+        } else {
+            val processStarted = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+                .isAtLeast(Lifecycle.State.STARTED)
+            @Suppress("DEPRECATION")
+            val tops = tasks.map { task -> runCatching { task.taskInfo?.topActivity?.packageName }.getOrNull() }
+            appLooksVisibleBelowApi32(processStarted, tops, activity.packageName)
+        }
     }.getOrDefault(true)
-    if (!shouldApplyDeferredIconOnStop(activity.isChangingConfigurations, anyTaskVisible)) {
+    if (!shouldApplyDeferredIconOnStop(activity.isChangingConfigurations, anyTaskVisible, activityResultsAwaited())) {
         return false
     }
     val variant = deferredVariant ?: return true
@@ -214,10 +247,9 @@ private fun applyAppIconVariantNow(
     }
         if (applied && lastRequestedVariant == variant) {
             lastAppliedVariant = variant
-            context.getSharedPreferences(ICON_STATE_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(ICON_STATE_KEY, variant.name)
-                .apply()
+            context.getSharedPreferences(ICON_STATE_PREFS, Context.MODE_PRIVATE).edit {
+                putString(ICON_STATE_KEY, variant.name)
+            }
         } else if (!applied && lastRequestedVariant == variant) {
             lastRequestedVariant = null
         }

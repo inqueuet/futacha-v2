@@ -34,6 +34,22 @@ class HistoryArchiveAppOperationsTest {
         assertTrue(store.readHistory().isEmpty())
     }
 
+    /** P12-15 / R-5 / S-3: every full clear (plain, or after an archive) erases the copies; a refused one does not. */
+    @Test
+    fun aFullClearErasesTheCopiesAndARefusedOneDoesNot() = runBlocking {
+        var erased = 0
+        val store = AppStateStore(FakePlatformStateStorage(), onAllHistoryCleared = { erased += 1 })
+        val original = historyEntry("111", visited = 1L)
+        store.setHistory(listOf(original))
+        assertEquals(null, store.clearHistoryIf { false })
+        assertEquals(0, erased)
+        assertEquals(listOf(original), store.clearHistoryIf { true })
+        assertEquals(1, erased)
+        store.setHistory(listOf(original))
+        store.clearHistory()
+        assertEquals(2, erased)
+    }
+
     @Test
     fun exportAppHistoryArchive_usesSelectedEntriesWhenProvided() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())

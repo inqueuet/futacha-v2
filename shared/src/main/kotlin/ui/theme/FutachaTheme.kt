@@ -18,9 +18,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Modifier
 import com.valoser.futacha.shared.model.ThemeMode
 import com.valoser.futacha.shared.model.ThemePalette
@@ -254,7 +257,8 @@ internal fun resolveFutachaChromeColors(
             ThemePalette.FutabaBlack -> Color(0xFFF4EFE6)
             else -> colors.onPrimary
         },
-        useDarkSystemBarIcons = palette != ThemePalette.FutabaBlack && !useDarkTheme
+        // From the bar's own brightness (as in ふたばー風・ふたったー風): dark icons on the maroon bar were unreadable.
+        useDarkSystemBarIcons = barColor.luminance() > 0.5f
     )
 }
 
@@ -336,4 +340,21 @@ private fun FutachaSystemBarOverlays(systemBarColor: Color) {
                 .background(systemBarColor)
         )
     }
+}
+
+/**
+ * The app's colours (and dark mode) for what an Activity draws outside [FutachaTheme]: its startup error screen,
+ * the mode-switch screen and its dialogs. These used the bare Material default (light purple) before. The system
+ * bars are left alone; the app tree below sets them.
+ */
+@Composable
+fun FutachaActivityTheme(
+    stateStore: com.valoser.futacha.shared.state.AppStateStore,
+    content: @Composable () -> Unit
+) {
+    val mode by stateStore.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.System)
+    val palette by stateStore.themePalette.collectAsStateWithLifecycle(initialValue = ThemePalette.FutabaClassic)
+    val dark = resolveFutachaDarkMode(mode, isSystemInDarkTheme())
+    val colors = remember(dark, palette) { resolveFutachaColorScheme(useDarkTheme = dark, palette = palette) }
+    MaterialTheme(colorScheme = colors, content = content)
 }

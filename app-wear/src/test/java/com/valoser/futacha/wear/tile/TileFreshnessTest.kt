@@ -32,6 +32,20 @@ class TileFreshnessTest {
     }
 
     @Test
+    fun aPhoneClockSlightlyAheadStillGetsARefresh() {
+        val ahead = snapshot(generatedAt = now + 3_000L)
+        assertEquals(now + 3_000L + WATCH_SNAPSHOT_STALE_AGE_MILLIS - now + 1_000L, tileFreshnessIntervalMillis(ahead, now))
+        val fiveMinutes = snapshot(generatedAt = now + 5 * 60_000L)
+        assertEquals(true, tileFreshnessIntervalMillis(fiveMinutes, now) > 0L)
+        // Audit 71: "時計ずれ" goes away by itself once the time is within the skew; that moment gets a refresh (here
+        // 1 ms away, so the system's minimum), where 0 left the label until the next sync.
+        val tooFar = snapshot(generatedAt = now + 5 * 60_000L + 1L)
+        assertEquals(TILE_MIN_FRESHNESS_INTERVAL_MILLIS, tileFreshnessIntervalMillis(tooFar, now))
+        val farAhead = snapshot(generatedAt = now + 15 * 60_000L)
+        assertEquals(10 * 60_000L + 1_000L, tileFreshnessIntervalMillis(farAhead, now))
+    }
+
+    @Test
     fun nothingToExpireMeansNoAutomaticRefresh() {
         assertEquals(0L, tileFreshnessIntervalMillis(null, now))
         val stale = snapshot(generatedAt = now - WATCH_SNAPSHOT_STALE_AGE_MILLIS - 1L)

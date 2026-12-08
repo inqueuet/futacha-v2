@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.ui.deleteAppLockBiometricKeystoreEntry
 import com.valoser.futacha.shared.compat.removeDuplicateBoardSummaries
 import com.valoser.futacha.shared.compat.upgradeOfficialFutabaHttpUrl
 import com.valoser.futacha.shared.media.MediaFeatureSettings
@@ -40,6 +41,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.flowOn
@@ -70,7 +74,7 @@ import kotlin.time.ExperimentalTime
 @OptIn(ExperimentalTime::class)
 class AppStateStore internal constructor(
     private val storage: PlatformStateStorage,
-    private val historyFileStore: AppStateHistoryFileStore? = null,
+    private val historyFileStore: AppStateHistoryStore? = null,
     private val json: Json = Json {
         ignoreUnknownKeys = true
     },
@@ -78,7 +82,21 @@ class AppStateStore internal constructor(
     /** Cleans up storage of entries the history size limit dropped; runs off the history write. */
     private val onHistoryEntriesTrimmed: (suspend (List<ThreadHistoryEntry>) -> Unit)? = null,
     /** Keeps history deletions across restarts; beside the split history store when there is one. */
-    historyTombstonePersistence: AppStateHistoryTombstonePersistence? = historyFileStore?.tombstonePersistence()
+    historyTombstonePersistence: AppStateHistoryTombstonePersistence? = historyFileStore?.tombstonePersistence(),
+    /** Drops the app lock's biometric Keystore key; called only by [clearAppLockPassword]. */
+    private val deleteAppLockBiometricKey: () -> Unit = ::deleteAppLockBiometricKeystoreEntry,
+    /** P12-15 / R-5 / S-3: after all history was cleared, the copies of the user's data that still hold it go. */
+    private val onAllHistoryCleared: (suspend () -> Unit)? = null,
+    /**
+     * 12-S6 (docs/v2-phase13-design-12-S6.md §4): where the board list is kept, chosen once after the user's database
+     * opened ([startBoardStoreChoice]). Null (unit tests, no app context): today's DataStore.
+     */
+    private val boardStore: AppStateBoardStore? = null,
+    /**
+     * 12-S7 (docs/v2-phase13-design-12-S7.md 6-1): where としあき(仮)'s history is kept, chosen once after the board
+     * store's choice ([startBoardStoreChoice]). Null (unit tests, no app context): today's sync.
+     */
+    private val historyRouteChoice: (suspend () -> com.valoser.futacha.shared.state.room.compat.HistoryRoute)? = null,
 ) {
     private val observationScope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
     private fun <T> Flow<T>.shared(): Flow<T> =
@@ -195,18 +213,87 @@ class AppStateStore internal constructor(
         scrollPersistenceCoordinator.setScope(scope)
     }
 
-    val boards: Flow<List<BoardSummary>> = buildAppStateBoardsFlow(
+    private val dataStoreBoards: Flow<List<BoardSummary>> = buildAppStateBoardsFlow(
         storage = storage,
         json = json,
         tag = TAG
     )
+
+    /**
+     * 12-S6 (design §4): the chosen store's list. While the choice could not be made ([AppStateBoardRoute.Unavailable])
+     * nothing is emitted: an empty list would be taken for the person's (the futaber favourites' pruning, a pass).
+     */
+    val boards: Flow<List<BoardSummary>> = if (boardStore == null) dataStoreBoards else flow {
+        when (val route = boardStore.route()) {
+            AppStateBoardRoute.DataStore -> emitAll(dataStoreBoards)
+            is AppStateBoardRoute.Table -> emitAll(route.table.boards)
+            is AppStateBoardRoute.Unavailable -> awaitCancellation()
+        }
+    }
     val observedBoards: Flow<List<BoardSummary>> = boards.shared()
-    /** A successfully persisted empty list, rather than the UI's unloaded / unreadable empty placeholder. */
-    val boardsExplicitlyEmpty: Flow<Boolean> = storage.boardsJson.map { raw ->
+
+    private val dataStoreBoardsExplicitlyEmpty: Flow<Boolean> = storage.boardsJson.map { raw ->
         raw?.trim()?.let { value -> value.length <= 32 && value.filterNot(Char::isWhitespace) == "[]" } == true
     }.distinctUntilChanged()
 
+    /** A successfully persisted empty list, rather than the UI's unloaded / unreadable empty placeholder. */
+    val boardsExplicitlyEmpty: Flow<Boolean> = if (boardStore == null) dataStoreBoardsExplicitlyEmpty else flow {
+        when (val route = boardStore.route()) {
+            AppStateBoardRoute.DataStore -> emitAll(dataStoreBoardsExplicitlyEmpty)
+            is AppStateBoardRoute.Table -> emitAll(route.table.explicitlyEmpty)
+            is AppStateBoardRoute.Unavailable -> awaitCancellation()
+        }
+    }
 
+    private val boardStoreStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val historyRouteDecided = kotlinx.coroutines.CompletableDeferred<com.valoser.futacha.shared.state.room.compat.HistoryRoute>()
+
+    /**
+     * 12-S6 (design §4): starts the board store's choice (the app after the gate; a test that made the store itself).
+     * Once chosen, the table's refused pass writes and an undecided choice are told through [lastStorageError].
+     */
+    fun startBoardStoreChoice() {
+        val store = boardStore ?: return
+        if (!boardStoreStarted.compareAndSet(false, true)) return
+        store.start(observationScope)
+        observationScope.launch {
+            val route = store.route()
+            // 12-S7 (design 6-1): after the boards' choice, as its order says; told once when it cannot be made.
+            historyRouteChoice?.let { choose ->
+                observationScope.launch {
+                    val history = choose()
+                    historyRouteDecided.complete(history)
+                    if (history is com.valoser.futacha.shared.state.room.compat.HistoryRoute.Unavailable) {
+                        runStorageMutation("history", { "Where the history is could not be decided this start" }) { throw history.reason }
+                    }
+                }
+            }
+            when (route) {
+                AppStateBoardRoute.DataStore -> Unit
+                is AppStateBoardRoute.Table -> route.table.writeFailures.collect { failure ->
+                    runStorageMutation("updateBoards", { "A board pass could not write the boards" }) { throw failure }
+                }
+                is AppStateBoardRoute.Unavailable ->
+                    runStorageMutation("boards", { "The boards could not be read this start" }) { throw route.reason }
+            }
+        }
+    }
+
+    /** 12-S6: where the board list is kept in this process (waits for the choice). DataStore without a board store. */
+    suspend fun boardRoute(): AppStateBoardRoute = boardStore?.route() ?: AppStateBoardRoute.DataStore
+
+    /**
+     * 12-S7 (design 6-1): where としあき(仮)'s history is kept in this process (waits for the choice, which starts with
+     * the board store's). Today's sync without a choice (unit tests that made the store themselves).
+     */
+    suspend fun historyRoute(): com.valoser.futacha.shared.state.room.compat.HistoryRoute =
+        if (historyRouteChoice == null || boardStore == null) com.valoser.futacha.shared.state.room.compat.HistoryRoute.Sync
+        else historyRouteDecided.await()
+
+
+    // Any read failure, not only an unavailable store (audit 2026-12-08 S03-03): an SQLite error or an unreadable
+    // row ended this flow, and the shared observation's scope has no handler, so the process went down.
+    @Suppress("TooGenericExceptionCaught")
     private val persistedHistory: Flow<List<ThreadHistoryEntry>> =
         if (historyFileStore != null) {
             merge(
@@ -220,7 +307,8 @@ class AppStateStore internal constructor(
                         ) {
                             storage.historyJson.first()
                         }
-                    } catch (error: AppStateHistoryUnavailableException) {
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
                         // An unavailable read is not a loaded empty history. Keep
                         // subscribers waiting, and retry on the next storage event.
                         Logger.e(TAG, "Failed to observe saved history", error)
@@ -280,7 +368,6 @@ class AppStateStore internal constructor(
     val isThreadSummaryModeEnabled: Flow<Boolean> = storage.threadSummaryModeEnabled
     val isAiPostFilterEnabled: Flow<Boolean> = storage.aiPostFilterEnabled
     val isAiCommandEnabled: Flow<Boolean> = storage.aiCommandEnabled
-    val isTelemetryCollectionEnabled: Flow<Boolean> = storage.telemetryCollectionEnabled
     val appLockPasswordHash: Flow<String?> = preferenceFlows.appLockPasswordHash
 
     /**
@@ -354,11 +441,27 @@ class AppStateStore internal constructor(
         mutateBoardWatchWordMap = preferenceSnapshotCoordinator::mutateBoardWatchWordMap
     )
 
-    suspend fun setBoards(boards: List<BoardSummary>) = boardsCoordinator.setBoards(boards)
+    suspend fun setBoards(boards: List<BoardSummary>) {
+        when (val route = boardRoute()) {
+            AppStateBoardRoute.DataStore -> boardsCoordinator.setBoards(boards)
+            is AppStateBoardRoute.Table ->
+                runStorageMutation("setBoards", { "Failed to save ${boards.size} boards" }) { route.table.set(boards) }
+            is AppStateBoardRoute.Unavailable ->
+                runStorageMutation("setBoards", { "Failed to save ${boards.size} boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
+        }
+    }
 
     suspend fun updateBoards(
         transform: (List<BoardSummary>) -> List<BoardSummary>
-    ) = boardsCoordinator.updateBoards(transform)
+    ) {
+        when (val route = boardRoute()) {
+            AppStateBoardRoute.DataStore -> boardsCoordinator.updateBoards(transform)
+            is AppStateBoardRoute.Table ->
+                runStorageMutation("updateBoards", { "Failed to update boards" }) { route.table.update(transform) }
+            is AppStateBoardRoute.Unavailable ->
+                runStorageMutation("updateBoards", { "Failed to update boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
+        }
+    }
 
     suspend fun setHistory(history: List<ThreadHistoryEntry>) = historyOperations.setHistory(history)
 
@@ -372,10 +475,18 @@ class AppStateStore internal constructor(
 
     suspend fun endHistoryImport(ticket: HistoryImportTicket) = historyOperations.endHistoryImport(ticket)
 
-    suspend fun clearHistory() = historyOperations.clearHistory()
+    /**
+     * Whether the history was cleared. A failure other than a cancellation is told through [lastStorageError], not
+     * thrown (audit 2026-12-08 S03-02); [clearHistoryIf] still throws for the callers that must know.
+     */
+    suspend fun clearHistory(): Boolean =
+        runReportedMutation("clearHistory", { "Failed to clear the history" }) {
+            historyOperations.clearHistory()
+            onAllHistoryCleared?.invoke()
+        }
 
     internal suspend fun clearHistoryIf(covered: (List<ThreadHistoryEntry>) -> Boolean) =
-        historyOperations.clearHistoryIf(covered)
+        historyOperations.clearHistoryIf(covered).also { removed -> if (removed != null) onAllHistoryCleared?.invoke() }
 
     suspend fun updateHistory(
         transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>
@@ -411,14 +522,29 @@ class AppStateStore internal constructor(
     suspend fun setAiCommandEnabled(enabled: Boolean) =
         preferenceOperations.setAiCommandEnabled(enabled)
 
-    suspend fun setTelemetryCollectionEnabled(enabled: Boolean) =
-        preferenceOperations.setTelemetryCollectionEnabled(enabled)
-
-    suspend fun setAppLockPassword(password: String) =
+    /** Whether the password was kept (audit 2026-12-08 G25). */
+    suspend fun setAppLockPassword(password: String): Boolean =
         preferenceOperations.setAppLockPassword(password)
 
-    suspend fun clearAppLockPassword() =
-        preferenceOperations.clearAppLockPassword()
+    /**
+     * After [password] unlocked a `sha256-v1` [verifiedHash], stores the same password as
+     * `pbkdf2-v1` — only if the hash was not changed meanwhile. A failure leaves the old hash
+     * (the next unlock tries again) and never fails the unlock.
+     */
+    suspend fun migrateAppLockPasswordHash(password: String, verifiedHash: String): Boolean =
+        preferenceOperations.migrateAppLockPasswordHash(password, verifiedHash)
+
+    /**
+     * The only place that drops the biometric key on its own: the explicit clear action. A UI
+     * effect watching the lock state could see a transient "no lock" (e.g. defaults after a read
+     * failure) and delete a key that is still in use (Phase 9 audit 2).
+     */
+    suspend fun clearAppLockPassword(): Boolean {
+        // A failed write leaves the lock (and its biometrics) on, so its key is kept (audit 3).
+        val cleared = preferenceOperations.clearAppLockPassword()
+        if (cleared) deleteAppLockBiometricKey()
+        return cleared
+    }
 
     suspend fun setManualSaveDirectory(directory: String) =
         preferenceOperations.setManualSaveDirectory(directory)
@@ -495,7 +621,7 @@ class AppStateStore internal constructor(
      */
     internal suspend fun moveBoardKeyedSettings(moves: Map<String, String>) {
         if (moves.isEmpty()) return
-        wordListEditMutex.withLock {
+        wordListEditMutex.withLockOnIo {
             preferenceOperations.moveBoardKeyedSettings(moves, boardWatchWords = storedBoardWatchWordsForEdit() != null)
         }
     }
@@ -536,39 +662,39 @@ class AppStateStore internal constructor(
 
     /** [updateBoardWatchWords] for [keys]' board: read under either key, written under the shared one (D-B1). */
     suspend fun updateBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>) {
-        wordListEditMutex.withLock {
-            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLock
+        wordListEditMutex.withLockOnIo {
+            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo
             val base = boardLists.boardSetting(keys)
                 ?: storedWordListForEdit(AppStateWordList.WATCH_WORDS)
-                ?: return@withLock
+                ?: return@withLockOnIo
             preferenceOperations.setBoardWatchWords(keys, edit(base))
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored NG headers. */
     suspend fun updateNgHeaders(edit: (List<String>) -> List<String>) {
-        wordListEditMutex.withLock {
+        wordListEditMutex.withLockOnIo {
             storedWordListForEdit(AppStateWordList.NG_HEADERS)?.let { preferenceOperations.setNgHeaders(edit(it)) }
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored NG words. */
     suspend fun updateNgWords(edit: (List<String>) -> List<String>) {
-        wordListEditMutex.withLock {
+        wordListEditMutex.withLockOnIo {
             storedWordListForEdit(AppStateWordList.NG_WORDS)?.let { preferenceOperations.setNgWords(edit(it)) }
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored catalog NG words. */
     suspend fun updateCatalogNgWords(edit: (List<String>) -> List<String>) {
-        wordListEditMutex.withLock {
+        wordListEditMutex.withLockOnIo {
             storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS)?.let { preferenceOperations.setCatalogNgWords(edit(it)) }
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored global watch words. */
     suspend fun updateWatchWords(edit: (List<String>) -> List<String>) {
-        wordListEditMutex.withLock {
+        wordListEditMutex.withLockOnIo {
             storedWordListForEdit(AppStateWordList.WATCH_WORDS)?.let { preferenceOperations.setWatchWords(edit(it)) }
         }
     }
@@ -578,13 +704,13 @@ class AppStateStore internal constructor(
      * override the global list is the starting point, as in the editor.
      */
     suspend fun updateBoardWatchWords(boardId: String, edit: (List<String>) -> List<String>) {
-        wordListEditMutex.withLock {
+        wordListEditMutex.withLockOnIo {
             val normalizedBoardId = boardId.trim()
-            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLock
+            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo
             // An unreadable global list is not the starting point of a new override either.
             val base = boardLists[normalizedBoardId]
                 ?: storedWordListForEdit(AppStateWordList.WATCH_WORDS)
-                ?: return@withLock
+                ?: return@withLockOnIo
             preferenceOperations.setBoardWatchWords(normalizedBoardId, edit(base))
         }
     }
@@ -647,9 +773,9 @@ class AppStateStore internal constructor(
      * 「初期化する」 for a list found unreadable: it is replaced by an empty one, so it can be edited and saved again.
      * A list that reads by now is left as it is. True when it was reset (L87).
      */
-    suspend fun resetUnreadableWordList(list: AppStateWordList): Boolean = wordListEditMutex.withLock {
+    suspend fun resetUnreadableWordList(list: AppStateWordList): Boolean = wordListEditMutex.withLockOnIo {
         val raw = storedWordListJson(list).first()
-        if (withContext(AppDispatchers.parsing) { isStoredWordListReadable(list, raw) }) return@withLock false
+        if (withContext(AppDispatchers.parsing) { isStoredWordListReadable(list, raw) }) return@withLockOnIo false
         var reset = false
         runStorageMutation("reset ${list.name}", { "Failed to reset the unreadable ${list.name}" }) {
             when (list) {
@@ -680,13 +806,24 @@ class AppStateStore internal constructor(
     suspend fun setCatalogNavEntries(config: List<CatalogNavEntryConfig>) =
         preferenceOperations.setCatalogNavEntries(config)
 
+    /**
+     * Records the person's own post. A failure other than a cancellation is logged and told through [lastStorageError]
+     * instead of thrown (audit 2026-12-08 S03-01): ふたちゃ and としあき(仮) call it from a screen's coroutine without a
+     * catch, so a full disk closed the app right after a reply that had been sent. The history mark is skipped when the
+     * mark itself was not kept.
+     */
     suspend fun addSelfPostIdentifier(threadId: String, identifier: String, boardId: String? = null) {
-        preferenceOperations.addSelfPostIdentifier(threadId, identifier, boardId)
-        historyOperations.markHistorySelfPost(
-            threadId = threadId,
-            boardId = boardId,
-            postedAtMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        )
+        val recorded = runReportedMutation("addSelfPostIdentifier", { "Failed to record an own post in thread $threadId" }) {
+            preferenceOperations.addSelfPostIdentifier(threadId, identifier, boardId)
+        }
+        if (!recorded) return
+        runReportedMutation("markHistorySelfPost", { "Failed to mark thread $threadId as posted in" }) {
+            historyOperations.markHistorySelfPost(
+                threadId = threadId,
+                boardId = boardId,
+                postedAtMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
+            )
+        }
     }
 
     suspend fun removeSelfPostIdentifiersForThread(threadId: String, boardId: String? = null) =
@@ -704,20 +841,32 @@ class AppStateStore internal constructor(
      * This is used for incremental updates (e.g., refreshing metadata) without
      * requiring the caller to manage the whole list manually.
      */
-    suspend fun upsertHistoryEntry(entry: ThreadHistoryEntry) = historyOperations.upsertHistoryEntry(entry)
+    suspend fun upsertHistoryEntry(entry: ThreadHistoryEntry) {
+        runReportedMutation("upsertHistoryEntry", { "Failed to update history thread ${entry.threadId}" }) {
+            historyOperations.upsertHistoryEntry(entry)
+        }
+    }
 
     /**
      * A screen's open. Pass [openedAtTicket] ([historyDeletionTicket] taken when the person opened the thread) when
      * the write may land later than the open: a deletion made in between then wins (audit F8).
      */
-    suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, openedAtTicket: Long? = null) =
-        historyOperations.prependOrReplaceHistoryEntry(entry, openedAtTicket)
+    suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, openedAtTicket: Long? = null) {
+        // Not thrown (audit 2026-12-08 S03-02): ふたちゃ records an open from a LaunchedEffect without a catch, so a
+        // full disk closed the app on every thread opened. Told through lastStorageError instead.
+        runReportedMutation("prependOrReplaceHistoryEntry", { "Failed to record history thread ${entry.threadId}" }) {
+            historyOperations.prependOrReplaceHistoryEntry(entry, openedAtTicket)
+        }
+    }
 
     /** The history deletion counter now, without suspending (for [prependOrReplaceHistoryEntry]'s ticket). */
     fun historyDeletionTicket(): Long = historyOperations.deletionTicket()
 
-    suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>) =
-        historyOperations.prependOrReplaceHistoryEntries(entries)
+    suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>) {
+        runReportedMutation("prependOrReplaceHistoryEntries", { "Failed to record ${entries.size} history entries" }) {
+            historyOperations.prependOrReplaceHistoryEntries(entries)
+        }
+    }
 
     /**
      * Rows the person chose to import (ふたったー風's `.ftt`): they go in even when deleted before, as an open would.
@@ -740,10 +889,17 @@ class AppStateStore internal constructor(
     suspend fun mergeHistoryEntries(entries: Collection<ThreadHistoryEntry>) =
         historyOperations.mergeHistoryEntries(entries)
 
-    suspend fun removeHistoryEntry(entry: ThreadHistoryEntry) = historyOperations.removeHistoryEntry(entry)
+    /** Whether the row was removed; a failure is told through [lastStorageError], not thrown (audit 2026-12-08 S03-02). */
+    suspend fun removeHistoryEntry(entry: ThreadHistoryEntry): Boolean =
+        runReportedMutation("removeHistoryEntry", { "Failed to remove history thread ${entry.threadId}" }) {
+            historyOperations.removeHistoryEntry(entry)
+        }
 
-    suspend fun removeHistoryEntries(entries: Collection<ThreadHistoryEntry>) =
-        historyOperations.removeHistoryEntries(entries)
+    /** Whether the rows were removed; a failure is told through [lastStorageError], not thrown (audit 2026-12-08 S03-02). */
+    suspend fun removeHistoryEntries(entries: Collection<ThreadHistoryEntry>): Boolean =
+        runReportedMutation("removeHistoryEntries", { "Failed to remove ${entries.size} history entries" }) {
+            historyOperations.removeHistoryEntries(entries)
+        }
 
     suspend fun cancelAllPendingHistoryScrollUpdates() =
         historyOperations.cancelAllPendingScrollUpdates()
@@ -786,6 +942,21 @@ class AppStateStore internal constructor(
                 )
             ).toSeedBundles()
             storage.seedIfEmpty(seedBundles)
+            when (val route = boardRoute()) {
+                AppStateBoardRoute.DataStore -> Unit
+                // 12-S6 (design §4 「最初の板と空」): the same seed and the same repairs, on the table.
+                is AppStateBoardRoute.Table -> {
+                    val defaults = decodeAppStateBoardsResult(seedBundles.boards.boardsJson, json).getOrThrow()
+                    route.table.seed(defaults) { boards ->
+                        removeDuplicateBoardSummaries(boards).map { board ->
+                            val upgraded = upgradeOfficialFutabaHttpUrl(board.url)
+                            if (upgraded == board.url) board else board.copy(url = upgraded)
+                        }
+                    }
+                    return
+                }
+                is AppStateBoardRoute.Unavailable -> return
+            }
             val storedBoards = storage.boardsJson.first()
             val decodedBoards = storedBoards?.let { decodeAppStateBoardsResult(it, json) }
             if (decodedBoards?.isFailure == true) {
@@ -821,6 +992,20 @@ class AppStateStore internal constructor(
         }
     }
 
+    /** [runStorageMutation] without the rethrow: whether [block] finished. */
+    private suspend fun runReportedMutation(
+        operation: String,
+        failureMessage: () -> String,
+        block: suspend () -> Unit
+    ): Boolean {
+        var finished = false
+        runStorageMutation(operation, failureMessage) {
+            block()
+            finished = true
+        }
+        return finished
+    }
+
     private suspend fun runStorageMutation(
         operation: String,
         failureMessage: () -> String,
@@ -842,8 +1027,23 @@ class AppStateStore internal constructor(
     }
 }
 
-fun createAppStateStore(platformContext: Any? = null, fileSystem: FileSystem? = null): AppStateStore {
-    val storage = createPlatformStateStorage(platformContext)
+fun createAppStateStore(
+    platformContext: android.content.Context? = null,
+    fileSystem: FileSystem? = null,
+    /**
+     * 12-S6 (design §4): the app's one compatibility store (Hilt's, handed over lazily against a construction cycle).
+     * With it and the app's context, the board list is kept where the choice says; without it, in DataStore as today.
+     */
+    compatibilityStore: (() -> com.valoser.futacha.compat.AndroidCompatibilityStore)? = null,
+): AppStateStore {
+    val settingsStorage = createPlatformStateStorage(platformContext)
+    // 12-S4 (design part 2, 5-1): with the app's context, futacha's own-post marks are kept by whichever store their
+    // source's state says - DataStore until they were imported into own_post, the table after.
+    val storage = if (platformContext != null && fileSystem != null) {
+        com.valoser.futacha.shared.state.room.compat.OwnPostChoice.routed(platformContext, settingsStorage)
+    } else {
+        settingsStorage
+    }
     val historyFileStore = fileSystem?.let {
         AppStateHistoryFileStore(
             fileSystem = it,
@@ -853,10 +1053,40 @@ fun createAppStateStore(platformContext: Any? = null, fileSystem: FileSystem? = 
             tag = "AppStateStore"
         )
     }
+    // 12-S3 (design part 2, 3-4): with the app's context, the history is kept by whichever store its source's state
+    // says - the files until it was imported into the history tables, the tables after - decided once the user's
+    // compatibility database opened.
+    val historyStore: AppStateHistoryStore? = if (platformContext != null && fileSystem != null && historyFileStore != null) {
+        com.valoser.futacha.shared.state.room.history.RoutedHistoryStore(historyFileStore.maxEntries) {
+            com.valoser.futacha.shared.state.room.compat.HistoryStoreChoice.choose(
+                context = platformContext,
+                fileSystem = fileSystem,
+                fileStore = historyFileStore,
+                json = Json { ignoreUnknownKeys = true },
+                readLegacyHistoryJson = { storage.historyJson.first() },
+                clearLegacyHistoryJson = { storage.updateHistoryJson("[]") },
+            )
+        }
+    } else {
+        historyFileStore
+    }
     return AppStateStore(
         storage = storage,
-        historyFileStore = historyFileStore,
-        onHistoryEntriesTrimmed = fileSystem?.let(::buildTrimmedHistoryAutoSavePurger)
+        historyFileStore = historyStore,
+        onHistoryEntriesTrimmed = fileSystem?.let(::buildTrimmedHistoryAutoSavePurger),
+        onAllHistoryCleared = platformContext?.let { context ->
+            { com.valoser.futacha.shared.state.room.compat.CompatDatabases.eraseCopiesHoldingHistory(context) }
+        },
+        boardStore = if (platformContext != null && compatibilityStore != null) {
+            com.valoser.futacha.shared.state.room.compat.RoutedBoardStore(platformContext.applicationContext, settingsStorage, compatibilityStore)
+        } else {
+            null
+        },
+        historyRouteChoice = if (platformContext != null && compatibilityStore != null) {
+            { com.valoser.futacha.shared.state.room.compat.HistoryRouteChoice.choose(compatibilityStore(), historyStore) }
+        } else {
+            null
+        },
     )
 }
 
@@ -874,7 +1104,6 @@ internal interface PlatformStateStorage {
     val threadSummaryModeEnabled: Flow<Boolean>
     val aiPostFilterEnabled: Flow<Boolean>
     val aiCommandEnabled: Flow<Boolean>
-    val telemetryCollectionEnabled: Flow<Boolean>
     val appLockPasswordHash: Flow<String?>
     val manualSaveDirectory: Flow<String>
     val attachmentPickerPreference: Flow<String?>
@@ -908,6 +1137,12 @@ internal interface PlatformStateStorage {
 
     suspend fun updateMediaFeatureSettingsJson(value: String)
     suspend fun updateBoardsJson(value: String)
+
+    /**
+     * 12-S6 (design §5-5, S6R-C4): takes `boards_json` away (a restored copy that had no key). Today only
+     * [updateBoardsJson] existed; without the key, `seedFrom` and `seedIfEmpty` treat the device as new again.
+     */
+    suspend fun clearBoardsJson()
     suspend fun updateHistoryJson(value: String)
     suspend fun updatePrivacyFilterEnabled(enabled: Boolean)
     suspend fun updateBackgroundRefreshEnabled(enabled: Boolean)
@@ -919,8 +1154,10 @@ internal interface PlatformStateStorage {
     suspend fun updateThreadSummaryModeEnabled(enabled: Boolean)
     suspend fun updateAiPostFilterEnabled(enabled: Boolean)
     suspend fun updateAiCommandEnabled(enabled: Boolean)
-    suspend fun updateTelemetryCollectionEnabled(enabled: Boolean)
     suspend fun updateAppLockPasswordHash(value: String)
+    suspend fun updateAppLockBiometricEnabled(enabled: Boolean)
+    /** Writes [replacement] only while the stored hash is still [expected]. Returns whether it wrote. */
+    suspend fun replaceAppLockPasswordHashIfUnchanged(expected: String, replacement: String): Boolean
     suspend fun updateManualSaveDirectory(directory: String)
     suspend fun updateAttachmentPickerPreference(preference: String)
     suspend fun updateSaveDirectorySelection(selection: String)

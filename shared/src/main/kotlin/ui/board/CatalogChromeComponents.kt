@@ -51,12 +51,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
 import com.valoser.futacha.shared.model.CatalogNavEntryId
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.ui.theme.LocalFutachaChromeColors
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -92,7 +90,6 @@ internal fun CatalogTopBar(
         expandedHeight = if (compact && !isSearchActive) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
         navigationIcon = {
             IconButton(onClick = {
-                AnalyticsTracker.uiControl("catalog_history_open", "履歴を開く")
                 onNavigationClick()
             }) {
                 Icon(
@@ -153,10 +150,8 @@ internal fun CatalogTopBar(
                 IconButton(
                     onClick = {
                         if (searchQuery.isNotEmpty()) {
-                            AnalyticsTracker.uiControl("catalog_search_clear", "カタログ検索語をクリア")
                             onSearchQueryChange("")
                         } else {
-                            AnalyticsTracker.uiControl("catalog_search_close", "カタログ検索を閉じる")
                             onSearchActiveChange(false)
                         }
                     }
@@ -168,7 +163,6 @@ internal fun CatalogTopBar(
                 }
             } else {
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("catalog_search_open", "カタログ検索を開く")
                     onSearchActiveChange(true)
                 }) {
                     Icon(
@@ -178,7 +172,6 @@ internal fun CatalogTopBar(
                 }
                 Box {
                     IconButton(onClick = {
-                        AnalyticsTracker.uiControl("catalog_top_menu_open", "カタログ上部メニューを開く")
                         isMenuExpanded = true
                     }) {
                         Icon(
@@ -199,7 +192,6 @@ internal fun CatalogTopBar(
                             DropdownMenuItem(
                                 text = { Text(action.label) },
                                 onClick = {
-                                    AnalyticsTracker.uiControl("catalog_top_menu_action", action.label)
                                     isMenuExpanded = false
                                     onMenuAction(action)
                                 }
@@ -222,8 +214,8 @@ internal fun CatalogTopBar(
 internal fun CatalogNavigationBar(
     menuEntries: List<CatalogNavEntryConfig>,
     onNavigate: (CatalogNavEntryId) -> Unit,
-    isRefreshing: Boolean = false,
     modifier: Modifier = Modifier,
+    isRefreshing: Boolean = false,
     // ふたちゃ's コンパクトヘッダー: a 56dp bar whose items keep a small one-line label (icons alone were
     // hard to tell apart) and a 48dp-or-larger touch target (may 1449174385).
     compact: Boolean = false
@@ -239,7 +231,7 @@ internal fun CatalogNavigationBar(
             ),
             containerColor = chromeColors.bottomBar,
             contentColor = chromeColors.onBar,
-            windowInsets = if (isAndroid()) NavigationBarDefaults.windowInsets else WindowInsets()
+            windowInsets = NavigationBarDefaults.windowInsets
         ) {
             visibleEntries.forEach { entry ->
                 val meta = entry.id.toMeta()
@@ -247,7 +239,6 @@ internal fun CatalogNavigationBar(
                     selected = false,
                     enabled = !(isRefreshing && entry.id == CatalogNavEntryId.RefreshCatalog),
                     onClick = {
-                        AnalyticsTracker.uiControl("catalog_navigation_action", meta.label)
                         onNavigate(entry.id)
                     },
                     icon = {
@@ -301,7 +292,6 @@ internal fun CatalogNavigationBar(
 
 @Composable
 private fun navigationBarBottomInset(): androidx.compose.ui.unit.Dp {
-    if (!isAndroid()) return 0.dp
     val density = androidx.compose.ui.platform.LocalDensity.current
     return with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
 }
@@ -317,8 +307,7 @@ private fun CatalogSearchTextField(
     val focusManager = LocalFocusManager.current
     val queryInputState = rememberStableTextInputState(
         text = query,
-        onTextChange = onQueryChange,
-        analyticsFieldLabel = "カタログ検索"
+        onTextChange = onQueryChange
     )
     TextField(
         value = queryInputState.value,

@@ -128,17 +128,41 @@ internal class AppStatePreferenceOperations(
         setSimple(enabled, storage::updateAiCommandEnabled, "AI command state")
     }
 
-    suspend fun setTelemetryCollectionEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateTelemetryCollectionEnabled, "telemetry collection state")
+    /** Whether the new password was kept (the recovery screen opens only then, audit 2026-12-08 G25). */
+    suspend fun setAppLockPassword(password: String): Boolean {
+        val hash = buildAppLockPasswordHashMeasured(password)
+        return try {
+            setSimple(hash, storage::updateAppLockPasswordHash, "app lock password", rethrowOnFailure = true)
+            true
+        } catch (e: Exception) {
+            rethrowIfCancellation(e)
+            false
+        }
     }
 
-    suspend fun setAppLockPassword(password: String) {
-        val hash = buildAppLockPasswordHash(password)
-        setSimple(hash, storage::updateAppLockPasswordHash, "app lock password")
+    suspend fun migrateAppLockPasswordHash(password: String, verifiedHash: String): Boolean {
+        if (!isLegacyAppLockPasswordHash(verifiedHash)) return false
+        return try {
+            val replacement = buildAppLockPasswordHashMeasured(password)
+            storage.replaceAppLockPasswordHashIfUnchanged(verifiedHash, replacement)
+        } catch (e: Exception) {
+            rethrowIfCancellation(e)
+            Logger.w(tag, "Failed to migrate app lock password hash: ${e.message}")
+            false
+        }
     }
 
-    suspend fun clearAppLockPassword() {
-        setSimple("", storage::updateAppLockPasswordHash, "app lock password")
+    /** Whether the password hash was written blank; a failure is logged, never thrown. */
+    suspend fun clearAppLockPassword(): Boolean {
+        // The removed 「生体認証でも解除する」 (owner 2026-12-08): an old "on" is cleared with the lock.
+        setSimple(false, storage::updateAppLockBiometricEnabled, "app lock biometric state")
+        return try {
+            setSimple("", storage::updateAppLockPasswordHash, "app lock password", rethrowOnFailure = true)
+            true
+        } catch (e: Exception) {
+            rethrowIfCancellation(e)
+            false
+        }
     }
 
     suspend fun setManualSaveDirectory(directory: String) {

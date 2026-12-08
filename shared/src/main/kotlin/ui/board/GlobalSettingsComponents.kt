@@ -23,7 +23,7 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +74,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.ai.AiAvailability
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.billing.SupportProduct
 import com.valoser.futacha.shared.billing.SupportPurchaseResult
 import com.valoser.futacha.shared.billing.rememberSupportPurchaseClient
@@ -163,7 +163,6 @@ internal fun GlobalSettingsScaffold(
                 title = { Text("設定") },
                 navigationIcon = {
                     IconButton(onClick = {
-                        AnalyticsTracker.uiControl("global_settings", "共通設定を閉じる")
                         bindings.onBack()
                     }) {
                         Icon(
@@ -183,7 +182,7 @@ internal fun GlobalSettingsScaffold(
         snackbarHost = { SnackbarHost(bindings.snackbarHostState) }
     ) { innerPadding ->
         var displayExpanded by rememberSaveable { mutableStateOf(false) }
-        val displayItems = GlobalSettingsDisplaySection(
+        val displayItems = globalSettingsDisplaySectionItems(
                     themeMode = bindings.behavior.themeMode,
                     onThemeModeChanged = bindings.behavior.onThemeModeChanged,
                     themePalette = bindings.behavior.themePalette,
@@ -199,6 +198,7 @@ internal fun GlobalSettingsScaffold(
                     appIconVariant = bindings.behavior.appIconVariant,
                     onAppIconVariantChanged = bindings.behavior.onAppIconVariantChanged
                 )
+        val migrationNotice = rememberDataMigrationNotice()
         LazyColumn(
             modifier = Modifier
                 .testTag("global-settings-list")
@@ -207,6 +207,23 @@ internal fun GlobalSettingsScaffold(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
         ) {
+            // 12-S1 (design part 2, 1-3): only while the data has not been moved (no space, or the change failed).
+            if (migrationNotice != null) item(key = "data-migration") {
+                Surface(shape = MaterialTheme.shapes.large, tonalElevation = 2.dp, modifier = Modifier.testTag(DATA_MIGRATION_ROW_TAG)) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(migrationNotice.notice.title, style = MaterialTheme.typography.titleMedium)
+                            Text(migrationNotice.notice.summary, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (migrationNotice.notice.canRetry) {
+                            androidx.compose.material3.TextButton(onClick = migrationNotice.retry) { Text(DATA_MIGRATION_RETRY_LABEL) }
+                        }
+                    }
+                }
+            }
             item {
                 GlobalSettingsModeSection()
             }
@@ -365,8 +382,7 @@ internal fun GlobalSettingsScaffold(
             }
             item {
                 GlobalSettingsSupportPurchaseSection(
-                    snackbarHostState = bindings.snackbarHostState,
-                    isAndroidPlatform = bindings.isAndroidPlatform
+                    snackbarHostState = bindings.snackbarHostState
                 )
             }
             item {
@@ -384,7 +400,7 @@ internal fun SharedSettingsLink(path: String, title: String, description: String
         supportingContent = { Text(description) },
         leadingContent = when (path) {
             "watcher" -> ({ Icon(Icons.Rounded.Settings, contentDescription = null) })
-            "help" -> ({ Icon(Icons.Rounded.HelpOutline, contentDescription = null) })
+            "help" -> ({ Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null) })
             "changelog" -> ({ Icon(Icons.Rounded.History, contentDescription = null) })
             else -> null
         },
@@ -422,10 +438,6 @@ internal fun SettingsSection(
                         val next = !isExpanded
                         internalExpanded = next
                         onExpandedChange?.invoke(next)
-                        AnalyticsTracker.uiControl(
-                            "settings_section",
-                            "$title を${if (next) "開く" else "閉じる"}"
-                        )
                     },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -503,7 +515,7 @@ internal fun GlobalSettingsCatalogFetchSection(
 }
 
 @Composable
-internal fun GlobalSettingsDisplaySection(
+internal fun globalSettingsDisplaySectionItems(
     themeMode: ThemeMode,
     onThemeModeChanged: (ThemeMode) -> Unit,
     themePalette: ThemePalette,
@@ -630,11 +642,6 @@ internal fun GlobalSettingsDisplaySection(
                     value = isCompactThreadHeaderEnabled,
                     role = Role.Switch,
                     onValueChange = {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "コンパクトヘッダーを${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "コンパクトヘッダー", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onCompactThreadHeaderChanged(it)
                     }
                 )
@@ -792,7 +799,7 @@ internal fun GlobalSettingsBackgroundSection(
     SettingsSection(
         title = "バックグラウンド・通信",
         icon = Icons.Rounded.History,
-        description = "自動更新、通信量、匿名の品質改善データに関わる動作をまとめています。"
+        description = "自動更新、通信量に関わる動作をまとめています。"
     ) {
         SharedSettingsLink("network", "ネットワーク", "キャッシュサーバー・画像の同時取得・サムネイルの高画質表示")
         SharedSettingsLink("background", "タブの自動確認", "生存確認・更新確認の通信条件")
@@ -810,11 +817,6 @@ internal fun GlobalSettingsBackgroundSection(
                 Switch(
                     checked = isUpdateCheckEnabled,
                     onCheckedChange = {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "アップデート確認を${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "アップデート確認", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onUpdateCheckChanged(it)
                     }
                 )
@@ -835,11 +837,6 @@ internal fun GlobalSettingsBackgroundSection(
                 Switch(
                     checked = isBackgroundRefreshEnabled,
                     onCheckedChange = {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "バックグラウンド更新を${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "バックグラウンド更新", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onBackgroundRefreshChanged(it)
                     }
                 )
@@ -860,11 +857,6 @@ internal fun GlobalSettingsBackgroundSection(
                 Switch(
                     checked = isWatchAlertEnabled,
                     onCheckedChange = {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "監視ワード自動アラートを${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "監視ワード自動アラート", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onWatchAlertChanged(it)
                     }
                 )
@@ -885,11 +877,6 @@ internal fun GlobalSettingsBackgroundSection(
                 Switch(
                     checked = isLightweightModeEnabled,
                     onCheckedChange = {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "軽量モードを${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "軽量モード", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onLightweightModeChanged(it)
                     }
                 )
@@ -972,20 +959,15 @@ internal fun GlobalSettingsAiSection(
         // Opening this section must allow enabling an initially OFF feature.
         // Normal board/catalog startup still does not bind the optional AI service.
         val service = rememberSelectedAiService(LocalPlatformContext.current)
-        var settingsAvailability by remember(service) {
-            mutableStateOf(AiAvailability(false, "AIを確認中です。"))
-        }
-        LaunchedEffect(service, aiAvailability) {
-            settingsAvailability = try {
-                withContext(AppDispatchers.io) { service.getAvailability() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                AiAvailability(false, "AIの利用状況を確認できませんでした。設定を開き直してください。")
-            }
-        }
+        // UI-03 (owner decision 2026-12-06): the model download starts only from the button.
+        val modelDownload = rememberAiModelDownload()
+        val modelDownloadState by modelDownload.state.collectAsState()
+        val settingsAvailability = rememberAiSettingsAvailability(service, aiAvailability, modelDownloadState)
+        LaunchedEffect(modelDownload, settingsAvailability) { modelDownload.onAvailability(settingsAvailability) }
         GlobalSettingsAiControls(
             aiAvailability = settingsAvailability,
+            modelDownloadState = modelDownloadState,
+            onModelDownload = { modelDownload.startDownload { service.downloadModel() } },
             isThreadSummaryModeEnabled = isThreadSummaryModeEnabled,
             onThreadSummaryModeChanged = onThreadSummaryModeChanged,
             isAiPostFilterEnabled = isAiPostFilterEnabled,
@@ -994,6 +976,32 @@ internal fun GlobalSettingsAiSection(
             onAiCommandChanged = onAiCommandChanged
         )
     }
+}
+
+/**
+ * The AI section's availability, checked when the section opens, when the app's availability changes, and (C-9)
+ * whenever a download ends however it ends: before, only a completed one re-checked, so a download AICore went on with
+ * after the wait (Downloading -> Idle) left the row on the old 「準備中…」 text without its progress.
+ */
+@Composable
+internal fun rememberAiSettingsAvailability(
+    service: com.valoser.futacha.shared.ai.OnDeviceAiService,
+    aiAvailability: AiAvailability,
+    modelDownloadState: AiModelDownloadState
+): AiAvailability {
+    var settingsAvailability by remember(service) {
+        mutableStateOf(AiAvailability(false, "AIを確認中です。"))
+    }
+    LaunchedEffect(service, aiAvailability, modelDownloadState is AiModelDownloadState.Downloading) {
+        settingsAvailability = try {
+            withContext(AppDispatchers.io) { service.getAvailability() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            AiAvailability(false, "AIの利用状況を確認できませんでした。設定を開き直してください。")
+        }
+    }
+    return settingsAvailability
 }
 
 @Composable
@@ -1031,8 +1039,7 @@ internal fun GlobalSettingsSecuritySection(
 
 @Composable
 internal fun GlobalSettingsSupportPurchaseSection(
-    snackbarHostState: androidx.compose.material3.SnackbarHostState,
-    isAndroidPlatform: Boolean
+    snackbarHostState: androidx.compose.material3.SnackbarHostState
 ) {
     val purchaseClient = rememberSupportPurchaseClient()
     val coroutineScope = rememberCoroutineScope()
@@ -1040,9 +1047,7 @@ internal fun GlobalSettingsSupportPurchaseSection(
     var isLoading by remember { mutableStateOf(true) }
     var isPurchasing by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
-    val storeName = remember(isAndroidPlatform) {
-        if (isAndroidPlatform) "Google Play" else "App Store"
-    }
+    val storeName = "Google Play"
 
     fun loadProducts() {
         isLoading = true
@@ -1088,7 +1093,6 @@ internal fun GlobalSettingsSupportPurchaseSection(
                 )
                 Button(
                     onClick = {
-                        AnalyticsTracker.uiControl("support_purchase", "支援商品を再読み込み")
                         loadProducts()
                     },
                     enabled = !isPurchasing
@@ -1101,20 +1105,10 @@ internal fun GlobalSettingsSupportPurchaseSection(
                     product = product,
                     enabled = !isPurchasing,
                     onClick = {
-                        AnalyticsTracker.uiControl("support_purchase", "支援購入を開始")
                         coroutineScope.launch {
                             isPurchasing = true
                             val message = try {
                                 val purchaseResult = purchaseClient.purchase(product)
-                                AnalyticsTracker.uiControl(
-                                    "support_purchase_result",
-                                    when (purchaseResult) {
-                                        SupportPurchaseResult.Success -> "支援購入が完了"
-                                        SupportPurchaseResult.Canceled -> "支援購入をキャンセル"
-                                        is SupportPurchaseResult.Unavailable -> "支援購入を利用できない"
-                                        is SupportPurchaseResult.Failed -> "支援購入に失敗"
-                                    }
-                                )
                                 when (purchaseResult) {
                                     SupportPurchaseResult.Success -> "応援ありがとうございます"
                                     SupportPurchaseResult.Canceled -> "購入をキャンセルしました"
@@ -1204,21 +1198,18 @@ private fun GlobalSettingsAppLockControls(
         onTextChange = {
             password = it.take(APP_LOCK_PASSWORD_MAX_LENGTH)
             errorMessage = null
-        },
-        analyticsFieldLabel = "起動ロック設定パスワード"
+        }
     )
     val confirmationInputState = rememberStableTextInputState(
         text = confirmation,
         onTextChange = {
             confirmation = it.take(APP_LOCK_PASSWORD_MAX_LENGTH)
             errorMessage = null
-        },
-        analyticsFieldLabel = "起動ロック設定確認"
+        }
     )
     val actionLabel = if (isAppLockEnabled) "変更" else "有効にする"
 
     fun submitPassword() {
-        AnalyticsTracker.uiControl("app_lock", "起動ロック設定を保存")
         when {
             !isValidAppLockPassword(password) -> {
                 errorMessage = "${APP_LOCK_PASSWORD_MIN_LENGTH}文字以上で入力してください。"
@@ -1227,7 +1218,6 @@ private fun GlobalSettingsAppLockControls(
                 errorMessage = "確認用パスワードが一致しません。"
             }
             else -> {
-                AnalyticsTracker.uiControl("app_lock", if (isAppLockEnabled) "起動ロックのパスワードを変更" else "起動ロックを有効化")
                 onAppLockPasswordChanged(password)
                 password = ""
                 confirmation = ""
@@ -1256,7 +1246,6 @@ private fun GlobalSettingsAppLockControls(
             if (isAppLockEnabled) {
                 TextButton(
                     onClick = {
-                        AnalyticsTracker.uiControl("app_lock", "起動ロックを解除")
                         onAppLockCleared()
                         password = ""
                         confirmation = ""
@@ -1272,15 +1261,6 @@ private fun GlobalSettingsAppLockControls(
     OutlinedTextField(
         value = passwordInputState.value,
         onValueChange = { nextValue ->
-            val wasFilled = passwordInputState.value.text.isNotBlank()
-            val isFilled = nextValue.text.isNotBlank()
-            if (wasFilled != isFilled) {
-                AnalyticsTracker.uiControl(
-                    "app_lock_setting_field_state",
-                    if (isFilled) "起動ロック用パスワードの入力を開始" else "起動ロック用パスワードを消去",
-                    mapOf("field_label" to "パスワード", "input_state" to if (isFilled) "入力あり" else "空")
-                )
-            }
             passwordInputState.onValueChange(nextValue)
         },
         label = { Text(if (isAppLockEnabled) "新しいパスワード" else "パスワード") },
@@ -1292,15 +1272,6 @@ private fun GlobalSettingsAppLockControls(
     OutlinedTextField(
         value = confirmationInputState.value,
         onValueChange = { nextValue ->
-            val wasFilled = confirmationInputState.value.text.isNotBlank()
-            val isFilled = nextValue.text.isNotBlank()
-            if (wasFilled != isFilled) {
-                AnalyticsTracker.uiControl(
-                    "app_lock_setting_field_state",
-                    if (isFilled) "起動ロック用パスワード確認の入力を開始" else "起動ロック用パスワード確認を消去",
-                    mapOf("field_label" to "確認", "input_state" to if (isFilled) "入力あり" else "空")
-                )
-            }
             confirmationInputState.onValueChange(nextValue)
         },
         label = { Text("確認") },
@@ -1327,6 +1298,8 @@ private fun GlobalSettingsAppLockControls(
 @Composable
 private fun GlobalSettingsAiControls(
     aiAvailability: AiAvailability,
+    modelDownloadState: AiModelDownloadState,
+    onModelDownload: () -> Unit,
     isThreadSummaryModeEnabled: Boolean,
     onThreadSummaryModeChanged: (Boolean) -> Unit,
     isAiPostFilterEnabled: Boolean,
@@ -1334,6 +1307,11 @@ private fun GlobalSettingsAiControls(
     isAiCommandEnabled: Boolean,
     onAiCommandChanged: (Boolean) -> Unit
 ) {
+    // While a download is offered or running, the rows point at it instead of repeating "準備中".
+    val featureAvailability = when (modelDownloadState) {
+        AiModelDownloadState.Idle, AiModelDownloadState.Completed -> aiAvailability
+        else -> aiAvailability.copy(unavailableReason = AI_MODEL_DOWNLOAD_REQUIRED_TEXT)
+    }
     val summaryEnabled = isThreadSummaryFeatureAvailable(aiAvailability)
     val postFilterEnabled = isAiPostFilterFeatureAvailable(aiAvailability)
     OpenAiConnectionControls()
@@ -1347,7 +1325,9 @@ private fun GlobalSettingsAiControls(
         },
         headlineContent = { Text("AIの利用状況") },
         supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (modelDownloadState != AiModelDownloadState.Idle) {
+                AiModelDownloadStatus(modelDownloadState, onModelDownload)
+            } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = aiAvailability.unavailableReason
                         ?: aiAvailability.providerLabel,
@@ -1396,11 +1376,6 @@ private fun GlobalSettingsAiControls(
                 enabled = ALPHA_AI_COMMAND_ENABLED,
                 onCheckedChange = {
                     if (ALPHA_AI_COMMAND_ENABLED) {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "AIアプリ操作を${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "AIアプリ操作", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onAiCommandChanged(it)
                     }
                 }
@@ -1412,7 +1387,7 @@ private fun GlobalSettingsAiControls(
         headlineContent = { Text("スレ要約モード") },
         supportingContent = {
             Text(
-                text = threadSummarySettingDescription(aiAvailability),
+                text = threadSummarySettingDescription(featureAvailability),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1423,11 +1398,6 @@ private fun GlobalSettingsAiControls(
                 checked = isThreadSummaryModeEnabled && summaryEnabled,
                 enabled = summaryEnabled,
                 onCheckedChange = {
-                    AnalyticsTracker.uiControl(
-                        "global_setting_toggle",
-                        "スレ要約モードを${if (it) "ON" else "OFF"}にする",
-                        mapOf("setting_label" to "スレ要約モード", "setting_value" to if (it) "ON" else "OFF")
-                    )
                     onThreadSummaryModeChanged(it)
                 }
             )
@@ -1438,7 +1408,7 @@ private fun GlobalSettingsAiControls(
         headlineContent = { Text("荒らし非表示（アルファ版）") },
         supportingContent = {
             Text(
-                text = aiPostFilterSettingDescription(aiAvailability),
+                text = aiPostFilterSettingDescription(featureAvailability),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1450,11 +1420,6 @@ private fun GlobalSettingsAiControls(
                 enabled = postFilterEnabled && ALPHA_AI_POST_FILTER_ENABLED,
                 onCheckedChange = {
                     if (ALPHA_AI_POST_FILTER_ENABLED) {
-                        AnalyticsTracker.uiControl(
-                            "global_setting_toggle",
-                            "荒らし非表示を${if (it) "ON" else "OFF"}にする",
-                            mapOf("setting_label" to "荒らし非表示", "setting_value" to if (it) "ON" else "OFF")
-                        )
                         onAiPostFilterChanged(it)
                     }
                 }
@@ -1490,11 +1455,6 @@ private fun GlobalSettingsRadioOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable {
-                AnalyticsTracker.uiControl(
-                    "global_setting_option",
-                    "設定項目「$label」を選択",
-                    mapOf("setting_value_label" to label)
-                )
                 onClick()
             }
     )
@@ -1521,11 +1481,6 @@ private fun AppIconVariantOptionCard(
             .selectable(
                 selected = selected,
                 onClick = {
-                    AnalyticsTracker.uiControl(
-                        "global_setting_option",
-                        "アプリアイコン「${variant.label}」を選択",
-                        mapOf("setting_label" to "アプリアイコン", "setting_value_label" to variant.label)
-                    )
                     onClick()
                 },
                 role = Role.RadioButton

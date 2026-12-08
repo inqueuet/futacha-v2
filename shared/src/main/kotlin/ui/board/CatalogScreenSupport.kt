@@ -134,7 +134,9 @@ internal fun buildCatalogExternalAppUrl(boardUrl: String, mode: CatalogMode): St
 internal fun buildCatalogLoadErrorMessage(error: Throwable): String {
     val message = error.message
     return when {
-        message?.contains("timeout", ignoreCase = true) == true -> "タイムアウト: サーバーが応答しません"
+        // OkHttp's own texts since Ktor went (10-9): "Read timed out", "Connect timed out", "failed to connect … after Nms".
+        message?.contains("timeout", ignoreCase = true) == true || message?.contains("timed out", ignoreCase = true) == true ||
+            error is java.net.SocketTimeoutException -> "タイムアウト: サーバーが応答しません"
         message?.contains("404") == true -> "板が見つかりません (404)"
         message?.contains("500") == true -> "サーバーエラー (500)"
         message?.contains("HTTP error") == true -> "ネットワークエラー: $message"
@@ -204,6 +206,17 @@ internal fun resolveCreateThreadDialogOpenPassword(
 ): String {
     return resolveDeleteKeyAutofill(currentPassword, lastUsedDeleteKey)
 }
+
+/**
+ * The delete key to fill into the open スレ立て dialog when the saved default arrives after the dialog opened (the
+ * preference collector starts empty, so a dialog opened right after the screen appears got no key and its 送信 stayed
+ * disabled). Null when nothing should change: the dialog is closed, a key is already there, or there is no default.
+ */
+internal fun lateCreateThreadDeleteKeyAutofill(
+    dialogVisible: Boolean,
+    currentPassword: String,
+    lastUsedDeleteKey: String
+): String? = if (dialogVisible && currentPassword.isBlank() && lastUsedDeleteKey.isNotBlank()) lastUsedDeleteKey else null
 
 internal fun normalizeCreateThreadPasswordForSubmit(password: String): String {
     return normalizeDeleteKeyForSubmit(password)

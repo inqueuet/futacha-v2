@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 
 interface ScreenServiceDependenciesOwner {
@@ -25,7 +25,7 @@ val ScreenServiceDependenciesOwner.cookieRepository: CookieRepository?
 val ScreenServiceDependenciesOwner.fileSystem: FileSystem?
     get() = services.fileSystem
 
-val ScreenServiceDependenciesOwner.httpClient: HttpClient?
+val ScreenServiceDependenciesOwner.httpClient: FutachaHttp?
     get() = services.httpClient
 
 val ScreenServiceDependenciesOwner.compatibilityStore: CompatibilityStore?
@@ -36,7 +36,7 @@ data class ScreenServiceDependencies(
     val autoSavedThreadRepository: SavedThreadRepository? = null,
     val cookieRepository: CookieRepository? = null,
     val fileSystem: FileSystem? = null,
-    val httpClient: HttpClient? = null,
+    val httpClient: FutachaHttp? = null,
     val compatibilityStore: CompatibilityStore? = null
 )
 
@@ -78,7 +78,7 @@ internal fun CatalogScreenDependencies.withOverrides(
     autoSavedThreadRepository: SavedThreadRepository? = this.autoSavedThreadRepository,
     cookieRepository: CookieRepository? = this.cookieRepository,
     fileSystem: FileSystem? = this.fileSystem,
-    httpClient: HttpClient? = this.httpClient,
+    httpClient: FutachaHttp? = this.httpClient,
     compatibilityStore: CompatibilityStore? = this.compatibilityStore
 ): CatalogScreenDependencies {
     return copy(
@@ -96,7 +96,7 @@ internal fun CatalogScreenDependencies.withOverrides(
 
 internal fun ThreadScreenDependencies.withOverrides(
     repository: BoardRepository? = this.repository,
-    httpClient: HttpClient? = this.httpClient,
+    httpClient: FutachaHttp? = this.httpClient,
     fileSystem: FileSystem? = this.fileSystem,
     cookieRepository: CookieRepository? = this.cookieRepository,
     stateStore: AppStateStore? = this.stateStore,

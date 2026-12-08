@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,10 +27,6 @@ import com.valoser.futacha.shared.ui.futaber.FutaberApp
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -43,7 +41,7 @@ import java.io.File
 /**
  * ふたばー風モードの機能そろえ B6（メディアのみ保存・カスタムフォント・優先ファイルマネージャー）。FutaberApp をテスト用の
  * 保存先（専用のデータベースとメモリ上の AppStateStore）で直接表示する。板・スレッドは同梱の模擬データ（may板のアドレスで
- * 中身は模擬）、画像の取得は MockEngine が答え、実サーバー・外部サービスへは何も送らない。
+ * 中身は模擬）、画像の取得は FakeHttp が答え、実サーバー・外部サービスへは何も送らない。
  */
 class FutaberParityB6InstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -53,7 +51,7 @@ class FutaberParityB6InstrumentedTest {
     private val database = "futaber_b6_ui_test.db"
     private val may = BoardSummary("may", "may/b", "", "https://may.2chan.net/b/futaba.php", "")
     private val repository = FakeBoardRepository()
-    private var client: HttpClient? = null
+    private var client: FakeHttp? = null
 
     @Before fun prepare() {
         rule.activity.deleteDatabase(database)
@@ -83,9 +81,9 @@ class FutaberParityB6InstrumentedTest {
         return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
     }
 
-    private fun host(preferences: Map<String, String>, httpClient: HttpClient? = null) {
+    private fun host(preferences: Map<String, String>, httpClient: FakeHttp? = null) {
         runBlocking { store.savePreferences(FUTABER_EXTENSIONS_OFF + preferences + ("compat.futaber.lastBoardId" to "may")) }
-        val services = FutaberMediaServices(store, httpClient, createFileSystem(rule.activity), null)
+        val services = FutaberMediaServices(store, httpClient?.http, createFileSystem(rule.activity), null)
         rule.setContent {
             val boards by appState.boards.collectAsState(emptyList())
             val history by appState.history.collectAsState(emptyList())
@@ -130,7 +128,7 @@ class FutaberParityB6InstrumentedTest {
     }
 
     @Test fun byDefaultTheSaveDialogKeepsItsOldListAndTheExtrasAreOff() {
-        host(emptyMap(), HttpClient(MockEngine { respond("unused") }).also { client = it })
+        host(emptyMap(), FakeHttp(HttpStack.OkHttp) { respond("unused") }.also { client = it })
         openSaveDialog()
         rule.onNodeWithText("HTMLのみ").assertExists()
         assertTrue(rule.onAllNodesWithText("メディアのみ（ZIP）").fetchSemanticsNodes().isEmpty())
@@ -139,7 +137,7 @@ class FutaberParityB6InstrumentedTest {
 
     @Test fun withTheExtensionTheMediaOnlyZipIsWrittenToTheSaveFolder() {
         val bytes = jpegBytes()
-        client = HttpClient(MockEngine { respond(bytes, headers = headersOf("Content-Type", "image/jpeg")) })
+        client = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/jpeg")) }
         val saveDir = File(rule.activity.getExternalFilesDir(null), "futaber-b6-save-${System.nanoTime()}").apply { mkdirs() }
         try {
             // The app's own folder as the save folder, so no folder picker opens.

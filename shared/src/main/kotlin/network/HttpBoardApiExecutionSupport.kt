@@ -1,11 +1,12 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.HttpHeaders
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.RetryOwner
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
@@ -143,7 +144,7 @@ internal suspend fun getOrLoadHttpBoardApiPostingConfig(
 internal const val HTTP_BOARD_API_POSTING_CONFIG_TIMEOUT_MILLIS = 30_000L
 
 internal suspend fun fetchHttpBoardApiPostingConfig(
-    client: HttpClient,
+    client: FutachaHttp,
     board: String,
     threadId: String?,
     userAgent: String,
@@ -152,8 +153,8 @@ internal suspend fun fetchHttpBoardApiPostingConfig(
     cacheControl: String,
     logTag: String,
     fallbackChrencValue: String,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?,
-    readResponseBodyAsString: suspend (HttpResponse) -> String,
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?,
+    readResponseBodyAsString: suspend (HttpResponseView) -> String,
     timeoutMillis: Long = HTTP_BOARD_API_POSTING_CONFIG_TIMEOUT_MILLIS
 ): HttpBoardApiPostingConfig {
     val boardBase = BoardUrlResolver.resolveBoardBaseUrl(board)
@@ -170,13 +171,16 @@ internal suspend fun fetchHttpBoardApiPostingConfig(
     return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
         // Streamed: get() buffered the whole page (for a reply, the whole
         // thread) before the reader could bound it or stop early.
-        client.prepareGet(url) {
-            attributes.put(HigherLayerRetryManaged, true)
-            headers[HttpHeaders.UserAgent] = userAgent
-            headers[HttpHeaders.Accept] = accept
-            headers[HttpHeaders.AcceptLanguage] = acceptLanguage
-            headers[HttpHeaders.CacheControl] = cacheControl
-        }.execute { response ->
+        client.execute(HttpRequestSpec(
+            HttpMethodName.GET, url,
+            headers = listOf(
+                HttpHeaders.UserAgent to userAgent,
+                HttpHeaders.Accept to accept,
+                HttpHeaders.AcceptLanguage to acceptLanguage,
+                HttpHeaders.CacheControl to cacheControl,
+            ),
+            retry = RetryOwner.Caller,
+        )) { response ->
             readHttpBoardApiPostingConfigResponse(
                 response = response,
                 expectedThreadId = threadId,
@@ -192,20 +196,20 @@ internal suspend fun fetchHttpBoardApiPostingConfig(
 }
 
 private suspend fun readHttpBoardApiPostingConfigResponse(
-    response: HttpResponse,
+    response: HttpResponseView,
     expectedThreadId: String?,
     board: String,
     url: String,
     logTag: String,
     fallbackChrencValue: String,
-    readSmallResponseSummary: suspend (HttpResponse) -> String?,
-    readResponseBodyAsString: suspend (HttpResponse) -> String
+    readSmallResponseSummary: suspend (HttpResponseView) -> String?,
+    readResponseBodyAsString: suspend (HttpResponseView) -> String
 ): HttpBoardApiPostingConfig {
     try {
-        if (!response.status.isSuccess()) {
+        if (response.status !in 200..299) {
             val detail = readSmallResponseSummary(response)
             val suffix = detail?.let { ": $it" }.orEmpty()
-            throw NetworkException("HTTP error ${response.status.value} when fetching posting config from $url$suffix")
+            throw NetworkException("HTTP error ${response.status} when fetching posting config from $url$suffix")
         }
         val html = extractHttpBoardApiPostingForm(readResponseBodyAsString(response))
         val fields = parseHttpBoardApiPostingFieldNames(html)

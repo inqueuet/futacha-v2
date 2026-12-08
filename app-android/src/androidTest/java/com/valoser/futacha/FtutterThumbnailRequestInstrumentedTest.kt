@@ -2,6 +2,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,27 +17,24 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.EventListener
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.*
 import org.junit.Assert.*
 
-/** Real Coil requests, entirely intercepted by MockEngine; no server or audio. */
+/** Real Coil requests, entirely intercepted by FakeHttp; no server or audio. */
 class FtutterThumbnailRequestInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val requests = CopyOnWriteArrayList<String>()
     private val successes = CopyOnWriteArrayList<String>()
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private lateinit var loader: ImageLoader
     private val failures = mutableMapOf<String, Int>()
     private data class Case(val name: String, val extension: String = "jpg", val quality: Int = 2) {
@@ -48,19 +47,19 @@ class FtutterThumbnailRequestInstrumentedTest {
                 eraseColor(android.graphics.Color.BLUE); compress(Bitmap.CompressFormat.JPEG, 90, output); recycle()
             }
         }.toByteArray()
-        client = HttpClient(MockEngine { request ->
-            val url = request.url.toString(); requests += url
+        client = FakeHttp(HttpStack.OkHttp) { request ->
+            val url = request.url; requests += url
             when (val failure = failures[url]) {
                 -1 -> throw IOException("fixture timeout")
-                -2 -> respond(byteArrayOf(0, 1, 2), headers = headersOf(HttpHeaders.ContentType, "image/jpeg"))
-                null -> respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg"))
-                else -> respond("fixture failure", HttpStatusCode.fromValue(failure))
+                -2 -> respond(byteArrayOf(0, 1, 2), headers = mapOf("Content-Type" to "image/jpeg"))
+                null -> respond(bytes, headers = mapOf("Content-Type" to "image/jpeg"))
+                else -> respond("fixture failure", status = failure)
             }
-        })
+        }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).memoryCache(null).eventListener(object : EventListener() {
             override fun onSuccess(request: ImageRequest, result: SuccessResult) { successes += request.data.toString() }
         }).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
     }
     @After fun cleanup() {

@@ -3,8 +3,10 @@ package com.valoser.futacha.baselineprofile
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.io.ByteArrayOutputStream
 
 internal const val TARGET_PACKAGE = "com.valoser.futacha"
 internal const val BENCHMARK_ITERATIONS = 10
@@ -39,7 +41,7 @@ internal fun ensureProfile(profile: FutachaProfile, largeThreadPosts: Int = 0) {
     device.pressHome()
 }
 
-private fun seedBenchmarkFixture(device: UiDevice, profile: FutachaProfile, largeThreadPosts: Int) {
+internal fun seedBenchmarkFixture(device: UiDevice, profile: FutachaProfile, largeThreadPosts: Int) {
     val output = device.executeShellCommand(
         "am broadcast -W " +
             "-a com.valoser.futacha.action.SEED_BENCHMARK_FIXTURE " +
@@ -136,8 +138,10 @@ private fun MacrobenchmarkScope.runFtutterNavigation() {
 }
 
 /** From the board list to the tutorial thread, ready to scroll. */
-internal fun MacrobenchmarkScope.openTutorialThread(profile: FutachaProfile) {
-    val device = device
+internal fun MacrobenchmarkScope.openTutorialThread(profile: FutachaProfile) = openTutorialThread(device, profile)
+
+/** The same, on a plain [UiDevice] (the smoke journeys of 12-1 have no benchmark scope). */
+internal fun openTutorialThread(device: UiDevice, profile: FutachaProfile) {
     dismissTransientDialogs(device)
     normalizeToBoardRoot(device, profile)
     clickText(device, "チュートリアル＠ふたちゃ")
@@ -170,6 +174,63 @@ internal fun MacrobenchmarkScope.scrollLargeThread() {
     repeat(2) { flingThread(device, down = false) }
 }
 
+/**
+ * The post numbers on screen (audit D08). The large thread gives every repeated reply a new number, so the set
+ * changes whenever the list really moved. Read only after the last fling has settled: it draws no frames.
+ *
+ * The numbers come from one dump of the window hierarchy, not from UiObject2 reads: in Futacha and としあき(仮) the
+ * list keeps recycling nodes for a while after the fling (thumbnails arrive), so node-by-node reads went stale
+ * every time. A dump is one snapshot and never throws for a recycled node.
+ */
+internal fun MacrobenchmarkScope.visiblePostNumbers(): Set<Long> {
+    // Futacha and としあき(仮) show their toolbars (what openTutorialThread waits for) before the first post is laid out.
+    device.wait(Until.hasObject(By.pkg(TARGET_PACKAGE).textContains("No.")), POST_NUMBER_WAIT_MS)
+    val dump = ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) }.toString(Charsets.UTF_8.name())
+    return POST_NUMBER.findAll(dump).map { it.groupValues[1].toLong() }.toSet()
+}
+
+private const val POST_NUMBER_WAIT_MS = 5_000L
+
+/** Fails the iteration when the flings left the same posts on screen, so a run that never scrolled is not kept. */
+internal fun checkThreadScrolled(before: Set<Long>, after: Set<Long>, profile: FutachaProfile) {
+    check(before.isNotEmpty()) { "${profile.name}: no post number visible before scrolling" }
+    check(after.isNotEmpty() && after != before) {
+        "${profile.name}: the thread did not scroll (before=${before.sorted()}, after=${after.sorted()})"
+    }
+    // Six flings down and two up end well past the first screen of a 1,200-post thread.
+    check(after.max() > before.max()) {
+        "${profile.name}: the thread ended above where it started (before=${before.sorted()}, after=${after.sorted()})"
+    }
+}
+
+private val POST_NUMBER = Regex("""No\.\s*(\d+)""")
+
+/**
+ * The part every mode shares (audit D09): from the board list, open the tutorial thread, scroll it once and come
+ * back to the board list. [runCriticalNavigation] differs per mode (Futaber also visits the image list and まとめ
+ * カタログ), so it compares builds of one mode; this journey compares modes with each other.
+ */
+internal fun MacrobenchmarkScope.runCommonThreadRoundTrip(profile: FutachaProfile) =
+    runCommonThreadRoundTrip(device, profile)
+
+internal fun runCommonThreadRoundTrip(device: UiDevice, profile: FutachaProfile) {
+    openTutorialThread(device, profile)
+    scrollThread(device)
+    device.pressBack()
+    if (profile == FutachaProfile.FUTABER) {
+        // Futaber's thread returns to its catalog; the drawer is the board list.
+        waitFor(device, By.desc("カタログを更新"), "ふたばー風カタログへの復帰")
+    }
+    if (profile == FutachaProfile.TOSHIAKI_COMPAT) {
+        // としあき(仮)'s catalog also has the drawer button and no back button, so normalizeToBoardRoot would take it
+        // for the board list: step back from the catalog first, as runToshiakiCompatNavigation does.
+        waitFor(device, By.textContains("チュートリアル＠ふたちゃ"), "としあき(仮)カタログへの復帰")
+        device.pressBack()
+        waitFor(device, By.desc("ドロワー"), "としあき(仮)板一覧への復帰")
+    }
+    normalizeToBoardRoot(device, profile)
+}
+
 private fun flingThread(device: UiDevice, down: Boolean) {
     val x = device.displayWidth / 2
     val low = device.displayHeight * 4 / 5
@@ -189,7 +250,7 @@ private fun scrollThread(device: UiDevice) {
     device.waitForIdle()
 }
 
-private fun launchTarget(device: UiDevice) {
+internal fun launchTarget(device: UiDevice) {
     // MainActivity is not exported (L153): start it as the launcher does, through the enabled launcher alias.
     // A package-restricted implicit start requires DEFAULT matching, whereas a
     // launcher filter has LAUNCHER. Resolve the enabled alias and start that
@@ -207,7 +268,7 @@ private fun launchTarget(device: UiDevice) {
     device.waitForIdle()
 }
 
-private fun dismissTransientDialogs(device: UiDevice) {
+internal fun dismissTransientDialogs(device: UiDevice) {
     repeat(4) {
         if (device.hasObject(By.text("更新履歴")) && device.hasObject(By.desc("戻る"))) {
             device.findObject(By.desc("戻る")).click()
@@ -222,7 +283,7 @@ private fun dismissTransientDialogs(device: UiDevice) {
     }
 }
 
-private fun waitForProfileRoot(device: UiDevice, profile: FutachaProfile) {
+internal fun waitForProfileRoot(device: UiDevice, profile: FutachaProfile) {
     val selector = when (profile) {
         FutachaProfile.FUTACHA -> By.desc("履歴を開く")
         FutachaProfile.TOSHIAKI_COMPAT -> By.desc("ドロワー")
@@ -244,7 +305,7 @@ private fun waitForProfileRoot(device: UiDevice, profile: FutachaProfile) {
     error("Timed out waiting for ${profile.name} root")
 }
 
-private fun normalizeToBoardRoot(device: UiDevice, profile: FutachaProfile) {
+internal fun normalizeToBoardRoot(device: UiDevice, profile: FutachaProfile) {
     if (profile == FutachaProfile.FUTABER) {
         // The catalog remembers its board. Open the drawer explicitly rather
         // than treating the catalog's board title as a board-list row.
@@ -288,18 +349,32 @@ private fun normalizeToBoardRoot(device: UiDevice, profile: FutachaProfile) {
     )
 }
 
-private fun visibleSemantics(device: UiDevice): List<String> =
+// Only for messages and records. A screen that is still settling (a thread whose offline load turns into the error
+// view right after its toolbar appeared) drops nodes between findObjects and getText: read the tree again once the
+// UI is idle instead of failing the journey on its diagnostic line (12-final).
+internal fun visibleSemantics(device: UiDevice): List<String> {
+    repeat(4) {
+        try {
+            return readVisibleSemantics(device)
+        } catch (_: StaleObjectException) {
+            device.waitForIdle()
+        }
+    }
+    return readVisibleSemantics(device)
+}
+
+private fun readVisibleSemantics(device: UiDevice): List<String> =
     device.findObjects(By.pkg(TARGET_PACKAGE))
         .flatMap { node -> listOfNotNull(node.text, node.contentDescription) }
         .filter(String::isNotBlank)
         .distinct()
         .take(30)
 
-private fun clickText(device: UiDevice, text: String) {
+internal fun clickText(device: UiDevice, text: String) {
     click(device, By.text(text), text)
 }
 
-private fun click(device: UiDevice, selector: androidx.test.uiautomator.BySelector, label: String) {
+internal fun click(device: UiDevice, selector: androidx.test.uiautomator.BySelector, label: String) {
     repeat(3) { attempt ->
         try {
             waitFor(device, selector, label).click()
@@ -314,7 +389,7 @@ private fun click(device: UiDevice, selector: androidx.test.uiautomator.BySelect
     }
 }
 
-private fun waitFor(
+internal fun waitFor(
     device: UiDevice,
     selector: androidx.test.uiautomator.BySelector,
     label: String

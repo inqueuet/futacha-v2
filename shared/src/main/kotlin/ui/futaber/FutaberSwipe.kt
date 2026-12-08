@@ -39,6 +39,7 @@ internal fun futaberSwipeIsVertical(dx: Float, dy: Float, slopPx: Float): Boolea
  * Watches the drags of what it is put on without taking them: taps, long presses and the list's vertical scroll work
  * as before. Only a swipe that [futaberSwipeDecision] accepts is taken (and the rest of that touch with it).
  */
+@Suppress("ModifierFactoryExtensionFunction") // Remembers gesture state; a Modifier.Node rewrite is a Phase 12 candidate.
 @Composable
 internal fun rememberFutaberSwipeModifier(enabled: Boolean, onSwipe: (FutaberSwipe) -> Unit): Modifier {
     if (!enabled) return Modifier

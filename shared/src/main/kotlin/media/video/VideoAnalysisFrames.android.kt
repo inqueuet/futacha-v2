@@ -155,7 +155,7 @@ private suspend fun decodeAndroidAnalysisFrames(
             check(delivered) { "デコーダーから解析用画像を読み取れません" }
         }
     } finally {
-        try { codec?.let { if (started) runCatching { it.stop() }; it.release() } }
+        try { codec?.let { if (started) { val _ = runCatching { it.stop() } }; it.release() } }
         finally { extractor.release() }
     }
 }

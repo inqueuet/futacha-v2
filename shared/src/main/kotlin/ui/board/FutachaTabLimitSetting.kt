@@ -11,7 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,10 +40,10 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun FutachaTabLimitSetting(features: FutachaSharedFeatures) {
     val store = features.store
-    val tabs by store.tabs.collectAsState(emptyList())
-    val boards by store.boards.collectAsState(emptyList())
-    val workspace by store.workspace.collectAsState(CompatWorkspaceRecord())
-    val views by store.tabViews.collectAsState(emptyList())
+    val tabs by store.tabs.collectAsStateWithLifecycle(emptyList())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
+    val workspace by store.workspace.collectAsStateWithLifecycle(CompatWorkspaceRecord())
+    val views by store.tabViews.collectAsStateWithLifecycle(emptyList())
     val stored = features.rawValue(COMPAT_SHARED_TAB_LIMIT_KEY)
     val current = compatSharedTabLimit(stored?.let { mapOf(COMPAT_SHARED_TAB_LIMIT_KEY to it) }.orEmpty())
     var text by remember { mutableStateOf(current.toString()) }

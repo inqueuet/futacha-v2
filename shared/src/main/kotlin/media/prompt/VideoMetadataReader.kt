@@ -291,8 +291,8 @@ internal class VideoMetadataReader(private val maxMetadataBytes: Int = MAX_METAD
                             if (child.id == 0x53abL) target = value else position = value
                         }
                     }
-                    if (target in setOf(TAGS, SEEK_HEAD) && position != null) {
-                        val offset = position!!
+                    val offset = position
+                    if (target in setOf(TAGS, SEEK_HEAD) && offset != null) {
                         if (offset < 0 || offset >= segment.end - segment.data) throw InvalidMetadata()
                         val pointed = ebmlElement(segment.data + offset, segment.end, depth + 1)
                         if (pointed.id != target) throw InvalidMetadata()

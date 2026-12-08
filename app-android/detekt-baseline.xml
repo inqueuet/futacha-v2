@@ -1,0 +1,29 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>EmptyElseBlock:SavedHtmlViewerActivity.kt:SavedHtmlViewerActivity$if (it is kotlinx.coroutines.CancellationException) throw it</ID>
+    <ID>SwallowedException:ArchiveReportWorker.kt:ArchiveReportWorker$error: Exception</ID>
+    <ID>SwallowedException:HistoryRefreshWorker.kt:HistoryRefreshWorker$e: HistoryRefreshCommitRejectedException</ID>
+    <ID>SwallowedException:HistoryRefreshWorker.kt:HistoryRefreshWorker$e: TimeoutCancellationException</ID>
+    <ID>TooGenericExceptionCaught:AndroidModeSwitchCoordinator.kt:AndroidModeSwitchCoordinator$error: Throwable</ID>
+    <ID>TooGenericExceptionCaught:AndroidModeSwitchCoordinator.kt:AndroidModeSwitchCoordinator$failure: Throwable</ID>
+    <ID>TooGenericExceptionCaught:AndroidModeSwitchCoordinator.kt:AndroidModeSwitchCoordinator$rollbackFailure: Throwable</ID>
+    <ID>TooGenericExceptionCaught:ArchiveReportWorker.kt:ArchiveReportWorker$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:BenchmarkFixtureReceiver.kt:BenchmarkFixtureReceiver$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:ExternalIntentActivity.kt:ExternalIntentActivity$error: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:FutachaApplication.kt:FutachaApplication$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:FutachaApplication.kt:FutachaApplication$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:HistoryRefreshRunGate.kt:BackgroundRunCoverage$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:HistoryRefreshWorker.kt:HistoryRefreshWorker$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:HistoryRefreshWorker.kt:HistoryRefreshWorker$t: Exception</ID>
+    <ID>TooGenericExceptionCaught:MainActivity.kt:MainActivity$failure: Exception</ID>
+    <ID>TooGenericExceptionCaught:MainActivity.kt:MainActivity$failure: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:MainActivity.kt:MainActivity$failure: Throwable</ID>
+    <ID>TooGenericExceptionCaught:SafeTextClassification.kt:SafeTextClassification$failure: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:StorageMaintenanceWorker.kt:StorageMaintenanceWorker.Companion$error: Throwable</ID>
+    <ID>TooGenericExceptionCaught:WatchDataLayerAvailability.kt:WatchDataLayerAvailability$error: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:WatchSyncManager.kt:WatchSyncManager$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:WatchSyncManager.kt:WatchSyncManager$error: Throwable</ID>
+  </CurrentIssues>
+</SmellBaseline>

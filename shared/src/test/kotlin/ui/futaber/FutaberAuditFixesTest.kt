@@ -99,6 +99,8 @@ class FutaberAuditFixesTest {
         assertFalse(futaberCatalogCanReuse(k, k.copy(refreshTick = 1), true, 1_000))
         assertFalse(futaberCatalogCanReuse(k, k.copy(refreshSignal = 1), true, 1_000))
         assertFalse(futaberCatalogCanReuse(k, k.copy(sortMode = CatalogMode.New), true, 1_000))
+        // audit2 S12B-01: 「取得するスレッド数」 changed in the settings fetches again at once.
+        assertFalse(futaberCatalogCanReuse(k.copy(threadCount = 100), k.copy(threadCount = 300), true, 1_000))
         assertFalse(futaberCatalogCanReuse(k, k, true, FUTABER_CATALOG_REUSE_MILLIS))
         assertFalse(futaberCatalogCanReuse(k, k, true, -1))
     }

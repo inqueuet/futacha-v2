@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.Serializable
 
@@ -18,7 +19,9 @@ data class AiAvailability(
     val summaryProviderLabel: String = providerLabel,
     val moderationProviderLabel: String = providerLabel,
     val externalSummary: Boolean = false,
-    val externalModeration: Boolean = false
+    val externalModeration: Boolean = false,
+    /** A device model can be downloaded; only [OnDeviceAiService.downloadModel] starts it (UI-03). */
+    val isModelDownloadable: Boolean = false
 ) {
     val downloadProgress: Float?
         get() {
@@ -71,6 +74,12 @@ interface OnDeviceAiService {
     }
 
     suspend fun getAvailability(): AiAvailability
+    /**
+     * Downloads the missing device models, emitting progress and the final availability last.
+     * Called only from the user's download button (UI-03, owner decision 2026-12-06); nothing
+     * else may start a download. Services without a device model emit nothing.
+     */
+    fun downloadModel(): Flow<AiAvailability> = emptyFlow()
     suspend fun summarizeThread(input: ThreadSummaryInput): Result<ThreadSummary>
     suspend fun classifyPosts(input: PostModerationInput): Result<List<PostModerationResult>>
     suspend fun classifyPosts(input: PostModerationInput, onPartialResult: (List<PostModerationResult>) -> Unit): Result<List<PostModerationResult>> =

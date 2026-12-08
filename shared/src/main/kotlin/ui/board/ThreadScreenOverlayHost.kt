@@ -17,7 +17,6 @@ import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.util.FileSystem
 
 internal data class ThreadScreenOverlayHostBindings(
@@ -69,15 +68,19 @@ internal data class ThreadScreenOverlayHostBindings(
     val onQuoteSelectionDismiss: () -> Unit,
     val onDismissCookieRecoveryGuide: () -> Unit,
     val onOpenCookieManagerFromRecoveryGuide: () -> Unit,
-    val onReplySubmit: () -> Unit
+    val onReplySubmit: () -> Unit,
+    /** B-3 (b): the screen's messages, shown inside the read-aloud sheet too (the sheet covers the screen's own). */
+    val snackbarHostState: androidx.compose.material3.SnackbarHostState? = null
 )
 
 @Composable
 internal fun ThreadScreenOverlayHost(
     bindings: ThreadScreenOverlayHostBindings,
-    httpClient: io.ktor.client.HttpClient? = null,
-    onShowPreviewPost: ((MediaPreviewEntry) -> Unit)? = null
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
+    onShowPreviewPost: ((MediaPreviewEntry) -> Unit)? = null,
+    onMessage: (String) -> Unit = {}
 ) {
+    val copyImage = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(httpClient, onMessage)
     val galleryGridState = rememberLazyGridState()
     var imageSearchUrl by remember { mutableStateOf<String?>(null) }
     var postItemSelection by remember { mutableStateOf<FutachaPostItemSelection?>(null) }
@@ -162,7 +165,8 @@ internal fun ThreadScreenOverlayHost(
             onNavigatePrevious = bindings.uiBindings.mediaPreviewDialogCallbacks.onNavigatePrevious,
             onSave = bindings.uiBindings.mediaPreviewDialogCallbacks.onSave,
             onImageSearch = { imageSearchUrl = it.url },
-            onShowPost = onShowPreviewPost
+            onShowPost = onShowPreviewPost,
+            onCopyImage = copyImage?.let { copy -> { entry: MediaPreviewEntry -> copy(entry.url) } }
         )
     }
 
@@ -212,8 +216,7 @@ internal fun ThreadScreenOverlayHost(
             onRemoveHeader = bindings.uiBindings.ngManagementCallbacks.onRemoveHeader,
             onRemoveWord = bindings.uiBindings.ngManagementCallbacks.onRemoveWord,
             onToggleFiltering = bindings.uiBindings.ngManagementCallbacks.onToggleFiltering,
-            initialInput = bindings.postOverlayState.ngHeaderPrefill,
-            reviewBlockFlow = LocalIosReviewCompliance.current.isEnabled
+            initialInput = bindings.postOverlayState.ngHeaderPrefill
         )
     }
 
@@ -297,6 +300,8 @@ private fun ThreadReplyOverlay(bindings: ThreadScreenOverlayHostBindings) {
                 onPasswordChange = bindings.uiBindings.replyDialogCallbacks.onPasswordChange,
                 selectedImage = bindings.replyDialogState().draft.imageData,
                 onImageSelected = bindings.uiBindings.replyDialogCallbacks.onImageSelected,
+                pendingInput = bindings.replyDialogState().draft.pendingInput,
+                onPendingInputChange = bindings.uiBindings.replyDialogCallbacks.onPendingInputChange,
                 onDismiss = bindings.uiBindings.replyDialogCallbacks.onDismiss,
                 onSubmit = bindings.onReplySubmit,
                 onClear = bindings.uiBindings.replyDialogCallbacks.onClear,
@@ -341,7 +346,8 @@ private fun ThreadReadAloudOverlay(bindings: ThreadScreenOverlayHostBindings) {
             onPlay = bindings.uiBindings.readAloudControlCallbacks.onPlay,
             onPause = bindings.uiBindings.readAloudControlCallbacks.onPause,
             onStop = bindings.uiBindings.readAloudControlCallbacks.onStop,
-            onDismiss = bindings.uiBindings.readAloudControlCallbacks.onDismiss
+            onDismiss = bindings.uiBindings.readAloudControlCallbacks.onDismiss,
+            snackbarHostState = bindings.snackbarHostState
         )
     }
 

@@ -7,8 +7,11 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.service.ThreadSaveStorageOptions
 import com.valoser.futacha.shared.service.buildThreadStorageId
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import com.valoser.futacha.shared.util.Logger
 
 /*
  * L-B12 (M14): when a thread is added to the favourites futaber asks 「画像をダウンロードしますか？」 and keeps the pictures
@@ -37,7 +40,7 @@ internal fun futaberFavoriteHasImages(posts: List<Post>): Boolean = posts.any { 
 
 /** Saves the pictures of the thread for [choice]; a failure is returned, not thrown (a favourite is kept either way). */
 internal suspend fun futaberSaveFavoriteImages(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     fileSystem: FileSystem,
     boardId: String,
     boardName: String,
@@ -64,14 +67,21 @@ internal suspend fun futaberSaveFavoriteImages(
     }
 }
 
-/** Takes the thread's kept pictures away (the favourite was taken off). Nothing there is not a failure. */
-internal suspend fun futaberDeleteFavoriteImages(fileSystem: FileSystem, boardId: String, threadId: String) {
-    val folder = futaberFavoriteImagesFolder(boardId, threadId)
-    try {
-        if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Throwable) {
-        // Left behind; the next removal of the same thread tries again.
+/**
+ * Takes the thread's kept pictures away (the favourite was taken off). Nothing there is not a failure. Runs to the
+ * end even when the caller is cancelled (audit 36: the favourite is already gone, so nothing would try again), and a
+ * failed delete is logged instead of being ignored. Returns false when the folder could not be removed.
+ */
+internal suspend fun futaberDeleteFavoriteImages(fileSystem: FileSystem, boardId: String, threadId: String): Boolean =
+    withContext(NonCancellable) {
+        val folder = futaberFavoriteImagesFolder(boardId, threadId)
+        val failure = try {
+            if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder).exceptionOrNull() else null
+        } catch (failure: Throwable) {
+            failure
+        }
+        if (failure != null) Logger.w(FUTABER_FAVORITE_IMAGES_TAG, "Failed to delete the kept favourite pictures: ${failure.message}")
+        failure == null
     }
-}
+
+private const val FUTABER_FAVORITE_IMAGES_TAG = "FutaberFavoriteImages"

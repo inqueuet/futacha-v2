@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.image
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -63,36 +64,49 @@ private class CompatFixtureUriFetcher(
             options: Options,
             imageLoader: ImageLoader,
         ): Fetcher? {
-            val raw = data.toString()
-            val resourcePath = raw.removePrefix("android.resource://")
-            val resourceParts = resourcePath.split('/')
-            if (resourceParts.size == 3 && resourceParts[0] == options.context.packageName) {
-                val resourceId = options.context.resources.getIdentifier(
-                    resourceParts[2],
-                    resourceParts[1],
-                    resourceParts[0]
-                )
-                if (resourceId != 0) return CompatFixtureUriFetcher(resourceId, options)
-            }
-            return null
+            // Every image URI passes here; only this app's own resource URIs are taken apart (audit 40).
+            if (data.scheme != ANDROID_RESOURCE_SCHEME) return null
+            val (type, name) = compatFixtureResourceTypeAndName(data.toString(), options.context.packageName) ?: return null
+            val resourceId = options.context.resources.getIdentifier(name, type, options.context.packageName)
+            return if (resourceId != 0) CompatFixtureUriFetcher(resourceId, options) else null
         }
     }
 }
 
+private const val ANDROID_RESOURCE_SCHEME = "android.resource"
+
+/**
+ * The type and name of `android.resource://<packageName>/<type>/<name>`, or null for any other address: an address of
+ * another scheme or package is refused before it is split.
+ */
+internal fun compatFixtureResourceTypeAndName(raw: String, packageName: String): Pair<String, String>? {
+    val prefix = "$ANDROID_RESOURCE_SCHEME://$packageName/"
+    if (!raw.startsWith(prefix)) return null
+    val rest = raw.substring(prefix.length)
+    val slash = rest.indexOf('/')
+    if (slash <= 0 || slash == rest.length - 1 || rest.indexOf('/', slash + 1) >= 0) return null
+    return rest.substring(0, slash) to rest.substring(slash + 1)
+}
+
 fun getPlatformDiskCacheDirectory(
-    platformContext: Any?,
+    platformContext: Context?,
     location: CompatibilityCacheLocation = CompatibilityCacheLocation.INTERNAL
 ): String? {
-    val context = platformContext as? Context ?: return null
+    val context = platformContext ?: return null
     val root = resolvePlatformCacheRoot(context, location)
     return File(root, IMAGE_DISK_CACHE_DIR).absolutePath
 }
 
+/**
+ * The free space the compat settings show beside each cache location (the reference app's number). It is shown, not used
+ * to decide whether to write, so it stays the plain free space: allocatable bytes would add other apps' clearable cache.
+ */
+@SuppressLint("UsableSpace")
 fun getPlatformCacheAvailableBytes(
-    platformContext: Any?,
+    platformContext: Context?,
     location: CompatibilityCacheLocation = CompatibilityCacheLocation.INTERNAL
 ): Long? {
-    val context = platformContext as? Context ?: return null
+    val context = platformContext ?: return null
     return runCatching { resolvePlatformCacheRoot(context, location).usableSpace }
         .getOrNull()
         ?.takeIf { it >= 0L }
@@ -114,8 +128,8 @@ private fun resolvePlatformCacheRoot(
     }
 }
 
-fun isPlatformRemovableCacheAvailable(platformContext: Any?): Boolean {
-    val context = platformContext as? Context ?: return false
+fun isPlatformRemovableCacheAvailable(platformContext: Context?): Boolean {
+    val context = platformContext ?: return false
     return getExternalFilesDirsSafely(context)
         .asSequence()
         .filterNotNull()

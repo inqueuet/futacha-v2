@@ -21,16 +21,11 @@ import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -576,13 +571,13 @@ class HistoryRefresherTest {
             stateStore = store,
             repository = repository,
             dispatcher = Dispatchers.Default,
-            httpClient = createArchiveClient(
+            httpClient = (createArchiveClient(
                 """
                     {"results":[
                       {"threadId":"555","server":"may","board":"b","title":"archive candidate","htmlUrl":"https://may.inqueuet.com/b/res/555.htm","thumbUrl":"https://may.inqueuet.com/b/thumb/555s.jpg"}
                     ]}
                 """.trimIndent()
-            ),
+            )),
             maxConcurrency = 1
         )
 
@@ -717,6 +712,38 @@ class HistoryRefresherTest {
         assertEquals(unregistered.copy(boardUrl = "https://img.2chan.net/b"), byThread.getValue("559"))
         assertEquals(untouched.boardUrl, byThread.getValue("560").boardUrl)
         assertEquals(listOf("560"), repository.fetchedThreadIds)
+    }
+
+    @Test
+    fun refresh_skipsOnlyAutoSavesWhenStorageIsLow() = runBlocking {
+        suspend fun run(low: Boolean): Pair<Int, Boolean> {
+            val board = boardSummary()
+            val entry = historyEntry(threadId = "j-storage")
+            val fileSystem = InMemoryFileSystem()
+            val autoSaves = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+            val store = AppStateStore(FakePlatformStateStorage())
+            store.setHistory(listOf(entry))
+            val repository = FakeHistoryBoardRepository().apply {
+                threadPages[board.url to "j-storage"] = textOnlyThreadPage("j-storage")
+            }
+            HistoryRefresher(
+                stateStore = store,
+                repository = repository,
+                dispatcher = Dispatchers.Default,
+                autoSavedThreadRepository = autoSaves,
+                httpClient = createThreadHtmlClient("<html><body>thread html</body></html>"),
+                fileSystem = fileSystem,
+                maxConcurrency = 1,
+                autoSaveMaxConcurrency = 1,
+                maxAutoSavesPerRefresh = 1,
+                isStorageLowForAutoSave = { low }
+            ).refresh(boardsSnapshot = listOf(board), historySnapshot = listOf(entry))
+            return autoSaves.getAllThreads().size to repository.fetchedThreadIds.contains("j-storage")
+        }
+        // Enough space: today's behaviour, the thread is fetched and auto-saved.
+        assertEquals(1 to true, run(low = false))
+        // Low space: the thread is still fetched (history update), but nothing is saved.
+        assertEquals(0 to true, run(low = true))
     }
 
     @Test
@@ -905,27 +932,23 @@ class HistoryRefresherTest {
             // The thread with new replies is fetched only once the continuation holds the only slot.
             onGetThreadFor = { threadId -> if (threadId == repliedId) continuationStarted.await() }
         }
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
-                    when {
-                        continuedId in request.url.toString() -> {
-                            continuationStarted.complete(Unit)
-                            awaitCancellation()
-                        }
-                        "/src/" in request.url.encodedPath || "/thumb/" in request.url.encodedPath ->
-                            respond("", HttpStatusCode.NotFound)
-                        else -> threadHtmlResponse("<html><body>thread html</body></html>")
-                    }
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            when {
+                continuedId in request.url -> {
+                    continuationStarted.complete(Unit)
+                    awaitCancellation()
                 }
+                "/src/" in request.encodedPath || "/thumb/" in request.encodedPath ->
+                    respond("", status = 404)
+                else -> threadHtmlResponse("<html><body>thread html</body></html>")
             }
-        )
+        }
         val refresher = HistoryRefresher(
             stateStore = store,
             repository = repository,
             dispatcher = Dispatchers.Default,
             autoSavedThreadRepository = autoSaves,
-            httpClient = HttpClient(engine),
+            httpClient = fake.http,
             fileSystem = fileSystem,
             maxConcurrency = 2,
             autoSaveMaxConcurrency = 1,
@@ -943,6 +966,57 @@ class HistoryRefresherTest {
         assertTrue(store.history.first().single { it.threadId == repliedId }.hasAutoSave)
         // The cancelled continuation left no generation folder behind.
         assertTrue(fileSystem.listFiles(AUTO_SAVE_DIRECTORY).none { continuedId in it })
+    }
+
+    @Test
+    fun refresh_aSaveCancelledBeforeItsIndexWriteLeavesNoGenerationFolder() = runBlocking {
+        // Gemini 12-07 whole-code audit claimed a stopped worker left the staging folder of a save it cut off; the save
+        // service drops its own output when cancelled before its metadata, and this keeps it so.
+        val board = boardSummary()
+        val threadId = "cut-off"
+        val fileSystem = InMemoryFileSystem()
+        val autoSaves = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+        val entry = historyEntry(threadId = threadId)
+        val store = AppStateStore(FakePlatformStateStorage())
+        store.setHistory(listOf(entry))
+        val mediaStarted = CompletableDeferred<Unit>()
+        val repository = FakeHistoryBoardRepository().apply {
+            threadPages[board.url to threadId] = threadPage(
+                threadId = threadId,
+                boardTitle = "board",
+                titleLine = "title",
+                thumbnailUrl = "https://may.2chan.net/b/thumb/${threadId}s.jpg",
+                replyCount = 1
+            )
+        }
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            when {
+                "/src/" in request.encodedPath || "/thumb/" in request.encodedPath -> {
+                    mediaStarted.complete(Unit)
+                    awaitCancellation()
+                }
+                else -> threadHtmlResponse("<html><body>thread html</body></html>")
+            }
+        }
+        val refresher = HistoryRefresher(
+            stateStore = store,
+            repository = repository,
+            dispatcher = Dispatchers.Default,
+            autoSavedThreadRepository = autoSaves,
+            httpClient = fake.http,
+            fileSystem = fileSystem,
+            maxConcurrency = 1,
+            autoSaveMaxConcurrency = 1,
+            maxAutoSavesPerRefresh = 1
+        )
+
+        val run = launch { refresher.refresh(boardsSnapshot = listOf(board), historySnapshot = listOf(entry)) }
+        withTimeout(30_000L) { mediaStarted.await() }
+        assertTrue(fileSystem.listFiles(AUTO_SAVE_DIRECTORY).any { threadId in it }, "the save had started writing")
+        run.cancelAndJoin()
+
+        assertTrue(autoSaves.getAllThreads().none { it.threadId == threadId })
+        assertTrue(fileSystem.listFiles(AUTO_SAVE_DIRECTORY).none { threadId in it })
     }
 
     @Test
@@ -1288,10 +1362,8 @@ private class FakeHistoryBoardRepository : BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? = null
 
     override suspend fun createThread(
@@ -1301,10 +1373,8 @@ private class FakeHistoryBoardRepository : BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? = null
 
     override fun close() = Unit
@@ -1318,73 +1388,44 @@ private class FakeHistoryBoardRepository : BoardRepository {
 
 private fun createArchiveClient(
     responseBody: String
-): HttpClient {
-    val engine = MockEngine(
-        MockEngineConfig().apply {
-            addHandler { archiveJsonResponse(responseBody) }
-        }
-    )
-    return HttpClient(engine)
-}
+): FutachaHttp = FakeHttp(HttpStack.OkHttp) { archiveJsonResponse(responseBody) }.http
 
 private fun createThreadHtmlClient(
     responseBody: String
-): HttpClient {
-    val engine = MockEngine(
-        MockEngineConfig().apply {
-            addHandler { threadHtmlResponse(responseBody) }
-        }
-    )
-    return HttpClient(engine)
-}
+): FutachaHttp = FakeHttp(HttpStack.OkHttp) { threadHtmlResponse(responseBody) }.http
 
 /** Thread HTML is served; every image and thumbnail answers 404. */
-private fun createMissingMediaClient(): HttpClient {
-    val engine = MockEngine(
-        MockEngineConfig().apply {
-            addHandler { request ->
-                if ("/src/" in request.url.encodedPath || "/thumb/" in request.url.encodedPath) {
-                    respond("", HttpStatusCode.NotFound)
-                } else {
-                    threadHtmlResponse("<html><body>thread html</body></html>")
-                }
-            }
-        }
-    )
-    return HttpClient(engine)
-}
+private fun createMissingMediaClient(): FutachaHttp = FakeHttp(HttpStack.OkHttp) { request ->
+    if ("/src/" in request.encodedPath || "/thumb/" in request.encodedPath) {
+        respond("", status = 404)
+    } else {
+        threadHtmlResponse("<html><body>thread html</body></html>")
+    }
+}.http
 
 private fun createFailingArchiveClient(
     message: String
-): HttpClient {
-    val engine = MockEngine(
-        MockEngineConfig().apply {
-            addHandler { throw IllegalStateException(message) }
-        }
+): FutachaHttp = FakeHttp(HttpStack.OkHttp) { fail(java.io.IOException(message)) }.http
+
+private fun FakeHttpScope.archiveJsonResponse(
+    body: String
+): FakeResponse = respond(
+    body,
+    status = 200,
+    headers = mapOf("Content-Type" to "application/json")
+)
+
+private fun FakeHttpScope.threadHtmlResponse(
+    body: String
+): FakeResponse = respond(
+    body,
+    status = 200,
+    headers = mapOf(
+        "Content-Type" to "text/html; charset=UTF-8",
+        "Content-Length" to body.encodeToByteArray().size.toString()
     )
-    return HttpClient(engine)
-}
-
-private fun MockRequestHandleScope.archiveJsonResponse(
-    body: String
-): HttpResponseData = respond(
-    content = body,
-    status = HttpStatusCode.OK,
-    headers = Headers.build {
-        append(HttpHeaders.ContentType, "application/json")
-    }
 )
 
-private fun MockRequestHandleScope.threadHtmlResponse(
-    body: String
-): HttpResponseData = respond(
-    content = body,
-    status = HttpStatusCode.OK,
-    headers = Headers.build {
-        append(HttpHeaders.ContentType, "text/html; charset=UTF-8")
-        append(HttpHeaders.ContentLength, body.encodeToByteArray().size.toString())
-    }
-)
 
 private fun boardSummary(): BoardSummary {
     return boardSummary(

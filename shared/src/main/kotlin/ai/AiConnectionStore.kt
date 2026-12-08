@@ -258,9 +258,10 @@ class AiConnectionStore internal constructor(
             }
             try {
                 return@withLock requestQueue.execute(tokens, if (moderation) usage else null,
-                    localLimitsOnly = true, retryRateLimits = false) {
+                    localLimitsOnly = true, retryRateLimits = false, attemptKeyId = selected.id.takeIf { moderation }) {
                     if (!isCurrent(revision)) throw kotlinx.coroutines.CancellationException("AI connection changed")
-                    usage.keyAttempt(selected.id, tokens)
+                    // A moderation request's key attempt was recorded by the queue with the overall one.
+                    if (!moderation) usage.keyAttempt(selected.id, tokens)
                     request(selected.id, selected.key)
                 }
             } catch (failure: OpenAiFailure) {
@@ -284,10 +285,9 @@ class AiConnectionStore internal constructor(
      * unrelated settings changed during the request; a deleted/replaced key is ignored.
      */
     internal suspend fun recordResponse(credentialId: String, moderation: Boolean, status: Int,
-        headers: io.ktor.http.Headers, permanentQuota: Boolean) = mutex.withLock {
+        headers: com.valoser.futacha.shared.network.web.Headers, permanentQuota: Boolean) = mutex.withLock {
         if (stored.apiKeys.none { it.id == credentialId }) return@withLock
-        if (moderation) usage.response(status, headers, permanentQuota)
-        usage.keyResponse(credentialId, status, headers, permanentQuota)
+        usage.responses(credentialId, moderation, status, headers, permanentQuota)
     }
 
     /**

@@ -113,7 +113,6 @@ internal data class ThreadScreenAggregateUiInputs(
 
 internal data class ThreadScreenControllerInteractionRuntimeInputs(
     val coroutineScope: CoroutineScope,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val lazyListState: LazyListState,
     val drawerState: DrawerState,
     val replyDialogBinding: ThreadReplyDialogStateBinding,
@@ -162,7 +161,6 @@ internal fun buildThreadScreenControllerInteractionInputs(
 ): ThreadScreenControllerInteractionInputs {
     return ThreadScreenControllerInteractionInputs(
         isRefreshing = inputs.currentIsRefreshing,
-        analyticsContext = inputs.analyticsContext,
         onOpenReplyDialog = {
             inputs.replyDialogBinding.setState(
                 openThreadReplyDialog(
@@ -493,7 +491,6 @@ internal fun buildThreadScreenInteractionUiAggregateBundle(
         setPreviewState = mediaInputs.setPreviewState,
         currentEntries = mediaInputs.currentMediaEntries,
         ensureMediaPreviewCollection = mediaInputs.ensureMediaPreviewCollection,
-        analyticsContext = controllerActionInputs.actionDependencies.analyticsContext
     )
     val controllerBindings = buildThreadScreenControllerBindingsBundle(
         actionInputs = controllerActionInputs,
@@ -579,7 +576,6 @@ internal data class ThreadScreenOverlayStateBindings(
 
 internal data class ThreadScreenInteractionUiWiringInputs(
     val coroutineScope: CoroutineScope,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val lazyListState: LazyListState,
     val drawerState: DrawerState,
     val snackbarHostState: SnackbarHostState,
@@ -668,7 +664,6 @@ internal fun buildThreadScreenInteractionUiWiring(
             ),
             controllerInteractionRuntimeInputs = ThreadScreenControllerInteractionRuntimeInputs(
                 coroutineScope = inputs.coroutineScope,
-                analyticsContext = inputs.analyticsContext,
                 lazyListState = inputs.lazyListState,
                 drawerState = inputs.drawerState,
                 replyDialogBinding = inputs.replyDialogBinding,

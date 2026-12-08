@@ -3,15 +3,11 @@ package com.valoser.futacha.shared.ui.compat
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsBytes
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.isSuccess
+import com.valoser.futacha.shared.network.http.readBytesCapped
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -283,29 +279,27 @@ class CompatThreadFetchTest {
             </body></html>
         """.trimIndent()
         val imageBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    when (request.url.encodedPath) {
-                        "/b/res/123.htm" -> respond(html, HttpStatusCode.OK, headersOf("Content-Type", "text/html"))
-                        "/b/thumb/123s.jpg" -> respond(imageBytes, HttpStatusCode.OK, headersOf("Content-Type", "image/jpeg"))
-                        else -> respond("not found", HttpStatusCode.NotFound, headersOf())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    when (request.encodedPath) {
+                        "/b/res/123.htm" -> respond(html, 200, mapOf("Content-Type" to "text/html"))
+                        "/b/thumb/123s.jpg" -> respond(imageBytes, 200, mapOf("Content-Type" to "image/jpeg"))
+                        else -> respond("not found", 404, emptyMap())
                     }
-                }
-            }
         }
 
         try {
             val result = loadCompatThreadWithFallback(source, true, cache) { url ->
-                val response = client.get(url)
-                check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
-                ThreadHtmlParserCore.parseThread(response.bodyAsText(), url)
+                val text = client.http.get(url) { response ->
+                    check(response.isSuccess) { "HTTP ${response.status}" }
+                    response.readBytesCapped(Long.MAX_VALUE).decodeToString()
+                }
+                ThreadHtmlParserCore.parseThread(text, url)
             }
             val fetched = result.getOrThrow()
             assertEquals(CompatThreadFetchSource.CACHE, fetched.source)
             assertEquals("保存済み本文", fetched.page.posts.single().messageHtml)
             assertEquals("https://cache.example/b/src/123.jpg", fetched.page.posts.single().imageUrl)
-            assertEquals(imageBytes.toList(), client.get("https://cache.example/b/thumb/123s.jpg").bodyAsBytes().toList())
+            assertEquals(imageBytes.toList(), client.http.get("https://cache.example/b/thumb/123s.jpg") { it.readBytesCapped(Long.MAX_VALUE) }.toList())
         } finally {
             client.close()
         }

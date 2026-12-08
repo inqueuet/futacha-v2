@@ -518,7 +518,6 @@ fun FutaberTheme(
     val bottomColor = statusOverride.bottomColor ?: colors.bar
     ApplyFutaberNavigationBar(bottomColor, darkIcons = bottomColor.luminance() > 0.5f, statusColor = statusColor)
     // iPhone: the home-indicator strip belongs to the host view; it takes the bottom bar's colour.
-    ApplyFutaberHostBackground(bottomColor)
     CompositionLocalProvider(LocalFutaberColors provides colors, LocalFutaberCustomFont provides fontFamily,
         LocalFutaberStatusBarOverride provides statusOverride,
         com.valoser.futacha.shared.ui.board.LocalBugReportThemeName provides mode.label) {

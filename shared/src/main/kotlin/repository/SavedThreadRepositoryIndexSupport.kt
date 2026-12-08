@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlin.time.Clock
+import com.valoser.futacha.shared.state.room.savedthread.RoomSavedThreadIndex
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -78,6 +79,26 @@ private suspend fun SavedThreadRepository.readCachedSavedThreadIndexUnlocked(): 
 }
 
 internal suspend fun SavedThreadRepository.readSavedThreadIndexUnlocked(): SavedThreadIndex {
+    roomIndex?.let { return readRoomSavedThreadIndexUnlocked(it) }
+    return readSavedThreadIndexFromFilesUnlocked()
+}
+
+/**
+ * 12-S2 (design part 2, 4-2): the index on the auto-save index tables, repaired as index.json's reader repairs what it
+ * reads ([sanitizeAndRepairSavedThreadIndexUnlocked]); the repaired copy is kept while the tables' copy is the same.
+ */
+private suspend fun SavedThreadRepository.readRoomSavedThreadIndexUnlocked(room: RoomSavedThreadIndex): SavedThreadIndex {
+    val revision = SavedThreadIndexRevisionRegistry.current(storageLockKey(indexRelativePath))
+    val raw = room.read(revision) { Clock.System.now().toEpochMilliseconds() }
+    if (raw === roomIndexReadRaw) roomIndexReadRepaired?.let { return it }
+    val repaired = sanitizeAndRepairSavedThreadIndexUnlocked(raw)
+    roomIndexReadRaw = raw
+    roomIndexReadRepaired = repaired
+    return repaired
+}
+
+/** index.json (or its backup) as today's reader returns it. */
+internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked(): SavedThreadIndex {
     readCachedSavedThreadIndexUnlocked()?.let { return it }
     // Read before the file: every writer advances it under the same index lock.
     val revision = SavedThreadIndexRevisionRegistry.current(storageLockKey(indexRelativePath))
@@ -334,6 +355,10 @@ internal suspend fun SavedThreadRepository.saveSavedThreadIndexUnlocked(
             }
         }
     }
+    roomIndex?.let { room ->
+        writeRoomSavedThreadIndexUnlocked(room, index)
+        return
+    }
     val nowMillis = Clock.System.now().toEpochMilliseconds()
     // Location-API (SAF / bookmark) writes are not atomic, so the backup written
     // first is what survives a torn primary: keep writing both there.
@@ -378,6 +403,28 @@ internal suspend fun SavedThreadRepository.saveSavedThreadIndexUnlocked(
             primarySize = writtenSize,
             persistedVerified = true
         )
+    }
+}
+
+/**
+ * 12-S2 (design part 2, 4-2 and 4-3): [index] - already within the limits, counted as index.json counts them - written
+ * to the tables in one transaction, which first runs [SavedThreadRepository.pendingIndexTransactionCheck]. Every
+ * instance's copy of the index is made stale, as a write of index.json does.
+ */
+private suspend fun SavedThreadRepository.writeRoomSavedThreadIndexUnlocked(room: RoomSavedThreadIndex, index: SavedThreadIndex) {
+    val key = storageLockKey(indexRelativePath)
+    val check = pendingIndexTransactionCheck ?: {}
+    var written = false
+    try {
+        room.write(index, SavedThreadIndexRevisionRegistry.current(key), check)
+        written = true
+    } finally {
+        val revision = withContext(NonCancellable) { SavedThreadIndexRevisionRegistry.advance(key) }
+        if (written) room.markWritten(revision) else room.forget()
+        // As index.json's writer keeps what it wrote: the index written is the index read next, not repaired again.
+        val kept = if (written) room.current?.takeIf { it === index } else null
+        roomIndexReadRaw = kept
+        roomIndexReadRepaired = kept
     }
 }
 

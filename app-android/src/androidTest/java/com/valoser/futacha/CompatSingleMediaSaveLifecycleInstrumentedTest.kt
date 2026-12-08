@@ -2,6 +2,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,7 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.ui.compat.CompatibilityApp
@@ -23,9 +25,6 @@ import com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder
 import com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -37,8 +36,8 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val db = "audit_m28_save.db"
     private lateinit var store: AndroidCompatibilityStore
-    private lateinit var client: HttpClient
-    private lateinit var previewClient: HttpClient
+    private lateinit var client: FakeHttp
+    private lateinit var previewClient: FakeHttp
     private lateinit var loader: ImageLoader
     private lateinit var folder: File
     private lateinit var bytes: ByteArray
@@ -62,18 +61,18 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
                 eraseColor(android.graphics.Color.BLUE); compress(Bitmap.CompressFormat.JPEG, 85, out); recycle()
             }
         }.toByteArray()
-        previewClient = HttpClient(MockEngine { respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg")) })
+        previewClient = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/jpeg")) }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { previewClient.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { previewClient.okHttpClient!!.asNetworkClient() }))
         }.build()
-        client = HttpClient(MockEngine { request ->
+        client = FakeHttp(HttpStack.OkHttp) { request ->
             started.complete(Unit)
             try { release.await() } catch (error: CancellationException) { cancelled.complete(Unit); throw error }
-            if (fail) respond("local failure", HttpStatusCode.InternalServerError)
-            else if (request.url.encodedPath.endsWith(".htm")) respond("<html><body><blockquote>local post</blockquote></body></html>",
-                headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
-            else respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg"))
-        })
+            if (fail) respond("local failure", status = 500)
+            else if (request.encodedPath.endsWith(".htm")) respond("<html><body><blockquote>local post</blockquote></body></html>",
+                headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+            else respond(bytes, headers = mapOf("Content-Type" to "image/jpeg"))
+        }
         runBlocking {
             store.initialize()
             store.upsertBoard(CompatBoard(boardKey, "board", boardUrl, boardUrl, 0))
@@ -114,7 +113,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
         }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
             LocalFutachaAppLockHolder provides appLock, LocalFutachaAppUnlocked provides unlocked.value) {
-            CompatibilityApp(store, repository = null, httpClient = client, fileSystem = createFileSystem(rule.activity),
+            CompatibilityApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
                 imageLoader = loader, catalogImageLoader = loader, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithText("text only post", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -129,7 +128,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
     @Test fun aThreadSaveShowsItsProgressAgainWhenTheThreadComesBack() {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
             LocalFutachaAppLockHolder provides appLock, LocalFutachaAppUnlocked provides unlocked.value) {
-            CompatibilityApp(store, repository = null, httpClient = client, fileSystem = createFileSystem(rule.activity),
+            CompatibilityApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
                 imageLoader = loader, catalogImageLoader = loader, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription("No.1の画像").fetchSemanticsNodes().isNotEmpty() }
@@ -162,7 +161,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
         fail = failure
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
             LocalFutachaAppLockHolder provides appLock, LocalFutachaAppUnlocked provides unlocked.value) {
-            CompatibilityApp(store, repository = null, httpClient = client, fileSystem = createFileSystem(rule.activity),
+            CompatibilityApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
                 imageLoader = loader, catalogImageLoader = loader, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription("No.1の画像").fetchSemanticsNodes().isNotEmpty() }
@@ -172,12 +171,19 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
             rule.onNodeWithText(pageFormat).performClick()
         } else if (viewer) {
             rule.onNodeWithContentDescription("No.1の画像").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("保存する").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithContentDescription("保存する").performClick()
         } else if (gallery) {
             rule.onNodeWithContentDescription("画像一覧").performClick()
             rule.onNodeWithTag("compat-gallery-item-1").performTouchInput { longClick() }
         } else rule.onNodeWithContentDescription("No.1の画像").performTouchInput { longClick() }
         if (pageFormat == null && !viewer) rule.onNodeWithText("画像を保存する").performClick()
+        if (pageFormat == null && !gallery) {
+            // Since 2eb2491 a thread or viewer image save first asks where to (gallery or file); this test saves into
+            // the folder. The gallery screen's long-press save goes straight on.
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("ファイルに保存").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("ファイルに保存").performClick()
+        }
         rule.waitUntil(10_000) { started.isCompleted }
         if (closeScreen) {
             rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }

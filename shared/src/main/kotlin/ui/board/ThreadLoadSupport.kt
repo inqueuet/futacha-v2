@@ -6,7 +6,6 @@ import com.valoser.futacha.shared.model.EmbeddedHtmlContent
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
-import io.ktor.client.plugins.ResponseException
 
 internal sealed interface ThreadUiState {
     data object Loading : ThreadUiState
@@ -391,12 +390,7 @@ internal fun resolveArchiveThreadFetchOutcome(
 internal fun Throwable.statusCodeOrNull(): Int? {
     var current: Throwable? = this
     while (current != null) {
-        when (current) {
-            is NetworkException -> {
-                current.statusCode?.let { return it }
-            }
-            is ResponseException -> return current.response.status.value
-        }
+        if (current is NetworkException) current.statusCode?.let { return it }
         current = current.cause
     }
     return null

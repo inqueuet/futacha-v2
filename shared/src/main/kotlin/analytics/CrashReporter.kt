@@ -2,7 +2,6 @@ package com.valoser.futacha.shared.analytics
 
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.describeFailureForLog
-import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val CRASH_REPORTER_TAG = "CrashReporter"
 private const val MAX_KEY_LENGTH = 40
@@ -12,28 +11,17 @@ private const val MAX_CRASH_SOURCE_CHARS = 8 * 1024
 private const val MAX_NON_FATAL_KEYS = 16
 
 object CrashReporter {
-    private val collectionEnabled = MutableStateFlow(false)
-
-    fun configure(platformContext: Any?) {
+    // Owner decision 2026-12-08: Crashlytics collects in every mode; there is no switch.
+    fun configure(platformContext: android.content.Context?) {
         runAnalyticsSdkCatching {
             PlatformCrashReporter.configure(platformContext)
-            PlatformCrashReporter.setCrashlyticsCollectionEnabled(collectionEnabled.value)
+            PlatformCrashReporter.setCrashlyticsCollectionEnabled(true)
         }.onFailure {
             Logger.w(CRASH_REPORTER_TAG, "Failed to configure crash reporting: ${describeFailureForLog(it)}")
         }
     }
 
-    fun setCollectionEnabled(enabled: Boolean) {
-        collectionEnabled.value = enabled
-        runAnalyticsSdkCatching {
-            PlatformCrashReporter.setCrashlyticsCollectionEnabled(enabled)
-        }.onFailure {
-            Logger.w(CRASH_REPORTER_TAG, "Failed to update crash reporting state: ${describeFailureForLog(it)}")
-        }
-    }
-
     fun setKey(name: String, value: String) {
-        if (!collectionEnabled.value) return
         val key = sanitizeCrashKey(name)
         val sanitizedValue = sanitizeCrashValue(value)
         if (sanitizedValue.isBlank()) return
@@ -45,7 +33,6 @@ object CrashReporter {
     }
 
     fun log(message: String) {
-        if (!collectionEnabled.value) return
         val sanitized = message.take(MAX_CRASH_SOURCE_CHARS).trim().take(MAX_LOG_LENGTH)
         if (sanitized.isBlank()) return
         runAnalyticsSdkCatching {
@@ -57,7 +44,6 @@ object CrashReporter {
         error: Throwable,
         keys: Map<String, String> = emptyMap()
     ) {
-        if (!collectionEnabled.value) return
         keys.asSequence().take(MAX_NON_FATAL_KEYS).forEach { (key, value) -> setKey(key, value) }
         runAnalyticsSdkCatching {
             PlatformCrashReporter.recordException(

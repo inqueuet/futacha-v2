@@ -18,7 +18,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 
@@ -84,7 +84,7 @@ internal data class CatalogScreenContextHandles(
     val fileSystem: FileSystem?,
     val preferencesState: ScreenPreferencesState,
     val preferencesCallbacks: ScreenPreferencesCallbacks,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val modifier: Modifier
 )
 

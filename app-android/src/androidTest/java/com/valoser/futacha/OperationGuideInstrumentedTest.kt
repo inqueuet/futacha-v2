@@ -40,7 +40,7 @@ class OperationGuideInstrumentedTest {
                     const section = document.getElementById('speech-help');
                     return !!section && section.checked && section.nextElementSibling.offsetHeight > 0 &&
                         document.body.textContent.includes('83MB') &&
-                        document.body.textContent.includes('iOS 16') &&
+                        document.body.textContent.includes('Android 10以降の64bit') &&
                         Array.from(document.querySelectorAll('mark')).some(mark => mark.textContent === 'ずんだもん');
                 })()
             """.trimIndent()) == "true"

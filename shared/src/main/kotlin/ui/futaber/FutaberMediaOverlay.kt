@@ -7,9 +7,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,7 +38,7 @@ import com.valoser.futacha.shared.ui.compat.CompatViewerScreen
 import com.valoser.futacha.shared.ui.compat.CompatViewerReturnPosition
 import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
 import com.valoser.futacha.shared.ui.compat.normalizeCompatThreadSnapshot
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.ui.compat.compatMediaIdentity
 import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -75,17 +76,17 @@ internal fun FutaberMediaOverlay(
     val colors = LocalFutaberColors.current
     val palette = remember(colors) { futaberMediaPalette(colors) }
     val scope = rememberCoroutineScope()
-    val preferences by services.store.preferences.collectAsState(emptyMap())
+    val preferences by services.store.preferences.collectAsStateWithLifecycle(emptyMap())
     // C28: the list and the viewer stay upright while the setting is on.
     ApplyFutaberViewerOrientation(FutaberDisplaySettings.from(preferences).viewerPortraitLock)
-    val ngRules by services.store.ngRules.collectAsState(emptyList<CompatNgRule>())
+    val ngRules by services.store.ngRules.collectAsStateWithLifecycle(emptyList<CompatNgRule>())
     val galleryGridState = galleryState ?: rememberLazyGridState()
     // The picture the viewer showed when its "画像一覧" was pressed: the list shows it (scrolled to it when it is not on screen).
     var galleryFocus by remember { mutableStateOf<Int?>(null) }
     var viewerIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var viewerPostNo by rememberSaveable { mutableStateOf<String?>(null) }
     var toolbarEditorOpen by rememberSaveable { mutableStateOf(false) }
-    var toolbarRevision by rememberSaveable { mutableStateOf(0L) }
+    var toolbarRevision by rememberSaveable { mutableLongStateOf(0L) }
     // Shared settings pages opened from the overflow menus ("viewer", pages they lead to, "help").
     var settingsPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     val tab = remember(board.url, ref) { futaberMediaTab(board, ref, snapshotRevision = 0L) }
@@ -154,19 +155,19 @@ internal fun FutaberMediaOverlay(
                                 CircularProgressIndicator(color = colors.accent)
                             }
                             settingsPath == "help" -> {
-                                PlatformBackHandler(onBack = closeSettings)
+                                BackHandler(onBack = closeSettings)
                                 CompatHelpScreen(onBack = closeSettings)
                             }
                             // L-B11 (M34・C04): the gear opens futaber's 「画像ビューア」 page, 「完了」 at the top left.
                             settingsPath == "viewer" -> {
-                                PlatformBackHandler(onBack = closeSettings)
+                                BackHandler(onBack = closeSettings)
                                 FutaberViewerSettingsStorePage(
                                     services.store, onDone = closeSettings,
                                     onOpenShared = { settingsPaths = settingsPaths + FUTABER_VIEWER_SHARED_PATH }
                                 )
                             }
                             settingsPath != null -> {
-                                PlatformBackHandler(onBack = closeSettings)
+                                BackHandler(onBack = closeSettings)
                                 val appTasks = LocalFutaberAppTasks.current
                                 CompatSettingsScreen(
                                     path = futaberSharedSettingsPath(settingsPath),
@@ -185,14 +186,14 @@ internal fun FutaberMediaOverlay(
                                 )
                             }
                             toolbarEditorOpen -> {
-                                PlatformBackHandler { toolbarEditorOpen = false }
+                                BackHandler { toolbarEditorOpen = false }
                                 CompatToolbarEditorScreen(CompatToolbarSurface.VIEWER, services.store) {
                                     toolbarEditorOpen = false
                                     toolbarRevision += 1
                                 }
                             }
                             viewerIndex != null -> {
-                                PlatformBackHandler { viewerIndex = null }
+                                BackHandler { viewerIndex = null }
                                 FutaberViewerScreen(
                                     mediaPosts = viewerMedia,
                                     initialIndex = viewerIndex ?: 0,

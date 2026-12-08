@@ -10,7 +10,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.ui.FutachaHistoryArchivePreview
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 internal data class ResolvedScreenHistoryCallbacks(
     val onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit,
@@ -87,7 +87,7 @@ internal data class ResolvedScreenServiceDependencies(
     val autoSavedThreadRepository: SavedThreadRepository?,
     val cookieRepository: CookieRepository?,
     val fileSystem: FileSystem?,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val compatibilityStore: CompatibilityStore?
 )
 
@@ -107,7 +107,7 @@ internal val ResolvedScreenServiceDependenciesOwner.cookieRepository: CookieRepo
 internal val ResolvedScreenServiceDependenciesOwner.fileSystem: FileSystem?
     get() = services.fileSystem
 
-internal val ResolvedScreenServiceDependenciesOwner.httpClient: HttpClient?
+internal val ResolvedScreenServiceDependenciesOwner.httpClient: FutachaHttp?
     get() = services.httpClient
 
 internal val ResolvedScreenServiceDependenciesOwner.compatibilityStore: CompatibilityStore?
@@ -261,7 +261,7 @@ internal fun resolveScreenServiceDependencies(
     autoSavedThreadRepository: SavedThreadRepository? = dependencies.autoSavedThreadRepository,
     cookieRepository: CookieRepository? = dependencies.cookieRepository,
     fileSystem: FileSystem? = dependencies.fileSystem,
-    httpClient: HttpClient? = dependencies.httpClient,
+    httpClient: FutachaHttp? = dependencies.httpClient,
     compatibilityStore: CompatibilityStore? = dependencies.compatibilityStore
 ): ResolvedScreenServiceDependencies {
     return ResolvedScreenServiceDependencies(
@@ -281,7 +281,7 @@ internal fun resolveBoardRepositoryScreenDependencies(
     autoSavedThreadRepository: SavedThreadRepository? = dependencies.autoSavedThreadRepository,
     cookieRepository: CookieRepository? = dependencies.cookieRepository,
     fileSystem: FileSystem? = dependencies.fileSystem,
-    httpClient: HttpClient? = dependencies.httpClient,
+    httpClient: FutachaHttp? = dependencies.httpClient,
     compatibilityStore: CompatibilityStore? = dependencies.compatibilityStore
 ): ResolvedBoardRepositoryScreenDependencies {
     return ResolvedBoardRepositoryScreenDependencies(

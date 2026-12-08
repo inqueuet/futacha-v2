@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostAttachment
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.toLocalDateTime
@@ -311,13 +311,13 @@ internal fun aimogePollHtml(
     val sb = StringBuilder("<br><br>アンケート")
     listOfNotNull(status, deadline).takeIf { it.isNotEmpty() }?.let { sb.append("<br>").append(escapeHtml(it.joinToString(" · "))) }
     if (showResults) {
-        val counts = results!!.options.associate { it.optionId to it.voteCount }
+        val counts = results.options.associate { it.optionId to it.voteCount }
         val total = maxOf(0L, results.totalVotes)
         sb.append("<br>").append(if (closed) "最終結果" else "現在の結果")
         for (option in options) {
             val n = maxOf(0L, counts[option.id] ?: 0L)
             val percent = if (total == 0L) 0L else kotlin.math.round(n * 100.0 / total).toLong()
-            val mine = if (state?.selectedOptionId == option.id) "（あなたの回答）" else ""
+            val mine = if (state.selectedOptionId == option.id) "（あなたの回答）" else ""
             sb.append("<br>・").append(escapeHtml(option.label.replace('\n', ' '))).append(mine).append("　${n}件 / ${percent}%")
         }
         sb.append("<br>合計 ${total}件")

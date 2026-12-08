@@ -13,12 +13,12 @@ class FtutterPostBoxesTest {
         val ip = listOf("IP" to "IP:130.62.*(transix.jp)")
         assertEquals(
             listOf("No" to "No.1", "ID" to "IP:130.62.*(transix.jp)", "本文" to "x"),
-            ftutterCopyValues(null, "1", ip, null, "x", legacy = false)
+            ftutterCopyValues(null, "1", ip, null, "x")
         )
         assertEquals(
-            listOf("E-Mail" to "sage", "No" to "No.1", "IP" to "IP:130.62.*(transix.jp)", "ファイル" to "a.jpg", "本文" to "x"),
-            ftutterCopyValues("sage", "1", ip, "a.jpg", "x", legacy = true)
+            listOf("E-Mail" to "sage", "No" to "No.1", "ID" to "IP:130.62.*(transix.jp)", "ファイル" to "a.jpg", "本文" to "x"),
+            ftutterCopyValues("sage", "1", ip, "a.jpg", "x")
         )
-        assertEquals(listOf("No" to "No.1", "本文" to "x"), ftutterCopyValues(null, "1", emptyList(), "", "x", legacy = false))
+        assertEquals(listOf("No" to "No.1", "本文" to "x"), ftutterCopyValues(null, "1", emptyList(), "", "x"))
     }
 }

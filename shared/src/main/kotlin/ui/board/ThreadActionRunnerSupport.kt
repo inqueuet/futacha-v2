@@ -1,8 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.PerformanceTracker
-import com.valoser.futacha.shared.analytics.analyticsThreadActionLabel
 import com.valoser.futacha.shared.network.isInqueuetArchiveUrl
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
@@ -109,7 +106,6 @@ internal fun <T> CoroutineScope.launchManagedThreadAction(
     busyNoticeIntervalMillis: Long,
     successMessage: String,
     failurePrefix: String,
-    analyticsContext: Map<String, String> = emptyMap(),
     callbacks: ThreadActionRuntimeCallbacks<T>,
     successMessageOf: (T) -> String = { successMessage },
     block: suspend () -> ThreadActionRunResult<T>
@@ -121,28 +117,11 @@ internal fun <T> CoroutineScope.launchManagedThreadAction(
         busyNoticeIntervalMillis = busyNoticeIntervalMillis
     )
     if (!launchState.shouldLaunch) {
-        AnalyticsTracker.event(
-            "thread_action_busy",
-            analyticsContext + mapOf(
-                "action" to classifyThreadActionForAnalytics(successMessage, failurePrefix),
-                "action_label" to analyticsThreadActionLabel(
-                    classifyThreadActionForAnalytics(successMessage, failurePrefix)
-                )
-            )
-        )
         launchState.busyMessage?.let(callbacks.onShowMessage)
         return ThreadActionLaunchResult(
             nextLastBusyNoticeAtMillis = launchState.nextLastBusyNoticeAtMillis
         )
     }
-    val analyticsAction = classifyThreadActionForAnalytics(successMessage, failurePrefix)
-    AnalyticsTracker.event(
-        "thread_action_started",
-        analyticsContext + mapOf(
-            "action" to analyticsAction,
-            "action_label" to analyticsThreadActionLabel(analyticsAction)
-        )
-    )
     callbacks.onActionInProgressChanged(true)
     val launchedJob = launch {
         try {
@@ -153,13 +132,7 @@ internal fun <T> CoroutineScope.launchManagedThreadAction(
                 )
             )
             val result = try {
-                PerformanceTracker.measureSuspend(
-                    traceName = "thread_action_$analyticsAction",
-                    attributes = mapOf(
-                        "feature" to "thread_action",
-                        "action" to analyticsAction
-                    )
-                ) {
+                run {
                     block()
                 }
             } catch (error: CancellationException) {
@@ -169,28 +142,11 @@ internal fun <T> CoroutineScope.launchManagedThreadAction(
             }
             when (result) {
                 is ThreadActionRunResult.Success -> {
-                    AnalyticsTracker.event(
-                        "thread_action_result",
-                        analyticsContext + mapOf(
-                            "action" to analyticsAction,
-                            "action_label" to analyticsThreadActionLabel(analyticsAction),
-                            "result" to "success"
-                        )
-                    )
                     callbacks.onInfoLog(buildThreadActionSuccessLogMessage(successMessage))
                     callbacks.onSuccess(result.value)
                     callbacks.onShowMessage(successMessageOf(result.value))
                 }
                 is ThreadActionRunResult.Failure -> {
-                    AnalyticsTracker.event(
-                        "thread_action_result",
-                        analyticsContext + mapOf(
-                            "action" to analyticsAction,
-                            "action_label" to analyticsThreadActionLabel(analyticsAction),
-                            "result" to "failure",
-                            "error_type" to (result.error::class.simpleName ?: "unknown")
-                        )
-                    )
                     callbacks.onErrorLog(
                         buildThreadActionFailureLogMessage(failurePrefix),
                         result.error
@@ -218,19 +174,6 @@ internal fun <T> CoroutineScope.launchManagedThreadAction(
         nextLastBusyNoticeAtMillis = launchState.nextLastBusyNoticeAtMillis,
         launchedJob = launchedJob
     )
-}
-
-private fun classifyThreadActionForAnalytics(successMessage: String, failurePrefix: String): String {
-    val source = "$successMessage $failurePrefix"
-    return when {
-        "返信" in source -> "reply"
-        "本人削除" in source -> "delete_by_user"
-        "DEL" in source || "del" in source.lowercase() -> "deletion_request"
-        "そうだね" in source -> "saidane"
-        "保存" in source -> "save"
-        "更新" in source -> "refresh"
-        else -> "other"
-    }
 }
 
 internal data class ThreadDeleteByUserActionConfig(
@@ -295,10 +238,9 @@ internal data class ThreadReplyActionConfig(
     val subject: String,
     val comment: String,
     val password: String,
-    val imageBytes: ByteArray?,
-    val imageFileName: String?,
-    val textOnly: Boolean,
-    val handwriting: Boolean = false
+    /** The processed attachment (SanitizedAttachment step 5); the repository still gets its bytes (step 6). */
+    val attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+    val textOnly: Boolean
 )
 
 internal fun buildThreadReplyActionConfig(
@@ -315,10 +257,8 @@ internal fun buildThreadReplyActionConfig(
         subject = draft.subject,
         comment = draft.comment,
         password = normalizedPassword,
-        imageBytes = draft.imageData?.bytes,
-        imageFileName = draft.imageData?.fileName,
-        textOnly = draft.imageData == null,
-        handwriting = draft.imageData?.isHandwriting == true
+        attachment = draft.imageData,
+        textOnly = draft.imageData == null
     )
 }
 
@@ -339,10 +279,8 @@ internal fun buildThreadReplyActionCallbacks(
                 subject = config.subject,
                 comment = config.comment,
                 password = config.password,
-                imageFile = config.imageBytes,
-                imageFileName = config.imageFileName,
-                textOnly = config.textOnly,
-                handwriting = config.handwriting
+                attachment = config.attachment,
+                textOnly = config.textOnly
             )
         }
     )

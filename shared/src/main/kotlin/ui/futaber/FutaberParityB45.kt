@@ -13,6 +13,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -55,13 +56,13 @@ import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
 import com.valoser.futacha.shared.ui.compat.rememberCompatExternalWatcher
 import com.valoser.futacha.shared.ui.exportAllFutachaHistoryArchive
 import com.valoser.futacha.shared.ui.exportSelectedFutachaHistoryArchive
+import com.valoser.futacha.shared.ui.FutachaHistoryImportPick
 import com.valoser.futacha.shared.ui.importLatestFutachaHistoryArchive
 import com.valoser.futacha.shared.ui.isMockBoard
 import com.valoser.futacha.shared.ui.loadLatestFutachaHistoryArchivePreview
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.isAndroid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -172,7 +173,7 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
         dialog = FutaberHistoryDialog.Import(HistoryImportSelectionState.Loading)
         importPreviewLoad.start(
             scope = scope,
-            load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem) } },
+            load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem, importPick) } },
             onResult = { dialog = FutaberHistoryDialog.Import(it) }
         )
     }
@@ -183,8 +184,12 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
         stateStore = stateStore,
         fileSystem = fileSystem,
         destinationRepository = importedHistoryRepository,
-        selectedSnapshotIds = snapshotIds
+        selectedSnapshotIds = snapshotIds,
+        // The archive the dialog showed (null for 全件).
+        archiveDirectory = snapshotIds?.let { importPick.previewedArchiveDirectory }
     )
+
+    private val importPick = FutachaHistoryImportPick()
 
     /** "全件削除": what ふたちゃ's "全て削除する" does (the other modes' rows, the own-post records, the saved copies). */
     fun clearAll() = run("削除") {
@@ -263,7 +268,7 @@ internal fun futaberHistoryTools(
     onOpenArchive = if (archiveEnabled) controller::openArchive else null
 )
 
-/** The dialogs of [controller]; the shared ones are told to send no analytics. */
+/** The dialogs of [controller]. */
 @Composable
 internal fun FutaberHistoryDialogs(controller: FutaberHistoryController) {
     val colors = LocalFutaberColors.current
@@ -316,26 +321,23 @@ internal fun FutaberHistoryDialogs(controller: FutaberHistoryController) {
             onExportThenClearClick = null,
             onSelectedClick = {
                 if (dialog.action == HistoryArchiveAction.Export) controller.openExportSelection() else controller.openImportSelection()
-            },
-            trackAnalytics = false
+            }
         )
         is FutaberHistoryDialog.ExportSelection -> HistoryExportSelectionDialog(
             history = dialog.history,
             onDismiss = controller::dismiss,
-            onExport = controller::exportSelected,
-            trackAnalytics = false
+            onExport = controller::exportSelected
         )
         is FutaberHistoryDialog.Import -> when (val state = dialog.state) {
             HistoryImportSelectionState.Hidden -> Unit
-            HistoryImportSelectionState.Loading -> HistoryImportLoadingDialog(onDismiss = controller::dismiss, trackAnalytics = false)
+            HistoryImportSelectionState.Loading -> HistoryImportLoadingDialog(onDismiss = controller::dismiss)
             is HistoryImportSelectionState.Error -> HistoryImportErrorDialog(
-                message = state.message, onDismiss = controller::dismiss, trackAnalytics = false
+                message = state.message, onDismiss = controller::dismiss
             )
             is HistoryImportSelectionState.Ready -> HistoryImportSelectionDialog(
                 preview = state.preview,
                 onDismiss = controller::dismiss,
-                onImport = controller::importSelected,
-                trackAnalytics = false
+                onImport = controller::importSelected
             )
         }
     }
@@ -636,12 +638,12 @@ internal fun rememberFutaberExternalWatcher(
     preferences: Map<String, String>,
     reloadKey: Any?
 ): FutaberExternalWatcher? {
-    if (!enabled || store == null || !isAndroid()) return null
+    if (!enabled || store == null) return null
     val watcher = rememberCompatExternalWatcher(store)
     val scope = rememberCoroutineScope()
     val state = remember(watcher, scope) { FutaberExternalWatcher(watcher, scope) }
     val external = preferences[COMPAT_WATCH_EXTERNAL_KEY] == "ON"
-    var tick by remember { mutableStateOf(0) }
+    var tick by remember { mutableIntStateOf(0) }
     SideEffect { state.reload = { tick += 1 } }
     LaunchedEffect(state, external, reloadKey, tick) {
         try {
@@ -667,8 +669,7 @@ internal suspend fun futaberNoteViewedThread(
     board: BoardSummary,
     threadId: String,
     onEnqueued: ((Int) -> Unit)?,
-    nowEpochMillis: Long = Clock.System.now().toEpochMilliseconds(),
-    desktop: Boolean = com.valoser.futacha.shared.util.isDesktop()
+    nowEpochMillis: Long = Clock.System.now().toEpochMilliseconds()
 ): Boolean {
     store ?: return false
     return enqueueViewedThreadArchiveReport(
@@ -677,8 +678,7 @@ internal suspend fun futaberNoteViewedThread(
         enabledPreference = preferences[FutaberSettingKeys.ARCHIVE_REPORT],
         liveFetch = true,
         nowEpochMillis = nowEpochMillis,
-        onEnqueued = onEnqueued,
-        desktop = desktop
+        onEnqueued = onEnqueued
     )
 }
 

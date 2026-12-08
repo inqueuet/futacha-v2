@@ -1,9 +1,6 @@
 package com.valoser.futacha.shared.media.analysis
 
 import com.valoser.futacha.shared.media.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -95,14 +92,16 @@ class ModelStoreTest {
         FileSystem.SYSTEM.createDirectories(directory)
         FileSystem.SYSTEM.write(partial) { write(payload, 0, 3) }
         val ranges = mutableListOf<String?>()
-        val client = HttpClient(MockEngine { request ->
-            ranges += request.headers[HttpHeaders.Range]
-            if (request.headers[HttpHeaders.Range] != null) {
+        val fake = com.valoser.futacha.shared.download.assetDownloadFake(
+            com.valoser.futacha.shared.network.http.testing.HttpStack.OkHttp
+        ) { request ->
+            ranges += request.header("Range")
+            if (request.header("Range") != null) {
                 // Passes the status check but cannot continue the persisted bytes.
-                respond("x", HttpStatusCode.PartialContent, headersOf(HttpHeaders.ContentRange, "bytes 0-0/1"))
-            } else respond(payload, HttpStatusCode.OK)
-        }) { configureModelDownloads() }
-        val store = ModelStore(gate, { directory }, { KtorModelDownloader(client) }, models = listOf(spec))
+                respond("x", 206, mapOf("Content-Range" to "bytes 0-0/1"))
+            } else respond(payload, 200)
+        }
+        val store = ModelStore(gate, { directory }, { HttpModelDownloader(fake.http) }, models = listOf(spec))
         try {
             val installed = store.download(id, gate.permit(MediaFeature.IMAGE_EDITOR)!!)
             assertEquals(listOf("bytes=3-", null), ranges)
@@ -110,6 +109,7 @@ class ModelStoreTest {
             assertEquals(listOf(installed.path), FileSystem.SYSTEM.list(directory))
         } finally {
             store.closeAndAwait()
+            fake.close()
             FileSystem.SYSTEM.deleteRecursively(directory, mustExist = false)
         }
     }

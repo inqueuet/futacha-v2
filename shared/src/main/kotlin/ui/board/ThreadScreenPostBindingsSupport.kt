@@ -1,9 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsPresentValue
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 
@@ -17,7 +13,6 @@ internal data class ThreadPostActionHandlers(
 
 internal data class ThreadScreenPostActionInputs(
     val currentOverlayState: () -> ThreadPostOverlayState,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val setOverlayState: (ThreadPostOverlayState) -> Unit,
     val lastUsedDeleteKey: String,
     val currentSaidaneLabel: (Post) -> String?,
@@ -49,13 +44,6 @@ internal fun buildThreadScreenPostActionHandlers(
                 inputs.onShowOptionalMessage(actionState.blockedMessage)
                 return@saidane
             }
-            AnalyticsTracker.event(
-                "saidane_requested",
-                inputs.analyticsContext + mapOf(
-                    "post_context" to analyticsSessionContextId("post", post.id),
-                    "post_has_media" to analyticsPresentValue(post.imageUrl)
-                )
-            )
             var serverReply: Any? = null
             inputs.launchUnitAction(
                 actionState.successMessage,
@@ -199,11 +187,11 @@ internal fun rememberThreadScreenPostCardCallbacks(
         ThreadPostCardCallbacks(
             onQuoteClick = { current.value.onQuoteClick(it) },
             onQuoteRequested = { current.value.onQuoteRequested() },
-            onPosterIdClick = callbacks.onPosterIdClick?.let { { current.value.onPosterIdClick?.invoke(); Unit } },
-            onReferencedByClick = callbacks.onReferencedByClick?.let { { current.value.onReferencedByClick?.invoke(); Unit } },
+            onPosterIdClick = callbacks.onPosterIdClick?.let { { current.value.onPosterIdClick?.invoke() } },
+            onReferencedByClick = callbacks.onReferencedByClick?.let { { current.value.onReferencedByClick?.invoke() } },
             onSaidaneClick = { current.value.onSaidaneClick() },
-            onMediaClick = callbacks.onMediaClick?.let { { url, type -> current.value.onMediaClick?.invoke(url, type); Unit } },
-            onMediaLongPress = callbacks.onMediaLongPress?.let { { value, url, type -> current.value.onMediaLongPress?.invoke(value, url, type); Unit } },
+            onMediaClick = callbacks.onMediaClick?.let { { url, type -> current.value.onMediaClick?.invoke(url, type) } },
+            onMediaLongPress = callbacks.onMediaLongPress?.let { { value, url, type -> current.value.onMediaLongPress?.invoke(value, url, type) } },
             onLongPress = { if (canHandleThreadPostLongPress(currentQuotePreview.value())) current.value.onLongPress() },
             onRelatedClick = { current.value.onRelatedClick() }
         )
@@ -228,22 +216,9 @@ internal fun buildThreadScreenPostCardCallbacks(
         onRelatedClick = { onShowQuotePreview("関連レス No.${post.id}", relatedThreadPosts(post, postIndex.values)) },
         onQuoteClick = { reference ->
             val targets = resolveQuotePreviewTargets(reference.targetPostIds, postIndex)
-            AnalyticsTracker.uiControl(
-                "thread_post",
-                "レス内の引用を開く",
-                mapOf(
-                    "post_context" to analyticsSessionContextId("post", post.id),
-                    "quote_target_count_bucket" to analyticsCountBucket(targets.size)
-                )
-            )
             onShowQuotePreview(reference.text, targets)
         },
         onQuoteRequested = {
-            AnalyticsTracker.uiControl(
-                "thread_post",
-                "返信フォームへ引用を追加",
-                mapOf("post_context" to analyticsSessionContextId("post", post.id))
-            )
             onQuoteRequestedForPost(post)
         },
         onPosterIdClick = normalizedPosterId
@@ -252,14 +227,6 @@ internal fun buildThreadScreenPostCardCallbacks(
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { sameIdPosts ->
                         {
-                            AnalyticsTracker.uiControl(
-                                "thread_post",
-                                "同じIDのレスを表示",
-                                mapOf(
-                                    "post_context" to analyticsSessionContextId("post", post.id),
-                                    "same_id_post_count_bucket" to analyticsCountBucket(sameIdPosts.size)
-                                )
-                            )
                             onShowQuotePreview("ID:$normalizedId のレス", sameIdPosts)
                         }
                     }
@@ -268,14 +235,6 @@ internal fun buildThreadScreenPostCardCallbacks(
             ?.takeIf { it.isNotEmpty() }
             ?.let { referencingPosts ->
                 {
-                    AnalyticsTracker.uiControl(
-                        "thread_post",
-                        "このレスを引用したレスを表示",
-                        mapOf(
-                            "post_context" to analyticsSessionContextId("post", post.id),
-                            "referencing_post_count_bucket" to analyticsCountBucket(referencingPosts.size)
-                        )
-                    )
                     onShowQuotePreview(">>${post.id} を引用したレス", referencingPosts)
                 }
         },
@@ -284,11 +243,6 @@ internal fun buildThreadScreenPostCardCallbacks(
         onMediaLongPress = onMediaLongPress,
         onLongPress = {
             if (canHandleThreadPostLongPress(quotePreviewState)) {
-                AnalyticsTracker.uiControl(
-                    "thread_post",
-                    "レスの長押しメニューを開く",
-                    mapOf("post_context" to analyticsSessionContextId("post", post.id))
-                )
                 onPostLongPress(post)
             }
         }

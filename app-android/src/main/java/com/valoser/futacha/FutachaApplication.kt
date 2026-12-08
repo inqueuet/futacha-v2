@@ -1,9 +1,12 @@
 package com.valoser.futacha
 
-import com.valoser.futacha.shared.network.aimoge.createAimogeHttpClient
-import com.valoser.futacha.shared.repo.withAimogeRouting
-import com.valoser.futacha.shared.media.source.bindOriginalMediaSource
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import android.app.Application
+import com.valoser.futacha.di.ApplicationScope
+import com.valoser.futacha.di.AutoSaved
+import com.valoser.futacha.di.NetworkServices
+import javax.inject.Inject
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -14,7 +17,6 @@ import android.os.StrictMode
 import androidx.work.WorkManager
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
-import com.valoser.futacha.compat.AndroidLauncherAliasManager
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
 import com.valoser.futacha.shared.compat.ExperienceProfile
 import com.valoser.futacha.shared.compat.ModeSwitchRecoveryException
@@ -22,34 +24,17 @@ import com.valoser.futacha.shared.compat.compatForegroundPolicyEnabled
 import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.analytics.CrashReporter
 import com.valoser.futacha.shared.analytics.PerformanceTracker
-import com.valoser.futacha.shared.analytics.analyticsEnabledValue
-import com.valoser.futacha.shared.model.CatalogFetchSettings
-import com.valoser.futacha.shared.network.HttpBoardApi
-import com.valoser.futacha.shared.network.createHttpClient
-import com.valoser.futacha.shared.parser.createHtmlParser
-import com.valoser.futacha.shared.repo.BoardRepository
-import com.valoser.futacha.shared.repo.DefaultBoardRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
-import com.valoser.futacha.shared.service.AutoSaveNetworkPolicy
-import com.valoser.futacha.shared.service.CatalogWatchAlertRefresher
 import com.valoser.futacha.shared.service.HistoryRefresher
-import com.valoser.futacha.shared.service.initializeAndroidThreadSavePlatformProtection
 import com.valoser.futacha.shared.state.AppStateStore
-import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.FileSystem
-import com.valoser.futacha.shared.util.createFileSystem
-import com.valoser.futacha.shared.util.initializeAndroidPersistentLogging
-import com.valoser.futacha.shared.ui.compat.initializeCompatPostPlatformContext
 import com.valoser.futacha.shared.ui.board.AndroidVideoPlaybackCache
 import com.valoser.futacha.shared.version.initializeVersionCheckerContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -72,11 +57,42 @@ private const val LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS =
     "last_immediate_background_refresh_enqueue_millis"
 private const val STARTUP_TEMP_CLEANUP_DELAY_MILLIS = 15_000L
 private const val STARTUP_ARCHIVE_REPORT_DELAY_MILLIS = 15_000L
+/** 12-S1 (design part 2, 1-5): the daily backup waits this long after the gate opened (not in the first screen's start). */
+internal const val STARTUP_DATABASE_BACKUP_DELAY_MILLIS = 20_000L
 private const val STARTUP_STRICT_MODE_DELAY_MILLIS = 3_000L
 private val STARTUP_PROFILE_RECOVERY_RETRY_DELAYS_MILLIS = longArrayOf(0L, 250L, 1_000L)
 private const val PROFILE_ALIAS_SETTLE_DELAY_MILLIS = 1_500L
 
-class FutachaApplication : Application() {
+/**
+ * Hilt builds its container in every process; nothing it holds is created until a
+ * main-process path asks for it (Phase 10, 10-5).
+ */
+@dagger.hilt.android.HiltAndroidApp
+class FutachaApplication : Application(), androidx.work.Configuration.Provider {
+    // Taken lazily: Hilt injects in every process, and the :ai / test processes must
+    // build none of these (they return before the first get()).
+    @Inject internal lateinit var fileSystemProvider: dagger.Lazy<FileSystem>
+    @Inject internal lateinit var appStateStoreProvider: dagger.Lazy<AppStateStore>
+    @Inject internal lateinit var compatibilityStoreProvider: dagger.Lazy<AndroidCompatibilityStore>
+    @Inject internal lateinit var experienceProfileStoreProvider: dagger.Lazy<AndroidExperienceProfileStore>
+    @Inject internal lateinit var modeSwitchCoordinatorProvider: dagger.Lazy<AndroidModeSwitchCoordinator>
+    @Inject internal lateinit var cookieStorageProvider: dagger.Lazy<PersistentCookieStorage>
+    @Inject internal lateinit var cookieRepositoryProvider: dagger.Lazy<CookieRepository>
+    @Inject @AutoSaved internal lateinit var autoSavedThreadRepositoryProvider: dagger.Lazy<SavedThreadRepository>
+    @Inject @ApplicationScope internal lateinit var applicationScopeProvider: dagger.Lazy<CoroutineScope>
+    @Inject internal lateinit var networkServicesProvider: dagger.Lazy<NetworkServices>
+    @Inject internal lateinit var workerFactoryProvider: dagger.Lazy<androidx.hilt.work.HiltWorkerFactory>
+    @Inject internal lateinit var platformContextInstallsProvider: dagger.Lazy<com.valoser.futacha.di.PlatformContextInstalls>
+
+    /** WorkManager builds the workers through Hilt (10-11); it is initialized on the first getInstance(). */
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder()
+            .setWorkerFactory(workerFactoryProvider.get())
+            .build()
+
+    private val networkServices: NetworkServices
+        get() = networkServicesProvider.get()
+
     lateinit var experienceProfileStore: AndroidExperienceProfileStore
         private set
     lateinit var compatibilityStore: AndroidCompatibilityStore
@@ -87,59 +103,26 @@ class FutachaApplication : Application() {
     val appStateStore: AppStateStore
         get() = requireMainProcessValue("appStateStore", appStateStoreValue)
 
-    @Volatile
-    private var httpClientValue: io.ktor.client.HttpClient? = null
-    val httpClient: io.ktor.client.HttpClient
-        get() = requireMainProcessValue("httpClient", httpClientValue)
+    // 10-11: the screens, workers and services take the network objects from NetworkServices (Hilt).
+    // What is left here is what MainActivity's mode switch and the instrumented tests still read.
 
-    @Volatile
-    private var boardRepositoryValue: BoardRepository? = null
-    val boardRepository: BoardRepository
-        get() = requireMainProcessValue("boardRepository", boardRepositoryValue)
-
-    @Volatile
-    private var historyRefresherValue: HistoryRefresher? = null
     val historyRefresher: HistoryRefresher
-        get() = requireMainProcessValue("historyRefresher", historyRefresherValue)
-
-    /** For error paths that must not throw when initialisation never finished. */
-    internal val historyRefresherOrNull: HistoryRefresher?
-        get() = historyRefresherValue
-
-    @Volatile
-    private var catalogWatchAlertRefresherValue: CatalogWatchAlertRefresher? = null
-    val catalogWatchAlertRefresher: CatalogWatchAlertRefresher
-        get() = requireMainProcessValue("catalogWatchAlertRefresher", catalogWatchAlertRefresherValue)
-
-    private var autoSavedThreadRepositoryValue: SavedThreadRepository? = null
-    val autoSavedThreadRepository: SavedThreadRepository
-        get() = requireMainProcessValue("autoSavedThreadRepository", autoSavedThreadRepositoryValue)
+        get() = requireMainProcessValue("historyRefresher", networkServices.historyRefresher)
 
     private var fileSystemValue: FileSystem? = null
-    val fileSystem: FileSystem
+    private val fileSystem: FileSystem
         get() = requireMainProcessValue("fileSystem", fileSystemValue)
-
-    @Volatile
-    private var imageTransportValue: com.valoser.futacha.shared.network.FutachaImageTransport? = null
-    val imageTransport: com.valoser.futacha.shared.network.FutachaImageTransport
-        get() = requireMainProcessValue("imageTransport", imageTransportValue)
-
-    private var cookieStorageValue: PersistentCookieStorage? = null
-    val cookieStorage: PersistentCookieStorage
-        get() = requireMainProcessValue("cookieStorage", cookieStorageValue)
 
     private var cookieRepositoryValue: CookieRepository? = null
     val cookieRepository: CookieRepository
         get() = requireMainProcessValue("cookieRepository", cookieRepositoryValue)
 
-    @Volatile
-    private var watchSyncManagerValue: WatchSyncManager? = null
     val watchSyncManager: WatchSyncManager
-        get() = requireMainProcessValue("watchSyncManager", watchSyncManagerValue)
+        get() = requireMainProcessValue("watchSyncManager", networkServices.watchSyncManager)
 
-    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, error ->
-        com.valoser.futacha.shared.util.Logger.e("FutachaApplication", "Application task failed", error)
-    })
+    /** Hilt's @ApplicationScope scope (AppScopeModule); same contents as before. */
+    val applicationScope: CoroutineScope
+        get() = applicationScopeProvider.get()
 
     // Alias changes are followed by a delayed root relaunch. Keep only the
     // newest request; an old delayed job must never bring a stale MainActivity
@@ -147,26 +130,8 @@ class FutachaApplication : Application() {
     @Volatile
     private var profileRootRelaunchJob: Job? = null
 
-    private val networkServicesReadyValue = MutableStateFlow(false)
-    val networkServicesReady: StateFlow<Boolean> = networkServicesReadyValue.asStateFlow()
-
-    private val networkServicesErrorValue = MutableStateFlow<String?>(null)
-    val networkServicesError: StateFlow<String?> = networkServicesErrorValue.asStateFlow()
-
-    @Volatile
-    private var networkServicesInitJob: Job? = null
-
-    /**
-     * MainActivity's 再試行 after the network services failed to start (L125: iOS offers one;
-     * here the app had to be restarted). Clears the failure and builds them again; nothing
-     * while they are ready or being built.
-     */
-    @Synchronized
-    fun retryNetworkServices() {
-        if (networkServicesReadyValue.value || networkServicesInitJob?.isActive == true) return
-        networkServicesErrorValue.value = null
-        launchNetworkServicesInitialization()
-    }
+    private val networkServicesReady: StateFlow<Boolean>
+        get() = networkServices.ready
 
     private val profileRecoveryCompleteValue = MutableStateFlow(true)
 
@@ -215,10 +180,20 @@ class FutachaApplication : Application() {
     /** Number of MainActivity instances between onStart and onStop. */
     internal val startedMainActivities: StateFlow<Int> = startedMainActivitiesValue.asStateFlow()
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        // 11-8: the code and native libraries of :feature_ai once Play has fetched it (nothing when it is not there).
+        com.google.android.play.core.splitcompat.SplitCompat.install(this)
+    }
+
     override fun onCreate() {
         // The shared module's bundled files (licenses, tutorial image) are read from the assets through this.
         com.valoser.futacha.shared.util.SharedResourceFiles.install(this)
         com.valoser.futacha.shared.ui.initializeFutachaPointerDispatch()
+        // Read once for every use below (audit 69: it was read twice, also in the light AI process).
+        val versionName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+        // あいもげ clients made by screens get no version; they send this one (they sent "futacha/unknown").
+        com.valoser.futacha.shared.network.aimoge.AimogeAppVersion.value = versionName
         super.onCreate()
         loadBenchmarkLargeThreadPostCount(this)
         // Before any profile is read: unfinished (PREVIEW) modes exist only in debuggable builds, and the
@@ -232,28 +207,29 @@ class FutachaApplication : Application() {
     com.valoser.futacha.shared.compat.MixAvailability.enabled = true
         com.valoser.futacha.shared.compat.AimogeAvailability.unverifiedPostingEnabled = true
         com.valoser.futacha.shared.compat.AimogeAvailability.unverifiedDelEnabled = true
-        // あいもげ approval (AM-B8): secrets in the Keystore-encrypted file; the waiting approval survives a stopped process.
-        com.valoser.futacha.shared.network.aimoge.installAndroidAimogeAuth(
-            applicationContext,
-            runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
-        )
-        initializeAndroidPersistentLogging(applicationContext)
-        initializeAndroidThreadSavePlatformProtection(this)
-        initializeCompatPostPlatformContext(applicationContext)
-        // Background auto-saves in a UI-less worker process need the context to
-        // tell Wi-Fi from metered data; without it they assume metered.
-        AutoSaveNetworkPolicy.install(applicationContext)
-        experienceProfileStore = AndroidExperienceProfileStore(applicationContext)
+        // The shared module's application-context holders, in every process (12-6: handed over by Hilt).
+        platformContextInstallsProvider.get().installAll()
+        experienceProfileStore = experienceProfileStoreProvider.get()
         registerActivityLifecycleCallbacks(MainActivityStartTracker(startedMainActivitiesValue))
         if (isLightweightWorkerProcess()) {
             return
         }
+        // 11-6 (S-3): the launcher's "読み上げの続き" shortcut follows the reader in every mode.
+        ReadAloudContinueShortcuts.install(this)
+        // 11-8: fetching the AI editors' runtime (:feature_ai) from Play when this build does not carry it.
+        PlayAiFeatureInstaller(applicationContext).also { installer ->
+            registerActivityLifecycleCallbacks(installer)
+            com.valoser.futacha.shared.media.analysis.AiFeatureInstallers.current = installer
+        }
+        // あいもげ approval (AM-B8): secrets in the Keystore-encrypted file; the waiting approval survives a stopped process.
+        // Not in the light AI process, which never posts (audit 69).
+        com.valoser.futacha.shared.network.aimoge.installAndroidAimogeAuth(applicationContext, versionName)
         // StrictMode is useful while diagnosing main-thread I/O, but installing
         // it before the first Compose frame makes every startup read pay the
         // debug-policy bookkeeping cost.  Install the same diagnostics after
         // the startup window so it cannot turn a cold start into a frame stall.
         applicationScope.launch {
-            runCatching { com.valoser.futacha.shared.network.aimoge.AimogeAuthRegistry.auth?.discardExpired() }
+            val _ = runCatching { com.valoser.futacha.shared.network.aimoge.AimogeAuthRegistry.auth?.discardExpired() }
         }
         applicationScope.launch {
             delay(STARTUP_STRICT_MODE_DELAY_MILLIS)
@@ -262,34 +238,28 @@ class FutachaApplication : Application() {
             }
         }
         initializeVersionCheckerContext(applicationContext)
-        // Telemetry is optional infrastructure.  Its Firebase facades can
-        // synchronously initialize Remote Config/SharedPreferences when they
-        // are first touched.  Do not pay that disk-I/O cost in Application.onCreate
-        // on the main thread; the first UI frame does not depend on telemetry.
-        applicationScope.launch {
-            runCatching {
-                AnalyticsTracker.configure(applicationContext)
-                PerformanceTracker.configure(applicationContext)
-                CrashReporter.configure(applicationContext)
-            }.onFailure { error ->
-                com.valoser.futacha.shared.util.Logger.w(
-                    "FutachaApplication",
-                    "Telemetry initialization skipped: ${error::class.simpleName.orEmpty()}"
-                )
-            }
-        }
         // SimpleCache scans and exclusively locks its index. Warm that process-wide
         // owner off-main so opening the first video keeps the existing interaction feel.
         applicationScope.launch {
             AndroidVideoPlaybackCache.initialize(applicationContext)
         }
-        fileSystemValue = createFileSystem(applicationContext)
-        appStateStoreValue = createAppStateStore(applicationContext, fileSystem)
-        compatibilityStore = AndroidCompatibilityStore(applicationContext, fileSystem)
-        modeSwitchCoordinator = AndroidModeSwitchCoordinator(
-            profileStore = experienceProfileStore,
-            aliasReconciler = AndroidLauncherAliasManager(applicationContext)
-        )
+        // 12-S1 (design part 2, 1-2): the compatibility database's opening sequence starts before any store reads it,
+        // on a background thread; the stores, the screens and the background work wait for it.
+        com.valoser.futacha.shared.state.room.compat.CompatDatabases.start(applicationContext)
+        fileSystemValue = fileSystemProvider.get()
+        appStateStoreValue = appStateStoreProvider.get()
+        // 12-S6 (design §4): where the board list is kept, chosen once the database opened (the import runs there).
+        appStateStore.startBoardStoreChoice()
+        // With the app lock on, the continue-reading shortcut does not carry the thread's title (Phase 11 audit).
+        applicationScope.launch {
+            appStateStore.appLockPasswordHash.collect { hash ->
+                ReadAloudContinueShortcuts.setTitleHidden(this@FutachaApplication, hidden = hash != null)
+                // P12-14: the save's progress notification likewise.
+                com.valoser.futacha.shared.service.AndroidThreadSaveForegroundService.detailsHidden = hash != null
+            }
+        }
+        compatibilityStore = compatibilityStoreProvider.get()
+        modeSwitchCoordinator = modeSwitchCoordinatorProvider.get()
         // Already loaded by the store's constructor; no extra disk read here.
         if (experienceProfileStore.readJournal() != null) {
             profileRecoveryCompleteValue.value = false
@@ -320,23 +290,51 @@ class FutachaApplication : Application() {
             }
         }
 
+        // 12-S1 (design part 2, 1-5): the daily backup of the user's data, after the gate opened, in the background and
+        // after the first screen's busy start. A stopped or failed opening makes none.
         applicationScope.launch {
-            appStateStore.isTelemetryCollectionEnabled
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    runCatching {
-                        AnalyticsTracker.setQualityCollectionEnabled(enabled)
-                        PerformanceTracker.setCollectionEnabled(enabled)
-                        CrashReporter.setCollectionEnabled(enabled)
-                        CrashReporter.setKey("telemetry_enabled", analyticsEnabledValue(enabled))
-                    }.onFailure { error ->
-                        com.valoser.futacha.shared.util.Logger.w(
-                            "FutachaApplication",
-                            "Telemetry state update skipped: ${error::class.simpleName.orEmpty()}"
-                        )
-                    }
-                }
+            val databases = com.valoser.futacha.shared.state.room.compat.CompatDatabases
+            // A-2 / P12-20: waits for Open, not for the first settled state. A stop or a failure answered by
+            // 「もう一度試す」 or 「控えから戻す」 in this same process opens it later, and the work then still runs.
+            databases.status(applicationContext).first {
+                it is com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open
+            }
+            delay(STARTUP_DATABASE_BACKUP_DELAY_MILLIS)
+            try {
+                compatibilityStore.backUpUserDataIfDue(databases.backupDirectory(applicationContext))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                com.valoser.futacha.shared.util.Logger.e("FutachaApplication", "The daily backup failed; the next start tries again", failure)
+            }
+            // 12-S3 (design part 2, 1-3): after that backup, the start is counted and pre-room/ goes once every source
+            // has been done for 30 days and 10 starts.
+            try {
+                databases.cleanUpPreRoomIfDue(applicationContext)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                com.valoser.futacha.shared.util.Logger.e("FutachaApplication", "Cleaning up pre-room failed; the next start tries again", failure)
+            }
         }
+
+        // 12-8: the continue-reading shortcut goes when its thread leaves every mode's history; read through the stores
+        // once the gate opened and the compatibility store has loaded (its placeholder is not an emptied history).
+        applicationScope.launch {
+            // A-2 / P12-20: as the backup above, waits for Open.
+            com.valoser.futacha.shared.state.room.compat.CompatDatabases.status(applicationContext).first {
+                it is com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open
+            }
+            compatibilityStore.isLoaded.first { it }
+            ReadAloudContinueShortcuts.followHistory(
+                this@FutachaApplication,
+                com.valoser.futacha.shared.state.ThreadHistoryPresence.of(appStateStore, compatibilityStore).leftEveryHistory
+            )
+        }
+
+        // Owner decision 2026-12-08: Crashlytics and Performance collect in every mode and Firebase's automatic
+        // Analytics events are kept; there is no switch, so the SDKs start with the app (off the main thread).
+        applicationScope.launch { configureTelemetry() }
 
         // FIX: 起動時ANR防止 - 一時ファイルクリーンアップはバックグラウンドで実行
         applicationScope.launch {
@@ -350,13 +348,13 @@ class FutachaApplication : Application() {
                 }
         }
 
-        autoSavedThreadRepositoryValue = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
-        cookieStorageValue = PersistentCookieStorage(fileSystem)
-        cookieRepositoryValue = CookieRepository(cookieStorage)
-        // Ktor's engine setup can initialize ServiceLoader/SLF4J classes and read
-        // jars. Do it off the main thread; the Activity shows a short loading state
+        // Built here, in this order, as before 10-11 (their users now take them from Hilt).
+        autoSavedThreadRepositoryProvider.get()
+        cookieStorageProvider.get()
+        cookieRepositoryValue = cookieRepositoryProvider.get()
+        // Building the network graph reads files and loads classes. Do it off the main thread; the Activity shows a short loading state
         // until this graph is ready instead of paying that cost during first frame.
-        launchNetworkServicesInitialization()
+        networkServices.start(startedMainActivities)
 
         applicationScope.launch {
             // Waits through a failure: a later 再試行 that succeeds starts it then (L125).
@@ -364,10 +362,20 @@ class FutachaApplication : Application() {
             // The generation is part of the key: a rolled-back switch keeps the
             // profile but must restart the sync it quiesced. The persisted pair is
             // read because the two flows update one after the other.
-            combine(experienceProfileStore.activeProfile, experienceProfileStore.generation) { _, _ ->
-                experienceProfileStore.readActiveProfile() to experienceProfileStore.readGeneration()
-            }.distinctUntilChanged().collect { (profile, _) ->
-                if (profile == ExperienceProfile.FUTACHA) watchSyncManager.start()
+            // DB-GATE-WATCH: the database's state is part of the key too. While it is opening, stopped (the stop
+            // screen) or failed, the sync does not run: it read the stores and retried every minute for nothing.
+            combine(
+                experienceProfileStore.activeProfile,
+                experienceProfileStore.generation,
+                com.valoser.futacha.shared.state.room.compat.CompatDatabases.status(this@FutachaApplication)
+            ) { _, _, status ->
+                Triple(
+                    experienceProfileStore.readActiveProfile(),
+                    experienceProfileStore.readGeneration(),
+                    status is com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open
+                )
+            }.distinctUntilChanged().collect { (profile, _, databaseOpen) ->
+                if (profile == ExperienceProfile.FUTACHA && databaseOpen) watchSyncManager.start()
                 else watchSyncManager.stopAndAwait()
             }
         }
@@ -414,13 +422,15 @@ class FutachaApplication : Application() {
                                 watchWords
                         }
                     }
-                    Triple(activeProfile, generation, enabled)
+                    val unmeteredOnly = activeProfile == ExperienceProfile.TOSHIAKI_COMPAT &&
+                        com.valoser.futacha.shared.compat.compatBackgroundNeedsOnlyUnmetered(compatPreferences)
+                    BackgroundRefreshSchedule(activeProfile, generation, enabled, unmeteredOnly)
                 }
                     .distinctUntilChanged()
-                    .onEach { (_, _, enabled) ->
+                    .onEach { (_, _, enabled, unmeteredOnly) ->
                         if (enabled) {
                             val profileGeneration = experienceProfileStore.readGeneration()
-                            HistoryRefreshWorker.enqueuePeriodic(workManager, profileGeneration)
+                            HistoryRefreshWorker.enqueuePeriodic(workManager, profileGeneration, unmeteredOnly)
                             val nowMillis = System.currentTimeMillis()
                             if (
                                 shouldEnqueueImmediateBackgroundRefresh(
@@ -433,11 +443,10 @@ class FutachaApplication : Application() {
                                     nowEpochMillis = nowMillis
                                 )
                             ) {
-                                HistoryRefreshWorker.enqueueImmediate(workManager, profileGeneration)
-                                schedulerPrefs
-                                    .edit()
-                                    .putLong(LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS, nowMillis)
-                                    .apply()
+                                HistoryRefreshWorker.enqueueImmediate(workManager, profileGeneration, unmeteredOnly)
+                                schedulerPrefs.edit {
+                                    putLong(LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS, nowMillis)
+                                }
                             }
                         } else {
                             HistoryRefreshWorker.cancel(workManager)
@@ -482,140 +491,22 @@ class FutachaApplication : Application() {
     }
 
     /**
-     * Builds the network services off the main thread. Run at launch and again by
-     * [retryNetworkServices] after a failure (L125).
+     * B-3 (a): the switch's new root started by the Activity still in front, before it finishes. Android 15 (API 35)
+     * refuses a start from the Application after the Activity has gone (background activity launch), which left the
+     * user on the home screen. Used when the switch changed no launcher alias; otherwise
+     * [scheduleProfileRootRelaunch] waits for the alias to settle as before.
      */
-    private fun launchNetworkServicesInitialization() {
-        networkServicesInitJob = applicationScope.launch {
-            var initializingImages: com.valoser.futacha.shared.network.FutachaImageTransport? = null
-            var initializingClient: io.ktor.client.HttpClient? = null
-            runCatching {
-                val client = createHttpClient(applicationContext, cookieStorage).also {
-                    initializingClient = it
-                }
-                val images = com.valoser.futacha.shared.network.createAndroidImageTransport(cookieStorage).also { initializingImages = it }
-                com.valoser.futacha.shared.ui.image.initializeOriginalMediaCache(
-                    images.originalMediaSession,
-                    applicationContext,
-                    appStateStore.isLightweightModeEnabled.first() ||
-                        com.valoser.futacha.shared.util.detectDevicePerformanceProfile(applicationContext).isLowSpec
-                )
-                client.bindOriginalMediaSource(images.originalMediaSession)
-                val repository = withAimogeRouting(DefaultBoardRepository(
-                    api = HttpBoardApi(client),
-                    parser = createHtmlParser(),
-                    cookieRepository = cookieRepository,
-                    diagnosticFileSystem = fileSystem,
-                    catalogFetchSettingsProvider = {
-                        val modernSettings = CatalogFetchSettings(
-                            rows = appStateStore.catalogFetchRows.first()
-                        ).normalized()
-                        if (!experienceProfileStore.activeProfile.value.usesAppStateData) {
-                            val requestedThreads = compatibilityStore.loadPreference(
-                                "compat.catalog.catalogThreadSize"
-                            )?.filter(Char::isDigit)?.toIntOrNull()
-                                ?.coerceIn(50, 3_000)
-                                ?: 300
-                            // The compatibility reference app encodes the catalog
-                            // size as `${size / 25}x25x256x0x1`. Keep the
-                            // background/watch refresh path identical to the
-                            // foreground compatibility catalog. Match the
-                            // reference app's integer division exactly.
-                            CatalogFetchSettings(
-                                columns = (requestedThreads / 25).coerceIn(2, 120),
-                                rows = 25,
-                                titleLines = 256,
-                                showVisitedHistory = true
-                            ).normalized()
-                        } else {
-                            modernSettings
-                        }
-                    }
-                )) {
-                    // あいもげ gets its own client without cookies or redirects, made on its first request (AM-B4).
-                    createAimogeHttpClient(runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty())
-                }
-                val history = HistoryRefresher(
-                    stateStore = appStateStore,
-                    repository = repository,
-                    dispatcher = Dispatchers.IO,
-                    autoSavedThreadRepository = autoSavedThreadRepository,
-                    httpClient = client,
-                    fileSystem = fileSystem,
-                    maxConcurrency = 1
-                )
-                val catalogWatch = CatalogWatchAlertRefresher(
-                    stateStore = appStateStore,
-                    repository = repository,
-                    diagnosticsStore = compatibilityStore,
-                    dispatcher = Dispatchers.IO
-                )
-                val watchSync = WatchSyncManager(
-                    context = applicationContext,
-                    stateStore = appStateStore,
-                    historyRefresher = history,
-                    autoSavedThreadRepository = autoSavedThreadRepository,
-                    fileSystem = fileSystem,
-                    scope = applicationScope,
-                    isModernProfileActive = {
-                        experienceProfileStore.activeProfile.value == ExperienceProfile.FUTACHA
-                    },
-                    currentModernProfileGeneration = {
-                        experienceProfileStore.captureGenerationIfCommitAllowed(ExperienceProfile.FUTACHA)
-                    },
-                    runIfModernProfileGenerationCurrent = { generation, commit ->
-                        experienceProfileStore.runIfGenerationCurrent(
-                            ExperienceProfile.FUTACHA,
-                            generation,
-                            commit
-                        )
-                    },
-                    startedMainActivities = startedMainActivities
-                )
-                imageTransportValue = images
-                httpClientValue = client
-                boardRepositoryValue = repository
-                historyRefresherValue = history
-                catalogWatchAlertRefresherValue = catalogWatch
-                watchSyncManagerValue = watchSync
-                networkServicesReadyValue.value = true
-            }.onFailure { error ->
-                initializingImages?.close()
-                // The client is created before the remaining repository graph.
-                // Do not retain its engine/pool when a later constructor fails.
-                initializingClient?.let { client ->
-                    if (httpClientValue !== client) {
-                        runCatching { client.close() }
-                    }
-                }
-                if (error is CancellationException) throw error
-                networkServicesErrorValue.value = error.message ?: error::class.simpleName
-                com.valoser.futacha.shared.util.Logger.e(
-                    "FutachaApplication",
-                    "Failed to initialize network services",
-                    error
-                )
+    @Synchronized
+    fun relaunchProfileRootFrom(activity: android.app.Activity, threadDeepLink: String?) {
+        profileRootRelaunchJob?.cancel()
+        profileRootRelaunchJob = null
+        activity.startActivity(
+            Intent(activity, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                threadDeepLink?.let { data = it.toUri() }
             }
-        }
+        )
     }
-
-    /**
-     * The watch manager is created by the asynchronous network-services job.
-     * A cold start by a Wear message reaches its listener before that job
-     * finishes; waiting here keeps the watch's command from being dropped.
-     * Returns null when initialization failed.
-     */
-    internal suspend fun awaitWatchSyncManagerOrNull(): WatchSyncManager? {
-        watchSyncManagerValue?.let { return it }
-        return if (awaitNetworkServicesReady()) watchSyncManagerValue else null
-    }
-
-    internal fun watchSyncManagerOrNull(): WatchSyncManager? = watchSyncManagerValue
-
-    private suspend fun awaitNetworkServicesReady(): Boolean =
-        combine(networkServicesReady, networkServicesError) { ready, error -> ready to error }
-            .first { (ready, error) -> ready || error != null }
-            .first
 
     @Synchronized
     fun scheduleProfileRootRelaunch(
@@ -642,8 +533,25 @@ class FutachaApplication : Application() {
                 startActivity(
                     Intent(this@FutachaApplication, MainActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        threadDeepLink?.let { data = Uri.parse(it) }
+                        threadDeepLink?.let { data = it.toUri() }
                     }
+                )
+            }
+        }
+    }
+
+    private suspend fun configureTelemetry() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                AnalyticsTracker.configure(applicationContext)
+                PerformanceTracker.configure(applicationContext)
+                CrashReporter.configure(applicationContext)
+                // Gemini 12-07 r2 R2-M11: the trackers keep their failures to themselves; a start that set nothing up is logged.
+                check(AnalyticsTracker.isConfigured()) { "analytics did not start" }
+            }.onFailure { error ->
+                com.valoser.futacha.shared.util.Logger.w(
+                    "FutachaApplication",
+                    "Telemetry initialization skipped: ${error::class.simpleName.orEmpty()}"
                 )
             }
         }
@@ -659,6 +567,16 @@ class FutachaApplication : Application() {
                 .penaltyLog()
                 .build()
         )
+        // Leaks too (P0-8): only logged, so a debug run never stops on one.
+        StrictMode.setVmPolicy(
+            StrictMode.VmPolicy.Builder()
+                .detectActivityLeaks()
+                .detectLeakedClosableObjects()
+                .detectLeakedRegistrationObjects()
+                .detectLeakedSqlLiteObjects()
+                .penaltyLog()
+                .build()
+        )
     }
 
     override fun onTerminate() {
@@ -666,8 +584,7 @@ class FutachaApplication : Application() {
         applicationScope.cancel()
         // httpClient will be closed automatically when scope is cancelled
         // Avoid runBlocking to prevent ANR
-        imageTransportValue?.close()
-        boardRepositoryValue?.closeAsync()
+        if (!isLightweightWorkerProcess()) networkServices.close()
         super.onTerminate()
     }
 
@@ -684,9 +601,7 @@ class FutachaApplication : Application() {
         } else {
             currentProcessNameCompat()
         }
-        return processName == "$packageName:ai" ||
-            processName == "$packageName:compat_snapshot_crash_test" ||
-            processName == "$packageName:profile_switch_crash_test"
+        return isLightweightWorkerProcessName(packageName, processName)
     }
 
     @Suppress("DEPRECATION")
@@ -698,6 +613,16 @@ class FutachaApplication : Application() {
             ?.processName
     }
 }
+
+/**
+ * The processes that skip the app-wide start: the AI worker and the debug-only fault injectors, which must not open
+ * the user's database (A-3: `:migration_kill_test`, 12-S0, uses only throwaway files and MigrationRehearsal).
+ */
+internal fun isLightweightWorkerProcessName(packageName: String, processName: String?): Boolean =
+    processName == "$packageName:ai" ||
+        processName == "$packageName:compat_snapshot_crash_test" ||
+        processName == "$packageName:profile_switch_crash_test" ||
+        processName == "$packageName:migration_kill_test"
 
 private class MainActivityStartTracker(
     private val startedCount: MutableStateFlow<Int>
@@ -716,3 +641,10 @@ private class MainActivityStartTracker(
     override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
     override fun onActivityDestroyed(activity: android.app.Activity) = Unit
 }
+
+private data class BackgroundRefreshSchedule(
+    val profile: ExperienceProfile,
+    val generation: Long,
+    val enabled: Boolean,
+    val unmeteredOnly: Boolean
+)

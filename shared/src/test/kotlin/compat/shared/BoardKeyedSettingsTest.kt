@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.compat.shared
 
+import com.valoser.futacha.compat.AndroidCompatibilityStore
+
 import com.valoser.futacha.shared.compat.androidCompatibilityStore
 import com.valoser.futacha.shared.compat.close
 
@@ -38,7 +40,7 @@ import kotlin.test.assertTrue
  * D-B1 (docs/futaber-evolution-data-2026-10-31.md §2.1, §3.2): AppState's catalog modes and board watch words move from
  * the board's id (a slug that differs between devices and after a restore) to its shared key, read both, write one.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)open 
 class BoardKeyedSettingsTest {
     private val mayKey = compatBoardKey("https://may.2chan.net/b/")
     private val imgKey = compatBoardKey("https://img.2chan.net/b/")
@@ -113,10 +115,13 @@ class BoardKeyedSettingsTest {
 
     @Test fun theMarksAreInTheStoresSharedRowsNotInTheSettingsOrTheBackup() = runBlocking {
         val root = Files.createTempDirectory("futacha-shared-rows").toFile()
-        val state = AppStateStore(FakePlatformStateStorage())
+        var routed: AndroidCompatibilityStore? = null
+        val state = BoardRouteForTest.appStateStore { checkNotNull(routed) }
         try {
             val compat = androidCompatibilityStore(JvmFileSystem(root))
             compat.initialize()
+            routed = compat
+            BoardRouteForTest.started(state, compat)
             state.setBoards(listOf(may))
             state.setCatalogMode("b", CatalogMode.New)
             val run = assertNotNull(runSharedDataMigrations(state, compat))
@@ -139,10 +144,13 @@ class BoardKeyedSettingsTest {
 
     @Test fun aBoardDeletedEarlierAndRestoredFromABackupStaysWithWhatWasRestored() = runBlocking {
         val root = Files.createTempDirectory("futacha-restore-deleted").toFile()
-        val state = AppStateStore(FakePlatformStateStorage())
+        var routed: AndroidCompatibilityStore? = null
+        val state = BoardRouteForTest.appStateStore { checkNotNull(routed) }
         try {
             val compat = androidCompatibilityStore(JvmFileSystem(root))
             compat.initialize()
+            routed = compat
+            BoardRouteForTest.started(state, compat)
             state.setBoards(listOf(may, img))
             reconcileSharedBoards(state, compat, SharedBoardSide.APP_STATE)
             // Deleted in ふたちゃ: tombstone, gone from both.
@@ -177,11 +185,14 @@ class BoardKeyedSettingsTest {
 
     @Test fun boardsFromEitherListReachTheOtherAndADeletionInEitherSticks() = runBlocking {
         val root = Files.createTempDirectory("futacha-either-list").toFile()
-        val state = AppStateStore(FakePlatformStateStorage())
+        var routed: AndroidCompatibilityStore? = null
+        val state = BoardRouteForTest.appStateStore { checkNotNull(routed) }
         val third = BoardSummary("dat", "dat", "", "https://dat.2chan.net/b/futaba.php", "")
         try {
             val compat = androidCompatibilityStore(JvmFileSystem(root))
             compat.initialize()
+            routed = compat
+            BoardRouteForTest.started(state, compat)
             state.setBoards(listOf(may))
             reconcileSharedBoards(state, compat, SharedBoardSide.APP_STATE)
             // Added in としあき(仮): reaches the AppState list.

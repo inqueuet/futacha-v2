@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.repo.BoardRepository
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 internal typealias CatalogScreenResolvedDependencies = ResolvedBoardRepositoryScreenDependencies
 
@@ -29,7 +29,7 @@ internal fun resolveCatalogScreenDependencies(
     autoSavedThreadRepository: com.valoser.futacha.shared.repository.SavedThreadRepository? = dependencies.autoSavedThreadRepository,
     cookieRepository: com.valoser.futacha.shared.repository.CookieRepository? = dependencies.cookieRepository,
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = dependencies.fileSystem,
-    httpClient: HttpClient? = dependencies.httpClient
+    httpClient: FutachaHttp? = dependencies.httpClient
 ): CatalogScreenResolvedDependencies {
     return resolveBoardRepositoryScreenDependencies(
         repository = repository,
@@ -113,7 +113,7 @@ internal fun buildCatalogScreenContentArgs(
     aiCommand: FutachaAiCommand? = null,
     onAiCommandConsumed: (FutachaAiCommand) -> Unit = {},
     modifier: Modifier = Modifier,
-    httpClient: HttpClient? = dependencies.httpClient
+    httpClient: FutachaHttp? = dependencies.httpClient
 ): CatalogScreenContentArgs {
     return buildCatalogScreenContentArgsFromContract(
         board = board,

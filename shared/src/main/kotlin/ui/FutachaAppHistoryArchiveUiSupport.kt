@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.state.room.StoreFactory
+import com.valoser.futacha.shared.model.HISTORY_ARCHIVE_VERSION
 import com.valoser.futacha.shared.model.HistoryArchiveManifest
 import com.valoser.futacha.shared.model.HistoryArchivePayloadStatus
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -23,6 +25,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
+
+/**
+ * Where futacha's history export reads saved bodies and media from. C-1: the imported threads (imported_threads)
+ * too: without them an imported thread went into the new archive as history only, and 「書き出してから削除」 then
+ * purged the imported repository, losing its body and images.
+ */
+internal fun futachaHistoryArchiveSources(
+    autoSaved: SavedThreadRepository?,
+    activeSaved: SavedThreadRepository?,
+    imported: SavedThreadRepository?
+): List<SavedThreadRepository> = listOfNotNull(autoSaved, activeSaved, imported).distinct()
 
 private const val MAX_HISTORY_ARCHIVE_PREVIEW_CANDIDATES = 500
 private const val MAX_HISTORY_ARCHIVE_SCANNED_NAMES = 10_000
@@ -57,14 +70,17 @@ internal fun buildFutachaHistoryArchiveMissingMessage(): String {
 internal fun buildFutachaHistoryArchiveExportMessage(
     entryCount: Int,
     archiveDirectory: String,
-    omittedEntryCount: Int = 0
+    omittedEntryCount: Int = 0,
+    /** C-6: saved files the archive could not take (futacha only passes it; 0 keeps the other modes' text). */
+    failedCopyCount: Int = 0
 ): String {
     val base = "履歴アーカイブを作成しました: ${entryCount}件 ($archiveDirectory)"
-    return if (omittedEntryCount > 0) {
+    val withOmitted = if (omittedEntryCount > 0) {
         "$base。件数・容量の上限により${omittedEntryCount}件が含まれていません"
     } else {
         base
     }
+    return if (failedCopyCount > 0) "$withOmitted。保存済みのファイル${failedCopyCount}件を書き出せませんでした" else withOmitted
 }
 
 internal fun buildFutachaHistoryArchiveExportThenClearMessage(entryCount: Int, archiveDirectory: String): String {
@@ -89,6 +105,15 @@ internal fun buildFutachaHistoryArchiveExportCopyFailedKeptHistoryMessage(
         "保存済みのファイル${failedCopyCount}件を書き出せなかったため、履歴は削除していません"
 }
 
+internal fun buildFutachaHistoryArchiveExportOtherCopiesKeptHistoryMessage(
+    entryCount: Int,
+    archiveDirectory: String,
+    otherSavedCopyCount: Int
+): String {
+    return "履歴アーカイブを作成しました: ${entryCount}件 ($archiveDirectory)。" +
+        "${otherSavedCopyCount}件のスレは別の場所にも保存されていて、そちらはアーカイブに入っていないため、履歴は削除していません"
+}
+
 internal fun buildFutachaHistoryArchiveExportChangedKeptHistoryMessage(
     entryCount: Int,
     archiveDirectory: String
@@ -100,14 +125,22 @@ internal fun buildFutachaHistoryArchiveExportChangedKeptHistoryMessage(
 internal fun buildFutachaHistoryArchiveImportMessage(result: AppHistoryArchiveImportResult): String {
     val importedCount = result.archiveImport.importedHistoryEntries.size
     val merge = result.merge
-    return "履歴アーカイブを読み込みました: ${importedCount}件、追加${merge.addedCount}件、更新${merge.updatedCount}件"
+    val base = "履歴アーカイブを読み込みました: ${importedCount}件、追加${merge.addedCount}件、更新${merge.updatedCount}件"
+    // Shown only in the case that used to replace a complete copy (external review 12-07); otherwise unchanged.
+    val kept = result.archiveImport.keptCompleteCount
+    val withKept = if (kept > 0) "$base。画像などが欠けている${kept}件は、すでに保存されている完全な方をそのまま残しました" else base
+    // Audit 2026-12-08 G07: shown only when some saved data could not be taken in (it was counted as history-only).
+    val damaged = result.archiveImport.damagedPayloadCount
+    return if (damaged > 0) "$withKept。保存データが壊れているか書き込めなかった${damaged}件は、履歴だけ読み込みました" else withKept
 }
 
 internal suspend fun exportAllFutachaHistoryArchive(
     stateStore: AppStateStore,
     fileSystem: FileSystem?,
     sourceRepositories: List<SavedThreadRepository>,
-    appVersion: String?
+    appVersion: String?,
+    /** C-6: say how many saved files could not be written (futacha); off keeps compat/futaber's text. */
+    reportFailedCopies: Boolean = false
 ): String {
     val fs = fileSystem ?: return buildFutachaHistoryArchiveUnavailableMessage()
     val now = Clock.System.now().toEpochMilliseconds()
@@ -122,7 +155,8 @@ internal suspend fun exportAllFutachaHistoryArchive(
     return buildFutachaHistoryArchiveExportMessage(
         entryCount = result.manifest.entryCount,
         archiveDirectory = result.archiveDirectory,
-        omittedEntryCount = result.omittedEntryCount
+        omittedEntryCount = result.omittedEntryCount,
+        failedCopyCount = if (reportFailedCopies) result.failedCopyCount else 0
     )
 }
 
@@ -159,6 +193,14 @@ internal suspend fun exportAllFutachaHistoryArchiveThenClear(
             failedCopyCount = result.failedCopyCount
         )
     }
+    if (result.otherSavedCopyCount > 0) {
+        // The clear purges every saved copy of a thread; the archive holds only one of them.
+        return buildFutachaHistoryArchiveExportOtherCopiesKeptHistoryMessage(
+            entryCount = result.manifest.entryCount,
+            archiveDirectory = result.archiveDirectory,
+            otherSavedCopyCount = result.otherSavedCopyCount
+        )
+    }
     // Clearing removes the whole history; entries added or revisited while the archive
     // was written are not in it and would be lost.
     if (!clearHistory(result.manifest)) {
@@ -178,7 +220,9 @@ internal suspend fun exportSelectedFutachaHistoryArchive(
     fileSystem: FileSystem?,
     sourceRepositories: List<SavedThreadRepository>,
     appVersion: String?,
-    selectedEntries: List<ThreadHistoryEntry>
+    selectedEntries: List<ThreadHistoryEntry>,
+    /** C-6: as [exportAllFutachaHistoryArchive]'s. */
+    reportFailedCopies: Boolean = false
 ): String {
     val fs = fileSystem ?: return buildFutachaHistoryArchiveUnavailableMessage()
     if (selectedEntries.isEmpty()) {
@@ -197,20 +241,46 @@ internal suspend fun exportSelectedFutachaHistoryArchive(
     return buildFutachaHistoryArchiveExportMessage(
         entryCount = result.manifest.entryCount,
         archiveDirectory = result.archiveDirectory,
-        omittedEntryCount = result.omittedEntryCount
+        omittedEntryCount = result.omittedEntryCount,
+        failedCopyCount = if (reportFailedCopies) result.failedCopyCount else 0
     )
+}
+
+/**
+ * External review 12-07: the archive the selection dialog showed. The selected import read the archive picked again at
+ * that moment, which is another one when the history changed meanwhile (the snapshots chosen were then not found, or
+ * came from another archive). The dialog's load records it here and the selected import reads that one.
+ */
+class FutachaHistoryImportPick {
+    @Volatile
+    var previewedArchiveDirectory: String? = null
+}
+
+/** [loadLatestFutachaHistoryArchivePreview], remembering the archive shown in [pick]. */
+internal suspend fun loadLatestFutachaHistoryArchivePreview(
+    stateStore: AppStateStore,
+    fileSystem: FileSystem?,
+    pick: FutachaHistoryImportPick
+): FutachaHistoryArchivePreview? = loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem).also {
+    pick.previewedArchiveDirectory = it?.archiveDirectory
 }
 
 internal suspend fun importLatestFutachaHistoryArchive(
     stateStore: AppStateStore,
     fileSystem: FileSystem?,
     destinationRepository: SavedThreadRepository?,
-    selectedSnapshotIds: Set<String>? = null
+    selectedSnapshotIds: Set<String>? = null,
+    /** The archive the selection was made from ([FutachaHistoryImportPick]); null picks one as 全件 does. */
+    archiveDirectory: String? = null
 ): String {
     val fs = fileSystem ?: return buildFutachaHistoryArchiveUnavailableMessage()
     val destination = destinationRepository ?: return buildFutachaHistoryArchiveUnavailableMessage()
-    val archiveDirectory = findNextFutachaHistoryArchiveDirectory(stateStore, fs)
-        ?: return buildFutachaHistoryArchiveMissingMessage()
+    val archiveDirectory = if (archiveDirectory != null) {
+        // Gone since the dialog showed it: another archive would not hold the snapshots chosen.
+        archiveDirectory.takeIf { fs.exists("$it/manifest.json") }
+    } else {
+        findNextFutachaHistoryArchiveDirectory(stateStore, fs)
+    } ?: return buildFutachaHistoryArchiveMissingMessage()
     val result = importAppHistoryArchive(
         stateStore = stateStore,
         fileSystem = fs,
@@ -301,7 +371,7 @@ internal suspend fun findNextFutachaHistoryArchiveDirectory(
 
 internal fun buildImportedHistoryRepository(fileSystem: FileSystem?): SavedThreadRepository? {
     return fileSystem?.let { fs ->
-        SavedThreadRepository(fs, baseDirectory = IMPORTED_HISTORY_DIRECTORY)
+        StoreFactory.savedThreadRepository(fs, baseDirectory = IMPORTED_HISTORY_DIRECTORY)
     }
 }
 
@@ -350,6 +420,9 @@ private suspend fun loadBoundedHistoryArchiveManifest(
             json.decodeFromString(HistoryArchiveManifest.serializer(), payload)
         }.getOrNull()
     } ?: return null
+    // External review 12-07: an archive the import refuses (a newer app's format) was still offered and picked over
+    // a readable one, and the import then failed.
+    if (manifest.archiveVersion !in 1..HISTORY_ARCHIVE_VERSION) return null
     if (manifest.entries.size > MAX_HISTORY_ARCHIVE_ENTRIES) return null
     if (manifest.entryCount != manifest.entries.size) return null
     if (manifest.entries.mapTo(hashSetOf()) { it.snapshotId }.size != manifest.entries.size) return null

@@ -28,7 +28,6 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.service.buildThreadStorageId
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SaveDirectorySelection
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -140,6 +139,7 @@ class ThreadScreenRuntimeLogicTest {
         assertEquals("", defaults.replyComment)
         assertEquals("", defaults.replyPassword)
         assertNull(defaults.replyImageData)
+        assertNull(defaults.replyPendingInput)
         assertFalse(defaults.isRefreshing)
         assertEquals(0L, defaults.manualRefreshGeneration)
         assertFalse(defaults.isHistoryRefreshing)
@@ -165,11 +165,13 @@ class ThreadScreenRuntimeLogicTest {
     fun threadScreenRuntimeTimeouts_keepLoadAndSaveBounded() {
         assertTrue(THREAD_REMOTE_LOAD_TIMEOUT_MS in 70_000L..90_000L)
         assertTrue(ARCHIVE_FALLBACK_TIMEOUT_MS <= 8_000L)
-        assertTrue(OFFLINE_FALLBACK_TIMEOUT_MS <= 5_000L)
+        // R-2a: the local read is only guarded against a provider that never answers (it was 5 s and cut
+        // large threads off); on 404/410 it runs next to the archive, so the two do not add up there.
+        assertTrue(OFFLINE_FALLBACK_TIMEOUT_MS in 30_000L..60_000L)
         assertTrue(
             THREAD_REMOTE_LOAD_TIMEOUT_MS +
                 ARCHIVE_FALLBACK_TIMEOUT_MS +
-                OFFLINE_FALLBACK_TIMEOUT_MS <= 105_000L
+                OFFLINE_FALLBACK_TIMEOUT_MS <= 145_000L
         )
         assertEquals(3 * 60 * 60_000L, THREAD_MANUAL_SAVE_TIMEOUT_MS)
         assertEquals(THREAD_MANUAL_SAVE_TIMEOUT_MS, ThreadSaveService.DEFAULT_MAX_SAVE_DURATION_MS)
@@ -449,7 +451,7 @@ class ThreadScreenRuntimeLogicTest {
             subject = "subject",
             comment = "comment",
             password = "",
-            imageData = imageData
+            imageData = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(imageData)
         )
 
         val autofilled = applyReplyDraftDeleteKeyAutofill(draft, lastUsedDeleteKey = "stored")
@@ -606,7 +608,7 @@ class ThreadScreenRuntimeLogicTest {
         assertEquals("body2", updateThreadReplyDialogComment(updated, "body2").draft.comment)
         assertEquals("pass", updateThreadReplyDialogPassword(updated, "pass").draft.password)
         val selectedImage = ImageData(byteArrayOf(9), "b.jpg")
-        assertEquals(selectedImage, updateThreadReplyDialogImage(updated, selectedImage).draft.imageData)
+        assertEquals(selectedImage, updateThreadReplyDialogImage(updated, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(selectedImage)).draft.imageData?.image)
 
         val quoted = appendQuoteSelectionToReplyDialog(updated, listOf(">No.1"))
         assertEquals("body\n>No.1\n", quoted?.draft?.comment)
@@ -670,13 +672,17 @@ class ThreadScreenRuntimeLogicTest {
         replyCallbacks.onSubjectChange("subject")
         replyCallbacks.onPasswordChange("pass")
         val replyImage = ImageData(byteArrayOf(1), "a.jpg")
-        replyCallbacks.onImageSelected(replyImage)
+        replyCallbacks.onImageSelected(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(replyImage))
         assertEquals("comment", replyState.draft.comment)
         assertEquals("name", replyState.draft.name)
         assertEquals("sage", replyState.draft.email)
         assertEquals("subject", replyState.draft.subject)
         assertEquals("pass", replyState.draft.password)
-        assertEquals(replyImage, replyState.draft.imageData)
+        assertEquals(replyImage, replyState.draft.imageData?.image)
+        // Design 4-2: the form hands back the restored picture it took.
+        replyState = replyState.copy(draft = replyState.draft.copy(pendingInput = ImageData(byteArrayOf(2), "restored.jpg")))
+        replyCallbacks.onPendingInputChange(null)
+        assertNull(replyState.draft.pendingInput)
 
         replyCallbacks.onClear()
         assertEquals(ThreadReplyDraft(), replyState.draft)
@@ -709,7 +715,8 @@ class ThreadScreenRuntimeLogicTest {
         var replySubject = ""
         var replyComment = ""
         var replyPassword = ""
-        var replyImageData: ImageData? = null
+        var replyImageData: com.valoser.futacha.shared.util.SanitizedAttachment? = null
+        var replyPendingInput: ImageData? = null
         val replyDraftBinding = buildThreadReplyDraftBinding(
             currentName = { replyName },
             currentEmail = { replyEmail },
@@ -717,12 +724,14 @@ class ThreadScreenRuntimeLogicTest {
             currentComment = { replyComment },
             currentPassword = { replyPassword },
             currentImageData = { replyImageData },
+            currentPendingInput = { replyPendingInput },
             setName = { replyName = it },
             setEmail = { replyEmail = it },
             setSubject = { replySubject = it },
             setComment = { replyComment = it },
             setPassword = { replyPassword = it },
-            setImageData = { replyImageData = it }
+            setImageData = { replyImageData = it },
+            setPendingInput = { replyPendingInput = it }
         )
         val boundImage = ImageData(byteArrayOf(1), "a.jpg")
         replyDraftBinding.setDraft(
@@ -732,7 +741,7 @@ class ThreadScreenRuntimeLogicTest {
                 subject = "subject",
                 comment = "comment",
                 password = "pass",
-                imageData = boundImage
+                imageData = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(boundImage)
             )
         )
         assertEquals(
@@ -742,7 +751,7 @@ class ThreadScreenRuntimeLogicTest {
                 subject = "subject",
                 comment = "comment",
                 password = "pass",
-                imageData = boundImage
+                imageData = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(boundImage)
             ),
             replyDraftBinding.currentDraft()
         )

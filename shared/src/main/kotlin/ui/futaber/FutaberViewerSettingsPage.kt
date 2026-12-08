@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -67,7 +67,7 @@ internal fun FutaberViewerSettingsStorePage(
     onDone: () -> Unit,
     onOpenShared: (() -> Unit)? = null
 ) {
-    val preferences by store.preferences.collectAsState(emptyMap<String, String>())
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap<String, String>())
     val scope = rememberCoroutineScope()
     FutaberViewerSettingsPage(
         settings = FutaberDisplaySettings.from(preferences),

@@ -4,7 +4,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun UnreadableWordListsDialog(stateStore: AppStateStore?) {
     if (stateStore == null) return
-    val unreadable by stateStore.unreadableWordLists.collectAsState(emptySet())
+    val unreadable by stateStore.unreadableWordLists.collectAsStateWithLifecycle(emptySet())
     var postponed by remember { mutableStateOf(emptySet<AppStateWordList>()) }
     val list = unreadable.firstOrNull { it !in postponed } ?: return
     val scope = rememberCoroutineScope()

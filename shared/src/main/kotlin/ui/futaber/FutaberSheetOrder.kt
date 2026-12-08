@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
 import com.valoser.futacha.shared.ui.compat.compatAscii2dEndpoint
 import com.valoser.futacha.shared.ui.compat.compatAscii2dFailureMessage
 import com.valoser.futacha.shared.ui.compat.isCompatImageSearchableMediaUrl
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 // L-B5「シートの並び」(docs/futaber-evolution-look-2026-10-31.md §2.3〜§2.7, §1.2 M21・M25, §1.3 M05・M23・M24・G28・C26):
 // every sheet lists the original's items first, in the original's order, and then this app's own items and the
@@ -145,7 +145,7 @@ internal fun futaberLensSearch(imageUrl: String) = FutaberDirectImageSearch(imag
  * A GIF, a video or a failed search answers why, in words for the notice.
  */
 internal suspend fun futaberRunDirectImageSearch(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     search: FutaberDirectImageSearch,
     preferences: Map<String, String>
 ): Result<CompatImageSearchResult> {

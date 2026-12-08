@@ -11,10 +11,25 @@ private val boardAliasSerializer = MapSerializer(String.serializer(), String.ser
 private fun sharedBoardAliases(raw: String?): Map<String, String> =
     raw?.let { runCatching { Json.decodeFromString(boardAliasSerializer, it) }.getOrNull() }.orEmpty()
 
+/**
+ * The alias table with [boards]' aliases added. Over the preference's size limit it is trimmed instead of refused (audit
+ * 2026-12-08 S04-04: ~350-500 boards ever registered made every board pass fail): first the aliases of ids no longer
+ * in [boards], then the oldest, until it fits.
+ */
 fun updatedCompatBoardAliases(raw: String?, boards: List<BoardSummary>): String {
-    val aliases = sharedBoardAliases(raw).toMutableMap()
+    val aliases = LinkedHashMap(sharedBoardAliases(raw))
     boards.forEach { board -> canonicalizeBoardUrl(board.url)?.let { aliases[board.id] = compatBoardKey(it) } }
-    val encoded = Json.encodeToString(boardAliasSerializer, aliases)
+    fun encode() = Json.encodeToString(boardAliasSerializer, aliases)
+    var encoded = encode()
+    if (!isValidCompatPreference(COMPAT_SHARED_BOARD_ALIASES, encoded)) {
+        val current = boards.mapTo(HashSet()) { it.id }
+        aliases.keys.retainAll(current)
+        encoded = encode()
+    }
+    while (!isValidCompatPreference(COMPAT_SHARED_BOARD_ALIASES, encoded) && aliases.isNotEmpty()) {
+        aliases.remove(aliases.keys.first())
+        encoded = encode()
+    }
     requireValidCompatPreference(COMPAT_SHARED_BOARD_ALIASES, encoded)
     return encoded
 }

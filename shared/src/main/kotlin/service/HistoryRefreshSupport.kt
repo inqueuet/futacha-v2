@@ -18,8 +18,7 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.isWithinEpochInterval
 import com.valoser.futacha.shared.util.resolveThreadTitle
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.ClientRequestException
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,8 +99,7 @@ internal fun isHistoryRefreshAbortSignal(t: Throwable, reasonPrefix: String): Bo
 }
 
 internal fun isHistoryRefreshNotFound(t: Throwable): Boolean {
-    val status = (t as? ClientRequestException)?.response?.status?.value
-        ?: (t as? NetworkException)?.statusCode
+    val status = (t as? NetworkException)?.statusCode
     return status == 404 || status == 410
 }
 
@@ -180,7 +178,7 @@ internal class HistoryThreadValidatorCache(private val maxEntries: Int = 1_024) 
 internal class HistoryRefreshRunProcessor(
     private val stateStore: AppStateStore,
     private val repository: BoardRepository,
-    private val httpClient: HttpClient?,
+    private val httpClient: FutachaHttp?,
     private val archiveSearchJson: Json,
     private val fetchSemaphore: Semaphore,
     private val autoSaveSemaphore: Semaphore,

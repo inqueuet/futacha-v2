@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,9 +17,6 @@ import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.ui.futaber.futaberPhashHiddenIds
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -30,7 +29,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
     private val db = "catalog-ng-recovery-${System.nanoTime()}.db"
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private val token = System.nanoTime()
     private val guessed = "https://www.example.com/b/src/$token.jpg"
     private val confirmed = "https://www.example.com/b/src/$token.png"
@@ -49,11 +48,11 @@ class CatalogImageNgRecoveryInstrumentedTest {
         image.setPixels(IntArray(1024) { i -> if (i % 32 / 4 == i / 32 / 4) -1 else -16777216 }, 0, 32, 0, 0, 32, 32)
         val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         image.recycle()
-        client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            if ("/thumb/" !in request.url.encodedPath && (originalDeleted || request.url.encodedPath.endsWith(".jpg"))) respondError(HttpStatusCode.NotFound)
-            else respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/png"))
-        })
+        client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            if ("/thumb/" !in request.encodedPath && (originalDeleted || request.encodedPath.endsWith(".jpg"))) respondError(404)
+            else respond(bytes, headers = mapOf("Content-Type" to "image/png"))
+        }
     }
     @After fun cleanup() {
         rule.runOnUiThread { rule.activity.setContent {} }; rule.waitForIdle()
@@ -67,7 +66,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
         originalDeleted = deleted
         val resolved = if (jpeg) guessed else confirmed
         var finished by mutableStateOf(false)
-        val features = FutachaSharedFeatures(store, mutableStateOf(emptyMap()), client, null, null, null, "test", {})
+        val features = FutachaSharedFeatures(store, mutableStateOf(emptyMap()), client?.http, null, null, null, "test", {})
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 if (!finished) FutachaImageNgRegistration(features, boardKey, CompatImageNgSource.CATALOG,
@@ -82,7 +81,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
         val query = "$guessed?catalog=reopened"
         val hashes = mutableMapOf<String, String>()
         runBlocking {
-            collectCompatImagePhashesConcurrently(client, listOf("123" to query),
+            collectCompatImagePhashesConcurrently(client.http, listOf("123" to query),
                 resolveMissingUrl = { resolved }, fallbackImageUrl = { thumbnail }, onComputed = { id, hash ->
                     hashes[id] = hash
                     store.saveImagePhashes(mapOf(compatImagePhashCachePreferenceKey(query) to hash))

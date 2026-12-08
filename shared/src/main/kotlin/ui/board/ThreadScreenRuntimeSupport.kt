@@ -11,9 +11,11 @@ internal const val THREAD_SINGLE_MEDIA_SAVE_TIMEOUT_MS = 150_000L
 internal const val THREAD_REMOTE_LOAD_TIMEOUT_MS = 75_000L
 internal const val THREAD_LOCAL_STALE_LOAD_TIMEOUT_MS = 500L
 internal const val THREAD_AUTO_SAVE_TAG = "ThreadAutoSave"
-// Keep archive lookup inside the existing load budget before trying the local copy.
+// Keep archive lookup inside the existing load budget.
 internal const val ARCHIVE_FALLBACK_TIMEOUT_MS = 8_000L
-internal const val OFFLINE_FALLBACK_TIMEOUT_MS = 5_000L
+// R-2a: reading the local copy of a 300-1000 reply thread can take well over 5 s on a slow SAF folder; this is
+// only a guard against a provider that never answers. On 404/410 it runs next to the archive lookup.
+internal const val OFFLINE_FALLBACK_TIMEOUT_MS = 60_000L
 internal const val THREAD_SEARCH_DEBOUNCE_MILLIS = 180L
 internal const val THREAD_FILTER_DEBOUNCE_MILLIS = 120L
 internal const val THREAD_FILTER_CACHE_MAX_ENTRIES = 8

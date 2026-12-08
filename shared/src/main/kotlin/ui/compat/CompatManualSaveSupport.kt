@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -10,7 +11,7 @@ internal fun Map<String, String>.compatManualSaveLocation(): SaveLocation? =
     parseCompatSaveLocation(compatPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先"))
 
 internal fun createCompatSavedThreadRepository(fileSystem: FileSystem, location: SaveLocation?): SavedThreadRepository =
-    SavedThreadRepository(
+    StoreFactory.savedThreadRepository(
         fileSystem,
         baseDirectory = (location as? SaveLocation.Path)?.path ?: MANUAL_SAVE_DIRECTORY,
         baseSaveLocation = location

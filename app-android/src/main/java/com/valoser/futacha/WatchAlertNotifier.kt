@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import android.annotation.SuppressLint
 import android.Manifest
 import android.app.NotificationChannel
@@ -12,16 +14,34 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.first
 import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
 
 internal class WatchAlertNotifier(
-    private val context: Context
+    private val context: Context,
+    /** P12-14: with the app lock on, no board or thread title is posted (as the continue-reading shortcut). */
+    private val detailsHidden: () -> Boolean = { appLockSet(context) },
 ) {
+    /** An id of its own for one run's alert (posted again under it by [notifyAlongsideWatchSend]). */
+    fun newNotificationId(): Int = nextNotificationId(context)
+
+    /** Whether the alert leaves out the boards and titles (the app lock is set, or could not be read). */
+    fun hidesDetails(): Boolean = detailsHidden()
+
     // canNotify() performs the runtime POST_NOTIFICATIONS check. The lint
     // checker cannot follow that helper through NotificationManagerCompat, so
     // keep the suppression local to this guarded notification boundary.
+    /**
+     * [watchShowsItsOwn]: the caller also sent the watch its own alert (WatchSyncManager.sendWatchAlert), so a watch
+     * with the app leaves this one out of bridging (12-7(b)). Gemini 12-07 H-07: only that caller says so; every other
+     * run (としあき(仮), ふたばー風, ふたったー風, the shared patrol) sends nothing to the watch, and its alert is bridged.
+     */
     @SuppressLint("MissingPermission")
-    fun notifyMatches(entries: List<CatalogWatchAlertMatch>): Boolean {
+    fun notifyMatches(
+        entries: List<CatalogWatchAlertMatch>,
+        watchShowsItsOwn: Boolean = false,
+        notificationId: Int = nextNotificationId(context),
+    ): Boolean {
         val notificationManager = NotificationManagerCompat.from(context)
         if (entries.isEmpty() || !canNotify() || !notificationManager.areNotificationsEnabled()) {
             return false
@@ -33,32 +53,43 @@ internal class WatchAlertNotifier(
         } else {
             "監視ワードに ${entries.size} 件一致しました"
         }
-        val body = if (entries.size == 1) {
-            "${first.boardName}: ${first.title}"
-        } else {
-            "${first.boardName}: ${first.title} ほか"
+        val hidden = detailsHidden()
+        val body = when {
+            hidden -> WATCH_ALERT_HIDDEN_BODY
+            entries.size == 1 -> "${first.boardName}: ${first.title}"
+            else -> "${first.boardName}: ${first.title} ほか"
         }
-        // Every run posts under its own id, so a later run never replaces the
+        // Every run posts under its own id ([notificationId]), so a later run never replaces the
         // previous one before the user saw it, and each match is listed (the
         // ledger records all of them as notified).
-        val notificationId = nextNotificationId()
         val style = NotificationCompat.InboxStyle()
             .setBigContentTitle(title)
-        entries.take(MAX_INBOX_LINES).forEach { style.addLine("${it.boardName}: ${it.title}") }
-        if (entries.size > MAX_INBOX_LINES) {
+        if (!hidden) entries.take(MAX_INBOX_LINES).forEach { style.addLine("${it.boardName}: ${it.title}") }
+        if (!hidden && entries.size > MAX_INBOX_LINES) {
             style.setSummaryText("ほか ${entries.size - MAX_INBOX_LINES} 件")
         }
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        // P12-14: a lock screen that hides private content shows this, without the board or the thread.
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .build()
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(style)
+            .setStyle(if (hidden) null else style)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setContentIntent(contentPendingIntent(notificationId, entries))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
+        // 12-7(b): a watch with the app shows its own alert and leaves this tag out of bridging.
+        if (watchShowsItsOwn) {
+            builder.extend(NotificationCompat.WearableExtender().setBridgeTag(com.valoser.futacha.shared.watch.WATCH_ALERT_BRIDGE_TAG))
+        }
+        val notification = builder.build()
 
         return runCatching {
             notificationManager.notify(notificationId, notification)
@@ -112,16 +143,43 @@ internal class WatchAlertNotifier(
     }
 
     private companion object {
+        const val WATCH_ALERT_HIDDEN_BODY = "アプリを開いて確認してください"
+
+        /**
+         * Whether the app lock is set. Read from the preference (a worker may post before the app's collectors ran);
+         * a store that cannot be read in time counts as set, so a title is never shown by mistake.
+         */
+        fun appLockSet(context: Context): Boolean {
+            val store = (context.applicationContext as? FutachaApplication)?.let { runCatching { it.appStateStore }.getOrNull() }
+                ?: return true
+            return runCatching {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(APP_LOCK_READ_TIMEOUT_MILLIS) {
+                        store.appLockPasswordHash.first().let { !it.isNullOrBlank() }
+                    }
+                }
+            }.getOrNull() ?: true
+        }
+
+        const val APP_LOCK_READ_TIMEOUT_MILLIS = 2_000L
         const val CHANNEL_ID = "watch_alerts"
         const val MAX_INBOX_LINES = 5
-        private val lastNotificationId = java.util.concurrent.atomic.AtomicInteger(0)
+        private val notificationIdLock = Any()
 
-        /** Seconds since the epoch: distinct per run, never the fixed id of older versions. */
-        fun nextNotificationId(): Int {
-            val candidate = (System.currentTimeMillis() / 1000L).toInt().coerceAtLeast(1)
-            return lastNotificationId.updateAndGet { previous ->
-                if (candidate > previous) candidate else previous + 1
-            }
+        /**
+         * Seconds since the epoch, distinct per run and never the fixed id of older versions; the last one is kept
+         * across process restarts (audit 72), as the content intent's request code uses it too.
+         */
+        fun nextNotificationId(context: android.content.Context): Int = synchronized(notificationIdLock) {
+            val prefs = context.applicationContext.getSharedPreferences(
+                com.valoser.futacha.shared.watch.WATCH_ALERT_NOTIFICATION_ID_PREFS, android.content.Context.MODE_PRIVATE
+            )
+            val next = com.valoser.futacha.shared.watch.nextWatchAlertNotificationId(
+                System.currentTimeMillis(),
+                prefs.getInt(com.valoser.futacha.shared.watch.WATCH_ALERT_NOTIFICATION_ID_KEY, 0)
+            )
+            prefs.edit(commit = true) { putInt(com.valoser.futacha.shared.watch.WATCH_ALERT_NOTIFICATION_ID_KEY, next) }
+            next
         }
     }
 }
@@ -150,7 +208,7 @@ internal fun watchAlertThreadUrl(boardUrl: String, threadId: String): String? {
 
 /** Opens one thread through the same external-link path a 2chan link would take. */
 internal fun buildWatchAlertThreadContentIntent(context: Context, threadUrl: String): Intent =
-    Intent(Intent.ACTION_VIEW, android.net.Uri.parse(threadUrl), context, MainActivity::class.java).apply {
+    Intent(Intent.ACTION_VIEW, threadUrl.toUri(), context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
 
@@ -162,3 +220,20 @@ internal fun buildWatchAlertContentIntent(context: Context): Intent =
     Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
+
+/**
+ * Gemini 12-07 r2 R2-M07: the phone's alert stays off a watch only while the watch's own alert is on its way ([send]);
+ * when that send fails (the watch out of reach, an error, the run stopped), the same notification is posted again
+ * without the bridge tag, so the watch shows the phone's (setOnlyAlertOnce: the phone does not alert twice).
+ */
+internal fun notifyAlongsideWatchSend(send: kotlinx.coroutines.Deferred<Boolean>?, post: (watchShowsItsOwn: Boolean) -> Boolean): Boolean {
+    val notified = post(send != null)
+    if (notified && send != null) {
+        send.invokeOnCompletion { cause ->
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            val delivered = cause == null && runCatching { send.getCompleted() }.getOrDefault(false)
+            if (!delivered) runCatching { post(false) }
+        }
+    }
+    return notified
+}

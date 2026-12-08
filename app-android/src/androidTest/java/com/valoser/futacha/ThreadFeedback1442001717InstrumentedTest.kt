@@ -1,6 +1,9 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.http.futabaUse
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,9 +36,6 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.privacy.*
 import com.valoser.futacha.shared.util.AndroidFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -49,7 +49,7 @@ class ThreadFeedback1442001717InstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
-    private val clients = mutableListOf<HttpClient>()
+    private val fakes = mutableListOf<FakeHttp>()
     private val db = "feedback1442001717_diagnostic.db"
     private val board = CompatBoard("audit-board", "検証板", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
     private val tab = CompatTab("audit-tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm", board.key, board.name, "123", "検証タイトル", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
@@ -64,9 +64,33 @@ class ThreadFeedback1442001717InstrumentedTest {
     }
     @After fun cleanup() {
         rule.runOnUiThread { rule.activity.setContent {} }
-        clients.forEach { it.close() }; loader.shutdown()
+        fakes.forEach { it.close() }; loader.shutdown()
         runBlocking { store.closeForTest() }; rule.activity.deleteDatabase(db)
     }
+    /**
+     * The post screen focuses the comment and brings the keyboard up; a tap on 送信する sent while it came up was lost
+     * (11-1: logcat showed the keyboard shown after the tap and no dialog). Waits for the keyboard when the screen has
+     * just opened, then for the button to keep its place for 300 ms.
+     */
+    private fun waitForTheSendButtonToSettle(keyboardFirst: Boolean) {
+        if (keyboardFirst) rule.waitUntil(10_000) {
+            var shown = false
+            rule.runOnUiThread {
+                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+            }
+            shown
+        }
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        rule.waitUntil(10_000) {
+            val bounds = rule.onNodeWithContentDescription("送信する").fetchSemanticsNode().boundsInWindow
+            val now = android.os.SystemClock.uptimeMillis()
+            if (bounds != last) { last = bounds; since = now }
+            now - since >= 300
+        }
+    }
+
     private fun capture(name: String) {
         rule.waitForIdle()
         val bitmap = instrumentation.uiAutomation.takeScreenshot()
@@ -115,11 +139,11 @@ class ThreadFeedback1442001717InstrumentedTest {
             compatImagePhashCachePreferenceKey(first) to firstHash,
             compatImagePhashCachePreferenceKey(second) to secondHash
         ))
-        val client = HttpClient(MockEngine { error("The saved hashes should be reused") }).also(clients::add)
+        val client = FakeHttp(HttpStack.OkHttp) { error("The saved hashes should be reused") }.also(fakes::add)
         for ((hiddenHash, expectedUrl) in listOf(firstHash to second, secondHash to first)) {
             val ng = CompatNgRule("hash", CompatNgKind.THREAD_IMAGE_PHASH, tab.key, hiddenHash, 0)
             val updates = mutableListOf<List<String?>>()
-            collectCompatViewerMediaPosts(client, store, listOf(post), emptySet(), listOf(ng), 0, null) {
+            collectCompatViewerMediaPosts(client?.http, store, listOf(post), emptySet(), listOf(ng), 0, null) {
                 updates += it.map { media -> media.imageUrl }
             }
             assertEquals(listOf(listOf(expectedUrl)), updates)
@@ -187,7 +211,7 @@ class ThreadFeedback1442001717InstrumentedTest {
                 preferredFileManagerPackage = null, emailPresets = emptyList(),
                 comment = comment, onCommentChange = { comment = it },
                 name = "", onNameChange = {}, email = "", onEmailChange = {}, subject = "", onSubjectChange = {},
-                password = "", onPasswordChange = {}, selectedImage = null, onImageSelected = {},
+                password = "", onPasswordChange = {}, selectedImage = null, onImageSelected = {}, pendingInput = null, onPendingInputChange = {},
                 onDismiss = {}, onSubmit = {}, onClear = {}, isSubmitEnabled = false,
                 sendDescription = "送信", boardUrl = board.originalUrl, isReply = true
             )
@@ -386,12 +410,13 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun postingPreparationRetriesOnlyReadsAndKeepsDraftOnFailure() {
         var gets = 0; var posts = 0
-        val client = HttpClient(MockEngine { request ->
-            if (request.url.parameters["mode"] == "catset") return@MockEngine respond("ok", HttpStatusCode.OK)
-            if (request.method == HttpMethod.Post) { posts++; error("Unexpected real posting attempt") }
-            gets++; throw java.io.IOException("unexpected end of stream")
-        }) { installPostRedirectFollowingAndReadRetry { delayMillis { 1 } } }.also(clients::add)
-        val repo = createRemoteBoardRepository(client)
+        // 10-9: the Futaba use of the OkHttp root (its hop interceptor retries reads) in place of the Ktor client.
+        val client = FakeHttp(HttpStack.OkHttp, okHttp = { futabaUse(null) }) { request ->
+            if (request.queryParameter("mode") == "catset") return@FakeHttp respond("ok")
+            if (request.method == "POST") { posts++; error("Unexpected real posting attempt") }
+            gets++; fail(java.io.IOException("unexpected end of stream"))
+        }.also(fakes::add)
+        val repo = createRemoteBoardRepository(futabaBoardApiOver(client.http))
         val preferences = mapOf("compat.control.controlPostConfirm" to "OFF")
         runBlocking { store.saveDraft(CompatReplyDraft(tabKey = tab.key, comment = "未送信の検証本文", deleteKey = "test-only", updatedAtEpochMillis = 1)) }
         rule.setContent { CompatibilityProfileTheme("mono") {
@@ -402,6 +427,7 @@ class ThreadFeedback1442001717InstrumentedTest {
         } }
         val field = rule.onNodeWithTag("compat-post-comment-field")
         rule.waitUntil(5_000) { field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "未送信の検証本文" }
+        waitForTheSendButtonToSettle(keyboardFirst = true)
         rule.onNodeWithContentDescription("送信する").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("投稿の準備ができないため", substring = true).fetchSemanticsNodes().isNotEmpty() }
         capture("posting-preparation-failure")
@@ -410,6 +436,7 @@ class ThreadFeedback1442001717InstrumentedTest {
         val firstGets = gets
         rule.onNodeWithText("OK").performClick()
         assertEquals("未送信の検証本文", field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        waitForTheSendButtonToSettle(keyboardFirst = false)
         rule.onNodeWithContentDescription("送信する").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("投稿の準備ができないため", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, gets - firstGets); assertEquals(0, posts)
@@ -423,11 +450,14 @@ class ThreadFeedback1442001717InstrumentedTest {
         val mode = if (closeScreen) "screen-close" else "home"
         val started = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>(); val cancelled = CompletableDeferred<Unit>()
         val png = android.util.Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8q8AAAAASUVORK5CYII=", android.util.Base64.DEFAULT)
-        val client = HttpClient(MockEngine {
+        // The handler runs on an OkHttp thread, so the caller's cancellation is seen as the call being canceled.
+        val client = FakeHttp(HttpStack.OkHttp, okHttp = {
+            eventListener(object : okhttp3.EventListener() { override fun canceled(call: okhttp3.Call) { cancelled.complete(Unit) } })
+        }) {
             started.complete(Unit)
             try { release.await() } catch (e: CancellationException) { cancelled.complete(Unit); throw e }
-            respond(png, headers = headersOf(HttpHeaders.ContentType, "image/png"))
-        }).also(clients::add)
+            respond(png, headers = mapOf("Content-Type" to "image/png"))
+        }.also(fakes::add)
         val folder = File(rule.activity.cacheDir, "feedback1442001717-$mode").apply { deleteRecursively(); mkdirs() }
         val prefs = mapOf("compat.storage.dummyDownloadDir" to folder.absolutePath, "compat.viewer.viewerPreloadMode" to "利用しない")
         val visible = mutableStateOf(true)
@@ -438,11 +468,14 @@ class ThreadFeedback1442001717InstrumentedTest {
             Column {
                 Button(onClick = { visible.value = false }) { Text("検証用にビューアを閉じる") }
                 if (visible.value) CompatViewerScreen(tab, 0, preparedSnapshot = snapshot, store = store, preferences = prefs,
-                    ngRules = emptyList(), httpClient = client, fileSystem = AndroidFileSystem(rule.activity), saveCoroutineScope = saveScope,
+                    ngRules = emptyList(), httpClient = client?.http, fileSystem = AndroidFileSystem(rule.activity), saveCoroutineScope = saveScope,
                     onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { visible.value = false })
             }
         } } }
         rule.onNodeWithContentDescription("保存する").performClick()
+        // Since 2eb2491 a viewer save first asks where to (photos or file); this test saves into the folder.
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("ファイルに保存").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("ファイルに保存").performClick()
         rule.waitUntil(10_000) { started.isCompleted }
         capture("save-$mode-started")
         if (closeScreen) {

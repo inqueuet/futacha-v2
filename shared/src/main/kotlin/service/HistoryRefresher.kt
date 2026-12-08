@@ -9,7 +9,7 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.NetworkException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
@@ -92,13 +92,15 @@ class HistoryRefresher(
     private val repository: BoardRepository,
     private val dispatcher: CoroutineDispatcher,
     private val autoSavedThreadRepository: SavedThreadRepository? = null,  // FIX: 自動保存チェック用
-    private val httpClient: HttpClient? = null,
+    private val httpClient: FutachaHttp? = null,
     private val fileSystem: FileSystem? = null,
     private val maxConcurrency: Int = 4,
     private val autoSaveMaxConcurrency: Int = 1,
     private val threadFetchTimeoutMillis: Long = DEFAULT_THREAD_FETCH_TIMEOUT_MILLIS,
     private val maxAutoSavesPerRefresh: Int = DEFAULT_MAX_AUTO_SAVES_PER_REFRESH,
-    private val cursorNamespace: String? = null
+    private val cursorNamespace: String? = null,
+    /** True skips this run's auto-saves only (low free space); the history update itself still runs. */
+    private val isStorageLowForAutoSave: () -> Boolean = AutoSaveStoragePolicy::isStorageLow
     // Caller owns repository lifecycle
 ) {
     class RefreshAlreadyRunningException :
@@ -249,7 +251,10 @@ class HistoryRefresher(
             val autoSaveService = if (
                 httpClient != null &&
                 fileSystem != null &&
-                autoSavedThreadRepository != null
+                autoSavedThreadRepository != null &&
+                !isStorageLowForAutoSave().also { low ->
+                    if (low) Logger.w(HISTORY_REFRESH_TAG, "Free space is low; skipping auto-saves in this refresh")
+                }
             ) {
                 ThreadSaveService(httpClient, fileSystem)
             } else {

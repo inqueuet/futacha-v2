@@ -20,7 +20,7 @@ import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
 import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
 import com.valoser.futacha.shared.ui.compat.compatPreferenceValue
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
@@ -28,7 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveLocation.Companion.toRawString
@@ -50,7 +50,7 @@ internal fun resolveFutachaSharedSaveLocation(
 internal class FutachaSharedFeatures(
     val store: CompatibilityStore,
     private val preferencesState: State<Map<String, String>>,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val repository: BoardRepository?,
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?,
@@ -122,7 +122,7 @@ internal val LocalFutachaSharedFeatures = staticCompositionLocalOf<FutachaShared
 @Composable
 internal fun ProvideFutachaSharedFeatures(
     store: CompatibilityStore?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     repository: BoardRepository?,
     fileSystem: FileSystem?,
     cookieRepository: CookieRepository?,
@@ -155,12 +155,25 @@ internal fun ProvideFutachaSharedFeatures(
         // Placeholder preferences lack the stored location; writing the modern
         // one then would replace the location chosen in compatibility mode.
         store.isLoaded.first { it }
+        // The value present now is not a change made in this mode. It is read here, before the shared side can
+        // change it: dropping "the first emission" depended on when the collector subscribed, and a late
+        // subscription dropped a real change (or let the start value through).
+        val startLocation = appStateStore.manualSaveLocation.first()
+        // The location this effect last copied from the shared side. The modern side then emits it back; that
+        // echo is not a change made in this mode. Writing it could put a folder back that the shared side had
+        // already replaced (the shared value moves on between this collector's checks). Both collectors run
+        // in this effect's coroutine scope, so a plain variable is enough.
+        var appliedFromShared: SaveLocation? = null
         launch {
             appStateStore.manualSaveLocation
-                .drop(1)
+                .dropWhile { it == startLocation }
                 .distinctUntilChanged()
                 .collect { location ->
                     try {
+                        // A late emission can carry a location the other direction has already
+                        // replaced; writing it would put the stale folder back into the shared setting.
+                        if (location == appliedFromShared) return@collect
+                        if (appStateStore.manualSaveLocation.first() != location) return@collect
                         val raw = store.preferences.first()
                             .compatPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
                         if (resolveFutachaSharedSaveLocation(raw, initial = false, modernLocation = location) != location) {
@@ -186,6 +199,7 @@ internal fun ProvideFutachaSharedFeatures(
             lastSharedRaw = raw
             val modern = appStateStore.manualSaveLocation.first()
             val location = resolveFutachaSharedSaveLocation(raw, initial, modern)
+            appliedFromShared = location
             if (raw == null && initial) {
                 store.savePreference(compatPreferenceStorageKey("storage", "dummyDownloadDir"), location.toRawString())
             } else if (modern != location) {
@@ -198,7 +212,7 @@ internal fun ProvideFutachaSharedFeatures(
         }
     }
     val ownedRepository = remember(repository, httpClient) {
-        if (repository == null && httpClient != null) com.valoser.futacha.shared.repo.createRemoteBoardRepository(httpClient) else null
+        if (repository == null && httpClient != null) com.valoser.futacha.shared.repo.createRemoteBoardRepository(com.valoser.futacha.shared.network.futabaBoardApiOver(httpClient)) else null
     }
     DisposableEffect(ownedRepository) { onDispose { ownedRepository?.close() } }
     val activeRepository = repository ?: ownedRepository
@@ -319,11 +333,11 @@ internal fun ProvideFutachaSharedFeatures(
             if (path == "watcher") {
                 val watcher = rememberCompatExternalWatcher(store)
                 FutachaAppLockAwareWindow { CompatWatcherManager(store, activeRepository, onDismiss = close, onResultsChanged = {},
-                    onOpenExternal = if (com.valoser.futacha.shared.util.isAndroid()) watcher::openManager else null,
+                    onOpenExternal = watcher::openManager,
                     onOpenHelp = { settingsPaths = settingsPaths + "help" }) }
             } else FutachaAppLockAwareWindow { Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
                 androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
-                    com.valoser.futacha.shared.ui.util.PlatformBackHandler(onBack = close)
+                    androidx.activity.compose.BackHandler(onBack = close)
                     if (path == "help") CompatHelpScreen(onBack = close,
                         onOpenChangeLog = { settingsPaths = settingsPaths + "changelog" })
                     else if (path == "changelog") CompatChangeLogScreen(appVersion = appVersion, store = store,

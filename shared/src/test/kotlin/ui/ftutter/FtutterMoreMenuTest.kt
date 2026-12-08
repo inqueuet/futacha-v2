@@ -2,14 +2,10 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class FtutterMoreMenuTest {
     @Test
-    fun theOriginalsMenusAreTheDefaultAndTheLegacySwitchIsOff() {
-        assertFalse(ftutterLegacyMenus(emptyMap()))
-        assertTrue(ftutterLegacyMenus(mapOf("compat.ftutter.legacyMenus" to "true")))
+    fun theMoreItemHasTheOriginalsName() {
         assertEquals("その他の機能", FTUTTER_MORE_LABEL)
     }
 

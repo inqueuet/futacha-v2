@@ -106,70 +106,85 @@ internal fun rememberCatalogHeadMetadataTitles(
                 if (isScrolling) {
                     return@collectLatest
                 }
-                val pendingItems = visibleIds
-                    .asSequence()
-                    .mapNotNull(itemById::get)
-                    .filter { item ->
-                        val cacheKey = activeCacheKeysByItemId[item.id]
-                            ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
-                        resolvedCacheKeysByItemId[item.id] != cacheKey &&
-                            shouldResolveCatalogThreadTitleFromHead(
-                                boardUrl = boardUrl,
-                                currentTitle = item.title,
-                                replyCount = item.replyCount,
-                                inferredPolicy = titleCompletionPolicy
-                            )
-                    }
-                    .take(MAX_CATALOG_HEAD_METADATA_BATCH_SIZE)
-                    .toList()
-                if (pendingItems.isEmpty()) {
-                    return@collectLatest
-                }
-                val resolvedTitles = coroutineScope {
-                    val semaphore = Semaphore(MAX_CATALOG_HEAD_METADATA_CONCURRENCY)
-                    pendingItems.map { item ->
-                        async {
-                            semaphore.withPermit {
-                                val cacheKey = activeCacheKeysByItemId[item.id]
-                                    ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
-                                val fallbackTitle = buildCatalogFallbackDisplayTitle(item)
-                                val title = try {
-                                    withTimeoutOrNull(CATALOG_HEAD_METADATA_TIMEOUT_MS) {
-                                        repository.resolveCatalogDisplayTitle(
-                                            board = boardUrl,
-                                            item = item,
-                                            allowFallbackHeadScan = titleCompletionPolicy.allowFallbackHeadScan
-                                        )
-                                    }
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: fallbackTitle
-                                } catch (error: CancellationException) {
-                                    throw error
-                                } catch (_: Throwable) {
-                                    fallbackTitle
-                                }
-                                CatalogHeadMetadataResult(
-                                    itemId = item.id,
-                                    cacheKey = cacheKey,
-                                    title = title
+                // Batch after batch until every visible title is resolved (audit2 S06-03: one batch of 12 and then
+                // nothing, since a resolved title does not change the visible ids). Each item is tried once per stop.
+                val attemptedIds = HashSet<String>()
+                while (true) {
+                    val pendingItems = planCatalogHeadMetadataBatch(visibleIds, itemById, attemptedIds) { item ->
+                            val cacheKey = activeCacheKeysByItemId[item.id]
+                                ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
+                            resolvedCacheKeysByItemId[item.id] != cacheKey &&
+                                shouldResolveCatalogThreadTitleFromHead(
+                                    boardUrl = boardUrl,
+                                    currentTitle = item.title,
+                                    replyCount = item.replyCount,
+                                    inferredPolicy = titleCompletionPolicy
                                 )
-                            }
                         }
-                    }.awaitAll()
-                }
-                androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
-                resolvedTitles.forEach { result ->
-                    if (activeCacheKeysByItemId[result.itemId] == result.cacheKey) {
-                        resolvedTitlesByItemId[result.itemId] = result.title
-                        resolvedCacheKeysByItemId[result.itemId] = result.cacheKey
+                    if (pendingItems.isEmpty()) {
+                        break
                     }
-                }
+                    pendingItems.forEach { attemptedIds += it.id }
+                    val resolvedTitles = coroutineScope {
+                        val semaphore = Semaphore(MAX_CATALOG_HEAD_METADATA_CONCURRENCY)
+                        pendingItems.map { item ->
+                            async {
+                                semaphore.withPermit {
+                                    val cacheKey = activeCacheKeysByItemId[item.id]
+                                        ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
+                                    val fallbackTitle = buildCatalogFallbackDisplayTitle(item)
+                                    val title = try {
+                                        withTimeoutOrNull(CATALOG_HEAD_METADATA_TIMEOUT_MS) {
+                                            repository.resolveCatalogDisplayTitle(
+                                                board = boardUrl,
+                                                item = item,
+                                                allowFallbackHeadScan = titleCompletionPolicy.allowFallbackHeadScan
+                                            )
+                                        }
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: fallbackTitle
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (_: Throwable) {
+                                        fallbackTitle
+                                    }
+                                    CatalogHeadMetadataResult(
+                                        itemId = item.id,
+                                        cacheKey = cacheKey,
+                                        title = title
+                                    )
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
+                    resolvedTitles.forEach { result ->
+                        if (activeCacheKeysByItemId[result.itemId] == result.cacheKey) {
+                            resolvedTitlesByItemId[result.itemId] = result.title
+                            resolvedCacheKeysByItemId[result.itemId] = result.cacheKey
+                        }
+                    }
+                    }
                 }
             }
     }
 
     return resolvedTitlesByItemId
 }
+
+/** The next batch of visible items whose title still needs the head: in screen order, not yet tried, at most 12. */
+internal fun planCatalogHeadMetadataBatch(
+    visibleIds: List<String>,
+    itemById: Map<String, CatalogItem>,
+    attemptedIds: Set<String>,
+    needsTitle: (CatalogItem) -> Boolean
+): List<CatalogItem> = visibleIds
+    .asSequence()
+    .filter { it !in attemptedIds }
+    .mapNotNull(itemById::get)
+    .filter(needsTitle)
+    .take(MAX_CATALOG_HEAD_METADATA_BATCH_SIZE)
+    .toList()
 
 internal fun buildCatalogFallbackDisplayTitle(item: CatalogItem): String {
     return item.title?.takeIf { it.isNotBlank() } ?: "無題"

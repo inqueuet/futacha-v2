@@ -6,10 +6,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VideoPlayerSupportTest {
+    /** Audit 63: a decoder retry of a paused video stays paused even with auto-play on. */
+    @Test
+    fun softwareDecoderRetryKeepsThePausedState() {
+        assertFalse(resolveVideoPlayWhenReady(editing = false, autoPlay = true, retryWasPlaying = false))
+        assertTrue(resolveVideoPlayWhenReady(editing = false, autoPlay = false, retryWasPlaying = true))
+        assertTrue(resolveVideoPlayWhenReady(editing = false, autoPlay = true, retryWasPlaying = null))
+        assertFalse(resolveVideoPlayWhenReady(editing = false, autoPlay = false, retryWasPlaying = null))
+        assertTrue(resolveVideoPlayWhenReady(editing = true, autoPlay = false, retryWasPlaying = false))
+    }
+
     @Test
     fun videoPreview_doesNotAutoplay() {
         assertFalse(FUTACHA_VIDEO_PREVIEW_AUTOPLAY)
-        assertFalse("autoplay" in buildEmbeddedVideoHtml("https://example.com/video.webm"))
     }
 
     @Test
@@ -75,24 +84,6 @@ class VideoPlayerSupportTest {
             IosVideoPlaybackBackend.WEB_VIEW,
             resolveIosVideoPlaybackBackend("https://example.com/video")
         )
-    }
-
-    @Test
-    fun buildEmbeddedVideoHtml_sanitizes_html_breakout_chars() {
-        val html = buildEmbeddedVideoHtml("https://example.com/v\"ideo<1>.mp4?x=1&y=2")
-        assertTrue("%22" in html)
-        assertTrue("%3C" in html)
-        assertTrue("%3E" in html)
-        assertTrue("&amp;y=2" in html)
-        assertFalse("autoplay" in html)
-        assertFalse("video<1>" in html)
-        assertTrue("controls_visible" in html)
-        assertTrue("controls_hidden" in html)
-        assertTrue("media:" in html)
-        assertTrue("seekFromDoubleTap" in html)
-        assertTrue("right ? 10 : -10" in html)
-        assertTrue("mediaError.code" in html)
-        assertTrue("mediaError.message" in html)
     }
 
     @Test
@@ -241,6 +232,5 @@ class VideoPlayerSupportTest {
         assertTrue("v.loop=false;" in buildWebVideoSyncJavaScript(resolveVideoPlayerWebSyncState(0.5f, false, true)))
         assertTrue("v.play()" in buildWebVideoStartJavaScript(loop = false, autoPlay = true))
         assertFalse("v.play()" in buildWebVideoStartJavaScript(loop = true, autoPlay = false))
-        assertFalse("autoplay" in buildEmbeddedVideoHtml("https://example.com/a.webm"), "The page itself still does not autoplay")
     }
 }

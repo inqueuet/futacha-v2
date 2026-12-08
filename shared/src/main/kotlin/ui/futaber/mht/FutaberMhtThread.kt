@@ -229,7 +229,7 @@ internal object FutaberMhtThreadReader {
         val html = htmlPart.text()
         val threadUrl = document.headers["snapshot-content-location"]?.trim() ?: htmlPart.location
         val pictures = LinkedHashMap<String, FutaberMhtPart>()
-        document.parts.filter { it.isImage }.forEach { part -> part.location?.let { pictures[it] = part } }
+        document.parts.filter { it.isMedia }.forEach { part -> part.location?.let { pictures[it] = part } }
 
         val ours = FutaberMhtThreadHtml.isOurs(html)
         val posts: List<Post>

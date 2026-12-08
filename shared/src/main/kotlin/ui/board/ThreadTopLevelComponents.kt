@@ -59,7 +59,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.navigationBarsPadding
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
 import com.valoser.futacha.shared.model.ThreadMenuEntryId
 import com.valoser.futacha.shared.ui.theme.LocalFutachaChromeColors
@@ -93,8 +92,7 @@ internal fun ThreadTopBar(
     val focusRequester = remember { FocusRequester() }
     val searchInputState = rememberStableTextInputState(
         text = searchQuery,
-        onTextChange = onSearchQueryChange,
-        analyticsFieldLabel = "スレッド内検索"
+        onTextChange = onSearchQueryChange
     )
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
@@ -115,7 +113,6 @@ internal fun ThreadTopBar(
         navigationIcon = {
             if (!isSearchActive) {
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("thread_top_bar", "スレッドから戻る")
                     onBack()
                 }) {
                     Icon(
@@ -138,15 +135,6 @@ internal fun ThreadTopBar(
                         TextField(
                             value = searchInputState.value,
                             onValueChange = { nextValue ->
-                                val wasFilled = searchInputState.value.text.isNotBlank()
-                                val isFilled = nextValue.text.isNotBlank()
-                                if (wasFilled != isFilled) {
-                                    AnalyticsTracker.uiControl(
-                                        "thread_search_field_state",
-                                        if (isFilled) "スレッド内検索語の入力を開始" else "スレッド内検索語を消去",
-                                        mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                                    )
-                                }
                                 searchInputState.onValueChange(nextValue)
                             },
                             placeholder = { Text("スレ内検索") },
@@ -175,10 +163,8 @@ internal fun ThreadTopBar(
                                 IconButton(
                                     onClick = {
                                         if (searchInputState.value.text.isNotEmpty()) {
-                                            AnalyticsTracker.uiControl("thread_search_clear", "スレッド内検索語をクリア")
                                             searchInputState.onValueChange(TextFieldValue(""))
                                         } else {
-                                            AnalyticsTracker.uiControl("thread_search", "スレッド内検索を閉じる")
                                             onSearchClose()
                                         }
                                     },
@@ -204,13 +190,11 @@ internal fun ThreadTopBar(
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_search", "前の検索結果へ移動")
                             onSearchPrev()
                         }, enabled = totalSearchMatches > 0) {
                             Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "前の検索結果")
                         }
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl("thread_search", "次の検索結果へ移動")
                             onSearchNext()
                         }, enabled = totalSearchMatches > 0) {
                             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "次の検索結果")
@@ -292,7 +276,6 @@ internal fun ThreadTopBar(
         actions = {
             if (!isSearchActive) {
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("thread_top_bar", "スレッド内検索を開く")
                     onSearch()
                 }) {
                     Icon(
@@ -301,7 +284,6 @@ internal fun ThreadTopBar(
                     )
                 }
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("thread_top_bar", "履歴を開く")
                     onOpenHistory()
                 }) {
                     Icon(
@@ -311,7 +293,6 @@ internal fun ThreadTopBar(
                 }
                 IconButton(onClick = {
                     isMenuExpanded = true
-                    AnalyticsTracker.uiControl("thread_top_bar", "スレッド上部メニューを開く")
                 }) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
@@ -322,7 +303,6 @@ internal fun ThreadTopBar(
                     expanded = isMenuExpanded,
                     onDismissRequest = {
                         isMenuExpanded = false
-                        AnalyticsTracker.uiControl("thread_top_bar", "スレッド上部メニューを閉じる")
                     },
                     containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 0.dp,
@@ -334,7 +314,6 @@ internal fun ThreadTopBar(
                         text = { Text("設定") },
                         onClick = {
                             isMenuExpanded = false
-                            AnalyticsTracker.uiControl("thread_top_bar", "スレッドの共通設定を開く")
                             onMenuSettings()
                         }
                     )
@@ -383,7 +362,6 @@ internal fun ThreadError(
                 textAlign = TextAlign.Center
             )
             Button(onClick = {
-                AnalyticsTracker.uiControl("thread_error", "スレッドの読み込みを再試行")
                 onRetry()
             }) {
                 Text("再読み込み")
@@ -414,8 +392,8 @@ internal fun ThreadNoticeCard(message: String) {
 internal fun ThreadActionBar(
     menuEntries: List<ThreadMenuEntryConfig>,
     onAction: (ThreadMenuEntryId) -> Unit,
-    applyNavigationBarsPadding: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    applyNavigationBarsPadding: Boolean = true
 ) {
     val chromeColors = LocalFutachaChromeColors.current
     val visibleActions = remember(menuEntries) {
@@ -487,7 +465,6 @@ private fun ThreadActionBarButton(
     ) {
         IconButton(
             onClick = {
-                AnalyticsTracker.uiControl("thread_action_bar", "スレッド操作: ${meta.label}")
                 onAction(action.id)
             },
             modifier = modifier

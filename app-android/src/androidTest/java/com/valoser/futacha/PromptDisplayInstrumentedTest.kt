@@ -4,7 +4,6 @@ package com.valoser.futacha
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -195,6 +194,8 @@ class PromptDisplayInstrumentedTest {
         open(false)
         rule.runOnIdle { settings.value = settings.value.copy(promptPlacement = PromptPlacement.LABELS_ONLY); gate.update(settings.value) }
         rule.onAllNodesWithTag("prompt-inline-text", useUnmergedTree = true).assertCountEquals(0)
+        // 12-4: the label can come a frame after the inline text has gone (x86_64, once in a shard run); wait for it.
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("prompt-ai-label", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("prompt-ai-label", useUnmergedTree = true).assertExists()
         rule.runOnIdle { settings.value = settings.value.copy(promptPlacement = PromptPlacement.INLINE_ONLY); gate.update(settings.value) }
         expandInitiallyCollapsedInlinePrompt()
@@ -232,8 +233,12 @@ class PromptDisplayInstrumentedTest {
             rule.onNodeWithText(positive, useUnmergedTree = true).assertExists()
             rule.onNodeWithText("閉じる").performClick()
             rule.onNodeWithTag("viewer-prompt-inline-text", useUnmergedTree = true).assertIsDisplayed()
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-            rule.waitUntil(5_000) { rule.onAllNodesWithTag("viewer-prompt-panel").fetchSemanticsNodes().isEmpty() }
+            // The info dialog's window can still hold focus right after 閉じる and swallow one Back (12-4: once on the
+            // x86_64 emulator). Press real Back keys until the viewer is gone, up to three; the final wait is unchanged.
+            val viewerGone = { rule.onAllNodesWithTag("viewer-prompt-panel").fetchSemanticsNodes().isEmpty() }
+            val device = androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            repeat(3) { if (!viewerGone()) { device.pressBack(); runCatching { rule.waitUntil(2_000) { viewerGone() } } } }
+            rule.waitUntil(5_000) { viewerGone() }
         }
         assertEquals(1, calls.get())
     }

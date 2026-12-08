@@ -85,13 +85,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
-import com.valoser.futacha.shared.ui.isIosReviewPlatform
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -142,7 +140,7 @@ import com.valoser.futacha.shared.ui.board.messageHtmlToLines
 import com.valoser.futacha.shared.ui.board.aimogeSpoilerAt
 import com.valoser.futacha.shared.ui.board.toggleAimogeSpoiler
 import com.valoser.futacha.shared.ui.board.withAimogeDecorations
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.ui.util.ThreadDrawerBackGestureHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -245,7 +243,7 @@ internal fun FutaberThreadScreen(
     val galleryState = key(board.id, ref.threadId) { androidx.compose.foundation.lazy.grid.rememberLazyGridState() }
     val scope = rememberCoroutineScope()
     // On iOS the left edge of this screen opens the board list (the swipes below), so the system back swipe stays off there.
-    PlatformBackHandler(iosEdgeGestureEnabled = !isIosReviewPlatform(), onBack = onBack)
+    BackHandler(onBack = onBack)
     var filter by remember(board.id, ref.threadId) { mutableStateOf(FutaberViewFilter()) }
     var extractOpen by remember(board.id, ref.threadId) { mutableStateOf(false) }
     // The menu of a long-pressed picture ("画像検索" / "画像NGに登録"), apart from the menu of the post.
@@ -447,9 +445,9 @@ internal fun FutaberThreadScreen(
             }
         }
     }
-    PlatformBackHandler(enabled = actionPost != null) { actionPost = null }
-    PlatformBackHandler(enabled = extractOpen) { extractOpen = false }
-    PlatformBackHandler(enabled = imagePost != null) { imagePost = null }
+    BackHandler(enabled = actionPost != null) { actionPost = null }
+    BackHandler(enabled = extractOpen) { extractOpen = false }
+    BackHandler(enabled = imagePost != null) { imagePost = null }
     // The auto-scroll (an extension): the same loop ふたちゃ and としあき(仮) run, with the amount and the
     // interval they share. It waits while the app is in the background and while a finger drags the list,
     // reloads at the bottom, and stops when the thread is gone.
@@ -629,6 +627,14 @@ internal fun FutaberThreadScreen(
         }
     }
     val latestRows by rememberUpdatedState(rows)
+    // Play from the media session with nothing paused starts as 読み上げを開始 does (from the first visible post).
+    FutaberReadAloudMediaControlEffect(reader, ref.title, board.name, com.valoser.futacha.shared.audio.readAloudThreadUrl(board.url, ref.threadId)) {
+        if (!reader.isReading && latestRows.isNotEmpty()) {
+            futaberStartReadAloudFollowing(reader, latestRows, listState.firstVisibleItemIndex, { latestRows }) {
+                listState.animateScrollToItem(it)
+            }
+        }
+    }
     FutaberThreadAi(threadAi, stateStore, load.page, tabKeyForNg, ref.title, selfPostIds, listState, rows)
     val liveNgPrepared by rememberUpdatedState(ngPrepared)
     val liveNgDisabled by rememberUpdatedState(ngDisabled)
@@ -696,13 +702,13 @@ internal fun FutaberThreadScreen(
         onRefresh = { refreshTick += 1 },
         onOpenSave = { (mediaServices != null && offlineNotice == null && offlineCopyNotice == null && posts.isNotEmpty()).also { if (it) saveOpen = true } }
     )
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     // B7b (FutaberParityB7b.kt): the post detail operations' picker and the anchor of their bubbles.
     val postDetailOps = rememberFutaberPostDetailOps(board.id, ref.threadId)
     var quoteStack by remember(board.id, ref.threadId) { mutableStateOf(emptyList<FutaberQuoteLayer>()) }
     // A refreshed thread can drop posts a bubble showed, so bubbles are closed with it.
     LaunchedEffect(refreshTick, refreshSignal) { quoteStack = emptyList() }
-    PlatformBackHandler(enabled = quoteStack.isNotEmpty()) { quoteStack = quoteStack.dropLast(1) }
+    BackHandler(enabled = quoteStack.isNotEmpty()) { quoteStack = quoteStack.dropLast(1) }
     // Something over the thread (a bubble, the menu, a sheet, 抽出, URL・アーカイブ): the edge gestures and volume keys
     // leave it alone, so back closes it first (L114: Android's left-edge back opened the board list under the menu).
     val threadOverlayOpen = quoteStack.isNotEmpty() || menuOpen || actionPost != null || extractOpen || imagePost != null || archiveOpen ||
@@ -895,7 +901,7 @@ internal fun FutaberThreadScreen(
             // F03: 「新着 N」 at the right above the tab strip, for 2.5 s.
             FutaberToast(newCount.message, onHidden = newCount::hide)
             FutaberPostDetailOpsHost(
-                postDetailOps, onCopy = { text -> clipboard.setText(AnnotatedString(text)); remoteNotice = "クリップボードにコピーしました" },
+                postDetailOps, onCopy = { text -> clipboard.setText(text) { remoteNotice = "クリップボードにコピーしました" } },
                 onOpenUrl = openInBrowser
             )
             remoteNotice?.let { notice ->
@@ -1013,7 +1019,7 @@ internal fun FutaberThreadScreen(
             items = futaberOperationMenuItems(
                 slots = listOf(
                     FutaberMenuItem("copy-url", "URLをコピーする", Icons.Outlined.ContentCopy) {
-                        clipboard.setText(AnnotatedString(futaberHistoryThreadUrl(board, ref.threadId)))
+                        clipboard.setText(futaberHistoryThreadUrl(board, ref.threadId))
                         closeMenu()
                     },
                     // M10: 0.3 of the usual size, and the label and icon turn to 「画像を大きくする」.
@@ -1318,7 +1324,7 @@ internal fun FutaberThreadScreen(
                 onQuote = onOpenPost,
                 // M23: the original's copy panel; the old instant copy stays behind its switch (設定→スレッドの末尾).
                 onCopy = {
-                    if (display.instantCopy) clipboard.setText(AnnotatedString(futaberPostPlainText(target))) else sheets.copyPost = target
+                    if (display.instantCopy) clipboard.setText(futaberPostPlainText(target)) else sheets.copyPost = target
                 },
                 onRemote = { action ->
                     val blocked = futaberRemoteActionBlockedReason(action, offline, deleteKey)
@@ -1363,7 +1369,7 @@ internal fun FutaberThreadScreen(
                 onAscii2d = { sheets.directSearch = futaberAscii2dSearch(it) },
                 // M13: the picture's address through the registered URL scheme action.
                 onUrlScheme = { url?.let(urlSchemeOpener::action) },
-                onCopyUrl = { clipboard.setText(AnnotatedString(it)) },
+                onCopyUrl = { clipboard.setText(it) },
                 onNg = { imageNgTarget = target to it },
                 onLens = { sheets.directSearch = futaberLensSearch(it) },
                 extras = futaberImageSheetExtras(
@@ -1380,7 +1386,7 @@ internal fun FutaberThreadScreen(
         reportNgOffered = display.extReportNg,
         onReport = { target, alsoNg -> runRemoteAction(FutaberRemoteAction.Report, target, alsoNg) },
         onOpenPost = onOpenPost,
-        onCopy = { clipboard.setText(AnnotatedString(it)) },
+        onCopy = { clipboard.setText(it) },
         onShare = { shareText(it, "text/plain", null) },
         onNotice = { remoteNotice = it },
         mediaServices = mediaServices, preferences = sharedPreferences, openUrl = openInBrowser

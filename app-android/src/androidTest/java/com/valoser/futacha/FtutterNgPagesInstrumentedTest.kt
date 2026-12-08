@@ -88,7 +88,7 @@ class FtutterNgPagesInstrumentedTest {
         assertEquals("ピックアップ", ftutterNgDialogTitle(FtutterNgType.PICKUP))
     }
 
-    @Test fun theSettingsPageHasTheOriginalsSectionsAndLegacyKeepsTheList() {
+    @Test fun theSettingsPageHasTheOriginalsSections() {
         val prefs = mutableStateMapOf<String, String>()
         var opened by mutableStateOf<FtutterNgType?>(null)
         rule.setContent {
@@ -103,9 +103,5 @@ class FtutterNgPagesInstrumentedTest {
         rule.onNodeWithTag("ftutter-settings-ng-TITLE").assertTextContains("0 個", substring = true)
         rule.onNodeWithTag("ftutter-settings-ng-ID").performClick()
         assertEquals(FtutterNgType.ID, opened)
-        rule.runOnUiThread { prefs[FTUTTER_LEGACY_DIALOGS_KEY] = "true" }
-        rule.waitForIdle()
-        rule.onNodeWithTag("ftutter-settings-ng-WORD").assertDoesNotExist()
-        rule.onNodeWithTag("ftutter-settings-ng-list").assertExists()
     }
 }

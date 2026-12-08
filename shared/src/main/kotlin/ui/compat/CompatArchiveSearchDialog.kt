@@ -41,7 +41,7 @@ import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.extractArchiveSearchScope
 import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -121,7 +121,7 @@ internal fun buildCompatArchiveSourceThreadUrl(item: ArchiveSearchItem): String?
 
 @Composable
 internal fun CompatArchiveSearchDialog(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     archiveScope: ArchiveSearchScope?,
     archiveBaseUrl: String? = null,
     localHistory: List<CompatHistoryEntry> = emptyList(),

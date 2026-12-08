@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.http.Cookie
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Cookie
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.*
 import kotlin.test.*
 

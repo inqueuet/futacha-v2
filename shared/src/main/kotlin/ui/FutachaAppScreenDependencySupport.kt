@@ -11,7 +11,7 @@ import com.valoser.futacha.shared.ui.board.CatalogScreenDependencies
 import com.valoser.futacha.shared.ui.board.ScreenServiceDependencies
 import com.valoser.futacha.shared.ui.board.ThreadScreenDependencies
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 
 internal fun buildScreenServiceDependencies(
@@ -19,7 +19,7 @@ internal fun buildScreenServiceDependencies(
     autoSavedThreadRepository: SavedThreadRepository? = null,
     cookieRepository: CookieRepository? = null,
     fileSystem: FileSystem? = null,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     compatibilityStore: CompatibilityStore? = null
 ): ScreenServiceDependencies {
     return ScreenServiceDependencies(
@@ -36,7 +36,7 @@ internal fun buildBoardManagementScreenDependencies(
     cookieRepository: CookieRepository?,
     fileSystem: FileSystem?,
     autoSavedThreadRepository: SavedThreadRepository?,
-    httpClient: HttpClient? = null
+    httpClient: FutachaHttp? = null
 ): BoardManagementScreenDependencies {
     return BoardManagementScreenDependencies(
         services = buildScreenServiceDependencies(
@@ -54,7 +54,7 @@ internal fun buildCatalogScreenDependencies(
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,
     cookieRepository: CookieRepository?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     shouldUseLightweightMode: Boolean = false
 ): CatalogScreenDependencies {
     return CatalogScreenDependencies(
@@ -72,7 +72,7 @@ internal fun buildCatalogScreenDependencies(
 internal fun buildThreadScreenDependencies(
     board: BoardSummary,
     sharedRepository: BoardRepository,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     cookieRepository: CookieRepository?,
     stateStore: AppStateStore,

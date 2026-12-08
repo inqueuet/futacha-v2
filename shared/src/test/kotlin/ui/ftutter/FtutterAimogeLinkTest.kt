@@ -15,13 +15,12 @@ class FtutterAimogeLinkTest {
     @Test fun anAimogePostLinksTheUrlsInItsText() {
         val aimoge = post("01a1cd5d-1f35-7210-a568-35c674de640a")
         val anchors = ftutterAnchorTargets(aimoge.messageHtml)
-        assertTrue(ftutterKeepsLink("https://example.com/a", anchors, ftutterLinksEveryUrl(aimoge, legacy = false)))
+        assertTrue(ftutterKeepsLink("https://example.com/a", anchors, ftutterLinksEveryUrl(aimoge)))
     }
 
     @Test fun aFutabaPostStillLinksOnlyItsAnchorsAsTheOriginal() {
         val futaba = post(null)
         val anchors = ftutterAnchorTargets(futaba.messageHtml)
-        assertFalse(ftutterKeepsLink("https://example.com/a", anchors, ftutterLinksEveryUrl(futaba, legacy = false)))
-        assertTrue(ftutterLinksEveryUrl(futaba, legacy = true))
+        assertFalse(ftutterKeepsLink("https://example.com/a", anchors, ftutterLinksEveryUrl(futaba)))
     }
 }

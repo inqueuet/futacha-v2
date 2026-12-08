@@ -28,7 +28,6 @@ data class ScreenPreferencesState(
     val isThreadSummaryModeEnabled: Boolean = false,
     val isAiPostFilterEnabled: Boolean = false,
     val isAiCommandEnabled: Boolean = false,
-    val isTelemetryCollectionEnabled: Boolean = true,
     val isAppLockEnabled: Boolean = false,
     val aiAvailability: AiAvailability = AiAvailability(
         isAvailable = false,
@@ -63,7 +62,6 @@ data class ScreenPreferencesCallbacks(
     val onThreadSummaryModeChanged: (Boolean) -> Unit = {},
     val onAiPostFilterChanged: (Boolean) -> Unit = {},
     val onAiCommandChanged: (Boolean) -> Unit = {},
-    val onTelemetryCollectionChanged: (Boolean) -> Unit = {},
     val onAppLockPasswordChanged: (String) -> Unit = {},
     val onAppLockCleared: () -> Unit = {},
     val onManualSaveDirectoryChanged: (String) -> Unit = {},

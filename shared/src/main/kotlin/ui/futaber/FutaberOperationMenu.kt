@@ -147,7 +147,7 @@ internal fun FutaberOperationMenu(
         keyboard?.hide()
     }
     // Back (Android) leaves the search first, then closes the menu; the edge swipe of iOS does neither (G34).
-    FutaberBackHandler(onBack = { if (searching) cancelSearch() else if (showMore) showMore = false else onDismiss() }, iosEdgeGestureEnabled = false)
+    FutaberBackHandler(onBack = { if (searching) cancelSearch() else if (showMore) showMore = false else onDismiss() })
     // The card stands on the bar's top (the bar is 44 over the navigation bar), or on the keyboard when it is higher.
     val barBottom = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() } + FUTABER_BOTTOM_BAR_HEIGHT_DP.dp
     val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp() }

@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -44,7 +43,6 @@ internal fun QuotePreviewDialog(
 ) {
     FutachaAppLockAwareWindow { Dialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("quote_preview", "引用プレビューを閉じる")
             onDismiss()
         },
         properties = DialogProperties(
@@ -140,7 +138,6 @@ internal fun QuotePreviewDialog(
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 onClick = {
-                                    AnalyticsTracker.uiControl("quote_preview_load_more", "引用プレビューをさらに表示")
                                     visibleLimit = nextQuotePreviewVisibleLimit(
                                         currentLimit = visibleLimit,
                                         totalCount = state.targetPosts.size

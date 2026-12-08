@@ -86,7 +86,11 @@ interface CompatibilityStore {
     suspend fun reorderBoards(orderedKeys: List<String>)
     suspend fun deleteBoard(boardKey: String)
 
-    suspend fun openTab(tab: CompatTab, historyEntry: CompatHistoryEntry? = null)
+    /**
+     * Stores [tab] (and [historyEntry]) and, when [select], makes it the selected tab. 「タブに追加する」 passes
+     * select = false: the tab the person is on stays selected (audit2 S17A-02).
+     */
+    suspend fun openTab(tab: CompatTab, historyEntry: CompatHistoryEntry? = null, select: Boolean = true)
     /**
      * D-B4: adds the tabs not yet present, as one change, without selecting one, trimming or touching the history.
      * For a mode that keeps its own tab strip and shows those tabs to the others. Returns how many were added.

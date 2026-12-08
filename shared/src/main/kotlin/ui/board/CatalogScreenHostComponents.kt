@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.util.inferCatalogTitleCompletionPolicy
 import com.valoser.futacha.shared.util.resolveCatalogTitleCompletionPolicy
@@ -167,6 +166,7 @@ internal fun CatalogScreenOverlayHost(
             currentDraft = { bindings.createThreadDraft },
             setDraft = bindings.setCreateThreadDraft,
             setImage = bindings.setCreateThreadImage,
+            setPendingImage = bindings.setCreateThreadPendingImage,
             setShowCreateThreadDialog = bindings.setCreateThreadDialogVisible,
             onSubmit = bindings.createThreadBindings.submitCreateThread,
             onClear = bindings.createThreadBindings.resetCreateThreadDraft
@@ -188,6 +188,8 @@ internal fun CatalogScreenOverlayHost(
             onPasswordChange = createThreadDialogCallbacks.onPasswordChange,
             selectedImage = bindings.createThreadImage,
             onImageSelected = createThreadDialogCallbacks.onImageSelected,
+            pendingInput = bindings.createThreadPendingImage,
+            onPendingInputChange = createThreadDialogCallbacks.onPendingInputChange,
             isSubmitEnabled = isCreateThreadSubmitEnabled,
             attachmentsEnabled = !bindings.isCreateThreadSubmitting,
             onDismiss = createThreadDialogCallbacks.onDismiss,
@@ -207,7 +209,6 @@ internal fun CatalogScreenOverlayHost(
     if (bindings.overlayState.showModeDialog) {
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = {
-                AnalyticsTracker.uiControl("catalog_mode", "カタログ表示モード選択を閉じる")
                 bindings.overlayBindings.modeDialogCallbacks.onDismiss()
             },
             title = { Text("モード選択") },
@@ -218,7 +219,6 @@ internal fun CatalogScreenOverlayHost(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    AnalyticsTracker.uiControl("catalog_mode", "カタログ表示モード: ${mode.label}")
                                     bindings.overlayBindings.modeDialogCallbacks.onModeSelected(mode)
                                 }
                                 .padding(vertical = 12.dp, horizontal = 16.dp),
@@ -227,7 +227,6 @@ internal fun CatalogScreenOverlayHost(
                             RadioButton(
                                 selected = bindings.catalogMode == mode,
                                 onClick = {
-                                    AnalyticsTracker.uiControl("catalog_mode", "カタログ表示モード: ${mode.label}")
                                     bindings.overlayBindings.modeDialogCallbacks.onModeSelected(mode)
                                 }
                             )
@@ -242,7 +241,6 @@ internal fun CatalogScreenOverlayHost(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    AnalyticsTracker.uiControl("catalog_mode", "カタログ表示モード選択を閉じる")
                     bindings.overlayBindings.modeDialogCallbacks.onDismiss()
                 }) {
                     Text("閉じる")

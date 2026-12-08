@@ -8,7 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.valoser.futacha.shared.ui.PushPopScreen
 import com.valoser.futacha.shared.ui.PushPopTransition
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -20,7 +20,7 @@ class PushPopBackDuringExitInstrumentedTest {
         val calls = mutableListOf<String>()
         rule.setContent {
             PushPopTransition(screen.value) { shown ->
-                PlatformBackHandler {
+                BackHandler {
                     calls += shown.id
                     screen.value = PushPopScreen("catalog", 0, Unit)
                 }

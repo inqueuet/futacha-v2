@@ -33,6 +33,22 @@ class MediaFeatureSettingsTest {
         assertEquals(PromptPlacement.LABELS_ONLY, wrongType.promptPlacement)
     }
 
+    // Audit D06: saved bytes from an earlier version, each field holding a value no other field has, read back field
+    // by field. A round trip alone passes when two fields swap their serial names.
+    @Test fun savedBytesFromAnEarlierVersionReadBackFieldByField() {
+        for ((saved, placement) in listOf("inline_only" to PromptPlacement.INLINE_ONLY,
+            "labels_only" to PromptPlacement.LABELS_ONLY, "labels_and_inline" to PromptPlacement.LABELS_AND_INLINE)) {
+            val settings = MediaFeatureSettings.decode(
+                "{\"version\":1,\"prompt_display_enabled\":true,\"image_editor_enabled\":false," +
+                    "\"video_editor_enabled\":true,\"prompt_placement\":\"$saved\"}"
+            )
+            assertEquals(MediaFeatureSettings(version = 1, promptDisplayEnabled = true, imageEditorEnabled = false,
+                videoEditorEnabled = true, promptPlacement = placement), settings)
+        }
+        val imageOnly = MediaFeatureSettings.decode("{\"version\":1,\"image_editor_enabled\":true}")
+        assertEquals(MediaFeatureSettings(imageEditorEnabled = true), imageOnly)
+    }
+
     @Test fun roundTripKeepsIndependentTogglesAndPlacement() {
         val settings = MediaFeatureSettings(promptDisplayEnabled = true, videoEditorEnabled = true,
             promptPlacement = PromptPlacement.INLINE_ONLY)

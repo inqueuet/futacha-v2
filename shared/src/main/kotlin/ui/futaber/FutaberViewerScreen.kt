@@ -62,10 +62,10 @@ import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
 import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.ui.privacy.PrivacyVideoOverlay
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.launch
 
 private val ViewerBackground = Color(0xFF000000)
@@ -125,7 +125,7 @@ internal fun FutaberViewerScreen(
     threadKey: String,
     store: CompatibilityStore,
     preferences: Map<String, String>,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     onShowPost: (postNo: String) -> Unit,
     onOpenGallery: () -> Unit,
@@ -140,7 +140,7 @@ internal fun FutaberViewerScreen(
     replyCounts: Map<String, Int> = emptyMap(),
     onClose: () -> Unit
 ) {
-    PlatformBackHandler(onBack = onOpenGallery)
+    BackHandler(onBack = onOpenGallery)
     val scope = rememberCoroutineScope()
     val openUrl = rememberUrlLauncher()
     val keys = remember(mediaPosts) { compatUniqueMediaKeys(mediaPosts) }
@@ -241,7 +241,7 @@ internal fun FutaberViewerScreen(
             val mediaUrl = post?.let(::resolveCompatViewerMediaUrl)
             Box(Modifier.fillMaxSize()) {
                 if (mediaUrl != null && isCompatVideoMediaUrl(mediaUrl)) {
-                    FutaberVideoPoster(post?.thumbnailUrl, Modifier.fillMaxSize().pointerInput(mediaUrl) {
+                    FutaberVideoPoster(post.thumbnailUrl, Modifier.fillMaxSize().pointerInput(mediaUrl) {
                         detectTapGestures(
                             onTap = { chromeVisible = !chromeVisible },
                             onLongPress = { if (page == pagerState.currentPage) longPressWhereTheFingerStayed() }
@@ -294,7 +294,7 @@ internal fun FutaberViewerScreen(
                         ) {
                         FutaberVideoPlayer(
                             videoUrl = mediaUrl,
-                            posterUrl = post?.thumbnailUrl,
+                            posterUrl = post.thumbnailUrl,
                             active = page == pagerState.currentPage,
                             onStop = onOpenGallery,
                             onOpenExternal = { openUrl(mediaUrl) },

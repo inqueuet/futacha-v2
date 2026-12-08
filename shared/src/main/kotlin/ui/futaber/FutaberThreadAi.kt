@@ -253,7 +253,7 @@ internal fun FutaberThreadAiCommands(
     val latestHit by rememberUpdatedState(searchHit)
     LaunchedEffect(AiCommandEffectKey(command), ready, failed) {
         val received = command ?: return@LaunchedEffect
-        val target = link ?: return@LaunchedEffect
+        val target = link
         // Not for this thread: the mode drops it (another screen is now on top).
         if (!isAiCommandForThread(received, boardId, threadId)) return@LaunchedEffect
         if (!ready) {

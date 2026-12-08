@@ -1,16 +1,13 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.service.SingleMediaSaveService
 import com.valoser.futacha.shared.service.runProtectedThreadSave
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.respondError
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -39,10 +36,10 @@ class FtutterMediaBatchSaveTest {
 
     @Test fun oneBatchIndexSavesTheSelectionAndCountsFailedFiles() = runBlocking {
         val fs = Fs()
-        HttpClient(MockEngine { request ->
-            if (request.url.encodedPath.endsWith("2.jpg")) respondError(HttpStatusCode.NotFound) else respond(byteArrayOf(1, 2, 3))
-        }).use { client ->
-            val result = ftutterSaveMediaBatch(SingleMediaSaveService(client, fs), fs, urls, "b", "1", location, "スレ") {}
+        FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath.endsWith("2.jpg")) respondError(404) else respond(byteArrayOf(1, 2, 3))
+        }.use { client ->
+            val result = ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, urls, "b", "1", location, "スレ") {}
             assertEquals(FtutterBatchSaveResult(saved = 2, failed = 1), result)
             assertEquals(1, fs.batches)
             assertEquals(emptyList(), fs.withoutIndex, "every destination access uses the one batch index")
@@ -53,8 +50,8 @@ class FtutterMediaBatchSaveTest {
     @Test fun aLostDestinationStopsBeforeDownloadingTheRestAndExplainsTheFix() = runBlocking {
         val fs = Fs().apply { writable = false }
         var requests = 0
-        HttpClient(MockEngine { requests++; respond(byteArrayOf(1)) }).use { client ->
-            val result = ftutterSaveMediaBatch(SingleMediaSaveService(client, fs), fs, urls, "b", "1", location, "スレ") {}
+        FakeHttp(HttpStack.OkHttp) { requests++; respond(byteArrayOf(1)) }.use { client ->
+            val result = ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, urls, "b", "1", location, "スレ") {}
             assertEquals(0, requests, "no media is downloaded into an unwritable folder")
             assertEquals(0, result.saved)
             assertEquals(3, result.failed)
@@ -71,8 +68,8 @@ class FtutterMediaBatchSaveTest {
         }
         holding.await()
         try {
-            HttpClient(MockEngine { respond(byteArrayOf(1)) }).use { client ->
-                val result = ftutterSaveMediaBatch(SingleMediaSaveService(client, fs), fs, urls, "b", "1", location, "スレ") {}
+            FakeHttp(HttpStack.OkHttp) { respond(byteArrayOf(1)) }.use { client ->
+                val result = ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, urls, "b", "1", location, "スレ") {}
                 assertEquals(0, result.saved)
                 assertEquals("別の保存を実行中です", ftutterBatchSaveMessage(result))
             }

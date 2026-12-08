@@ -109,6 +109,16 @@ class FtutterZipBatchInstrumentedTest {
             if (relativePath == blockPath) { blocked.complete(Unit); awaitCancellation() }
             return delegate.readBytes(base, relativePath)
         }
+        // Audit 25 streams saved files into the ZIP: the streamed read is recorded and held the same way (11-1).
+        override suspend fun <T> readByteStream(
+            base: SaveLocation,
+            relativePath: String,
+            block: suspend (FileReadSource) -> T
+        ): Result<T> {
+            record()
+            if (relativePath == blockPath) { blocked.complete(Unit); awaitCancellation() }
+            return delegate.readByteStream(base, relativePath, block)
+        }
         override suspend fun writeByteStream(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> {
             record(); return delegate.writeByteStream(base, relativePath, block)
         }

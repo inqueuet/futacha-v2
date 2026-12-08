@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.AccountTree
@@ -56,7 +55,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,7 +85,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -115,8 +113,7 @@ import com.valoser.futacha.shared.ui.board.statusCodeOrNull
 import com.valoser.futacha.shared.ui.futaber.futaberArchivedThread
 import com.valoser.futacha.shared.ui.futaber.futaberCompatThreadUrl
 import com.valoser.futacha.shared.ui.futaber.futaberFriendlyLoadError
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
-import com.valoser.futacha.shared.util.resolveThreadTitle
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -183,8 +180,6 @@ private class FtutterThreadContext(
     val design: FtutterDesignSettings,
     val query: String,
     val hidden: FtutterHidden = FtutterHidden(),
-    /** 「従来の動き」：スレッドの見た目を前の形にする（T-B4）。 */
-    val legacyLook: Boolean = false,
     /** M14：このスレで送ったそうだねの数（応答の新しい数）。見出しに出し、もう押せなくする。 */
     val soudaneSent: Map<String, Int> = emptyMap(),
     /** 自分へのレスの行に淡い色を敷く（拡張機能、may 1447424787）。 */
@@ -266,7 +261,7 @@ internal fun FtutterThreadScreen(
     board: BoardSummary,
     ref: FtutterThreadRef,
     repository: BoardRepository,
-    httpClient: io.ktor.client.HttpClient?,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
     preferences: Map<String, String>,
     design: FtutterDesignSettings,
     history: ThreadHistoryEntry?,
@@ -350,7 +345,7 @@ internal fun FtutterThreadScreen(
     val scope = rememberCoroutineScope()
     val remoteActions = threadActions ?: remember(scope) { FtutterThreadActions(scope) }
     val actionKey = "${board.id}/${ref.threadId}"
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = rememberFtutterUrlLauncher()
 
     // Keep the held body as the refresh baseline (and offline fallback), but
@@ -386,7 +381,6 @@ internal fun FtutterThreadScreen(
     var restored by remember(board.id, ref.threadId) { mutableStateOf(false) }
     var highlight by remember(board.id, ref.threadId) { mutableStateOf<Int?>(null) }
     val layers = remember(board.id, ref.threadId) { mutableStateListOf<FtutterPopupLayer>() }
-    val legacyPopups = remember(preferences) { ftutterLegacyPopups(preferences) }
     // The post (by number) whose ID was long-pressed: a position would point at another post once the list changed
     // (re-audit L26).
     var idMenu by remember(board.id, ref.threadId) { mutableStateOf<String?>(null) }
@@ -394,7 +388,7 @@ internal fun FtutterThreadScreen(
 
     val localOpeningTracker = remember(board.id, ref.threadId) {
         com.valoser.futacha.shared.ui.board.ThreadOpeningSummaryTracker(storedReadCount,
-            history?.lastViewedSnapshot?.lastPostId?.takeIf { history.lastViewedSnapshot?.postCount == storedReadCount })
+            history?.lastViewedSnapshot?.lastPostId?.takeIf { history.lastViewedSnapshot.postCount == storedReadCount })
     }
     val visitTracker = openingTracker ?: localOpeningTracker
     val loadedPosts = page?.posts.orEmpty()
@@ -484,14 +478,10 @@ internal fun FtutterThreadScreen(
     // 返信の対応とIDの件数は、レスが変わった時だけ作る（検索語では作り直さない）。
     val replyIndex = remember(posts) { ftutterReplyIndex(posts) }
     val idCounts = remember(posts) { ftutterIdCounts(posts) }
-    val legacyLook = remember(preferences) { ftutterLegacyThreadLook(preferences) }
-    val legacyBoxes = preferences.ftutterBool(FTUTTER_LEGACY_POST_BOXES_KEY, false)
-    val legacyRemoteNotice = preferences.ftutterBool(FTUTTER_LEGACY_REMOTE_NOTICE_KEY, false)
-    val legacyFallen = preferences.ftutterBool(FTUTTER_LEGACY_FALLEN_KEY, false)
     val soudaneSent = remember(ref.threadId) { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
     val soudaneSnapshot = soudaneSent.toMap()
     val replyTint = FtutterExtension.REPLY_TO_SELF_TINT in extensions
-    val context = remember(posts, replyIndex, idCounts, markedIds, settings, design, appliedQuery, hidden, legacyLook, soudaneSnapshot, replyTint) {
+    val context = remember(posts, replyIndex, idCounts, markedIds, settings, design, appliedQuery, hidden, soudaneSnapshot, replyTint) {
         FtutterThreadContext(
             posts = posts,
             replies = replyIndex,
@@ -501,7 +491,6 @@ internal fun FtutterThreadScreen(
             design = design,
             query = appliedQuery,
             hidden = hidden,
-            legacyLook = legacyLook,
             soudaneSent = soudaneSnapshot,
             replyToSelfTint = replyTint
         )
@@ -515,7 +504,7 @@ internal fun FtutterThreadScreen(
         val info = listState.layoutInfo
         val bottom = info.viewportEndOffset
         val rowsSeen = ftutterLastSeenRow(
-            info.visibleItemsInfo.map { Triple(it.index, it.offset, it.size) }, bottom, legacyLook
+            info.visibleItemsInfo.map { Triple(it.index, it.offset, it.size) }, bottom
         )
         // 抽出（人気・画像・検索）で絞っている時は、末尾まで見ても全部を読んだことにしない。
         val unfiltered = currentFilter == FtutterThreadFilter()
@@ -620,7 +609,7 @@ internal fun FtutterThreadScreen(
                 fallen = true
                 onFallen()
                 // M23：1度も読めていない時、原作は帯だけで知らせを出さない。
-                if (ftutterFallenBandsOnly(page != null, true, legacyFallen)) {
+                if (ftutterFallenBandsOnly(page != null, true)) {
                     errorText = null
                 } else {
                     if (page == null) errorText = "スレッドは落ちています"
@@ -628,7 +617,7 @@ internal fun FtutterThreadScreen(
                 }
             } else {
                 val message = futaberFriendlyLoadError(error, "スレッド")
-                if (ftutterBlanksOnFailure(preferences, status)) {
+                if (ftutterBlanksOnFailure(status)) {
                     failedBlank = message
                 } else {
                     if (page == null) errorText = message
@@ -745,7 +734,7 @@ internal fun FtutterThreadScreen(
                 is com.valoser.futacha.shared.ui.board.ThreadActionRunResult.Success -> {
                     // 空の知らせは出さない（M41：原作はそうだねの成功を知らせず、見出しの数だけが変わる）。
                     resultMessage().takeIf { it.isNotEmpty() }?.let(onNotice)
-                    if (refreshAfter) currentRefresh()
+                    if (refreshAfter) { val _ = currentRefresh() }
                 }
                 is com.valoser.futacha.shared.ui.board.ThreadActionRunResult.Failure ->
                     // M87：原作の形の知らせ（サーバーの返事など）がある時はそれ。空の返事は何も出さない。
@@ -760,18 +749,17 @@ internal fun FtutterThreadScreen(
     fun sendDel(post: Post, alsoNg: Boolean) {
         var outcome = ""
         // M87：原作はdelの結果をサーバーの返事のまま出す。NGにも登録する拡張は今までの文（両方の結果を言うため）。
-        if (!alsoNg && !legacyRemoteNotice) {
+        if (!alsoNg) {
             runRemote("delに失敗しました", "", refreshAfter = false, resultMessage = { outcome },
-                failureMessage = { ftutterRemoteFailureNotice(it, legacy = false) }) {
+                failureMessage = { ftutterRemoteFailureNotice(it) }) {
                 outcome = ftutterRemoteSuccessNotice(
-                    repository.requestDeletionResponse(board.url, ref.threadId, post.id, com.valoser.futacha.shared.ui.board.DEFAULT_DEL_REASON_CODE),
-                    legacy = false, legacyText = "")
+                    repository.requestDeletionResponse(board.url, ref.threadId, post.id, com.valoser.futacha.shared.ui.board.DEFAULT_DEL_REASON_CODE))
             }
             return
         }
         runRemote("delに失敗しました", "", refreshAfter = false, resultMessage = { outcome },
-            busyMessage = if (alsoNg) FTUTTER_REMOTE_BUSY_REPORT_NG_NOTICE else FTUTTER_REMOTE_BUSY_NOTICE) {
-            outcome = com.valoser.futacha.shared.ui.board.sendReportAndOptionalNg(alsoNg,
+            busyMessage = FTUTTER_REMOTE_BUSY_REPORT_NG_NOTICE) {
+            outcome = com.valoser.futacha.shared.ui.board.sendReportAndOptionalNg(true,
                 send = { repository.requestDeletion(board.url, ref.threadId, post.id, com.valoser.futacha.shared.ui.board.DEFAULT_DEL_REASON_CODE) },
                 registerNg = {
                     com.valoser.futacha.shared.ui.board.registerReportedThreadPostNg(
@@ -805,7 +793,7 @@ internal fun FtutterThreadScreen(
                 val identity = context.idCounts[posts[index].id]
                 if (identity != null) {
                     // 原作：IPのタップはレス0からの一覧で、押したレスへは送らない（M3）。
-                    val fromTop = !legacyPopups && identity.kind == CompatHeaderExtractionKind.IP
+                    val fromTop = identity.kind == CompatHeaderExtractionKind.IP
                     pushLayer(FtutterPopupLayer(
                         posts.indices.filter { context.idCounts[posts[it].id]?.let { id -> id.kind == identity.kind && id.id == identity.id } == true }.map { it to 0 },
                         highlight = if (fromTop) null else index, anchorTop = anchor
@@ -881,6 +869,10 @@ internal fun FtutterThreadScreen(
             if (row >= 0) listState.animateScrollToItem(row)
         }
     }
+    // Play from the media session with nothing paused starts as the menu's 読み上げ does (from the first visible post).
+    com.valoser.futacha.shared.ui.futaber.FutaberReadAloudMediaControlEffect(reader, ref.title, board.name, com.valoser.futacha.shared.audio.readAloudThreadUrl(board.url, ref.threadId)) {
+        if (!reader.isReading && FtutterExtension.READ_ALOUD in extensions) { autoScrolling = false; startReading() }
+    }
 
     // 画面の中で済む操作はここで、タブや板をまたぐ操作はアプリへ（原作 SurePage の割り当て先）。
     fun handleGesture(action: FtutterGestureAction, fromMenu: Boolean = false) {
@@ -897,17 +889,16 @@ internal fun FtutterThreadScreen(
             else -> { storePosition(); if (fromMenu) onAppMenuGesture(action) else onAppGesture(action) }
         }
     }
-    PlatformBackHandler(enabled = layers.isNotEmpty()) { layers.removeAt(layers.lastIndex) }
-    PlatformBackHandler(enabled = layers.isEmpty() && searching) { searching = false; filter = filter.copy(query = "") }
-    PlatformBackHandler(enabled = layers.isEmpty() && !searching) { storePosition(); onBack() }
+    BackHandler(enabled = layers.isNotEmpty()) { layers.removeAt(layers.lastIndex) }
+    BackHandler(enabled = layers.isEmpty() && searching) { searching = false; filter = filter.copy(query = "") }
+    BackHandler(enabled = layers.isEmpty() && !searching) { storePosition(); onBack() }
 
-    // H8：原作はスレの題名（カタログの題名の全文）と「板名 (返信の数)」の2行。従来の動きは本文の1行目を大きな1行。
-    val title = remember(posts, ref.title, history?.title, legacyLook) {
-        if (legacyLook) posts.firstOrNull()?.let { resolveThreadTitle(it, ref.title) } ?: ref.title
-        else ftutterThreadTitle(history?.title?.takeIf { it.isNotBlank() } ?: ref.title, posts.firstOrNull())
+    // H8：原作はスレの題名（カタログの題名の全文）と「板名 (返信の数)」の2行。
+    val title = remember(posts, ref.title, history?.title) {
+        ftutterThreadTitle(history?.title?.takeIf { it.isNotBlank() } ?: ref.title, posts.firstOrNull())
     }
-    val subtitle = if (legacyLook) null else ftutterThreadSubtitle(board.name, posts.size)
-    val endBand = ftutterEndBand(page?.expiresAtLabel, fallen, archived, legacyFallen,
+    val subtitle = ftutterThreadSubtitle(board.name, posts.size)
+    val endBand = ftutterEndBand(page?.expiresAtLabel, fallen, archived,
         archiveMissing = remoteActions.archiveMissing(actionKey) && !remoteActions.isBusy("$actionKey:archive"))
     val canFetchArchive = fallen && !archived && httpClient != null
     // 過去ログは画面より長く取り続け、取れたものはスレッドごとに残す（再監査M3）。開いている画面（戻ってきた画面を含む）が拾う。
@@ -992,7 +983,7 @@ internal fun FtutterThreadScreen(
                         Icon(Icons.Rounded.Error, contentDescription = blankReason, tint = colors.text,
                             modifier = Modifier.testTag("ftutter-thread-failed"))
                     }
-                } else if (current == null && !loading && ftutterFallenBandsOnly(false, fallen, legacyFallen)) {
+                } else if (current == null && !loading && ftutterFallenBandsOnly(false, fallen)) {
                     // M23：原作は「ここまで読んだ」と落ちた帯だけ、その下は空白。
                     Column(Modifier.fillMaxSize().testTag("ftutter-thread-fallen")) {
                         FtutterBandCard("ここまで読んだ", colors.dividerCard, colors.onDividerCard, Modifier.testTag("ftutter-kokomade")) {}
@@ -1073,7 +1064,6 @@ internal fun FtutterThreadScreen(
                 extensions = extensions,
                 reading = reader.isReading,
                 autoScrolling = autoScrolling,
-                legacyMenus = ftutterLegacyMenus(preferences),
                 onGesture = { handleGesture(it, fromMenu = true) },
                 onTool = { tool ->
                     when (tool) {
@@ -1102,8 +1092,7 @@ internal fun FtutterThreadScreen(
                         FtutterThreadMenuItem.PRIVACY -> savePreference(FtutterKeys.IS_PRIVACY, (!settings.isPrivacy).toString())
                         FtutterThreadMenuItem.SAVE -> page?.let(onSaveThread) ?: onNotice("スレが未取得です")
                         FtutterThreadMenuItem.COPY_URL -> {
-                            clipboard.setText(AnnotatedString(ftutterThreadUrl(board, ref.threadId)))
-                            onNotice("URLをコピーしました")
+                            clipboard.setText(ftutterThreadUrl(board, ref.threadId)) { onNotice("URLをコピーしました") }
                         }
                         FtutterThreadMenuItem.BROWSER -> openUrl(ftutterThreadUrl(board, ref.threadId))
                         FtutterThreadMenuItem.READ_ALOUD -> if (reader.isReading) reader.stop() else { autoScrolling = false; startReading() }
@@ -1136,7 +1125,6 @@ internal fun FtutterThreadScreen(
                     context = context,
                     actions = actions,
                     toolbarHeightDp = metrics.iconHeight,
-                    legacy = legacyPopups,
                     onDismissTop = { if (layers.isNotEmpty()) layers.removeAt(layers.lastIndex) },
                     onTopListState = { popupScroll[0] = it }
                 )
@@ -1199,7 +1187,6 @@ internal fun FtutterThreadScreen(
                 },
                 onToggleStrip = { savePreference(FtutterKeys.SHOW_GALLERY_TAB, (!mediaSettings.showStrip).toString()) },
                 onSearch = onSearchImage,
-                legacy = preferences.ftutterBool(FTUTTER_LEGACY_VIEWER_KEY, false),
                 searchEngines = parseFtutterViewerSearchEngines(preferences),
                 onSaveSearchEngines = { savePreference(FTUTTER_VIEWER_SEARCH_ENGINES_KEY, encodeFtutterViewerSearchEngines(it)) },
                 onSearchWith = onSearchImageWith,
@@ -1242,8 +1229,7 @@ internal fun FtutterThreadScreen(
                     Column {
                         Text("コピー", modifier = Modifier.fillMaxWidth().clickable {
                             idMenu = null
-                            clipboard.setText(AnnotatedString(id))
-                            onNotice("$id\nをコピーしました")
+                            clipboard.setText(id) { onNotice("$id\nをコピーしました") }
                         }.padding(vertical = 12.dp).testTag("ftutter-id-copy"))
                         Text("NG", modifier = Modifier.fillMaxWidth().clickable {
                             idMenu = null
@@ -1283,7 +1269,7 @@ internal fun FtutterThreadScreen(
                         FtutterPostMenuItem.QUOTE_SELECT -> chooseQuoteFor = post
                         // そうだねは原作どおり確認なしで送る。
                         FtutterPostMenuItem.SOUDANE -> runRemote("そうだねに失敗しました", "", refreshAfter = true,
-                            failureMessage = { ftutterSoudaneFailureNotice(it, legacyRemoteNotice) }) {
+                            failureMessage = { ftutterSoudaneFailureNotice(it) }) {
                             val body = repository.voteSaidaneResponse(board.url, ref.threadId, post.id)
                             // 原作は応答の「0」を失敗とする（H12）。
                             if (!ftutterSaidaneCounted(body)) throw FtutterSaidaneNotCountedException()
@@ -1291,8 +1277,8 @@ internal fun FtutterThreadScreen(
                             onSoudaneSent()
                         }
                         FtutterPostMenuItem.DELETE -> deleteFor = post
-                        // M40：原作はdelを確認なしで送る。NGにも登録する拡張と、従来の動きのスイッチの時は確かめる。
-                        FtutterPostMenuItem.DEL -> if (ftutterDelAsks(preferences, FtutterExtension.REPORT_NG in extensions)) delConfirm = post
+                        // M40：原作はdelを確認なしで送る。NGにも登録する拡張の時は確かめる。
+                        FtutterPostMenuItem.DEL -> if (FtutterExtension.REPORT_NG in extensions) delConfirm = post
                             else sendDel(post, alsoNg = false)
                         FtutterPostMenuItem.MARK -> onToggleMark(post.id, post.id !in manualMarks)
                         FtutterPostMenuItem.COPY -> copyFor = post
@@ -1313,7 +1299,7 @@ internal fun FtutterThreadScreen(
             post.imageUrl?.substringBefore('?')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }?.let(::add)
             addAll(com.valoser.futacha.shared.ui.board.messageHtmlToLines(post.messageHtml).filter { it.isNotBlank() })
         }
-        FtutterChooseQuoteDialog(candidates, onDismiss = { chooseQuoteFor = null }, legacy = legacyBoxes) { quote ->
+        FtutterChooseQuoteDialog(candidates, onDismiss = { chooseQuoteFor = null }) { quote ->
             chooseQuoteFor = null
             onReply(quote)
         }
@@ -1353,12 +1339,12 @@ internal fun FtutterThreadScreen(
         }
     }
     deleteFor?.let { post ->
-        FtutterDeletePostDialog(post.id, deleteKey, onDismiss = { deleteFor = null }, legacy = legacyBoxes) { key, imageOnly ->
+        FtutterDeletePostDialog(deleteKey, onDismiss = { deleteFor = null }) { key, imageOnly ->
             deleteFor = null
             var answer = ""
             runRemote("削除に失敗しました", "削除しました", refreshAfter = true,
-                resultMessage = { ftutterRemoteSuccessNotice(answer, legacyRemoteNotice, "削除しました") },
-                failureMessage = { ftutterRemoteFailureNotice(it, legacyRemoteNotice) }) {
+                resultMessage = { ftutterRemoteSuccessNotice(answer) },
+                failureMessage = { ftutterRemoteFailureNotice(it) }) {
                 answer = repository.deleteByUserResponse(board.url, ref.threadId, post.id, key, imageOnly)
             }
         }
@@ -1367,12 +1353,11 @@ internal fun FtutterThreadScreen(
         val values = ftutterCopyValues(
             post.mail, post.id, ftutterPosterIdentities(post).map { it.kind.name to it.display },
             post.imageUrl?.substringBefore('?')?.substringAfterLast('/'),
-            com.valoser.futacha.shared.ui.board.messageHtmlToPlainText(post.messageHtml), legacyBoxes
+            com.valoser.futacha.shared.ui.board.messageHtmlToPlainText(post.messageHtml)
         )
         FtutterCopyDialog(values, onDismiss = { copyFor = null }) { value ->
             copyFor = null
-            clipboard.setText(AnnotatedString(value))
-            onNotice("$value\nをコピーしました")
+            clipboard.setText(value) { onNotice("$value\nをコピーしました") }
         }
     }
     ngKindFor?.let { post ->
@@ -1392,11 +1377,10 @@ internal fun FtutterThreadScreen(
             boards = boards,
             existing = ngRules,
             onDismiss = { ngDraft = null },
-            legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false),
             onRejected = onNotice,
             onSave = { rule ->
                 ngDraft = null
-                onSaveNgRules({ it + rule }, if (preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)) "登録しました" else null)
+                onSaveNgRules({ it + rule }, null)
             }
         )
     }
@@ -1409,7 +1393,7 @@ private val FTUTTER_INERT_ACTIONS = FtutterPostActions(
 )
 
 /** メニューの上のレスは、検索語の強調をしない。 */
-private fun FtutterThreadContext.copyForMenu() = FtutterThreadContext(posts, replies, idCounts, selfIds, settings, design, "", hidden, legacyLook, soudaneSent, replyToSelfTint)
+private fun FtutterThreadContext.copyForMenu() = FtutterThreadContext(posts, replies, idCounts, selfIds, settings, design, "", hidden, soudaneSent, replyToSelfTint)
 
 private val ftutterArchiveJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
@@ -1437,7 +1421,7 @@ private fun FtutterBandCard(text: String, background: Color, content: Color, mod
 @Composable
 private fun FtutterHiddenRowView(index: Int, depth: Int, design: FtutterDesignSettings, isNg: Boolean = false, shownNumber: Int = index, onTap: (Float) -> Unit) {
     val colors = LocalFtutterColors.current
-    var top by remember { mutableStateOf(0f) }
+    var top by remember { mutableFloatStateOf(0f) }
     Column(
         Modifier.fillMaxWidth()
             .onGloballyPositioned { top = it.boundsInRoot().top }
@@ -1499,7 +1483,7 @@ private fun FtutterPostView(
         ) {
             val hasAnyImage = !post.thumbnailUrl.isNullOrBlank()
             // H7：原作は1レス目の画像を見出しの上に全幅で出す（最大の高さは「スレ画の最大高さ」）。
-            val opOnTop = hasAnyImage && index == 0 && !context.legacyLook && !inPopup
+            val opOnTop = hasAnyImage && index == 0 && !inPopup
             if (opOnTop) {
                 FtutterOpImage(post, settings, design, actions)
                 Spacer(Modifier.height(settings.paddingTextFile.dp))
@@ -1539,8 +1523,7 @@ private fun FtutterPostView(
                 )
             }
             FtutterApuPreviews(post.messageHtml, settings,
-                if (settings.isPrivacy) (1.0 - design.privacyThread).toFloat() else 1f, actions.apuLoaded,
-                legacy = context.legacyLook) { url -> actions.onInlineImageTap(index, url) }
+                if (settings.isPrivacy) (1.0 - design.privacyThread).toFloat() else 1f, actions.apuLoaded) { url -> actions.onInlineImageTap(index, url) }
         }
         HorizontalDivider(color = colors.outline)
     }
@@ -1597,7 +1580,7 @@ private fun FtutterPostHeader(
         Text("No.${post.id}", color = base, fontSize = size)
         val soudane = maxOf(ftutterSoudaneCount(post.saidaneLabel), context.soudaneSent[post.id] ?: 0)
         if (soudane > 0) Text("そうだねx$soudane", color = ftutterSoudaneColor(soudane, colors.text), fontSize = size)
-        ftutterHeaderFileName(post, context.legacyLook)?.let {
+        ftutterHeaderFileName(post)?.let {
             Text(it, color = Color(0xFF448AFF), fontSize = size)
         }
     }
@@ -1625,7 +1608,7 @@ private fun FtutterPostBody(
     val colors = LocalFtutterColors.current
     // 行と色付きの本文は、画面の外へ出た行が戻ってきた時に作り直さないよう、本文・色ごとに覚えておく（再監査L29：速く
     // スクロールすると、行ごとに本文の行とリンクを作り直していた）。
-    val bodyKey = FtutterBodyKey(post.messageHtml, shorten, post.isDeleted || post.isIsolated, colors, context.legacyLook)
+    val bodyKey = FtutterBodyKey(post.messageHtml, shorten, post.isDeleted || post.isIsolated, colors)
     val cached = remember(bodyKey) { FtutterBodyCache.get(bodyKey) }
     val lines = remember(bodyKey) { cached?.first ?: ftutterBodyLines(post, shorten) }
     val query = context.query.trim()
@@ -1633,9 +1616,9 @@ private fun FtutterPostBody(
     val base = remember(bodyKey) { cached?.second ?: buildAnnotatedString {
             val anchors = ftutterAnchorTargets(post.messageHtml)
             // M11：赤字の行。省略した本文では使わない。
-            val redLines = if (context.legacyLook || shorten) emptySet() else ftutterRedLines(post.messageHtml)
-            // M12：引用の緑はHTMLの<font>に従う（行が合わない時と従来の見た目は`>`で決める）。
-            val quoteFontLines = if (context.legacyLook || shorten) null else ftutterQuoteFontLines(post.messageHtml, lines.size)
+            val redLines = if (shorten) emptySet() else ftutterRedLines(post.messageHtml)
+            // M12：引用の緑はHTMLの<font>に従う（行が合わない時は`>`で決める）。
+            val quoteFontLines = if (shorten) null else ftutterQuoteFontLines(post.messageHtml, lines.size)
             lines.forEachIndexed { lineIndex, line ->
                 if (lineIndex > 0) append("\n")
                 val start = length
@@ -1653,7 +1636,7 @@ private fun FtutterPostBody(
                 } else {
                     com.valoser.futacha.shared.compat.compatInlineLinksCached(
                         line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                    ).filter { ftutterKeepsLink(it.url, anchors, ftutterLinksEveryUrl(post, context.legacyLook)) }.forEach { link ->
+                    ).filter { ftutterKeepsLink(it.url, anchors, ftutterLinksEveryUrl(post)) }.forEach { link ->
                         addStringAnnotation("url", link.url, start + link.start, start + link.endExclusive)
                         addStyle(SpanStyle(color = colors.link), start + link.start, start + link.endExclusive)
                     }
@@ -1796,7 +1779,6 @@ private fun FtutterPopupStack(
     context: FtutterThreadContext,
     actions: FtutterPostActions,
     toolbarHeightDp: Int,
-    legacy: Boolean,
     onDismissTop: () -> Unit,
     onTopListState: (LazyListState) -> Unit = {}
 ) {
@@ -1810,7 +1792,7 @@ private fun FtutterPopupStack(
             // 原作は1枚ごとに下の画面を1段暗くする（M84）。
             Box(
                 Modifier.fillMaxSize()
-                    .then(if (legacy) Modifier else Modifier.background(Color.Black.copy(alpha = FTUTTER_POPUP_SCRIM_ALPHA)).testTag("ftutter-popup-scrim"))
+                    .background(Color.Black.copy(alpha = FTUTTER_POPUP_SCRIM_ALPHA)).testTag("ftutter-popup-scrim")
                     .then(if (level == layers.lastIndex) Modifier.pointerInput(Unit) { detectTapGestures { onDismissTop() } } else Modifier)
             )
             Layout(
@@ -1825,14 +1807,8 @@ private fun FtutterPopupStack(
                     }
                     LazyColumn(
                         state = listState,
-                        modifier = if (legacy) Modifier
-                            .padding(horizontal = 16.dp)
-                            .border(1.5.dp, colors.highlight, RoundedCornerShape(16.dp))
-                            .background(colors.popUp, RoundedCornerShape(16.dp))
-                            .padding(vertical = 8.dp)
-                            .testTag("ftutter-popup")
                         // 原作：端から端までの四角い板に細い枠（H1）。
-                        else Modifier
+                        modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, colors.highlight)
                             .background(colors.popUp)
@@ -1854,7 +1830,7 @@ private fun FtutterPopupStack(
                 val maxHeight = (constraints.maxHeight - topMargin - bottomMargin).toInt().coerceAtLeast(100)
                 val placeable = measurables.first().measure(Constraints(0, constraints.maxWidth, 0, maxHeight))
                 // タップした所のすぐ上に下端を合わせ、上に収まらなければ上詰め（原作の候補B→候補A）。返信数の一覧と2枚目からは上詰め。
-                val y = ftutterPopupTop(level, layer.anchorTop, placeable.height, topMargin, layer.pinTop, legacy)
+                val y = ftutterPopupTop(level, layer.anchorTop, placeable.height, topMargin, layer.pinTop)
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     placeable.place(0, y.toInt())
                 }
@@ -1878,7 +1854,6 @@ private fun FtutterThreadToolbar(
     extensions: FtutterExtensions,
     reading: Boolean,
     autoScrolling: Boolean,
-    legacyMenus: Boolean,
     onGesture: (FtutterGestureAction) -> Unit,
     onTool: (FtutterThreadTool) -> Unit,
     onImagePostsLongPress: () -> Unit,
@@ -1959,18 +1934,11 @@ private fun FtutterThreadToolbar(
                         modifier = Modifier.testTag("ftutter-thread-menu-auto-scroll")
                     )
                 }
-                if (legacyMenus) {
-                    // 従来の動き：前の並びのまま。
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        counts(); ownTools(); originals(); extensionItems()
-                    }
-                } else {
-                    FtutterFoldedMenu(
-                        expanded = open, onDismiss = { open = false }, tag = "ftutter-thread-menu", hasExtras = true,
-                        original = { counts(); originals() },
-                        extras = { ownTools(); extensionItems() }
-                    )
-                }
+                FtutterFoldedMenu(
+                    expanded = open, onDismiss = { open = false }, tag = "ftutter-thread-menu", hasExtras = true,
+                    original = { counts(); originals() },
+                    extras = { ownTools(); extensionItems() }
+                )
             }
         } else {
             val active = when (tool) {
@@ -2001,7 +1969,7 @@ private fun FtutterThreadToolbar(
 }
 
 /** What the body of a post looks like without the search: its text, whether it is shortened, its colour set. */
-private data class FtutterBodyKey(val html: String, val shorten: Boolean, val deleted: Boolean, val colors: FtutterColors, val legacy: Boolean = false)
+private data class FtutterBodyKey(val html: String, val shorten: Boolean, val deleted: Boolean, val colors: FtutterColors)
 
 /** The bodies built lately (lines and coloured text), kept across rows leaving and coming back (re-audit L29). */
 private object FtutterBodyCache {

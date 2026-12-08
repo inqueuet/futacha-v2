@@ -19,17 +19,9 @@ import androidx.compose.ui.platform.testTag
 /** 原作のメニューの後ろの1行（T-B1）。こちらだけの項目はこの中に入る。 */
 internal const val FTUTTER_MORE_LABEL = "その他の機能"
 
-/** 「従来の動き」：メニューの追加の項目をまとめず、前のように並べる（既定OFF）。 */
-internal val FTUTTER_LEGACY_MENUS_KEY: String get() = FtutterKeys.PREFIX + "legacyMenus"
-internal const val FTUTTER_LEGACY_MENUS_LABEL = "メニューの追加の項目をまとめずに並べる"
-internal const val FTUTTER_LEGACY_MENUS_NOTE =
-    "ONにすると、カタログ・スレッド・書き込みのメニューに、こちらで足した項目を「その他の機能」にまとめずに前の並びで出します"
-
-internal fun ftutterLegacyMenus(preferences: Map<String, String>): Boolean = preferences.ftutterBool(FTUTTER_LEGACY_MENUS_KEY, false)
-
 /**
  * 原作の項目（[original]）を並べ、こちらの項目（[extras]）は末尾の「その他の機能」を押した時に同じメニューの中で出す。
- * [hasExtras]が偽なら「その他の機能」は出さない。[legacy]（従来の動き）の時は呼び出し側が前の並びで描くので、ここは使わない。
+ * [hasExtras]が偽なら「その他の機能」は出さない。
  */
 @Composable
 internal fun FtutterFoldedMenu(

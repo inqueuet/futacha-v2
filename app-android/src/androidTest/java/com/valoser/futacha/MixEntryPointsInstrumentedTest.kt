@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.valoser.futacha.shared.compat.ExperienceProfile
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -43,7 +44,12 @@ class MixEntryPointsInstrumentedTest {
 
     @After fun restore() {
         if (!::app.isInitialized) return
-        runBlocking { app.appStateStore.updateBoards { b -> b.filterNot { it.id.startsWith("mixtest-") } } }
+        // On IO with the Compose clock moving (as FtutterMode's restore()), so a store lock held by the screen cannot
+        // deadlock the clean-up; a hang fails within 30 s.
+        val cleanup = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            app.appStateStore.updateBoards { b -> b.filterNot { it.id.startsWith("mixtest-") } }
+        }
+        rule.waitUntil(30_000) { cleanup.isCompleted }
         switchProfile(originalProfile)
     }
 

@@ -1,8 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsPresentValue
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
 import com.valoser.futacha.shared.model.CatalogNavEntryId
 import com.valoser.futacha.shared.model.CatalogNavEntryPlacement
@@ -75,31 +72,12 @@ internal fun buildGlobalSettingsCatalogMenuCallbacks(
 
     return GlobalSettingsCatalogMenuCallbacks(
         resetEntries = {
-            AnalyticsTracker.event("menu_config_action", mapOf("menu" to "catalog", "action" to "reset"))
             updateCatalogEntries(defaultCatalogNavEntries())
         },
         moveEntry = { id, delta ->
-            AnalyticsTracker.event(
-                "menu_config_action",
-                mapOf(
-                    "menu" to "catalog",
-                    "action" to "move",
-                    "entry" to id.name.lowercase(),
-                    "move_direction" to if (delta < 0) "up" else "down"
-                )
-            )
             updateCatalogEntries(moveCatalogMenuEntry(inputs.currentEntries(), id, delta))
         },
         setPlacement = { id, placement ->
-            AnalyticsTracker.event(
-                "menu_config_action",
-                mapOf(
-                    "menu" to "catalog",
-                    "action" to "placement",
-                    "entry" to id.name.lowercase(),
-                    "placement" to placement.name.lowercase()
-                )
-            )
             updateCatalogEntries(setCatalogMenuEntryPlacement(inputs.currentEntries(), id, placement))
         }
     )
@@ -181,32 +159,12 @@ internal fun buildGlobalSettingsThreadMenuCallbacks(
 
     return GlobalSettingsThreadMenuCallbacks(
         resetEntries = {
-            AnalyticsTracker.event("menu_config_action", mapOf("menu" to "thread", "action" to "reset"))
             updateMenuEntries(defaultThreadMenuEntries())
         },
         moveWithinPlacement = { id, delta, placement ->
-            AnalyticsTracker.event(
-                "menu_config_action",
-                mapOf(
-                    "menu" to "thread",
-                    "action" to "move",
-                    "entry" to id.name.lowercase(),
-                    "move_direction" to if (delta < 0) "up" else "down",
-                    "placement" to placement.name.lowercase()
-                )
-            )
             updateMenuEntries(moveThreadMenuEntryWithinPlacement(inputs.currentEntries(), id, delta, placement))
         },
         setPlacement = { id, placement ->
-            AnalyticsTracker.event(
-                "menu_config_action",
-                mapOf(
-                    "menu" to "thread",
-                    "action" to "placement",
-                    "entry" to id.name.lowercase(),
-                    "placement" to placement.name.lowercase()
-                )
-            )
             updateMenuEntries(setThreadMenuEntryPlacement(inputs.currentEntries(), id, placement))
         }
     )
@@ -227,7 +185,6 @@ internal fun buildGlobalSettingsLinkCallbacks(
 ): GlobalSettingsLinkCallbacks {
     return GlobalSettingsLinkCallbacks(
         onEntrySelected = { action ->
-            AnalyticsTracker.event("global_settings_entry_selected", mapOf("entry" to action.name.lowercase()))
             val selection = resolveGlobalSettingsEntrySelection(action)
             if (selection.shouldOpenCookieManager) {
                 inputs.onOpenCookieManager?.invoke()
@@ -309,15 +266,12 @@ internal fun buildGlobalSettingsCacheCallbacks(
 
     return GlobalSettingsCacheCallbacks(
         clearImageCache = {
-            AnalyticsTracker.event("cache_cleanup_started", mapOf("target" to "image"))
             launchCleanup(GlobalSettingsCacheCleanupTarget.IMAGE_CACHE, inputs.clearImageCache)
         },
         clearTemporaryCache = {
-            AnalyticsTracker.event("cache_cleanup_started", mapOf("target" to "temporary"))
             launchCleanup(GlobalSettingsCacheCleanupTarget.TEMPORARY_CACHE, inputs.clearTemporaryCache)
         },
         refreshStorageStats = {
-            AnalyticsTracker.event("storage_stats_refreshed")
             inputs.coroutineScope.launch { inputs.refreshAutoSavedStats() }
         },
         isCleanupInProgress = { state.job?.isActive == true }
@@ -340,44 +294,28 @@ internal fun buildGlobalSettingsSaveCallbacks(
 ): GlobalSettingsSaveCallbacks {
     return GlobalSettingsSaveCallbacks(
         onOpenFileManagerPicker = {
-            AnalyticsTracker.event("file_manager_picker_opened")
             inputs.setIsFileManagerPickerVisible(true)
         },
         onDismissFileManagerPicker = {
-            AnalyticsTracker.event("file_manager_picker_dismissed")
             inputs.setIsFileManagerPickerVisible(false)
         },
         onFileManagerSelected = { packageName, label ->
-            AnalyticsTracker.event(
-                "file_manager_selected",
-                mapOf("has_package" to analyticsPresentValue(packageName.takeIf { it.isNotBlank() }))
-            )
             inputs.setIsFileManagerPickerVisible(false)
             inputs.onFileManagerSelected?.invoke(packageName, label)
         },
         onManualSaveInputChanged = {
-            AnalyticsTracker.event("manual_save_input_changed")
             inputs.setManualSaveInput(it)
         },
         onResetManualSaveDirectory = {
-            AnalyticsTracker.event("manual_save_directory_action", mapOf("action" to "reset"))
             inputs.setManualSaveInput(DEFAULT_MANUAL_SAVE_ROOT)
             inputs.onManualSaveDirectoryChanged(DEFAULT_MANUAL_SAVE_ROOT)
         },
         onUpdateManualSaveDirectory = {
             val normalized = normalizeManualSaveInputValue(inputs.currentManualSaveInput())
-            AnalyticsTracker.event(
-                "manual_save_directory_action",
-                mapOf(
-                    "action" to "update",
-                    "input_state" to analyticsPresentValue(normalized.takeIf { it.isNotBlank() })
-                )
-            )
             inputs.setManualSaveInput(normalized)
             inputs.onManualSaveDirectoryChanged(normalized)
         },
         onFallbackToManualInput = {
-            AnalyticsTracker.event("manual_save_directory_action", mapOf("action" to "fallback_manual"))
             inputs.setManualSaveInput(DEFAULT_MANUAL_SAVE_ROOT)
             inputs.onManualSaveDirectoryChanged(DEFAULT_MANUAL_SAVE_ROOT)
             inputs.onSaveDirectorySelectionChanged(SaveDirectorySelection.MANUAL_INPUT)

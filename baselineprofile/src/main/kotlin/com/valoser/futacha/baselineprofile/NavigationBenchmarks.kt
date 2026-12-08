@@ -57,4 +57,21 @@ abstract class NavigationBenchmark(private val profile: FutachaProfile) {
             runCriticalNavigation(profile)
         }
     }
+
+    /** Audit D09: the same work in every mode, so frame times can be compared across modes. */
+    @Test
+    fun commonThreadRoundTripBaselineProfile() {
+        rule.measureRepeated(
+            packageName = TARGET_PACKAGE,
+            metrics = listOf(FrameTimingMetric()),
+            compilationMode = CompilationMode.Partial(baselineProfileMode = BaselineProfileMode.Require),
+            iterations = BENCHMARK_ITERATIONS,
+            startupMode = StartupMode.WARM,
+            setupBlock = {
+                startActivityAndWait()
+            }
+        ) {
+            runCommonThreadRoundTrip(profile)
+        }
+    }
 }

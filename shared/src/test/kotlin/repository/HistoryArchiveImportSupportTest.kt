@@ -73,6 +73,44 @@ class HistoryArchiveImportSupportTest {
         assertFalse(fileSystem.exists("$IMPORTED_HISTORY_DIRECTORY/${importedThread.storageId}/metadata.json"))
     }
 
+    // F-8: P12-06 changed the storage ID of every snapshot ID over 80 characters (all あいもげ threads). An archive first
+    // imported by a Phase 11 build (each segment cut at 80) and imported again left a second copy of each such thread.
+    @Test
+    fun reimportingAnArchiveAPhase11BuildImportedReplacesItsLongIdThreads() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val board = "aimoge-yuri__0f8e2d4c-3b7a-4e19-9c55-7d2a1b6e8f30"
+        val sourceRepository = seedSavedThread(fileSystem, threadId = "12345678", boardId = board)
+        val export = exportHistoryArchive(
+            fileSystem = fileSystem,
+            sourceRepositories = listOf(sourceRepository),
+            request = HistoryArchiveExportRequest(
+                archiveId = "archive-0526",
+                historyEntries = listOf(historyEntry("12345678", visited = 1_779_753_600_000L, boardId = board)),
+                exportedAtEpochMillis = 1_779_753_600_000L
+            )
+        ).getOrThrow()
+        val entry = export.manifest.entries.single()
+        assertTrue(entry.snapshotId.length > 80, entry.snapshotId)
+        val legacyLogicalId = buildLegacyImportedHistoryStorageId(export.manifest.archiveId, entry.snapshotId)
+        assertTrue(legacyLogicalId != buildImportedHistoryStorageId(export.manifest.archiveId, entry.snapshotId))
+        // What a Phase 11 build left: the thread under its old ID's revision.
+        val importedRepository = SavedThreadRepository(fileSystem, baseDirectory = IMPORTED_HISTORY_DIRECTORY)
+        importHistoryArchive(fileSystem, importedRepository, HistoryArchiveImportRequest(export.archiveDirectory)).getOrThrow()
+        val first = importedRepository.getAllThreads().single()
+        val oldStorageId = legacyLogicalId + "__revision_" + "0123456789abcdef".repeat(2)
+        val oldMetadata = fileSystem.readString("$IMPORTED_HISTORY_DIRECTORY/${first.storageId}/metadata.json").getOrThrow()
+        fileSystem.writeString("$IMPORTED_HISTORY_DIRECTORY/$oldStorageId/metadata.json", oldMetadata).getOrThrow()
+        importedRepository.saveIndex(
+            SavedThreadIndex(threads = listOf(first.copy(storageId = oldStorageId)), totalSize = first.totalSize, lastUpdated = 1L)
+        ).getOrThrow()
+        importHistoryArchive(fileSystem, importedRepository, HistoryArchiveImportRequest(export.archiveDirectory)).getOrThrow()
+
+        val threads = importedRepository.getAllThreads()
+        assertEquals(1, threads.size, threads.map { it.storageId }.toString())
+        assertTrue(threads.single().storageId != oldStorageId)
+        assertFalse(fileSystem.exists("$IMPORTED_HISTORY_DIRECTORY/$oldStorageId/metadata.json"))
+    }
+
     @Test
     fun cancelledImportKeepsCompletedSnapshotsAndHistoryTogether() = runBlocking {
         val fileSystem = InMemoryFileSystem()
@@ -240,16 +278,57 @@ class HistoryArchiveImportSupportTest {
         assertEquals(null, sanitized.posts.single().extraAttachments.single().localThumbnailPath)
     }
 
+    // C-1: the export read only the auto-save and the active save folder, so an imported thread's body and images
+    // were left out of the new archive (and 「書き出してから削除」 then purged imported_threads).
+    @Test
+    fun anImportedThreadsBodyAndImagesGoIntoTheNextArchive() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val sourceRepository = seedSavedThread(fileSystem, threadId = "123")
+        val first = exportHistoryArchive(
+            fileSystem = fileSystem,
+            sourceRepositories = listOf(sourceRepository),
+            request = HistoryArchiveExportRequest(
+                archiveId = "archive-first", historyEntries = listOf(historyEntry("123", visited = 10_000L)),
+                exportedAtEpochMillis = 1_779_753_600_000L
+            )
+        ).getOrThrow()
+        val imported = SavedThreadRepository(fileSystem, baseDirectory = IMPORTED_HISTORY_DIRECTORY)
+        val importedEntries = importHistoryArchive(fileSystem, imported, HistoryArchiveImportRequest(first.archiveDirectory))
+            .getOrThrow().importedHistoryEntries
+        // Only the imported copy is left (the original auto-save was cleared earlier).
+        val sources = com.valoser.futacha.shared.ui.futachaHistoryArchiveSources(null, null, imported)
+        assertEquals(listOf(imported), sources)
+        val second = exportHistoryArchive(
+            fileSystem = fileSystem,
+            sourceRepositories = sources,
+            request = HistoryArchiveExportRequest(
+                archiveId = "archive-second", historyEntries = importedEntries, exportedAtEpochMillis = 1_779_753_700_000L
+            )
+        ).getOrThrow()
+        assertEquals(HistoryArchivePayloadStatus.FULL, second.manifest.entries.single().payloadStatus)
+        assertEquals(0, second.failedCopyCount)
+
+        val restored = SavedThreadRepository(fileSystem, baseDirectory = "restored_threads")
+        val result = importHistoryArchive(fileSystem, restored, HistoryArchiveImportRequest(second.archiveDirectory)).getOrThrow()
+        assertEquals(1, result.restoredPayloadCount)
+        val thread = restored.getAllThreads().single()
+        assertEquals(
+            byteArrayOf(1, 2, 3).toList(),
+            fileSystem.readBytes("restored_threads/${thread.storageId}/src/1.jpg").getOrThrow().toList()
+        )
+    }
+
     private suspend fun seedSavedThread(
         fileSystem: InMemoryFileSystem,
         threadId: String,
         storageId: String = "img__${threadId}_payload",
-        savedAt: Long = 10_000L
+        savedAt: Long = 10_000L,
+        boardId: String = "img"
     ): SavedThreadRepository {
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "autosaved_threads_$storageId")
         val savedThread = SavedThread(
             threadId = threadId,
-            boardId = "img",
+            boardId = boardId,
             boardName = "虹裏 img",
             title = "thread $threadId",
             storageId = storageId,
@@ -270,7 +349,7 @@ class HistoryArchiveImportSupportTest {
         ).getOrThrow()
         val metadata = SavedThreadMetadata(
             threadId = threadId,
-            boardId = "img",
+            boardId = boardId,
             boardName = "虹裏 img",
             boardUrl = "https://may.2chan.net/b/",
             title = "thread $threadId",
@@ -306,10 +385,10 @@ class HistoryArchiveImportSupportTest {
         return repository
     }
 
-    private fun historyEntry(threadId: String, visited: Long, readIndex: Int = 0): ThreadHistoryEntry {
+    private fun historyEntry(threadId: String, visited: Long, readIndex: Int = 0, boardId: String = "img"): ThreadHistoryEntry {
         return ThreadHistoryEntry(
             threadId = threadId,
-            boardId = "img",
+            boardId = boardId,
             title = "thread $threadId",
             titleImageUrl = "",
             boardName = "虹裏 img",

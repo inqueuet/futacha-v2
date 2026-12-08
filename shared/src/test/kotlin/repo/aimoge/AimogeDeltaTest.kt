@@ -1,11 +1,8 @@
 package com.valoser.futacha.shared.repo.aimoge
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -32,25 +29,25 @@ private fun state(after: Long, vararg extra: String, states: String = "[]", arch
 
 class AimogeDeltaTest {
     private var now = START
-    private val requests = mutableListOf<HttpRequestData>()
-    private var stateBody: (Url) -> String = { state(11) }
+    private val requests = mutableListOf<FakeRequest>()
+    private var stateBody: (String) -> String = { state(11) }
     private var paused = false
 
     private fun repo(): AimogeBoardRepository {
-        val engine = MockEngine { request ->
+        val engine = FakeHttp(HttpStack.OkHttp) { request ->
             requests += request
-            val path = request.url.encodedPath
+            val path = request.encodedPath
             when {
-                path.startsWith("/threads/") -> respond(stateBody(request.url), HttpStatusCode.OK)
-                path.startsWith("/thread/") -> respond(AimogeFixtures.THREAD, HttpStatusCode.OK)
-                else -> respond("{}", HttpStatusCode.NotFound)
+                path.startsWith("/threads/") -> respond(stateBody(request.url), 200)
+                path.startsWith("/thread/") -> respond(AimogeFixtures.THREAD, 200)
+                else -> respond("{}", 404)
             }
         }
-        return AimogeBoardRepository(HttpClient(engine), nowMillis = { now }, pausedNow = { paused })
+        return AimogeBoardRepository(engine.http, nowMillis = { now }, pausedNow = { paused })
     }
 
-    private fun fulls() = requests.count { it.url.encodedPath.startsWith("/thread/") }
-    private fun deltas() = requests.count { it.url.encodedPath.startsWith("/threads/") }
+    private fun fulls() = requests.count { it.encodedPath.startsWith("/thread/") }
+    private fun deltas() = requests.count { it.encodedPath.startsWith("/threads/") }
 
     @Test
     fun automaticReadsEveryTwelveSecondsSendEveryOtherOne() = runTest {
@@ -62,7 +59,7 @@ class AimogeDeltaTest {
         }
         assertEquals(1, fulls())
         assertEquals(5, deltas())
-        assertEquals("11", requests.last().url.parameters["after"])
+        assertEquals("11", requests.last().queryParameter("after"))
     }
 
     @Test
@@ -104,8 +101,8 @@ class AimogeDeltaTest {
         assertEquals(1, fulls(), "the delta is read, not thrown away")
         assertEquals(first.posts.size + 1, page.posts.size)
         assertTrue(page.posts.first { it.displayNumber == 3 }.isDeleted)
-        assertEquals("ai2", requests.last().headers["X-Board-Key"])
-        assertEquals("2026-11-11", requests.last().headers["X-Api-Version"])
+        assertEquals("ai2", requests.last().header("X-Board-Key"))
+        assertEquals("2026-11-11", requests.last().header("X-Api-Version"))
     }
 
     @Test
@@ -155,20 +152,20 @@ class AimogeDeltaTest {
 }
 
 class AimogeProbeTest {
-    private val requests = mutableListOf<HttpRequestData>()
+    private val requests = mutableListOf<FakeRequest>()
 
-    private fun repo(summary: (List<String>) -> String, threadStatus: HttpStatusCode = HttpStatusCode.NotFound): AimogeBoardRepository {
-        val engine = MockEngine { request ->
+    private fun repo(summary: (List<String>) -> String, threadStatus: Int = 404): AimogeBoardRepository {
+        val engine = FakeHttp(HttpStack.OkHttp) { request ->
             requests += request
-            val path = request.url.encodedPath
+            val path = request.encodedPath
             when {
-                path.endsWith("/summary") -> respond(summary(request.url.parameters["ids"].orEmpty().split(",")), HttpStatusCode.OK)
+                path.endsWith("/summary") -> respond(summary(request.queryParameter("ids").orEmpty().split(",")), 200)
                 path.startsWith("/thread/") -> respond("""{"success":false,"message":"Not Found"}""", threadStatus)
-                path.contains("snapshot.json") -> respond(AimogeFixtures.SNAPSHOT, HttpStatusCode.OK)
-                else -> respond("{}", HttpStatusCode.NotFound)
+                path.contains("snapshot.json") -> respond(AimogeFixtures.SNAPSHOT, 200)
+                else -> respond("{}", 404)
             }
         }
-        return AimogeBoardRepository(HttpClient(engine), nowMillis = { START })
+        return AimogeBoardRepository(engine.http, nowMillis = { START })
     }
 
     private fun url(uuid: String) = "https://nijiurachan.net/b/ai2/thread/$uuid"
@@ -185,7 +182,7 @@ class AimogeProbeTest {
         assertTrue(fallen.probeThreadGone(url(THREAD)))
         val missing = repo({ """{"threads":[]}""" })
         assertTrue(missing.probeThreadGone(url(THREAD)), "not in summary and /thread is 404")
-        assertTrue(requests.none { it.method.value == "HEAD" })
+        assertTrue(requests.none { it.method == "HEAD" })
     }
 
     @Test
@@ -193,7 +190,7 @@ class AimogeProbeTest {
         val broken = repo({ "<html>" })
         assertFalse(broken.probeThreadGone(url(THREAD)))
         assertFalse(broken.probeThreadExists(url(THREAD)))
-        val missingButServerFails = repo({ """{"threads":[]}""" }, threadStatus = HttpStatusCode.ServiceUnavailable)
+        val missingButServerFails = repo({ """{"threads":[]}""" }, threadStatus = 503)
         assertFalse(missingButServerFails.probeThreadGone(url(THREAD)))
         assertFalse(missingButServerFails.probeThreadExists(url(THREAD)))
     }
@@ -219,7 +216,7 @@ class AimogeProbeTest {
         val r = repo({ summaryOf(it, "2026-11-12T00:00:00.000Z") })
         val answers = coroutineScope { (1..25).map { n -> async { r.probeThreadExists(url(uuid(n))) } }.awaitAll() }
         assertTrue(answers.all { it })
-        assertEquals(2, requests.count { it.url.encodedPath.endsWith("/summary") })
+        assertEquals(2, requests.count { it.encodedPath.endsWith("/summary") })
     }
 
     @Test
@@ -235,6 +232,6 @@ class AimogeProbeTest {
         val content = r.getArchivedThreadContent(BOARD, "01a19b5d-aba5-7514-8fdb-dab25b35eb3b")!!
         assertTrue(content.page.archived)
         assertTrue(content.page.posts.isNotEmpty())
-        assertEquals("/archive/ai2/threads/01a19b5d-aba5-7514-8fdb-dab25b35eb3b/snapshot.json", requests.single().url.encodedPath)
+        assertEquals("/archive/ai2/threads/01a19b5d-aba5-7514-8fdb-dab25b35eb3b/snapshot.json", requests.single().encodedPath)
     }
 }

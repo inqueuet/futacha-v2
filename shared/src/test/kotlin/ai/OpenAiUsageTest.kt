@@ -3,10 +3,8 @@ package com.valoser.futacha.shared.ai
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.board.openAiUsageLines
 import com.valoser.futacha.shared.ui.board.openAiWaitText
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
-import io.ktor.http.content.TextContent
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.web.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -27,11 +25,11 @@ class OpenAiUsageTest {
         }
         var calls = 0
         val first = store()
-        val service = OpenAiService(first, first.state.value, HttpClient(MockEngine {
+        val service = OpenAiService(first, first.state.value, openAiFake {
             calls++
             respond("""{"error":{"message":"Too Many Requests test-secret private-body","type":"invalid_request_error","code":null}}""",
                 HttpStatusCode.TooManyRequests, headersOf("Retry-After", "17419"))
-        }))
+        })
         assertTrue(service.classifyPosts(PostModerationInput("t", listOf(post("private-body")))).isFailure)
         service.close()
         assertEquals(1, calls)
@@ -43,7 +41,7 @@ class OpenAiUsageTest {
         assertFalse(storage.usage!!.contains("private-body"))
         now += 1_000
         val restored = store()
-        val blocked = OpenAiService(restored, restored.state.value, HttpClient(MockEngine { calls++; respond(response(1)) }))
+        val blocked = OpenAiService(restored, restored.state.value, openAiFake { calls++; respond(response(1)) })
         assertTrue(blocked.classifyPosts(PostModerationInput("t", listOf(post("private-body")))).isFailure)
         assertEquals(1, calls)
         assertEquals("4時間50分18秒", openAiWaitText(restored.usage.state.value.waitUntil, now))
@@ -60,13 +58,13 @@ class OpenAiUsageTest {
         }
         val starts = mutableListOf<Long>()
         val bodies = mutableListOf<String>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
             starts += now
-            val inputs = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray
+            val inputs = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray
             assertTrue(inputs.sumOf { estimateModerationTokens(it.jsonPrimitive.content) } <= 8_000)
             bodies += inputs.map { it.jsonPrimitive.content }
             respond(response(inputs.size))
-        }))
+        })
         val text = (1..900).joinToString("") { "日本語😀$it" }
         val input = PostModerationInput("t", listOf(post(text)))
         assertTrue(service.classifyPosts(input).isSuccess)
@@ -86,11 +84,11 @@ class OpenAiUsageTest {
         val store = AiConnectionStore(MemoryAiStorage(), OpenAiRequestQueue({ now }, { now += it }, { 0 })).also {
             it.load(); it.save(AiProvider.DEVICE, AiProvider.OPENAI, "gpt-4.1-mini", "test-only-key")
         }
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            val inputs = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            val inputs = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray
             assertEquals(1, inputs.size)
             respond(response(1))
-        }))
+        })
         val body = "同じ本文を別のレス番号で繰り返す場合も通信量を節約するためのテストです"
         val posts = (1..20).map { post(body).copy(id = "$it") }
         val decisions = service.classifyPosts(PostModerationInput("t", posts)).getOrThrow()
@@ -165,5 +163,70 @@ class OpenAiUsageTest {
         assertNull(openAiResetMillis("NaN"))
         assertEquals("0時間0分1秒", openAiWaitText(1, 0))
         assertEquals("0時間0分0秒", openAiWaitText(1, 2))
+    }
+
+    // Audit 93: a first read that failed marked the record loaded, so the next update wrote an empty record over it.
+    @Test fun aRecordThatCouldNotBeReadIsReadAgainAndNeverOverwritten() = runBlocking {
+        val saved = Json.encodeToString(OpenAiUsageState.serializer(), OpenAiUsageState(waitUntil = 9_000_000L, waitReason = "server_requests"))
+        var readFails = true
+        val storage = object : AiConnectionStorage {
+            var usage: String? = saved
+            override fun read(): String? = null
+            override fun write(value: String) = Unit
+            override fun readUsage(): String? { check(!readFails) { "locked" }; return usage }
+            override fun writeUsage(value: String) { usage = value }
+        }
+        val tracker = OpenAiUsageTracker(storage) { 1_000L }
+        tracker.load()
+        assertTrue(tracker.state.value.storageError)
+        tracker.attempt(10)
+        assertEquals(saved, storage.usage, "nothing is written while the record is unread")
+        readFails = false
+        tracker.attempt(10)
+        assertEquals(9_000_000L, tracker.state.value.waitUntil)
+        assertEquals(9_000_000L, Json.decodeFromString(OpenAiUsageState.serializer(), storage.usage!!).waitUntil)
+    }
+
+    // Audit 94: a record larger than the read limit was written, and read back as nothing at the next start.
+    @Test fun aRecordOverTheReadLimitIsTrimmedKeepingEveryWait() = runBlocking {
+        val storage = MemoryAiStorage()
+        val time = 10_000_000L
+        val tracker = OpenAiUsageTracker(storage) { time }.apply { maxBytes = 2_000 }
+        tracker.load()
+        repeat(40) { tracker.keyAttempt("idle-$it", 1) }
+        tracker.keyResponse("waiting", 429, headersOf("Retry-After", "60"), permanentQuota = false)
+        tracker.keyAttempt("active", 1)
+        val written = storage.usage!!
+        assertTrue(written.encodeToByteArray().size <= 2_000)
+        val restored = Json.decodeFromString(OpenAiUsageState.serializer(), written)
+        assertTrue(restored.keys.getValue("waiting").waitUntil > time, "the wait is kept")
+        assertEquals("active", restored.activeKeyId)
+        assertTrue("active" in restored.keys)
+        assertTrue(tracker.state.value.keys.size > restored.keys.size, "memory keeps everything")
+    }
+
+    // Audit 95: one moderation request wrote the whole usage record four times.
+    @Test fun aModerationRequestWritesTheUsageRecordOnceBeforeAndOnceAfter() = runBlocking {
+        var now = 1_000_000L
+        var writes = 0
+        val storage = object : AiConnectionStorage {
+            val inner = MemoryAiStorage()
+            override fun read() = inner.read()
+            override fun write(value: String) = inner.write(value)
+            override fun readUsage() = inner.readUsage()
+            override fun writeUsage(value: String) { writes++; inner.writeUsage(value) }
+        }
+        val store = AiConnectionStore(storage, OpenAiRequestQueue({ now }, { now += it }, { 0 }))
+        store.load()
+        store.save(AiProvider.DEVICE, AiProvider.OPENAI, "gpt-4.1-mini", "test-secret")
+        val service = OpenAiService(store, store.state.value, openAiFake { respond(response(1)) })
+        writes = 0
+        assertTrue(service.classifyPosts(PostModerationInput("t", listOf(post("本文")))).isSuccess)
+        service.close()
+        assertEquals(2, writes)
+        val key = store.usage.state.value.keys.values.single()
+        assertEquals(1L, key.attempts)
+        assertEquals(1L, key.successes)
+        assertEquals(1L, store.usage.state.value.successfulRequests)
     }
 }

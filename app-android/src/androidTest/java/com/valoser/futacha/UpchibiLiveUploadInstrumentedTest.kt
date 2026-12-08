@@ -6,14 +6,16 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.network.createHttpClient
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
+import com.valoser.futacha.shared.network.http.createRootOkHttpClient
+import com.valoser.futacha.shared.network.http.futabaUse
 import com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES
 import com.valoser.futacha.shared.ui.compat.prepareCompatUpsUpload
 import com.valoser.futacha.shared.ui.compat.uploadCompatUps
 import com.valoser.futacha.shared.util.readImageDataFromUri
-import io.ktor.client.request.forms.submitForm
-import io.ktor.client.request.get
-import io.ktor.http.parameters
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
@@ -40,26 +42,26 @@ class UpchibiLiveUploadInstrumentedTest {
         val bitmap = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
         bitmap.recycle()
-        val client = createHttpClient(context, null)
+        val okHttp = createRootOkHttpClient().newBuilder().futabaUse(null).build()
+        val client = OkHttpFutachaHttp(okHttp)
         try {
             assertTrue("photo is ${file.length()}", file.length() > 9_000_000)
             val picked = requireNotNull(readImageDataFromUri(context, Uri.fromFile(file), COMPAT_UPS_PICKER_MAX_BYTES))
-            val prepared = prepareCompatUpsUpload(picked).getOrThrow()
+            val prepared = prepareCompatUpsUpload(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(picked)).getOrThrow()
             assertTrue(prepared.shrunk && prepared.image.bytes.size <= 3_000_000)
             val key = (1..8).map { "abcdefghjkmnpqrstuvwxyz23456789"[random.nextInt(31)] }.joinToString("")
             val name = uploadCompatUps(client, prepared.image, "", key, "test").getOrThrow()
             assertTrue(name, Regex("fu\\d{5,10}\\.jpg").matches(name))
             val no = name.removePrefix("fu").substringBefore('.')
             android.util.Log.i("UpchibiLive", "uploaded $name size=${prepared.image.bytes.size} from=${file.length()}")
-            val del = client.submitForm("https://dec.2chan.net/up2/up.php", parameters {
-                append("delno", no); append("mode", "del"); append("pass", key)
-            })
-            android.util.Log.i("UpchibiLive", "delete status=${del.status.value}")
-            val gone = client.get("https://dec.2chan.net/up2/src/$name").status.value
+            val del = client.execute(HttpRequestSpec(HttpMethodName.POST, "https://dec.2chan.net/up2/up.php",
+                body = HttpBodySpec.Form(listOf("delno" to no, "mode" to "del", "pass" to key)))) { it.status }
+            android.util.Log.i("UpchibiLive", "delete status=$del")
+            val gone = client.execute(HttpRequestSpec(HttpMethodName.GET, "https://dec.2chan.net/up2/src/$name")) { it.status }
             android.util.Log.i("UpchibiLive", "after delete src status=$gone")
             assertTrue("still served: $gone", gone == 404 || gone == 410)
         } finally {
-            client.close(); file.delete()
+            okHttp.dispatcher.executorService.shutdown(); okHttp.connectionPool.evictAll(); file.delete()
         }
     }
 }

@@ -128,6 +128,9 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         ngRules = listOf(FtutterNgRule("zzz-nothing", 0), FtutterNgRule("M69 item 5\\d", 0, isReg = true))
         commonWords = listOf("qqq-nothing")
         start()
+        // With NG rules on, the filtered items can reach the grid after the load reports done (12-4: once on the x86_64
+        // emulator the grid was still empty). Wait for them before scrolling; the assertions are unchanged.
+        rule.waitUntil(10_000) { holder.gridState.layoutInfo.totalItemsCount > 30 }
         rule.onNodeWithTag("ftutter-catalog-grid").performScrollToIndex(30)
         rule.waitForIdle()
         val position = holder.gridState.firstVisibleItemIndex to holder.gridState.firstVisibleItemScrollOffset

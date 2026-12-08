@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -27,8 +28,8 @@ internal fun CompatWatcherManager(
     /** Where the results are listed, named in the instructions; null keeps the other modes' drawer wording. */
     resultsLocation: String? = null
 ) {
-    val preferences by store.preferences.collectAsState(emptyMap())
-    val boards by store.boards.collectAsState(emptyList())
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val rules = remember(preferences) { compatWatchRules(preferences) }
     val scope = rememberCoroutineScope()
     var diagnosticsOpen by remember { mutableStateOf(false) }

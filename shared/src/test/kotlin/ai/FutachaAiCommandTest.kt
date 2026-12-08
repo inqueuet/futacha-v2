@@ -165,6 +165,17 @@ class FutachaAiCommandTest {
         assertEquals(12_000, sanitized.getValue("comment").length)
     }
 
+    // Audit 79: the first 32 entries were kept, so a commandId after them was dropped (and a retry ran again).
+    @Test
+    fun theCommandIdSurvivesTheParameterCap() {
+        val many = LinkedHashMap<String, String>()
+        repeat(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) { many["p$it"] = "v" }
+        many["command_id"] = "retry-1"
+        val sanitized = sanitizeFutachaAiCommandParameters(many)
+        assertEquals(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT, sanitized.size)
+        assertEquals("retry-1", sanitized["command_id"])
+    }
+
     @Test
     fun parseDeepLinkSanitizesParameters() {
         val command = parseFutachaAiDeepLink(

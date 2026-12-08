@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import com.valoser.futacha.shared.compat.BoardSite
 import com.valoser.futacha.shared.compat.CompatibilityStore
@@ -113,7 +113,7 @@ internal fun rememberCompatPostDeleteKey(
     boardUrl: String
 ): String {
     val shared = if (boardSiteOf(boardUrl) == BoardSite.FUTABA) {
-        stateStore?.observedLastUsedDeleteKey?.collectAsState(initial = "")?.value
+        stateStore?.observedLastUsedDeleteKey?.collectAsStateWithLifecycle(initialValue = "")?.value
     } else null
     return shared?.takeIf { it.isNotBlank() } ?: preferences.compatStoredPostDeleteKey()
 }

@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -36,11 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
 import com.valoser.futacha.shared.network.StoredCookie
 import com.valoser.futacha.shared.repository.CookieRepository
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.launch
@@ -58,7 +57,7 @@ fun CookieManagementScreen(
     val scope = rememberCoroutineScope()
     var cookies by remember { mutableStateOf<List<StoredCookie>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var reloadGeneration by remember { mutableStateOf(0L) }
+    var reloadGeneration by remember { mutableLongStateOf(0L) }
 
     fun reload() {
         val reloadState = beginCookieReload(reloadGeneration)
@@ -88,7 +87,7 @@ fun CookieManagementScreen(
         reload()
     }
 
-    PlatformBackHandler(onBack = onBack)
+    BackHandler(onBack = onBack)
 
     Scaffold(
         topBar = {
@@ -96,7 +95,6 @@ fun CookieManagementScreen(
                 title = { Text("Cookie") },
                 navigationIcon = {
                     TextButton(onClick = {
-                        AnalyticsTracker.uiControl("cookie_management_back", "Cookie管理画面を戻る")
                         onBack()
                     }) {
                         Text("戻る")
@@ -105,11 +103,6 @@ fun CookieManagementScreen(
                 actions = {
                     if (shouldShowCookieClearAllAction(cookies)) {
                         IconButton(onClick = {
-                            AnalyticsTracker.uiControl(
-                                "cookie_clear_all",
-                                "Cookieをすべて削除",
-                                mapOf("cookie_count_bucket" to analyticsCountBucket(cookies.size))
-                            )
                             scope.launch {
                                 val result = runSuspendCatchingPreservingCancellation {
                                     withContext(AppDispatchers.io) {
@@ -186,7 +179,6 @@ fun CookieManagementScreen(
                             CookieRow(
                                 cookie = cookie,
                                 onDelete = {
-                                    AnalyticsTracker.uiControl("cookie_delete", "Cookieを削除")
                                     scope.launch {
                                         val result = runSuspendCatchingPreservingCancellation {
                                             withContext(AppDispatchers.io) {

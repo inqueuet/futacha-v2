@@ -43,6 +43,7 @@ class FutaberMhtThreadTest {
             listOf("Board" to "may", "Board-Name" to "ねこ", "Board-Url" to "https://may.2chan.net/27/", "Thread" to "324989")
         ) + FutaberMhtWriter.part(boundary, "text/html", "https://may.2chan.net/27/res/324989.htm", html.encodeToByteArray(), "utf-8") +
             FutaberMhtWriter.part(boundary, "image/jpeg", "https://may.2chan.net/27/thumb/1788130183312s.jpg", thumb) +
+            FutaberMhtWriter.part(boundary, "video/mp4", "https://may.2chan.net/27/src/1788130183399.mp4", byteArrayOf(9, 8)) +
             FutaberMhtWriter.end(boundary)
         val thread = FutaberMhtThreadReader.read(FutaberMhtReader.parse(bytes))
         assertEquals("題", thread.title)
@@ -50,7 +51,12 @@ class FutaberMhtThreadTest {
         assertEquals("https://may.2chan.net/27/", thread.boardUrl)
         assertEquals("324989", thread.threadId)
         assertEquals(posts, thread.page.posts)
-        assertEquals(setOf("https://may.2chan.net/27/thumb/1788130183312s.jpg"), thread.pictures.keys)
+        // Videos are kept too (they were dropped, so a saved video thread lost them when opened).
+        assertEquals(
+            setOf("https://may.2chan.net/27/thumb/1788130183312s.jpg", "https://may.2chan.net/27/src/1788130183399.mp4"),
+            thread.pictures.keys
+        )
+        assertEquals(listOf<Byte>(9, 8), thread.pictures.getValue("https://may.2chan.net/27/src/1788130183399.mp4").body.toList())
     }
 
     @Test

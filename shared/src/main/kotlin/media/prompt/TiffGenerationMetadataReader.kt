@@ -52,9 +52,13 @@ internal class TiffGenerationMetadataReader {
                 if (n > MAX_METADATA_BYTES) throw MetadataBudgetExceeded()
                 val position = if (n <= 4) p + 8L else u32(p + 8)
                 if (position > data.size - n) throw InvalidMetadata()
+                // Charged before the copy and the decode (MED-03): entries that point at the same large slice and
+                // never decode would otherwise cost nothing, and up to 4096 of them could be copied and decoded.
+                budget.consume(n)
                 val bytes = data.copyOfRange(position.toInt(), (position + n).toInt())
                 if (key == "XMP") {
-                    collector.readXmp(bytes, "$source XMP", budget)
+                    // F-6: the XMP parse charges its nodes and text; the raw bytes already paid count towards them.
+                    budget.withPrepaid(n) { collector.readXmp(bytes, "$source XMP", budget) }
                     return@repeat
                 }
                 try {
@@ -63,7 +67,8 @@ internal class TiffGenerationMetadataReader {
                         "UserComment" -> userComment(bytes, little, collector)
                         else -> bytes.decodeToString(throwOnInvalidSequence = true).trimEnd('\u0000')
                     } ?: return@repeat
-                    budget.consume(value.length * 2L)
+                    // The decoded text costs its UTF-16 size; only the part beyond the raw bytes is still owed.
+                    budget.consume(maxOf(0L, value.length * 2L - n))
                     collector.text(key, value, "$source $key")
                 } catch (_: CharacterCodingException) { collector.malformed = true }
                 catch (_: InvalidMetadata) { collector.malformed = true }

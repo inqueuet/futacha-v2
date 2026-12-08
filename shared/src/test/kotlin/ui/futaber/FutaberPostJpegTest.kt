@@ -45,6 +45,24 @@ class FutaberPostJpegTest {
         assertTrue(((rgb shr 16) and 0xFF) > 240 && ((rgb shr 8) and 0xFF) > 240 && (rgb and 0xFF) > 240, Integer.toHexString(rgb))
     }
 
+    // P12-11 (owner decision 2026-12-06): ふたばー風/ふたったー風 strip location data, so a kept GIF loses its
+    // comment and XMP blocks too, and stays the same animated GIF otherwise.
+    @Test fun aGifThatFitsLosesItsCommentAndXmpBlocks() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val fixture = com.valoser.futacha.shared.ui.compat.CompatPostGifMetadataStripTest()
+            val attachment = FutaberAttachment(scope)
+            attachment.offer(ImageData(fixture.animatedGif(withMetadata = true), "a.gif"), defaultBoardPostingCapabilities("https://may.2chan.net/b/"), isReply = false)
+            withTimeout(10_000) { while (attachment.processing || attachment.image == null) delay(20) }
+            val sent = attachment.image!!
+            assertEquals("a.gif", sent.fileName)
+            kotlin.test.assertContentEquals(fixture.animatedGif(withMetadata = false), sent.bytes)
+            assertTrue("GPSLatitude" !in sent.bytes.decodeToString())
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun theAttachmentRedrawsAsJpegOnlyUnderJpgCompression() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {

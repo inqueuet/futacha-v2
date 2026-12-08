@@ -4,7 +4,6 @@ import com.valoser.futacha.shared.compat.isAimogeNewsBoard
 import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.service.buildThreadStorageId
 import com.valoser.futacha.shared.util.FileSystem
-import com.valoser.futacha.shared.util.resolveBookmarkPathForDisplay
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
 import com.valoser.futacha.shared.media.normalizeFutabaArchiveApuViewLabelHtml
 
@@ -49,16 +48,18 @@ fun SavedThreadMetadata.toThreadPage(
                 storageFolder = storageFolder,
                 relativePath = normalizedRelativePath
             )
-            is SaveLocation.Bookmark -> {
-                val bookmarkBasePath = resolveBookmarkPathForDisplay(location.bookmarkData)
-                    ?.trimEnd('/')
-                    ?: return null
-                "$bookmarkBasePath/$storageFolder/$normalizedRelativePath"
-            }
+            // An iOS bookmark has no Android path (the location is kept only so old data still reads).
+            is SaveLocation.Bookmark -> return null
         }
     }
 
     val isNews = isAimogeNewsBoard(boardUrl)
+    // A save with no picture or video file at all: its media were removed for size (R-2b), and every post shows its
+    // media from the original URL. The second and third attachments too (Phase 11 audit): they used to fall back to
+    // their small local thumbnail as if it were the picture, and a video became a still image.
+    val hasNoLocalMedia = posts.none { post ->
+        post.localImagePath != null || post.localVideoPath != null || post.extraAttachments.any { it.localPath != null }
+    }
     val convertedPosts = posts.map { savedPost ->
         val resolvedImagePath = resolveLocalPath(savedPost.localImagePath)
         val resolvedVideoPath = resolveLocalPath(savedPost.localVideoPath)
@@ -72,7 +73,9 @@ fun SavedThreadMetadata.toThreadPage(
             listOf(PostAttachment(url = primaryAttachment, thumbnailUrl = primaryThumbnail)) +
                 savedPost.extraAttachments.map { extra ->
                     PostAttachment(
-                        url = resolveLocalPath(extra.localPath) ?: resolveLocalPath(extra.localThumbnailPath) ?: extra.originalUrl,
+                        url = resolveLocalPath(extra.localPath)
+                            ?: resolveLocalPath(extra.localThumbnailPath).takeUnless { hasNoLocalMedia }
+                            ?: extra.originalUrl,
                         thumbnailUrl = resolveLocalPath(extra.localThumbnailPath) ?: extra.originalThumbnailUrl
                     )
                 }

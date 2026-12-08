@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 
 /**
@@ -24,14 +23,14 @@ import androidx.compose.ui.platform.testTag
  */
 @Composable
 fun OpenThreadUrlDialog(onDismiss: () -> Unit) {
-    val clipboard = LocalClipboardManager.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
     var text by rememberSaveable { mutableStateOf("") }
     var prefilled by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         if (prefilled) return@LaunchedEffect
         prefilled = true
-        val copied = runCatching { clipboard.getText()?.text }.getOrNull().orEmpty()
+        val copied = runCatching { clipboard.getPlainText() }.getOrNull().orEmpty()
         InAppThreadLinks.firstIn(copied)?.let { if (text.isEmpty()) text = it }
     }
     FutachaAppLockAwareWindow { AlertDialog(

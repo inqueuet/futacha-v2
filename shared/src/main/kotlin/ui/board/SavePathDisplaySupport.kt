@@ -95,39 +95,31 @@ internal fun resolveFallbackManualSavePathValue(manualSaveDir: String): String {
 }
 
 internal fun buildSaveDestinationModeLabelValue(
-    selection: SaveDirectorySelection,
-    isAndroidPlatform: Boolean
+    selection: SaveDirectorySelection
 ): String {
     return when (selection) {
         SaveDirectorySelection.MANUAL_INPUT -> "手入力の保存先"
-        SaveDirectorySelection.PICKER ->
-            if (isAndroidPlatform) "選択フォルダへの保存先" else "選択フォルダの保存先"
+        SaveDirectorySelection.PICKER -> "選択フォルダへの保存先"
     }
 }
 
 internal fun buildSaveDestinationHintValue(
-    selection: SaveDirectorySelection,
-    isAndroidPlatform: Boolean
+    selection: SaveDirectorySelection
 ): String {
     return when (selection) {
         SaveDirectorySelection.MANUAL_INPUT ->
             "この場所にスレ保存と画像・動画の単体保存をまとめて保存します。"
         SaveDirectorySelection.PICKER ->
-            if (isAndroidPlatform) {
-                "SAF で選んだフォルダ配下に保存します。画像・動画の単体保存も同じフォルダ系統です。"
-            } else {
-                "選んだフォルダ配下に保存します。画像・動画の単体保存も同じフォルダ系統です。"
-            }
+            "SAF で選んだフォルダ配下に保存します。画像・動画の単体保存も同じフォルダ系統です。"
     }
 }
 
 internal fun resolveDefaultAndroidSaveWarningText(
     manualSaveDirectory: String,
     manualSaveLocation: SaveLocation?,
-    saveDirectorySelection: SaveDirectorySelection,
-    isAndroidPlatform: Boolean
+    saveDirectorySelection: SaveDirectorySelection
 ): String? {
-    if (!isAndroidPlatform || saveDirectorySelection != SaveDirectorySelection.MANUAL_INPUT) {
+    if (saveDirectorySelection != SaveDirectorySelection.MANUAL_INPUT) {
         return null
     }
     if (manualSaveLocation !is SaveLocation.Path || !isDefaultManualSaveRoot(manualSaveDirectory)) {

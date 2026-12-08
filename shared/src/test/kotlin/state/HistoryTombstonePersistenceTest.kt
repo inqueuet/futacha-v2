@@ -8,23 +8,29 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 import kotlin.test.*
 
-/** B2 of docs/shared-history-tabs-plan-2026-11-09.md: history deletions survive a restart (audit F3, F8). */
-class HistoryTombstonePersistenceTest {
-    private val storage = FakePlatformStateStorage()
-    private val files = InMemoryFileSystem()
-    private val json = Json { ignoreUnknownKeys = true }
-    private fun now() = Clock.System.now().toEpochMilliseconds()
-    private fun entry(no: Int, visited: Long = now() - 60_000) = ThreadHistoryEntry(
+/**
+ * B2 of docs/shared-history-tabs-plan-2026-11-09.md: history deletions survive a restart (audit F3, F8). 12-S3 (design
+ * part 2, 3-5): the cases that do not look at the store's own files run on each subclass's store -
+ * [HistoryTombstonePersistenceTest] the split files, HistoryTombstonePersistenceRoomTest the history tables.
+ */
+abstract class HistoryTombstonePersistenceCases {
+    internal val storage = FakePlatformStateStorage()
+    internal val files = InMemoryFileSystem()
+    protected val json = Json { ignoreUnknownKeys = true }
+    protected fun now() = Clock.System.now().toEpochMilliseconds()
+    protected fun entry(no: Int, visited: Long = now() - 60_000) = ThreadHistoryEntry(
         no.toString(), "b", "題$no", "", "may", "https://may.2chan.net/b/res/$no.htm",
         lastVisitedEpochMillis = visited, replyCount = 3
     )
-    private fun store() = AppStateStore(storage, AppStateHistoryFileStore(files, json, "tombstones"))
-    private suspend fun <T> withStore(block: suspend (AppStateStore) -> T): T {
+    /** A store on what this class keeps the history in; a new one on the same place after a restart. */
+    internal abstract fun historyStore(tag: String): AppStateHistoryStore
+    private fun store() = AppStateStore(storage, historyStore("tombstones"))
+    protected suspend fun <T> withStore(block: suspend (AppStateStore) -> T): T {
         val store = store()
         try { return block(store) } finally { store.close() }
     }
     /** What the start-up / mode-switch merges do: add a copy read from the other store. */
-    private suspend fun AppStateStore.mergeCopy(vararg rows: ThreadHistoryEntry) =
+    protected suspend fun AppStateStore.mergeCopy(vararg rows: ThreadHistoryEntry) =
         updateHistory { current -> current + rows.filter { row -> current.none { it.threadId == row.threadId } } }
 
     @Test fun aDeletedRowDoesNotComeBackFromAnOldCopyAfterARestart() = runBlocking {
@@ -42,21 +48,6 @@ class HistoryTombstonePersistenceTest {
         withStore { restarted ->
             restarted.mergeCopy(onlyInTheCopy)
             assertTrue(restarted.readHistory().isEmpty())
-        }
-    }
-
-    @Test fun aClearIsKeptAcrossARestartAsItsTimeAlone() = runBlocking {
-        val rows = (1..3).map { entry(it) }
-        withStore { it.setHistory(rows); it.clearHistory() }
-        val kept = AppStateHistoryTombstoneFile(files, json, "read").read()
-        assertTrue(kept.clearedAtMillis > 0)
-        assertTrue(kept.entries.isEmpty(), "a clear is its time, not a row per entry")
-        withStore { restarted ->
-            restarted.mergeCopy(*rows.toTypedArray())
-            assertTrue(restarted.readHistory().isEmpty())
-            // A row visited after the clear is a new visit and comes in.
-            restarted.mergeCopy(entry(9, visited = now() + 1_000))
-            assertEquals(listOf("9"), restarted.readHistory().map { it.threadId })
         }
     }
 
@@ -97,6 +88,35 @@ class HistoryTombstonePersistenceTest {
         }
     }
 
+    @Test fun aBackgroundRefreshDoesNotCreateATombstonedRow() = runBlocking {
+        val row = entry(1)
+        withStore { it.setHistory(listOf(row)); it.removeHistoryEntry(row) }
+        withStore { restarted ->
+            restarted.upsertHistoryEntry(row.copy(replyCount = 9, lastVisitedEpochMillis = now() + 1_000))
+            restarted.mergeHistoryEntries(listOf(row.copy(replyCount = 9)))
+            assertTrue(restarted.history.first().isEmpty())
+        }
+    }
+}
+
+class HistoryTombstonePersistenceTest : HistoryTombstonePersistenceCases() {
+    override fun historyStore(tag: String): AppStateHistoryStore = AppStateHistoryFileStore(files, json, tag)
+
+    @Test fun aClearIsKeptAcrossARestartAsItsTimeAlone() = runBlocking {
+        val rows = (1..3).map { entry(it) }
+        withStore { it.setHistory(rows); it.clearHistory() }
+        val kept = AppStateHistoryTombstoneFile(files, json, "read").read()
+        assertTrue(kept.clearedAtMillis > 0)
+        assertTrue(kept.entries.isEmpty(), "a clear is its time, not a row per entry")
+        withStore { restarted ->
+            restarted.mergeCopy(*rows.toTypedArray())
+            assertTrue(restarted.readHistory().isEmpty())
+            // A row visited after the clear is a new visit and comes in.
+            restarted.mergeCopy(entry(9, visited = now() + 1_000))
+            assertEquals(listOf("9"), restarted.readHistory().map { it.threadId })
+        }
+    }
+
     @Test fun theKeptTombstonesAreCappedNewestFirstAndTiesKeepTheRecentlyRead() {
         val t = now()
         val map = (1..1_100).associate { no ->
@@ -131,16 +151,6 @@ class HistoryTombstonePersistenceTest {
         withStore { restarted ->
             restarted.mergeCopy(row)
             assertFalse(restarted.readHistory().any { it.threadId == "1" })
-        }
-    }
-
-    @Test fun aBackgroundRefreshDoesNotCreateATombstonedRow() = runBlocking {
-        val row = entry(1)
-        withStore { it.setHistory(listOf(row)); it.removeHistoryEntry(row) }
-        withStore { restarted ->
-            restarted.upsertHistoryEntry(row.copy(replyCount = 9, lastVisitedEpochMillis = now() + 1_000))
-            restarted.mergeHistoryEntries(listOf(row.copy(replyCount = 9)))
-            assertTrue(restarted.history.first().isEmpty())
         }
     }
 }

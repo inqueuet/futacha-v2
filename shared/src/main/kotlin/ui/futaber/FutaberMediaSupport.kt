@@ -8,7 +8,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.ui.compat.CompatibilityPalette
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 /**
  * What the shared image gallery and viewer need besides the thread itself. The
@@ -16,7 +16,7 @@ import io.ktor.client.HttpClient
  */
 internal class FutaberMediaServices(
     val store: CompatibilityStore,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?
 )

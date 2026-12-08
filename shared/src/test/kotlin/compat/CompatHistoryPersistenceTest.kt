@@ -7,7 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class CompatHistoryPersistenceTest {
+open class CompatHistoryPersistenceTest {
     @Test fun visitsSurviveMetadataRefreshQuickRevisitAndReopen() = runBlocking {
         val directory = Files.createTempDirectory("history-order").toFile()
         val fs = JvmFileSystem(directory)

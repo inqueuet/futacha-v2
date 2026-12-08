@@ -14,6 +14,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -131,10 +134,10 @@ private fun readAndroidMemorySample(runtime: Runtime, activityManager: ActivityM
 }
 
 internal fun createImageMemoryPressureMonitor(
-    platformContext: Any?,
+    platformContext: Context?,
     onPressure: (ImageMemoryPressureLevel) -> Unit
 ): ImageMemoryPressureMonitor {
-    val context = (platformContext as? Context)?.applicationContext
+    val context = platformContext?.applicationContext
         ?: return object : ImageMemoryPressureMonitor {
             override fun close() = Unit
         }
@@ -152,13 +155,14 @@ internal fun createImageMemoryPressureMonitor(
     context.registerComponentCallbacks(callbacks)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val started = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+        .map { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
     scope.launch {
         val runtime = Runtime.getRuntime()
         val sampler = AndroidMemoryPressureSampler()
-        while (isActive) {
+        sampleWhileStarted(started) {
             val sample = readAndroidMemorySample(runtime, activityManager)
             sampler.report(sampler.level(sample), SystemClock.elapsedRealtime())?.let(onPressure)
-            delay(5_000L)
         }
     }
     return object : ImageMemoryPressureMonitor {
@@ -168,7 +172,27 @@ internal fun createImageMemoryPressureMonitor(
             if (isClosed) return
             isClosed = true
             scope.cancel()
-            runCatching { context.unregisterComponentCallbacks(callbacks) }
+            val _ = runCatching { context.unregisterComponentCallbacks(callbacks) }
         }
     }
 }
+
+/**
+ * Runs [sample] every [intervalMillis] while the app is started (on screen), and waits without waking while it is
+ * not (audit 66: the background check woke every 30 seconds to ask; onTrimMemory still reports pressure there).
+ */
+internal suspend fun sampleWhileStarted(
+    started: kotlinx.coroutines.flow.Flow<Boolean>,
+    intervalMillis: Long = 5_000L,
+    sample: () -> Unit
+) {
+    while (currentCoroutineContext().isActive) {
+        started.first { it }
+        sample()
+        delay(intervalMillis)
+    }
+}
+
+/** Foreground or visible (a dialog-themed activity over another app still counts). */
+internal fun isForegroundImportance(importance: Int): Boolean =
+    importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE

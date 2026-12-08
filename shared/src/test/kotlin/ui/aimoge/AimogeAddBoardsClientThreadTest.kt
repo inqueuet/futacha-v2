@@ -1,10 +1,8 @@
 package com.valoser.futacha.shared.ui.aimoge
 
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -20,10 +18,11 @@ class AimogeAddBoardsClientThreadTest {
         val ui = Executors.newSingleThreadExecutor { Thread(it, "fake-main") }
         try {
             var builtOn: String? = null
+            val fake = FakeHttp(HttpStack.OkHttp) { respond("""{"boards":[]}""", 200) }
             val repository = AimogeBoardRepository.owningClient({
                 builtOn = Thread.currentThread().name
-                HttpClient(MockEngine { respond("""{"boards":[]}""", HttpStatusCode.OK) })
-            })
+                fake.http
+            }, onClose = fake::close)
             withContext(ui.asCoroutineDispatcher()) { runCatching { loadAimogeBoardsOffMain(repository) } }
             repository.close()
             assertNotNull(builtOn)

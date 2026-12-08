@@ -1,32 +1,21 @@
 package com.valoser.futacha.shared.analytics
 
 import android.content.Context
-import android.os.Bundle
 import com.google.firebase.analytics.FirebaseAnalytics
 
 object PlatformAnalytics {
-    private var analytics: FirebaseAnalytics? = null
+    // Gemini 12-07 Low: set on the IO thread, read from any.
+    @Volatile private var analytics: FirebaseAnalytics? = null
 
-    fun configure(platformContext: Any?) {
-        val context = platformContext as? Context ?: return
-        ensureFirebaseInitialized(context) ?: return
+    /** True once Firebase Analytics is set up; false when there is no context or Firebase could not start. */
+    fun configure(platformContext: Context?): Boolean {
+        val context = platformContext ?: return false
+        ensureFirebaseInitialized(context) ?: return false
         analytics = FirebaseAnalytics.getInstance(context.applicationContext)
+        return true
     }
 
     fun setAnalyticsCollectionEnabled(enabled: Boolean) {
         analytics?.setAnalyticsCollectionEnabled(enabled)
-    }
-
-    fun logEvent(name: String, params: Map<String, String>) {
-        val instance = analytics ?: return
-        val bundle = Bundle()
-        params.forEach { (key, value) ->
-            when (key) {
-                "firebase_screen" -> bundle.putString(FirebaseAnalytics.Param.SCREEN_NAME, value)
-                "firebase_screen_class" -> bundle.putString(FirebaseAnalytics.Param.SCREEN_CLASS, value)
-                else -> bundle.putString(key, value)
-            }
-        }
-        instance.logEvent(name, bundle)
     }
 }

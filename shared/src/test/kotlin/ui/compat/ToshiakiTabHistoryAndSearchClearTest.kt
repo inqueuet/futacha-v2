@@ -58,7 +58,8 @@ class ToshiakiTabHistoryAndSearchClearTest {
         assertTrue("compat-catalog-search-clear" in src("ui/compat/CompatibilityApp.kt"))
         assertTrue("TextFieldValue(\"\")" in src("ui/board/ThreadTopLevelComponents.kt"))
         // Already present: ふたちゃ catalog, ふたばー風 catalog and menu search, ふたったー風 catalog and viewer.
-        assertTrue("catalog_search_clear" in src("ui/board/CatalogChromeComponents.kt"))
+        // The ふたちゃ button was found by its analytics name until the events were removed (owner 2026-12-08).
+        assertTrue("onSearchQueryChange(\"\")" in src("ui/board/CatalogChromeComponents.kt"))
         assertTrue("検索ワードを消す" in src("ui/futaber/FutaberOperationMenu.kt"))
         assertTrue("語を消す" in src("ui/ftutter/FtutterCatalog.kt"))
     }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.prompt
 
+import androidx.core.net.toUri
 import android.content.Context
 import android.net.Uri
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -10,12 +11,12 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
 /** Reads the saved original in place. This operation cannot use the network or create a copy. */
-internal suspend fun readLocalGenerationMetadata(url: String, platformContext: Any?): GenerationMetadata {
+internal suspend fun readLocalGenerationMetadata(url: String, platformContext: Context?): GenerationMetadata {
     require(isLocalPromptMediaUrl(url))
     if (!url.startsWith("content://", true)) return readLocalPromptPath(url)
-    val resolver = requireNotNull(platformContext as? Context).contentResolver
+    val resolver = requireNotNull(platformContext).contentResolver
     return withContext(AppDispatchers.io) {
-        val descriptor = runInterruptible { resolver.openAssetFileDescriptor(Uri.parse(url), "r") }
+        val descriptor = runInterruptible { resolver.openAssetFileDescriptor(url.toUri(), "r") }
             ?: error("保存済みの原本を開けません")
         descriptor.use { asset ->
             asset.createInputStream().use { input ->

@@ -1,12 +1,8 @@
 package com.valoser.futacha.shared.ui.compat
 
 import com.valoser.futacha.shared.compat.CompatBoard
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,22 +96,22 @@ class CompatBoardUpdateTest {
     @Test
     fun defaultFetchUsesTheCompleteBoardMenuAndReturnsOrdinaryBoards() = runBlocking {
         var requestedDefaultMenu = false
-        val client = HttpClient(MockEngine { request ->
-            requestedDefaultMenu = request.url.toString() == COMPAT_LEGACY_DEFAULT_BOARD_MENU_URL
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requestedDefaultMenu = request.url == COMPAT_LEGACY_DEFAULT_BOARD_MENU_URL
             respond(
-                content = """
+                body = """
                     <a href="https://may.2chan.net/b/futaba.htm">二次元裏</a>
                     <a href="https://dec.2chan.net/b/futaba.htm">二次元裏</a>
                     <a href="https://jun.2chan.net/jun/futaba.htm">二次元裏</a>
                     <a href="https://may.2chan.net/hobby/futaba.htm">趣味</a>
                 """.trimIndent(),
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8")
+                status = 200,
+                headers = mapOf("Content-Type" to "text/html; charset=UTF-8")
             )
-        })
+        }
 
         try {
-            val boards = fetchDefaultCompatBoardsFromMenu(client, emptyList()).getOrThrow()
+            val boards = fetchDefaultCompatBoardsFromMenu(client.http, emptyList()).getOrThrow()
 
             assertTrue(requestedDefaultMenu)
             assertTrue(boards.size > 2)

@@ -73,10 +73,4 @@ class FtutterPostSheetTest {
         assertEquals("残り 5 文字（半角相当）", ftutterDeleteKeyRemainingLabel("abc"))
         assertEquals(8, ftutterGenerateDeleteKey().length)
     }
-
-    @Test
-    fun theLegacyDialogSwitchIsOffByDefault() {
-        assertFalse(ftutterLegacyPostDialog(emptyMap()))
-        assertTrue(ftutterLegacyPostDialog(mapOf(FTUTTER_LEGACY_POST_DIALOG_KEY to "true")))
-    }
 }

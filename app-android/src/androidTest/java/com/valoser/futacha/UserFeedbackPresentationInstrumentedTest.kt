@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
@@ -118,11 +120,12 @@ class UserFeedbackPresentationInstrumentedTest {
         // Without a save folder Android first opens the system folder picker, which covers the progress shown here.
         val saveFolder = java.io.File(context.cacheDir, "feedback-save-${System.nanoTime()}")
         runBlocking { store.savePreference("compat.storage.dummyDownloadDir", saveFolder.absolutePath) }
-        val client = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { kotlinx.coroutines.awaitCancellation() })
+        val released = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val client = FakeHttp(HttpStack.OkHttp) { released.await(); respondError(500) }
         try {
             rule.setContent {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, httpClient = client,
+                    CompatibilityApp(store = store, repository = null, httpClient = client?.http,
                         fileSystem = com.valoser.futacha.shared.util.AndroidFileSystem(context),
                         initialThreadDeepLink = url, onExitApplication = {})
                 }
@@ -140,7 +143,7 @@ class UserFeedbackPresentationInstrumentedTest {
                 (0 until pixels.height).any { y -> pixels[x, y] != Color.Black }
             })
         } finally {
-            client.close()
+            released.complete(Unit); client.close()
             saveFolder.deleteRecursively()
         }
     }

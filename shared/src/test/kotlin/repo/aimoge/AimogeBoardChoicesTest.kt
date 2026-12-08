@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.repo.aimoge
 
-import io.ktor.client.engine.mock.respond
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -56,9 +58,9 @@ class AimogeBoardChoicesTest {
 
 internal object AimogeBoardRepositoryTestSupport {
     fun repoAnswering(body: String): AimogeBoardRepository {
-        val engine = io.ktor.client.engine.mock.MockEngine {
-            respond(body, io.ktor.http.HttpStatusCode.OK, io.ktor.http.headersOf(io.ktor.http.HttpHeaders.ContentType, "application/json"))
+        val engine = FakeHttp(HttpStack.OkHttp) {
+            respond(body, 200, mapOf("Content-Type" to "application/json"))
         }
-        return AimogeBoardRepository(io.ktor.client.HttpClient(engine), nowMillis = { 0L })
+        return AimogeBoardRepository(engine.http, nowMillis = { 0L })
     }
 }

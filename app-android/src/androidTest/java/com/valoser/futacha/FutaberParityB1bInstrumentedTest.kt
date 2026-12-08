@@ -401,10 +401,12 @@ class FutaberParityB1bInstrumentedTest {
         rule.onNodeWithTag("futaber-action-image-viewer").performScrollTo().performClick()
         waitForTag("futaber-viewer-info")
         rule.onNodeWithTag("futaber-viewer-counter").assertTextContains("1 of", substring = true)
-        // Back goes to the picture list, then to the thread.
-        Espresso.pressBack()
+        // Back goes to the picture list, then to the thread. A real Back key: Espresso's waits for the activity
+        // root's focus, which the just-opened viewer window holds instead (12-4 cause A).
+        val device = androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation())
+        device.pressBack()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("futaber-gallery-item").fetchSemanticsNodes().isNotEmpty() }
-        Espresso.pressBack()
+        device.pressBack()
         rule.waitUntil(10_000) { absent("futaber-media") }
         rule.onNodeWithTag("futaber-thread-list").assertIsDisplayed()
     }

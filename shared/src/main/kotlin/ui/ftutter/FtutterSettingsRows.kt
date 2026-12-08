@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +32,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -136,7 +137,6 @@ internal fun FtutterChoiceSetting(
     val colors = LocalFtutterColors.current
     var open by remember { mutableStateOf(false) }
     val current = preferences[key]?.trim()?.toIntOrNull()?.takeIf { v -> options.any { it.first == v } } ?: default
-    val legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)
     Column {
         // M78：原作は値を名前の下に小さな字で出す。
         Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("ftutter-setting-$key")) {
@@ -148,17 +148,16 @@ internal fun FtutterChoiceSetting(
     if (open) {
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { open = false },
-            // M75：原作の選ぶダイアログは題が無い（従来の動きでは題を出す）。
-            title = if (legacy) ({ Text(label) }) else null,
+            // M75：原作の選ぶダイアログは題が無い。
             text = {
                 Column(Modifier.testTag("ftutter-choice-dialog")) {
-                    (if (legacy) options else dialogOptions ?: options).forEach { (value, text) ->
+                    (dialogOptions ?: options).forEach { (value, text) ->
                         Row(
                             Modifier.fillMaxWidth().clickable { open = false; save(key, value.toString()) }.testTag("ftutter-option-$value")
-                                .then(if (plainRows && !legacy) Modifier.padding(vertical = 12.dp) else Modifier),
+                                .then(if (plainRows) Modifier.padding(vertical = 12.dp) else Modifier),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (legacy || !plainRows) RadioButton(selected = value == current, onClick = { open = false; save(key, value.toString()) })
+                            if (!plainRows) RadioButton(selected = value == current, onClick = { open = false; save(key, value.toString()) })
                             Text(text)
                         }
                     }
@@ -193,9 +192,9 @@ internal fun FtutterSliderSetting(
         FtutterRowNote(note)
     }
     if (open) {
-        var value by remember { mutableStateOf(current) }
+        var value by remember { mutableDoubleStateOf(current) }
         // 段が多い時は目盛りを描かない（L21：数千段で狙った値に合わせにくく、目盛りの点も重かった）。範囲・刻みは原作どおり。
-        val full = own || preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)
+        val full = own
         // M74：原作の数のダイアログは題と目盛りの無いスライダーだけ（数・−／＋・キャンセルは無い）。
         val steps = if (full) ftutterSliderSteps(min, max, step) else 0
         FutachaAppLockAwareWindow { AlertDialog(
@@ -256,12 +255,6 @@ internal fun FtutterSliderSetting(
     }
 }
 
-/** M74／M75：設定の数・選ぶダイアログを前の形（題・数・−／＋・キャンセル・丸の印）にする。既定OFF。 */
-internal val FTUTTER_LEGACY_DIALOGS_KEY: String get() = FtutterKeys.PREFIX + "legacySettingDialogs"
-internal const val FTUTTER_LEGACY_DIALOGS_LABEL = "設定のダイアログを前の形にする"
-internal const val FTUTTER_LEGACY_DIALOGS_NOTE =
-    "数を選ぶダイアログに数と −／＋・キャンセルを、選ぶダイアログに題を出します（原作は出しません）"
-
 /** これより段が多いスライダーは目盛りを描かない連続のものにする（L21）。 */
 internal const val FTUTTER_SLIDER_MAX_TICKS = 100
 
@@ -281,45 +274,22 @@ internal fun ftutterSliderSnap(value: Double, min: Double, max: Double, step: Do
 internal fun ftutterSliderNudge(value: Double, min: Double, max: Double, step: Double, delta: Int): Double =
     ftutterSliderSnap(ftutterSliderSnap(value, min, max, step) + delta * step, min, max, step)
 
-/** 色の候補（メインカラーの19色と、白・黒・灰）。 */
-internal val FTUTTER_COLOR_CHOICES: List<Long> = FTUTTER_SEED_COLORS.toList() +
-    listOf(0xFFFFFFFFL, 0xFFF5F5F5L, 0xFF9E9E9EL, 0xFF616161L, 0xFF212121L, 0xFF000000L)
-
 /** 色の行（原作「色個別設定」）。保存はARGBの数。リセットで保存を消す（テーマの色へ戻る）。 */
 @Composable
-internal fun FtutterColorSetting(label: String, name: String, shown: Color, preferences: Map<String, String>, save: (String, String) -> Unit) {
+internal fun FtutterColorSetting(label: String, name: String, shown: Color, save: (String, String) -> Unit) {
     val colors = LocalFtutterColors.current
     var open by remember { mutableStateOf(false) }
     val key = FtutterKeys.colorOverride(name)
-    val legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)
     Row(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("ftutter-color-$name"),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = colors.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        if (legacy && preferences[key].isNullOrBlank().not()) Text("個別  ", color = colors.text, fontSize = 12.sp)
         // M51：原作は行の右に大きめの丸（約40dp）。
-        Box(Modifier.size(if (legacy) 28.dp else 40.dp).background(shown, CircleShape).border(1.dp, colors.outline, CircleShape))
+        Box(Modifier.size(40.dp).background(shown, CircleShape).border(1.dp, colors.outline, CircleShape))
     }
     HorizontalDivider(color = colors.outline)
-    if (open && !legacy) {
+    if (open) {
         FtutterColorPickerDialog(label, shown, onReset = { open = false; save(key, "") },
             onOk = { open = false; save(key, it.toString()) }, onDismiss = { open = false })
-    } else if (open) {
-        FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { open = false },
-            title = { Text(label) },
-            text = {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FTUTTER_COLOR_CHOICES.forEach { argb ->
-                        Box(
-                            Modifier.size(36.dp).background(Color(argb.toInt()), CircleShape).border(1.dp, colors.outline, CircleShape)
-                                .clickable { open = false; save(key, argb.toString()) }
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { open = false; save(key, "") }) { Text("リセット") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("キャンセル") } }
-        ) }
     }
 }
 
@@ -387,7 +357,7 @@ internal fun FtutterPrivacySetting(preferences: Map<String, String>, save: (Stri
     HorizontalDivider(color = colors.outline)
     if (open) {
         val values = remember { androidx.compose.runtime.mutableStateListOf(*keys.map { value(it).toFloat() }.toTypedArray()) }
-        var all by remember { mutableStateOf(values.first()) }
+        var all by remember { mutableFloatStateOf(values.first()) }
         var expanded by remember { mutableStateOf(false) }
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { open = false },

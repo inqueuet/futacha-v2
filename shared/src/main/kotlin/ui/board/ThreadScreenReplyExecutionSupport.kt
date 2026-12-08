@@ -1,13 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsPresentValue
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
-import com.valoser.futacha.shared.analytics.analyticsTextLineCountBucket
 import com.valoser.futacha.shared.state.AppStateStore
-import com.valoser.futacha.shared.util.confirmPostingNotice
 import androidx.compose.material3.SnackbarHostState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
@@ -44,22 +37,9 @@ internal fun handleThreadScreenReplySubmit(deps: ThreadScreenReplySubmitDependen
     }
     val replyActionConfig = submitOutcome.actionConfig ?: return
     val dismissedState = submitOutcome.dismissedState ?: return
-    AnalyticsTracker.event(
-        "thread_reply_submitted",
-        mapOf(
-            "board_context" to analyticsSessionContextId("board", deps.boardId, deps.effectiveBoardUrl),
-            "thread_context" to analyticsSessionContextId("thread", deps.effectiveBoardUrl, deps.threadId),
-            "has_name" to analyticsPresentValue(replyActionConfig.name.takeIf { it.isNotBlank() }),
-            "has_email" to analyticsPresentValue(replyActionConfig.email.takeIf { it.isNotBlank() }),
-            "has_subject" to analyticsPresentValue(replyActionConfig.subject.takeIf { it.isNotBlank() }),
-            "has_comment" to analyticsPresentValue(replyActionConfig.comment.takeIf { it.isNotBlank() }),
-            "has_image" to analyticsPresentValue(replyActionConfig.imageBytes),
-            "subject_length_bucket" to analyticsTextLengthBucket(replyActionConfig.subject),
-            "comment_length_bucket" to analyticsTextLengthBucket(replyActionConfig.comment),
-            "comment_line_count" to analyticsTextLineCountBucket(replyActionConfig.comment),
-            "comment_has_url" to analyticsTextHasUrl(replyActionConfig.comment)
-        )
-    )
+    // F-1: the あいもげ 2nd and 3rd pictures are taken now, while the reply form still shows them; the form closes
+    // before the post runs.
+    val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(deps.effectiveBoardUrl)
     deps.coroutineScope.launch {
         if (!checkPostingNoticeIfNeeded(deps.stateStore)) return@launch
         val sendJob = deps.actionBindings.launch(
@@ -90,10 +70,12 @@ internal fun handleThreadScreenReplySubmit(deps: ThreadScreenReplySubmitDependen
                 )
             }
         ) {
-            performThreadReplyAction(
-                config = replyActionConfig,
-                callbacks = deps.threadReplyActionCallbacks
-            )
+            com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
+                performThreadReplyAction(
+                    config = replyActionConfig,
+                    callbacks = deps.threadReplyActionCallbacks
+                )
+            }
         } ?: return@launch
         // Another action in progress: the launch above was refused, so the dialog (and its draft) stays open.
         deps.replyDialogBinding.setState(dismissedState)
@@ -116,7 +98,7 @@ internal suspend fun shouldConfirmThreadPostingNotice(
 
 internal suspend fun checkPostingNoticeIfNeeded(
     stateStore: AppStateStore?,
-    confirmNotice: suspend () -> Boolean = ::confirmPostingNotice
+    confirmNotice: suspend () -> Boolean = { true }
 ): Boolean {
     val store = stateStore ?: return true
     if (!shouldConfirmThreadPostingNotice(store)) {

@@ -1,17 +1,10 @@
 package com.valoser.futacha.shared.ui.compat
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.headersOf
-import io.ktor.http.parseQueryString
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.web.parseQueryString
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -189,38 +182,28 @@ class CompatImageSearchTest {
     fun googleLensFileSearchUploadsEncodedImageAndAcceptsTrustedRedirect() = runBlocking {
         var getCount = 0
         var postPath = ""
-        val client = HttpClient(MockEngine) {
-            followRedirects = false
-            engine {
-                addHandler { request ->
-                    if (request.url.encodedPath == "/b/src/example.jpg") {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    if (request.encodedPath == "/b/src/example.jpg") {
                         getCount += 1
                         respond(
                             byteArrayOf(1, 2, 3),
-                            HttpStatusCode.OK,
-                            headersOf(
-                                HttpHeaders.ContentType to listOf("image/jpeg"),
-                                HttpHeaders.ContentLength to listOf("3")
-                            )
+                            status = 200,
+                            headers = mapOf("Content-Type" to "image/jpeg", "Content-Length" to "3")
                         )
                     } else {
-                        postPath = request.url.toString()
+                        postPath = request.url
                         respond(
                             "",
-                            HttpStatusCode.Found,
-                            headersOf(
-                                HttpHeaders.Location to listOf("https://lens.google.com/search?p=abc")
-                            )
+                            status = 302,
+                            headers = mapOf("Location" to "https://lens.google.com/search?p=abc")
                         )
                     }
                 }
-            }
-        }
 
         assertEquals(
             "https://lens.google.com/search?p=abc",
             searchCompatGoogleLensFile(
-                client,
+                client.http,
                 "https://may.2chan.net/b/src/example.jpg",
                 nowEpochMillis = 1234L
             ).getOrThrow()
@@ -234,28 +217,24 @@ class CompatImageSearchTest {
     fun iqdbAndSauceNaoFileTargetsUploadMultipartAndKeepProviderHtml() = runBlocking {
         suspend fun search(target: CompatImageSearchTarget): CompatImageSearchResult.InlineHtml {
             var uploadUrl = ""
-            val client = HttpClient(MockEngine) {
-                engine {
-                    addHandler { request ->
-                        if (request.url.host == "may.2chan.net") {
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                        if (request.host == "may.2chan.net") {
                             respond(
                                 byteArrayOf(1, 2, 3),
-                                HttpStatusCode.OK,
-                                headersOf(HttpHeaders.ContentType, "image/jpeg")
+                                status = 200,
+                                headers = mapOf("Content-Type" to "image/jpeg")
                             )
                         } else {
-                            uploadUrl = request.url.toString()
+                            uploadUrl = request.url
                             respond(
                                 "<html><a href=\"/result/1\">result</a></html>",
-                                HttpStatusCode.OK,
-                                headersOf(HttpHeaders.ContentType, "text/html")
+                                status = 200,
+                                headers = mapOf("Content-Type" to "text/html")
                             )
                         }
                     }
-                }
-            }
             val result = searchCompatImageFileTarget(
-                client,
+                client.http,
                 target,
                 "https://may.2chan.net/b/src/example.jpg"
             ).getOrThrow() as? CompatImageSearchResult.InlineHtml
@@ -276,31 +255,27 @@ class CompatImageSearchTest {
     @Test
     fun yandexFileTargetBuildsResultUrlFromBoundedJson() = runBlocking {
         var yandexRequestBodySeen = false
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    if (request.url.host == "may.2chan.net") {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    if (request.host == "may.2chan.net") {
                         respond(
                             byteArrayOf(4, 5, 6),
-                            HttpStatusCode.OK,
-                            headersOf(HttpHeaders.ContentType, "image/png")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "image/png")
                         )
                     } else {
                         yandexRequestBodySeen = true
-                        assertEquals("yandex.com", request.url.host)
-                        assertEquals("https://yandex.com", request.headers[HttpHeaders.Origin])
+                        assertEquals("yandex.com", request.host)
+                        assertEquals("https://yandex.com", request.header("Origin"))
                         respond(
                             """{"cbir_id":"cbir 123","url":"https://may.2chan.net/b/src/a b.png"}""",
-                            HttpStatusCode.OK,
-                            headersOf(HttpHeaders.ContentType, "application/json")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "application/json")
                         )
                     }
                 }
-            }
-        }
 
         val result = searchCompatImageFileTarget(
-            client,
+            client.http,
             CompatImageSearchTarget.YANDEX_FILE,
             "https://may.2chan.net/b/src/example.png"
         ).getOrThrow() as? CompatImageSearchResult.RemoteUrl
@@ -316,21 +291,17 @@ class CompatImageSearchTest {
     @Test
     fun searchPostsExistingMediaUriAndExtractsRelativeResult() = runBlocking {
         var requestBody: Parameters? = null
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
                     requestBody = decodeForm(request)
                     respond(
                         "<a href=\"/search/color/abc123\">result</a>",
-                        HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentType, "text/html")
+                        status = 200,
+                        headers = mapOf("Content-Type" to "text/html")
                     )
                 }
-            }
-        }
 
         val result = searchCompatAscii2d(
-            client,
+            client.http,
             DEFAULT_COMPAT_ASCII2D_ENDPOINT,
             "https://may.2chan.net/b/src/example.jpg"
         ).getOrThrow()
@@ -341,51 +312,38 @@ class CompatImageSearchTest {
 
     @Test
     fun searchAcceptsProviderRedirectButRejectsUntrustedResult() = runBlocking {
-        val trusted = HttpClient(MockEngine) {
-            followRedirects = false
-            engine {
-                addHandler {
+        val trusted = FakeHttp(HttpStack.OkHttp) {
                     respond(
                         "",
-                        HttpStatusCode.Found,
-                        headersOf(HttpHeaders.Location, "https://ascii2d.net/search/bovw/xyz")
+                        status = 302,
+                        headers = mapOf("Location" to "https://ascii2d.net/search/bovw/xyz")
                     )
                 }
-            }
-        }
         assertEquals(
             "https://ascii2d.net/search/bovw/xyz",
             searchCompatAscii2d(
-                trusted,
+                trusted.http,
                 DEFAULT_COMPAT_ASCII2D_ENDPOINT,
                 "https://img.2chan.net/b/src/example.png"
             ).getOrThrow()
         )
 
-        val untrusted = HttpClient(MockEngine) {
-            followRedirects = false
-            engine {
-                addHandler {
+        val untrusted = FakeHttp(HttpStack.OkHttp) {
                     respond(
                         "",
-                        HttpStatusCode.Found,
-                        headersOf(HttpHeaders.Location, "https://evil.example/result")
+                        status = 302,
+                        headers = mapOf("Location" to "https://evil.example/result")
                     )
                 }
-            }
-        }
         assertTrue(
             searchCompatAscii2d(
-                untrusted,
+                untrusted.http,
                 DEFAULT_COMPAT_ASCII2D_ENDPOINT,
                 "https://img.2chan.net/b/src/example.png"
             ).isFailure
         )
     }
 
-    private fun decodeForm(request: HttpRequestData): Parameters {
-        val content = request.body as? OutgoingContent.ByteArrayContent
-            ?: error("Expected ByteArrayContent but was ${request.body::class}")
-        return parseQueryString(content.bytes().decodeToString())
-    }
+    private fun decodeForm(request: FakeRequest): Parameters =
+        parseQueryString(request.bodyText)
 }

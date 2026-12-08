@@ -12,6 +12,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_MAX_AGE_MILLIS
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchSnapshot
@@ -22,7 +24,7 @@ import com.valoser.futacha.wear.WearMainActivity
 import com.valoser.futacha.wear.sync.WatchClockOffsetStore
 
 object ReadAloudLiveUpdateNotifier {
-    private const val CHANNEL_ID = "read_aloud_live_update"
+    internal const val CHANNEL_ID = "read_aloud_live_update"
     private const val NOTIFICATION_ID = 37_001
     private const val MIN_TIMEOUT_MILLIS = 1_000L
 
@@ -70,12 +72,14 @@ object ReadAloudLiveUpdateNotifier {
         context: Context,
         thread: WatchThreadSummary,
         nowMillis: Long
-    ) = buildProgress(thread, nowMillis).let { progress ->
-        NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(buildTitle(thread, nowMillis))
-            .setContentText(thread.title)
-            .setContentIntent(buildContentIntent(context))
+    ) = readAloudNotificationContent(thread, nowMillis).let { content ->
+        val progress = ReadAloudProgress(total = content.progressTotal, current = content.progressCurrent)
+        val contentIntent = buildContentIntent(context)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_read_aloud)
+            .setContentTitle(content.title)
+            .setContentText(content.text)
+            .setContentIntent(contentIntent)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setOngoing(true)
             .apply {
@@ -88,10 +92,39 @@ object ReadAloudLiveUpdateNotifier {
             .setLocalOnly(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setRequestPromotedOngoing(true)
-            .setShortCriticalText(buildShortCriticalText(thread, nowMillis))
+            .setShortCriticalText(content.shortCriticalText)
             .setProgress(progress.total, progress.current, false)
             .setStyle(buildProgressStyle(progress))
+            // Gemini 12-07 r2 Low: on a locked watch the thread's title is not shown; the state and progress are.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_read_aloud)
+                    .setContentTitle(content.title)
+                    .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                    .setOngoing(true)
+                    .setSilent(true)
+                    .setLocalOnly(true)
+                    .build()
+            )
+        // Phase 9, 9-3: an Ongoing Activity, so the watch face and the recents list lead back to the app.
+        applyOngoingActivity(context, builder, content, contentIntent)
+        builder.build()
+    }
+
+    internal fun applyOngoingActivity(
+        context: Context,
+        builder: NotificationCompat.Builder,
+        content: ReadAloudNotificationContent,
+        touchIntent: PendingIntent
+    ) {
+        OngoingActivity.Builder(context, NOTIFICATION_ID, builder)
+            .setStaticIcon(R.drawable.ic_read_aloud)
+            .setTouchIntent(touchIntent)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setStatus(Status.Builder().addTemplate(content.title).build())
             .build()
+            .apply(context)
     }
 
     private fun buildProgressStyle(
@@ -100,6 +133,21 @@ object ReadAloudLiveUpdateNotifier {
         return NotificationCompat.ProgressStyle()
             .addProgressSegment(NotificationCompat.ProgressStyle.Segment(progress.total))
             .setProgress(progress.current)
+    }
+
+    /** The notification's texts and progress; pinned by ReadAloudNotificationContentTest (9-3). */
+    internal fun readAloudNotificationContent(
+        thread: WatchThreadSummary,
+        nowMillis: Long
+    ): ReadAloudNotificationContent {
+        val progress = buildProgress(thread, nowMillis)
+        return ReadAloudNotificationContent(
+            title = buildTitle(thread, nowMillis),
+            text = thread.title,
+            shortCriticalText = buildShortCriticalText(thread, nowMillis),
+            progressCurrent = progress.current,
+            progressTotal = progress.total
+        )
     }
 
     private fun buildProgress(thread: WatchThreadSummary, nowMillis: Long): ReadAloudProgress {
@@ -143,7 +191,6 @@ object ReadAloudLiveUpdateNotifier {
     }
 
     private fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         if (notificationManager.getNotificationChannel(CHANNEL_ID) != null) return
         notificationManager.createNotificationChannel(
@@ -173,6 +220,14 @@ object ReadAloudLiveUpdateNotifier {
         val status = readAloudStatus ?: return null
         return status.takeIf { isWatchReadAloudStatusFreshOnWatch(it.updatedAtMillis, nowMillis) }
     }
+
+    internal data class ReadAloudNotificationContent(
+        val title: String,
+        val text: String,
+        val shortCriticalText: String,
+        val progressCurrent: Int,
+        val progressTotal: Int
+    )
 
     private data class ReadAloudProgress(
         val total: Int,

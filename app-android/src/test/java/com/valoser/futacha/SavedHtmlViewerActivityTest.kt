@@ -27,6 +27,16 @@ class SavedHtmlViewerActivityTest {
     }
 
     @Test
+    fun providerAuthorityDropsTheUserPrefix() {
+        assertEquals("com.valoser.futacha.fileprovider", contentProviderAuthority("com.valoser.futacha.fileprovider"))
+        // content://0@<authority>/... opens the same provider; comparing the raw string let it pass as foreign.
+        assertEquals("com.valoser.futacha.fileprovider", contentProviderAuthority("0@com.valoser.futacha.fileprovider"))
+        assertEquals("com.valoser.futacha.fileprovider", contentProviderAuthority("10@0@com.valoser.futacha.fileprovider"))
+        assertEquals(null, contentProviderAuthority("0@"))
+        assertEquals(null, contentProviderAuthority(null))
+    }
+
+    @Test
     fun rejectsFilesInsidePrivateAppStorageOnly() {
         val roots = listOf("/data/user/0/com.valoser.futacha", "/data/data/com.valoser.futacha/")
         assertTrue(isInsidePrivateAppStorage("/data/user/0/com.valoser.futacha/files/x.htm", roots))

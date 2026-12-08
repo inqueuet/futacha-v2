@@ -111,7 +111,8 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
                 currentIndex = currentIndex,
                 threadsToDelete = request.selectThreadsToDelete(currentIndex),
                 backupIndexPath = request.backupIndexPath,
-                encodeIndex = json::encodeToString
+                // 12-S2: on the tables the delete is one transaction; there is no index file to keep a copy of.
+                encodeIndex = if (roomIndex != null) { _ -> "" } else json::encodeToString
             )
         )
     }
@@ -121,11 +122,14 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
 
     var keepBackup = false
     var deletionResult: SavedThreadStorageDeletionResult? = null
+    // CON-02: the folders deleted before a cancellation, so the recovery index leaves them out too.
+    val deletedSoFar = mutableSetOf<String>()
     var latestIndex = planState.currentIndex
     try {
         deletionResult = executeSavedThreadDeletePlan(
             plan = plan,
-            storageLockWaitTimeoutMillis = STORAGE_LOCK_WAIT_TIMEOUT_MILLIS
+            storageLockWaitTimeoutMillis = STORAGE_LOCK_WAIT_TIMEOUT_MILLIS,
+            successfullyDeletedStorageIds = deletedSoFar
         )
         if (deletionResult.successfullyDeletedStorageIds.isNotEmpty()) {
             withIndexLock {
@@ -159,7 +163,7 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
             backupPath = plan.backupIndexPath,
             backupIndexJson = plan.backupIndexJson,
             keepBackup = keepBackup,
-            successfullyDeletedStorageIds = deletionResult?.successfullyDeletedStorageIds.orEmpty(),
+            successfullyDeletedStorageIds = deletionResult?.successfullyDeletedStorageIds ?: deletedSoFar,
             cutoffSavedAtByStorageId = plan.cutoffSavedAtByStorageId
         )
     }
@@ -178,8 +182,33 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
     successfullyDeletedStorageIds: Set<String> = emptySet(),
     cutoffSavedAtByStorageId: Map<String, Long> = emptyMap()
 ) {
+    if (keepBackup && successfullyDeletedStorageIds.isNotEmpty()) {
+        // P12-10: a delete cancelled (or failed) after some folders went had not yet taken them out of the index: the
+        // tables, or index.json itself, kept rows for folders that are gone. They go now, whatever cancelled the delete.
+        withContext(NonCancellable) {
+            runCatching {
+                withIndexLock {
+                    val updatedIndex = buildUpdatedIndexUnlocked { threads ->
+                        filterThreadsAfterSavedThreadDeletion(threads, successfullyDeletedStorageIds, cutoffSavedAtByStorageId)
+                    }
+                    saveSavedThreadIndexUnlocked(updatedIndex, forceBackup = true)
+                }
+            }.onFailure {
+                Logger.w("SavedThreadRepository", "Taking the deleted folders out of the index failed: ${it.message}")
+            }
+        }
+    }
+    if (keepBackup && roomIndex != null) {
+        // 12-S2: the tables kept every row whose folder was not deleted (the update is one transaction); no file.
+        Logger.w("SavedThreadRepository", "A delete did not finish; the index keeps the threads whose folders are still there")
+        return
+    }
     if (keepBackup) {
         Logger.w("SavedThreadRepository", "Keeping backup index for recovery: $backupPath")
+        // CON-02: the whole step runs non-cancellable. A cancelled delete reaches here already cancelled, and its first
+        // write would otherwise throw at once, leaving neither copy and an older index.json.backup that still lists
+        // threads whose folders are gone.
+        withContext(NonCancellable) {
         writeStringAt(backupPath, backupIndexJson).onFailure { writeError ->
             Logger.w(
                 "SavedThreadRepository",
@@ -187,7 +216,7 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
             )
         }
         val canonicalBackupPath = "$indexRelativePath.backup"
-        withContext(NonCancellable) { withIndexLock {
+        withIndexLock {
         val recoveryIndex = buildUpdatedIndexUnlocked { threads ->
             filterThreadsAfterSavedThreadDeletion(threads, successfullyDeletedStorageIds, cutoffSavedAtByStorageId)
         }
@@ -205,10 +234,10 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
 
 internal suspend fun SavedThreadRepository.executeSavedThreadDeletePlan(
     plan: SavedThreadDeletePlan,
-    storageLockWaitTimeoutMillis: Long
+    storageLockWaitTimeoutMillis: Long,
+    successfullyDeletedStorageIds: MutableSet<String> = mutableSetOf()
 ): SavedThreadStorageDeletionResult {
     val deletionErrors = mutableListOf<Pair<String, Throwable>>()
-    val successfullyDeletedStorageIds = mutableSetOf<String>()
 
     plan.targetStorageIds.forEach { threadPath ->
         coroutineContext.ensureActive()

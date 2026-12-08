@@ -3,8 +3,6 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -101,7 +99,6 @@ internal fun buildThreadScreenReadAloudBindings(
     stateBindings: ThreadScreenReadAloudStateBindings,
     callbacks: ThreadScreenReadAloudCallbacks,
     dependencies: ThreadScreenReadAloudDependencies,
-    analyticsContext: Map<String, String> = emptyMap()
 ): ThreadScreenReadAloudBindings {
     fun updateState(transform: (ThreadReadAloudRuntimeState) -> ThreadReadAloudRuntimeState) {
         stateBindings.setState(transform(stateBindings.currentState()))
@@ -135,20 +132,9 @@ internal fun buildThreadScreenReadAloudBindings(
             isJobRunning = currentState.job != null
         )
         if (!startState.canStart) {
-            AnalyticsTracker.event(
-                "read_aloud_start_result",
-                analyticsContext + mapOf(
-                    "result" to "blocked",
-                    "segment_count_bucket" to analyticsCountBucket(segments.size)
-                )
-            )
             callbacks.showOptionalMessage(startState.message)
             return@start
         }
-        AnalyticsTracker.event(
-            "read_aloud_started",
-            analyticsContext + mapOf("segment_count_bucket" to analyticsCountBucket(segments.size))
-        )
         if (startState.normalizedIndex != currentState.currentIndex) {
             updateState { it.copy(currentIndex = startState.normalizedIndex) }
         }
@@ -175,10 +161,6 @@ internal fun buildThreadScreenReadAloudBindings(
                         speakText = callbacks.speakText,
                         hintNextText = callbacks.hintNextText,
                         onFailure = { error ->
-                            AnalyticsTracker.event(
-                                "read_aloud_error",
-                                analyticsContext + mapOf("error_type" to (error::class.simpleName ?: "unknown"))
-                            )
                             callbacks.showMessage(buildReadAloudFailureMessage(error))
                         }
                     )
@@ -209,13 +191,6 @@ internal fun buildThreadScreenReadAloudBindings(
                     callbacks.cancelActiveReadAloud()
                     updateState { it.copy(cancelRequestedByUser = false) }
                     callbacks.showOptionalMessage(finalState.message)
-                    AnalyticsTracker.event(
-                        "read_aloud_finished",
-                        analyticsContext + mapOf(
-                            "result" to if (completedNormally) "completed" else "interrupted",
-                            "segment_count_bucket" to analyticsCountBucket(segments.size)
-                        )
-                    )
                 }
             }
         }
@@ -230,13 +205,6 @@ internal fun buildThreadScreenReadAloudBindings(
             status = stateBindings.currentState().status,
             targetIndex = targetIndex
         ) ?: return@seek
-        AnalyticsTracker.event(
-            "read_aloud_seek",
-            analyticsContext + mapOf(
-                "should_scroll" to shouldScroll.toString(),
-                "will_restart" to seekState.shouldRestart.toString()
-            )
-        )
         // Reading continues from the new position: keep the playback protection and the
         // verified voice. A seek that does not restart has nothing to keep.
         if (seekState.shouldRestart) callbacks.interruptActiveReadAloud() else callbacks.cancelActiveReadAloud()

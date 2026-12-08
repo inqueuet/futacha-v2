@@ -1011,6 +1011,35 @@ class CompatibilityCoreTest {
     }
 
     @Test
+    fun legacySettingBackup_readsTheReferencesVolumeKeyAndLongTapValues() {
+        // toshiaki 18-25 gap D-NEW04: the values the reference's setting.cfg holds (its arrays.xml).
+        @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
+        fun restored(json: String) =
+            decodeCompatLegacyBackup(kotlin.io.encoding.Base64.encode(json.encodeToByteArray())).preferences
+        fun shown(prefs: Map<String, String>, path: String, key: String) =
+            com.valoser.futacha.shared.ui.compat.compatPreferenceDisplayValue(key, prefs.getValue("compat.$path.$key"))
+
+        val reference = restored(
+            """{"strFileType":"setting","controlCatalogVolumeKey":"screen","controlThreadVolumeKey":"response","controlCatalogLongTap":"add"}"""
+        )
+        assertEquals("1画面分スクロール", shown(reference, "control", "controlCatalogVolumeKey"))
+        assertEquals("1レス分スクロール", shown(reference, "control", "controlThreadVolumeKey"))
+        assertEquals("タブに追加する", shown(reference, "control", "controlCatalogLongTap"))
+        val screen = restored("""{"strFileType":"setting","controlThreadVolumeKey":"screen"}""")
+        assertEquals("1画面分スクロール", shown(screen, "control", "controlThreadVolumeKey"))
+        val none = restored("""{"strFileType":"setting","controlCatalogVolumeKey":"none","controlCatalogLongTap":"menu"}""")
+        assertEquals("何もしない", shown(none, "control", "controlCatalogVolumeKey"))
+        assertEquals("選択メニュー", shown(none, "control", "controlCatalogLongTap"))
+        // The earlier names still read as before.
+        val earlier = restored(
+            """{"strFileType":"setting","controlCatalogVolumeKey":"scroll","controlThreadVolumeKey":"reply","controlCatalogLongTap":"tab"}"""
+        )
+        assertEquals("1画面分スクロール", shown(earlier, "control", "controlCatalogVolumeKey"))
+        assertEquals("1レス分スクロール", shown(earlier, "control", "controlThreadVolumeKey"))
+        assertEquals("タブに追加する", shown(earlier, "control", "controlCatalogLongTap"))
+    }
+
+    @Test
     fun legacySettingBackup_mapsSafeSettingsToCompatStorageKeys() {
         val json = """
             {"strFileType":"setting","designTheme":"black","designTabSelectorLocation":"above","designTabSelectorOpened":false,

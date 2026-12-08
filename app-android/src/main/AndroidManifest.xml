@@ -12,7 +12,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="com.android.vending.BILLING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- Keep Advertising ID out even if a transitive SDK declares it. -->
     <uses-permission
         android:name="com.google.android.gms.permission.AD_ID"
@@ -62,6 +61,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_FILES" />
         </intent>
+        <!-- Wear OS companion apps (global and China), so the watch pairing can be detected on Android 11+. -->
+        <package android:name="com.google.android.wearable.app" />
+        <package android:name="com.google.android.wearable.app.cn" />
     </queries>
 
     <application
@@ -104,11 +106,32 @@
              on the main thread, which delays the first Compose frame.  The Android
              analytics adapters call ensureFirebaseInitialized() from the existing
              IO-scoped configuration jobs instead. -->
+        <!-- WorkManager is initialized on demand from FutachaApplication (Configuration.Provider with
+             HiltWorkerFactory, Phase 10 10-11), not by App Startup. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
         <provider
             android:name="com.google.firebase.provider.FirebaseInitProvider"
             android:authorities="${applicationId}.firebaseinitprovider"
             android:directBootAware="true"
             android:exported="false"
+            tools:node="remove" />
+        <!-- 11-7 (N-2): ONNX Runtime's telemetry provider ran at every start for a runtime only the editors use, and
+             with 11-8 its class is in an on-demand feature while the merged manifest still names it. The class is
+             :ai-ort's implementation dependency, so lint does not see it from here. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            android:exported="false"
+            tools:ignore="MissingClass"
             tools:node="remove" />
 
         <!-- Not exported (L153): other apps reach it only through the launcher aliases below and through
@@ -120,7 +143,7 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
-            android:theme="@style/Theme.Futacha">
+            android:theme="@style/Theme.Futacha.Starting">
         </activity>
 
         <!-- Shares and links from other apps (M66/M79): forwarded to the app's own task, where the single
@@ -238,6 +261,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -252,6 +278,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -266,6 +295,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -280,6 +312,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <service
@@ -311,11 +346,15 @@
             android:name=".PhoneWatchDataLayerListenerService"
             android:exported="true"
             tools:ignore="ExportedService">
+            <!-- A watch with the v2 app appeared (Phase 9, 9-1; replaces NODE_CHANGED). -->
             <intent-filter>
-                <action android:name="com.google.android.gms.wearable.NODE_CHANGED" />
+                <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+                <data
+                    android:host="*"
+                    android:path="/futacha_watch_v2"
+                    android:scheme="wear" />
             </intent-filter>
             <intent-filter>
-                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data
                     android:host="*"
@@ -323,7 +362,6 @@
                     android:scheme="wear" />
             </intent-filter>
             <intent-filter>
-                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
                 <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data
                     android:host="*"
@@ -332,7 +370,6 @@
             </intent-filter>
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
                 <data
                     android:host="*"
                     android:path="/futacha/watch_snapshot_ack"

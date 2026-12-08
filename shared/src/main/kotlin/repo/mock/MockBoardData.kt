@@ -39,7 +39,18 @@ internal object MockBoardData {
         }
     }
 
-    suspend fun catalogItems(): List<CatalogItem> = catalogItemsDeferred.await()
+    suspend fun catalogItems(): List<CatalogItem> {
+        val items = catalogItemsDeferred.await()
+        if (!BenchmarkFixtureHooks.secondTutorialThread || items.isEmpty()) return items
+        val first = items.first()
+        val second = BenchmarkFixtureHooks.SECOND_THREAD_ID
+        return items + first.copy(
+            id = second,
+            threadUrl = first.threadUrl.replace(first.id, second),
+            title = BenchmarkFixtureHooks.SECOND_THREAD_TITLE,
+            expiresAtEpochMillis = null
+        )
+    }
 
     private val baseThreadPageDeferred = scope.async(start = CoroutineStart.LAZY) {
         val page = ThreadHtmlParserCore.parseThread(exampleThreadHtml)

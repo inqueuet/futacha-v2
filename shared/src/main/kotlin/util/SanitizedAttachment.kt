@@ -1,0 +1,111 @@
+package com.valoser.futacha.shared.util
+
+import com.valoser.futacha.shared.ui.board.isVideoAttachmentName
+import com.valoser.futacha.shared.ui.compat.compressCompatPostImage
+import com.valoser.futacha.shared.ui.compat.ensureNoCompatLocationReporting
+import com.valoser.futacha.shared.ui.compat.stripCompatLocationOnly
+import com.valoser.futacha.shared.ui.compat.stripCompatPickedPicture
+import com.valoser.futacha.shared.ui.compat.stripCompatVideoLocation
+
+/** How a [SanitizedAttachment] was made (design 2: for logs and tests; the bytes say the rest). */
+enum class AttachmentPolicy { LOCATION_ONLY, METADATA_DROPPED, VIDEO_LOCATION, REDRAWN_FOR_LOCATION, TEST_ONLY }
+
+/**
+ * SanitizedAttachment (docs/v2-phase13-design-SanitizedAttachment.md 2): an attachment that went through a strip and
+ * then the location check (owner 2026-12-07: no mode sends the place a picture or video was taken). Only the factories
+ * below make one, and every factory but [forTest] ends with that check: what is left is stripped again in place,
+ * redrawn, or the factory fails (the caller shows its path's existing message).
+ *
+ * What the type promises: no place the check finds (design 1-5 lists what it cannot find). What it does not: the bytes
+ * array can still be written to, and a sender could build a request body by itself (design 2-3; Konsist watches that).
+ *
+ * equals/hashCode follow the [image] and the [policy], so data classes holding one compare as before (audit 10).
+ */
+class SanitizedAttachment private constructor(val image: ImageData, val policy: AttachmentPolicy) {
+    val bytes: ByteArray get() = image.bytes
+    val fileName: String get() = image.fileName
+    val isHandwriting: Boolean get() = image.isHandwriting
+
+    override fun equals(other: Any?): Boolean = other is SanitizedAttachment && image == other.image && policy == other.policy
+    override fun hashCode(): Int = 31 * image.hashCode() + policy.hashCode()
+    override fun toString(): String = "SanitizedAttachment(${image.fileName}, ${image.bytes.size} bytes, $policy)"
+
+    /**
+     * A [SanitizedAttachment] waiting in a temp file (owner 2026-12-07, external review 12-07: a multiple pick no longer
+     * holds every picture in memory). Made only from a SanitizedAttachment ([of]); [read] gives back the same bytes,
+     * name, handwriting flag and policy. The bytes are not checked again: they are the ones the factory checked, in the
+     * app's own cache.
+     */
+    class Stashed private constructor(private val file: java.io.File, private val template: ImageData, private val policy: AttachmentPolicy) {
+        val fileName: String get() = template.fileName
+        val isHandwriting: Boolean get() = template.isHandwriting
+
+        suspend fun read(): SanitizedAttachment = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SanitizedAttachment(template.copy(bytes = file.readBytes()), policy)
+        }
+
+        fun discard() {
+            val _ = runCatching { file.delete() }
+        }
+
+        override fun toString(): String = "SanitizedAttachment.Stashed($fileName, $policy)"
+
+        internal companion object {
+            /** Writes [attachment] to a new file in [directory] (IO). */
+            suspend fun of(attachment: SanitizedAttachment, directory: java.io.File): Stashed =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    directory.mkdirs()
+                    val file = java.io.File.createTempFile("ready", ".bin", directory)
+                    var written = false
+                    try {
+                        file.writeBytes(attachment.bytes)
+                        written = true
+                    } finally {
+                        if (!written) { val _ = file.delete() }
+                    }
+                    Stashed(file, attachment.image.copy(bytes = ByteArray(0)), attachment.policy)
+                }
+        }
+    }
+
+    internal companion object {
+        /** The location-only strip (としあき(仮), futacha's restored draft and its あいもげ pictures, handwriting). */
+        suspend fun locationOnly(image: ImageData): Result<SanitizedAttachment> =
+            checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatLocationOnly(image) }, AttachmentPolicy.LOCATION_ONLY)
+
+        /** A picked picture or video (futacha, ふたばー風, ふたったー風: the 2nd and 3rd pictures and あぷ小). */
+        suspend fun picked(image: ImageData, forceJpeg: Boolean = false): Result<SanitizedAttachment> {
+            val policy = when {
+                image.isHandwriting -> AttachmentPolicy.LOCATION_ONLY
+                image.fileName.isVideoAttachmentName() -> AttachmentPolicy.VIDEO_LOCATION
+                else -> AttachmentPolicy.METADATA_DROPPED
+            }
+            return stripCompatPickedPicture(image, forceJpeg).fold({ checked(it, policy) }, { Result.failure(it) })
+        }
+
+        /** A video's location boxes (a picture named like a video loses its GPS in place). */
+        suspend fun video(image: ImageData): Result<SanitizedAttachment> =
+            checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatVideoLocation(image) }, AttachmentPolicy.VIDEO_LOCATION)
+
+        /**
+         * [compressCompatPostImage]'s output (a redraw, or a PNG/WebP/GIF that fits with its extra chunks dropped). It
+         * drops the handwriting flag as it does today (version 3's N6).
+         */
+        suspend fun metadataDropped(
+            image: ImageData,
+            maxBytes: Int,
+            forceJpeg: Boolean = false,
+            stripGifMetadata: Boolean = true,
+        ): Result<SanitizedAttachment> =
+            compressCompatPostImage(image, maxBytes, forceJpeg = forceJpeg, stripGifMetadata = stripGifMetadata)
+                .fold({ checked(it, AttachmentPolicy.METADATA_DROPPED) }, { Result.failure(it) })
+
+        /** Tests only: no strip, no check. Konsist fails a call from src/main (design 6). */
+        fun forTest(image: ImageData): SanitizedAttachment = SanitizedAttachment(image, AttachmentPolicy.TEST_ONLY)
+
+        private suspend fun checked(image: ImageData, policy: AttachmentPolicy): Result<SanitizedAttachment> =
+            ensureNoCompatLocationReporting(image).map { (clean, redrawn) ->
+                SanitizedAttachment(clean, if (redrawn) AttachmentPolicy.REDRAWN_FOR_LOCATION else policy)
+            }
+    }
+}

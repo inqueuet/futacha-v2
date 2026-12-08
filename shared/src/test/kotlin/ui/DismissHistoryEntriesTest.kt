@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
  * 起動時に戻り、自分の書き込みの記録と自動保存も残った。ふたちゃの`dismissHistoryEntry`と同じ後片付けを、まとめて行う。
  */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class DismissHistoryEntriesTest {
+open class DismissHistoryEntriesTest {
     private fun entry(n: Int) = ThreadHistoryEntry(
         threadId = "$n", boardId = "img", title = "スレ$n", titleImageUrl = "", boardName = "img",
         boardUrl = "https://may.2chan.net/img/res/$n.htm", lastVisitedEpochMillis = 1L, replyCount = 3

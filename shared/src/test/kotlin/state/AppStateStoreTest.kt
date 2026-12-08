@@ -17,23 +17,342 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
-import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class AppStateStoreTest {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val selfPostSerializer = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+/**
+ * 12-S3 (design part 2, 3-5): the history cases of [AppStateStoreTest] that do not look at a store's own files. They
+ * run on the store each subclass gives: [AppStateStoreTest] the one each case used before (the split files, or none:
+ * the old single preference), AppStateStoreRoomHistoryTest the history tables. The cases that look at the files
+ * themselves (manifest, entry files, their backup, write failures, the old history_json's migration) stay in
+ * [AppStateStoreTest] alone.
+ */
+abstract class AppStateStoreHistoryCases {
+    protected val json = Json { ignoreUnknownKeys = true }
+
+    /** The store the cases that used the split files run on. */
+    internal abstract fun historyStore(fileSystem: FileSystem, tag: String, maxEntries: Int = APP_STATE_HISTORY_MAX_ENTRIES): AppStateHistoryStore
+
+    /** The store the cases that used no history store (the old single preference) run on; null keeps that. */
+    internal abstract fun historyStoreWithoutFiles(): AppStateHistoryStore?
+
+    @Test
+    fun historyMutations_preserveOrderAndApplyEntryUpdates() = runBlocking {
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        val first = historyEntry("111")
+        val second = historyEntry("222")
+        store.setHistory(listOf(first, second))
+
+        store.upsertHistoryEntry(second.copy(title = "updated-222", replyCount = 22))
+        assertEquals(
+            listOf("111", "222"),
+            store.history.first().map { it.threadId }
+        )
+        assertEquals("updated-222", store.history.first()[1].title)
+        assertEquals(22, store.history.first()[1].replyCount)
+
+        val prepended = historyEntry("333")
+        store.prependOrReplaceHistoryEntry(prepended)
+        assertEquals(
+            listOf("333", "111", "222"),
+            store.history.first().map { it.threadId }
+        )
+
+        store.updateHistoryScrollPosition(
+            AppStateHistoryScrollUpdateRequest(
+                threadId = "222",
+                index = 7,
+                offset = 14,
+                boardId = "b",
+                title = "updated-222",
+                titleImageUrl = "thumb-222",
+                boardName = "board",
+                boardUrl = "https://may.2chan.net/b/futaba.php",
+                replyCount = 22
+            )
+        )
+        val updatedEntry = store.history.first().first { it.threadId == "222" }
+        assertEquals(7, updatedEntry.lastReadItemIndex)
+        assertEquals(14, updatedEntry.lastReadItemOffset)
+
+        // A later metadata/visit write is built from a stale history snapshot
+        // in the real thread loader. It must not replace the independent
+        // scroll position update.
+        store.upsertHistoryEntry(
+            updatedEntry.copy(
+                title = "metadata-refresh",
+                lastReadItemIndex = 0,
+                lastReadItemOffset = 0,
+                lastVisitedEpochMillis = updatedEntry.lastVisitedEpochMillis + 1_000L
+            )
+        )
+        val afterMetadataRefresh = store.history.first().first { it.threadId == "222" }
+        assertEquals("metadata-refresh", afterMetadataRefresh.title)
+        assertEquals(7, afterMetadataRefresh.lastReadItemIndex)
+        assertEquals(14, afterMetadataRefresh.lastReadItemOffset)
+
+        store.prependOrReplaceHistoryEntries(
+            listOf(
+                afterMetadataRefresh.copy(
+                    title = "batch-refresh",
+                    lastReadItemIndex = 0,
+                    lastReadItemOffset = 0
+                )
+            )
+        )
+        val afterBatchRefresh = store.history.first().first { it.threadId == "222" }
+        assertEquals("batch-refresh", afterBatchRefresh.title)
+        assertEquals(7, afterBatchRefresh.lastReadItemIndex)
+        assertEquals(14, afterBatchRefresh.lastReadItemOffset)
+
+        store.removeHistoryEntry(first)
+        assertEquals(
+            listOf("222", "333"),
+            store.history.first().map { it.threadId }
+        )
+    }
+
+    @Test
+    fun removingSeveralHistoryEntriesWritesOnceAndBlocksStaleUpdates() = runBlocking {
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        val first = historyEntry("111")
+        val second = historyEntry("222")
+        val third = historyEntry("333")
+        store.setHistory(listOf(first, second, third))
+        store.removeHistoryEntries(listOf(first, third))
+        assertEquals(listOf("222"), store.history.first().map { it.threadId })
+        // 消した行は、遅れて届いた更新でも戻らない（1件の削除と同じ）。
+        store.upsertHistoryEntry(first.copy(title = "stale metadata"))
+        store.updateHistory { it + third.copy(title = "stale bridge") }
+        assertEquals(listOf("222"), store.history.first().map { it.threadId })
+        store.removeHistoryEntries(emptyList())
+        assertEquals(listOf("222"), store.history.first().map { it.threadId })
+    }
+
+    @Test
+    fun removingMoreHistoryEntriesThanTheTombstoneCapStillBlocksStaleUpdates() = runBlocking {
+        // 2026-10-14 監査A8：1,024件を超える一括削除では、削除の印が1,024件までしか残らず、遅れた更新で一部が戻った。
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        val entries = (1..1_500).map { historyEntry("t$it") }
+        store.setHistory(entries + historyEntry("kept"))
+        store.removeHistoryEntries(entries)
+        assertEquals(listOf("kept"), store.history.first().map { it.threadId })
+        store.updateHistory { current -> current + entries }
+        assertEquals(listOf("kept"), store.history.first().map { it.threadId })
+        // その後に1件消しても、直前の一括削除の印は消えない。
+        store.removeHistoryEntry(historyEntry("kept"))
+        store.updateHistory { current -> current + entries }
+        assertEquals(emptyList(), store.history.first().map { it.threadId })
+    }
+
+    @Test
+    fun delayedMetadataAndScrollUpdatesDoNotRecreateDeletedHistory() = runBlocking {
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        val entry = historyEntry("111")
+        store.setHistory(listOf(entry))
+        store.removeHistoryEntry(entry)
+
+        store.upsertHistoryEntry(entry.copy(title = "stale metadata"))
+        store.updateHistory { listOf(entry.copy(title = "stale bridge")) }
+        store.updateHistoryScrollPositionImmediately(
+            AppStateHistoryScrollUpdateRequest(
+                threadId = entry.threadId,
+                index = 10,
+                offset = 20,
+                boardId = entry.boardId,
+                title = entry.title,
+                titleImageUrl = entry.titleImageUrl,
+                boardName = entry.boardName,
+                boardUrl = entry.boardUrl,
+                replyCount = entry.replyCount,
+                forcePersist = true
+            )
+        )
+
+        assertEquals(emptyList(), store.history.first())
+
+        store.setHistory(listOf(entry))
+        store.clearHistory()
+        store.updateHistory { listOf(entry.copy(title = "stale clear bridge")) }
+        assertEquals(emptyList(), store.history.first())
+
+        // Explicit restore/import may preserve its archived visit timestamp;
+        // later bridge reconciliation must not filter an already-restored row.
+        store.setHistory(listOf(entry.copy(title = "explicit restore")))
+        store.updateHistory { current ->
+            current.map { restored -> restored.copy(title = "restored metadata") }
+        }
+        assertEquals(listOf("111"), store.history.first().map { it.threadId })
+        assertEquals("restored metadata", store.history.first().single().title)
+    }
+
+    @Test
+    fun debouncedScrollPosition_isWrittenToDisk() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        val fileSystem = InMemoryFileSystem()
+        val store = debouncedScrollStore(storage, fileSystem)
+        store.setHistory(listOf(historyEntry(threadId = "111")))
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            store.setScrollDebounceScope(scope)
+            store.updateHistoryScrollPosition(scrollRequest("111", index = 40))
+            scope.coroutineContext[Job]!!.children.toList().forEach { it.join() }
+        } finally {
+            scope.cancel()
+        }
+
+        // The debounced job used to cancel itself before its file write.
+        assertEquals(40, store.history.first().single().lastReadItemIndex)
+        assertEquals(40, reopenedHistory(storage, fileSystem).single().lastReadItemIndex)
+    }
+
+    @Test
+    fun debouncedScrollPosition_survivesForcedExitSaveAtTheSamePosition() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        val fileSystem = InMemoryFileSystem()
+        val store = debouncedScrollStore(storage, fileSystem)
+        store.setHistory(listOf(historyEntry(threadId = "111")))
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            store.setScrollDebounceScope(scope)
+            store.updateHistoryScrollPosition(scrollRequest("111", index = 40))
+            scope.coroutineContext[Job]!!.children.toList().forEach { it.join() }
+        } finally {
+            scope.cancel()
+        }
+        store.updateHistoryScrollPositionImmediately(scrollRequest("111", index = 40, forcePersist = true))
+
+        assertEquals(40, reopenedHistory(storage, fileSystem).single().lastReadItemIndex)
+    }
+
+    @Test
+    fun nearbyScrollRightAfterAPersistedScrollIsThrottledLongAfterOpening() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        val fileSystem = InMemoryFileSystem()
+        val store = debouncedScrollStore(storage, fileSystem)
+        // Opened long ago: the visit time must not be the throttle base once a
+        // scroll position has been written in this session.
+        store.setHistory(listOf(historyEntry(threadId = "111")))
+        store.updateHistoryScrollPositionImmediately(scrollRequest("111", index = 40))
+        store.updateHistoryScrollPositionImmediately(scrollRequest("111", index = 41))
+
+        val saved = store.history.first().single()
+        assertEquals(40, saved.lastReadItemIndex)
+        assertEquals(100L, saved.lastVisitedEpochMillis)
+    }
+
+    @Test
+    fun historyAtItsLimitDropsTheOldestEntryInsteadOfFailing() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        val fileSystem = InMemoryFileSystem()
+        val store = AppStateStore(
+            storage = storage,
+            historyFileStore = historyStore(fileSystem, "AppStateStoreTest", maxEntries = 3),
+            json = json
+        )
+        store.setHistory((1..3).map { historyEntry("$it").copy(lastVisitedEpochMillis = 100L * it) })
+
+        store.prependOrReplaceHistoryEntry(historyEntry("4").copy(lastVisitedEpochMillis = 50L))
+
+        val expected = listOf("2", "3", "4")
+        assertEquals(expected, store.history.first().map { it.threadId }.sorted())
+        val reopened = AppStateStore(
+            storage = storage,
+            historyFileStore = historyStore(fileSystem, "AppStateStoreTest", maxEntries = 3),
+            json = json
+        )
+        assertEquals(expected, reopened.history.first().map { it.threadId }.sorted())
+    }
+
+    @Test
+    fun historyImportRestoresDeletionsMadeBeforeItStarted() = runBlocking {
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        val a = historyEntry("a")
+        store.setHistory(listOf(a))
+        store.removeHistoryEntry(a)
+
+        val ticket = store.beginHistoryImport()
+        store.mergeImportedHistory(listOf(a), ticket)
+
+        assertEquals(listOf("a"), store.history.first().map { it.threadId })
+    }
+
+    @Test
+    fun historyImportDoesNotResurrectAnEntryDeletedWhileTheArchiveWasRead() = runBlocking {
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        val a = historyEntry("a")
+        val b = historyEntry("b")
+        store.setHistory(listOf(a, b))
+
+        val ticket = store.beginHistoryImport()
+        // The user deletes B and scrolls A while the archive is being read.
+        store.removeHistoryEntry(b)
+        store.updateHistoryScrollPositionImmediately(scrollRequest("a", index = 25))
+        val merge = store.mergeImportedHistory(listOf(b, historyEntry("c")), ticket)
+
+        val history = store.history.first()
+        assertEquals(listOf("a", "c"), history.map { it.threadId }.sorted())
+        assertEquals(25, history.single { it.threadId == "a" }.lastReadItemIndex)
+        assertEquals(1, merge.skippedCount)
+    }
+
+    @Test
+    fun historyImportIsDroppedWhenHistoryWasClearedDuringIt() = runBlocking {
+        val store = AppStateStore(FakePlatformStateStorage(), historyStoreWithoutFiles())
+        store.setHistory(listOf(historyEntry("a")))
+
+        val ticket = store.beginHistoryImport()
+        store.clearHistory()
+        store.mergeImportedHistory(listOf(historyEntry("a"), historyEntry("b")), ticket)
+
+        assertEquals(emptyList(), store.history.first())
+    }
+
+    internal fun debouncedScrollStore(storage: FakePlatformStateStorage, fileSystem: FileSystem) = AppStateStore(
+        storage = storage,
+        historyFileStore = historyStore(fileSystem, "AppStateStoreTest"),
+        json = json,
+        scrollDebounceDelayMillis = 10L
+    )
+
+    internal suspend fun reopenedHistory(storage: FakePlatformStateStorage, fileSystem: FileSystem) = AppStateStore(
+        storage = storage,
+        historyFileStore = historyStore(fileSystem, "AppStateStoreTest"),
+        json = json
+    ).history.first()
+
+    protected fun scrollRequest(threadId: String, index: Int, forcePersist: Boolean = false) =
+        AppStateHistoryScrollUpdateRequest(
+            threadId = threadId,
+            index = index,
+            offset = 0,
+            boardId = "b",
+            title = "title-$threadId",
+            titleImageUrl = "thumb-$threadId",
+            boardName = "board",
+            boardUrl = "https://may.2chan.net/b/futaba.php",
+            replyCount = 1,
+            forcePersist = forcePersist
+        )
+
+}
+
+class AppStateStoreTest : AppStateStoreHistoryCases() {
+    override fun historyStore(fileSystem: FileSystem, tag: String, maxEntries: Int): AppStateHistoryStore =
+        AppStateHistoryFileStore(fileSystem, json, tag, maxEntries = maxEntries)
+
+    override fun historyStoreWithoutFiles(): AppStateHistoryStore? = null
 
     @Test fun boardCountOverflowDoesNotReplaceTheStoredBoards() = runBlocking {
         verifyUnreadableBoardWriteIsRefused(oversized = false)
@@ -249,6 +568,70 @@ class AppStateStoreTest {
         assertEquals(initial, store.history.first())
         assertNull(store.lastStorageError.value?.takeIf { it.operation != "setHistory" })
         assertEquals("setHistory", store.lastStorageError.value?.operation)
+    }
+
+    @Test
+    fun addSelfPostIdentifier_doesNotThrowWhenTheHistoryMarkCannotBeWritten() = runBlocking {
+        // Audit 2026-12-08 S03-01: the history write's failure was thrown into ふたちゃ's and としあき(仮)'s screen
+        // coroutines (no catch there) right after a reply that had been sent.
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        store.setHistory(listOf(historyEntry(threadId = "111")))
+        storage.failHistoryUpdate = true
+
+        store.addSelfPostIdentifier(threadId = "111", identifier = "5", boardId = "b")
+
+        assertEquals(mapOf("b::111" to listOf("5")), store.selfPostIdentifiersByThread.first())
+        assertEquals("markHistorySelfPost", store.lastStorageError.value?.operation)
+    }
+
+    @Test
+    fun historyWritesThatFail_areToldThroughLastStorageErrorNotThrown() = runBlocking {
+        // Audit 2026-12-08 S03-02: ふたちゃ records an open from a LaunchedEffect and deletes/clears from launch {}
+        // without a catch, so a failed history write closed the app on every thread opened.
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        val initial = listOf(historyEntry(threadId = "111"))
+        store.setHistory(initial)
+        storage.failHistoryUpdate = true
+
+        store.prependOrReplaceHistoryEntry(historyEntry(threadId = "222"))
+        assertEquals("prependOrReplaceHistoryEntry", store.lastStorageError.value?.operation)
+        store.prependOrReplaceHistoryEntries(listOf(historyEntry(threadId = "333")))
+        assertEquals("prependOrReplaceHistoryEntries", store.lastStorageError.value?.operation)
+        store.upsertHistoryEntry(initial.single().copy(title = "renamed"))
+        assertEquals("upsertHistoryEntry", store.lastStorageError.value?.operation)
+        assertFalse(store.removeHistoryEntry(initial.single()))
+        assertEquals("removeHistoryEntry", store.lastStorageError.value?.operation)
+        assertFalse(store.removeHistoryEntries(initial))
+        assertEquals("removeHistoryEntries", store.lastStorageError.value?.operation)
+        assertFalse(store.clearHistory())
+        assertEquals("clearHistory", store.lastStorageError.value?.operation)
+        assertEquals(initial, store.history.first(), "every failed write was rolled back")
+
+        storage.failHistoryUpdate = false
+        assertTrue(store.removeHistoryEntry(initial.single()))
+        assertEquals(emptyList(), store.history.first())
+    }
+
+    @Test
+    fun aHistoryReadThatFails_isRetriedAtTheNextChangeInsteadOfEndingTheFlow() = runBlocking {
+        // Audit 2026-12-08 S03-03: only an unavailable store was caught; any other read failure (an SQLite error, an
+        // unreadable row) ended the history flow, and the shared observation took the process down.
+        val files = AppStateHistoryFileStore(InMemoryFileSystem(), json, "AppStateStoreTest")
+        val flaky = FailingOnceHistoryStore(files)
+        val store = AppStateStore(storage = FakePlatformStateStorage(), historyFileStore = flaky, json = json)
+        assertEquals(emptyList(), store.history.first())
+
+        val seen = async {
+            kotlinx.coroutines.withTimeout(10_000) { store.history.first { rows -> rows.map { it.threadId } == listOf("222") } }
+        }
+        kotlinx.coroutines.delay(100)
+        flaky.failNext = true
+        files.persistHistorySnapshot(listOf(historyEntry(threadId = "111")))
+        kotlinx.coroutines.withTimeout(10_000) { while (flaky.failNext) kotlinx.coroutines.delay(10) }
+        files.persistHistorySnapshot(listOf(historyEntry(threadId = "222")))
+        assertEquals(listOf("222"), seen.await().map { it.threadId })
     }
 
     @Test
@@ -600,44 +983,24 @@ class AppStateStoreTest {
         store.setThreadSummaryModeEnabled(true)
         store.setAiPostFilterEnabled(true)
         store.setAiCommandEnabled(true)
-        store.setTelemetryCollectionEnabled(true)
 
         storage.failBackgroundRefreshUpdate = true
         storage.failPostingNoticeUpdate = true
         storage.failThreadSummaryModeUpdate = true
         storage.failAiPostFilterUpdate = true
         storage.failAiCommandUpdate = true
-        storage.failTelemetryCollectionUpdate = true
 
         store.setBackgroundRefreshEnabled(false)
         store.setHasShownPostingNotice(false)
         store.setThreadSummaryModeEnabled(false)
         store.setAiPostFilterEnabled(false)
         store.setAiCommandEnabled(false)
-        store.setTelemetryCollectionEnabled(false)
 
         assertEquals(true, store.isBackgroundRefreshEnabled.first())
         assertEquals(true, store.hasShownPostingNotice.first())
         assertEquals(true, store.isThreadSummaryModeEnabled.first())
         assertEquals(true, store.isAiPostFilterEnabled.first())
         assertEquals(true, store.isAiCommandEnabled.first())
-        assertEquals(true, store.isTelemetryCollectionEnabled.first())
-    }
-
-    @Test
-    fun telemetryPreference_canBeDisabledAndIsNotResetBySeeding() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val store = AppStateStore(storage)
-
-        store.setTelemetryCollectionEnabled(false)
-        store.seedIfEmpty(
-            AppStateSeedDefaults(
-                boards = emptyList(),
-                history = emptyList()
-            )
-        )
-
-        assertEquals(false, store.isTelemetryCollectionEnabled.first())
     }
 
     @Test
@@ -662,201 +1025,6 @@ class AppStateStoreTest {
         assertEquals(AttachmentPickerPreference.ALWAYS_ASK, store.attachmentPickerPreference.first())
         assertEquals(SaveDirectorySelection.PICKER, store.saveDirectorySelection.first())
         assertEquals(ThreadGalleryThumbnailMode.Fit, store.threadGalleryThumbnailMode.first())
-    }
-
-    @Test
-    fun selfPostIdentifiersSurviveReopeningAfterMoreThanTwentyPosts() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val store = AppStateStore(storage)
-        val expected = (1..30).map { (1000 + it).toString() }
-        expected.forEach { store.addSelfPostIdentifier("123", it, "b") }
-        assertEquals(expected, store.selfPostIdentifiersByThread.first()["b::123"])
-        assertEquals(expected, AppStateStore(storage).selfPostIdentifiersByThread.first()["b::123"])
-        store.removeSelfPostIdentifiersForThread("123", "b")
-        assertEquals(emptyMap(), AppStateStore(storage).selfPostIdentifiersByThread.first())
-    }
-
-    @Test
-    fun selfPostIdentifierMutations_updateAndRollbackAsExpected() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val store = AppStateStore(storage)
-
-        store.addSelfPostIdentifier(threadId = "123", identifier = "ID:abc", boardId = "b")
-        assertEquals(
-            mapOf("b::123" to listOf("ID:abc")),
-            store.selfPostIdentifiersByThread.first()
-        )
-
-        storage.failSelfPostIdentifiersUpdate = true
-        assertFailsWith<IllegalStateException> {
-            store.addSelfPostIdentifier(threadId = "123", identifier = "ID:def", boardId = "b")
-        }
-        assertEquals(
-            mapOf("b::123" to listOf("ID:abc")),
-            store.selfPostIdentifiersByThread.first()
-        )
-
-        storage.failSelfPostIdentifiersUpdate = false
-        store.removeSelfPostIdentifiersForThread(threadId = "123", boardId = "b")
-        assertEquals(emptyMap(), store.selfPostIdentifiersByThread.first())
-
-        store.addSelfPostIdentifier(threadId = "123", identifier = "ID:xyz", boardId = "b")
-        store.clearSelfPostIdentifiers()
-        assertEquals(emptyMap(), store.selfPostIdentifiersByThread.first())
-        assertEquals(
-            emptyMap(),
-            json.decodeFromString(selfPostSerializer, storage.selfPostIdentifiersState.value ?: "{}")
-        )
-    }
-
-    @Test
-    fun historyMutations_preserveOrderAndApplyEntryUpdates() = runBlocking {
-        val store = AppStateStore(FakePlatformStateStorage())
-        val first = historyEntry("111")
-        val second = historyEntry("222")
-        store.setHistory(listOf(first, second))
-
-        store.upsertHistoryEntry(second.copy(title = "updated-222", replyCount = 22))
-        assertEquals(
-            listOf("111", "222"),
-            store.history.first().map { it.threadId }
-        )
-        assertEquals("updated-222", store.history.first()[1].title)
-        assertEquals(22, store.history.first()[1].replyCount)
-
-        val prepended = historyEntry("333")
-        store.prependOrReplaceHistoryEntry(prepended)
-        assertEquals(
-            listOf("333", "111", "222"),
-            store.history.first().map { it.threadId }
-        )
-
-        store.updateHistoryScrollPosition(
-            AppStateHistoryScrollUpdateRequest(
-                threadId = "222",
-                index = 7,
-                offset = 14,
-                boardId = "b",
-                title = "updated-222",
-                titleImageUrl = "thumb-222",
-                boardName = "board",
-                boardUrl = "https://may.2chan.net/b/futaba.php",
-                replyCount = 22
-            )
-        )
-        val updatedEntry = store.history.first().first { it.threadId == "222" }
-        assertEquals(7, updatedEntry.lastReadItemIndex)
-        assertEquals(14, updatedEntry.lastReadItemOffset)
-
-        // A later metadata/visit write is built from a stale history snapshot
-        // in the real thread loader. It must not replace the independent
-        // scroll position update.
-        store.upsertHistoryEntry(
-            updatedEntry.copy(
-                title = "metadata-refresh",
-                lastReadItemIndex = 0,
-                lastReadItemOffset = 0,
-                lastVisitedEpochMillis = updatedEntry.lastVisitedEpochMillis + 1_000L
-            )
-        )
-        val afterMetadataRefresh = store.history.first().first { it.threadId == "222" }
-        assertEquals("metadata-refresh", afterMetadataRefresh.title)
-        assertEquals(7, afterMetadataRefresh.lastReadItemIndex)
-        assertEquals(14, afterMetadataRefresh.lastReadItemOffset)
-
-        store.prependOrReplaceHistoryEntries(
-            listOf(
-                afterMetadataRefresh.copy(
-                    title = "batch-refresh",
-                    lastReadItemIndex = 0,
-                    lastReadItemOffset = 0
-                )
-            )
-        )
-        val afterBatchRefresh = store.history.first().first { it.threadId == "222" }
-        assertEquals("batch-refresh", afterBatchRefresh.title)
-        assertEquals(7, afterBatchRefresh.lastReadItemIndex)
-        assertEquals(14, afterBatchRefresh.lastReadItemOffset)
-
-        store.removeHistoryEntry(first)
-        assertEquals(
-            listOf("222", "333"),
-            store.history.first().map { it.threadId }
-        )
-    }
-
-    @Test
-    fun removingSeveralHistoryEntriesWritesOnceAndBlocksStaleUpdates() = runBlocking {
-        val store = AppStateStore(FakePlatformStateStorage())
-        val first = historyEntry("111")
-        val second = historyEntry("222")
-        val third = historyEntry("333")
-        store.setHistory(listOf(first, second, third))
-        store.removeHistoryEntries(listOf(first, third))
-        assertEquals(listOf("222"), store.history.first().map { it.threadId })
-        // 消した行は、遅れて届いた更新でも戻らない（1件の削除と同じ）。
-        store.upsertHistoryEntry(first.copy(title = "stale metadata"))
-        store.updateHistory { it + third.copy(title = "stale bridge") }
-        assertEquals(listOf("222"), store.history.first().map { it.threadId })
-        store.removeHistoryEntries(emptyList())
-        assertEquals(listOf("222"), store.history.first().map { it.threadId })
-    }
-
-    @Test
-    fun removingMoreHistoryEntriesThanTheTombstoneCapStillBlocksStaleUpdates() = runBlocking {
-        // 2026-10-14 監査A8：1,024件を超える一括削除では、削除の印が1,024件までしか残らず、遅れた更新で一部が戻った。
-        val store = AppStateStore(FakePlatformStateStorage())
-        val entries = (1..1_500).map { historyEntry("t$it") }
-        store.setHistory(entries + historyEntry("kept"))
-        store.removeHistoryEntries(entries)
-        assertEquals(listOf("kept"), store.history.first().map { it.threadId })
-        store.updateHistory { current -> current + entries }
-        assertEquals(listOf("kept"), store.history.first().map { it.threadId })
-        // その後に1件消しても、直前の一括削除の印は消えない。
-        store.removeHistoryEntry(historyEntry("kept"))
-        store.updateHistory { current -> current + entries }
-        assertEquals(emptyList(), store.history.first().map { it.threadId })
-    }
-
-    @Test
-    fun delayedMetadataAndScrollUpdatesDoNotRecreateDeletedHistory() = runBlocking {
-        val store = AppStateStore(FakePlatformStateStorage())
-        val entry = historyEntry("111")
-        store.setHistory(listOf(entry))
-        store.removeHistoryEntry(entry)
-
-        store.upsertHistoryEntry(entry.copy(title = "stale metadata"))
-        store.updateHistory { listOf(entry.copy(title = "stale bridge")) }
-        store.updateHistoryScrollPositionImmediately(
-            AppStateHistoryScrollUpdateRequest(
-                threadId = entry.threadId,
-                index = 10,
-                offset = 20,
-                boardId = entry.boardId,
-                title = entry.title,
-                titleImageUrl = entry.titleImageUrl,
-                boardName = entry.boardName,
-                boardUrl = entry.boardUrl,
-                replyCount = entry.replyCount,
-                forcePersist = true
-            )
-        )
-
-        assertEquals(emptyList(), store.history.first())
-
-        store.setHistory(listOf(entry))
-        store.clearHistory()
-        store.updateHistory { listOf(entry.copy(title = "stale clear bridge")) }
-        assertEquals(emptyList(), store.history.first())
-
-        // Explicit restore/import may preserve its archived visit timestamp;
-        // later bridge reconciliation must not filter an already-restored row.
-        store.setHistory(listOf(entry.copy(title = "explicit restore")))
-        store.updateHistory { current ->
-            current.map { restored -> restored.copy(title = "restored metadata") }
-        }
-        assertEquals(listOf("111"), store.history.first().map { it.threadId })
-        assertEquals("restored metadata", store.history.first().single().title)
     }
 
     @Test
@@ -993,61 +1161,6 @@ class AppStateStoreTest {
     }
 
     @Test
-    fun debouncedScrollPosition_isWrittenToDisk() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val fileSystem = InMemoryFileSystem()
-        val store = debouncedScrollStore(storage, fileSystem)
-        store.setHistory(listOf(historyEntry(threadId = "111")))
-        val scope = CoroutineScope(SupervisorJob())
-        try {
-            store.setScrollDebounceScope(scope)
-            store.updateHistoryScrollPosition(scrollRequest("111", index = 40))
-            scope.coroutineContext[Job]!!.children.toList().forEach { it.join() }
-        } finally {
-            scope.cancel()
-        }
-
-        // The debounced job used to cancel itself before its file write.
-        assertEquals(40, store.history.first().single().lastReadItemIndex)
-        assertEquals(40, reopenedHistory(storage, fileSystem).single().lastReadItemIndex)
-    }
-
-    @Test
-    fun debouncedScrollPosition_survivesForcedExitSaveAtTheSamePosition() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val fileSystem = InMemoryFileSystem()
-        val store = debouncedScrollStore(storage, fileSystem)
-        store.setHistory(listOf(historyEntry(threadId = "111")))
-        val scope = CoroutineScope(SupervisorJob())
-        try {
-            store.setScrollDebounceScope(scope)
-            store.updateHistoryScrollPosition(scrollRequest("111", index = 40))
-            scope.coroutineContext[Job]!!.children.toList().forEach { it.join() }
-        } finally {
-            scope.cancel()
-        }
-        store.updateHistoryScrollPositionImmediately(scrollRequest("111", index = 40, forcePersist = true))
-
-        assertEquals(40, reopenedHistory(storage, fileSystem).single().lastReadItemIndex)
-    }
-
-    @Test
-    fun nearbyScrollRightAfterAPersistedScrollIsThrottledLongAfterOpening() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val fileSystem = InMemoryFileSystem()
-        val store = debouncedScrollStore(storage, fileSystem)
-        // Opened long ago: the visit time must not be the throttle base once a
-        // scroll position has been written in this session.
-        store.setHistory(listOf(historyEntry(threadId = "111")))
-        store.updateHistoryScrollPositionImmediately(scrollRequest("111", index = 40))
-        store.updateHistoryScrollPositionImmediately(scrollRequest("111", index = 41))
-
-        val saved = store.history.first().single()
-        assertEquals(40, saved.lastReadItemIndex)
-        assertEquals(100L, saved.lastVisitedEpochMillis)
-    }
-
-    @Test
     fun exitSave_waitsForADebouncedWriteThatAlreadyStarted() = runBlocking {
         val storage = FakePlatformStateStorage()
         val fileSystem = GatedHistoryEntryFileSystem()
@@ -1077,100 +1190,6 @@ class AppStateStoreTest {
 
         assertEquals(40, reopenedHistory(storage, fileSystem).single().lastReadItemIndex)
     }
-
-    @Test
-    fun historyAtItsLimitDropsTheOldestEntryInsteadOfFailing() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val fileSystem = InMemoryFileSystem()
-        val store = AppStateStore(
-            storage = storage,
-            historyFileStore = AppStateHistoryFileStore(fileSystem, json, "AppStateStoreTest", maxEntries = 3),
-            json = json
-        )
-        store.setHistory((1..3).map { historyEntry("$it").copy(lastVisitedEpochMillis = 100L * it) })
-
-        store.prependOrReplaceHistoryEntry(historyEntry("4").copy(lastVisitedEpochMillis = 50L))
-
-        val expected = listOf("2", "3", "4")
-        assertEquals(expected, store.history.first().map { it.threadId }.sorted())
-        val reopened = AppStateStore(
-            storage = storage,
-            historyFileStore = AppStateHistoryFileStore(fileSystem, json, "AppStateStoreTest", maxEntries = 3),
-            json = json
-        )
-        assertEquals(expected, reopened.history.first().map { it.threadId }.sorted())
-    }
-
-    @Test
-    fun historyImportRestoresDeletionsMadeBeforeItStarted() = runBlocking {
-        val store = AppStateStore(FakePlatformStateStorage())
-        val a = historyEntry("a")
-        store.setHistory(listOf(a))
-        store.removeHistoryEntry(a)
-
-        val ticket = store.beginHistoryImport()
-        store.mergeImportedHistory(listOf(a), ticket)
-
-        assertEquals(listOf("a"), store.history.first().map { it.threadId })
-    }
-
-    @Test
-    fun historyImportDoesNotResurrectAnEntryDeletedWhileTheArchiveWasRead() = runBlocking {
-        val store = AppStateStore(FakePlatformStateStorage())
-        val a = historyEntry("a")
-        val b = historyEntry("b")
-        store.setHistory(listOf(a, b))
-
-        val ticket = store.beginHistoryImport()
-        // The user deletes B and scrolls A while the archive is being read.
-        store.removeHistoryEntry(b)
-        store.updateHistoryScrollPositionImmediately(scrollRequest("a", index = 25))
-        val merge = store.mergeImportedHistory(listOf(b, historyEntry("c")), ticket)
-
-        val history = store.history.first()
-        assertEquals(listOf("a", "c"), history.map { it.threadId }.sorted())
-        assertEquals(25, history.single { it.threadId == "a" }.lastReadItemIndex)
-        assertEquals(1, merge.skippedCount)
-    }
-
-    @Test
-    fun historyImportIsDroppedWhenHistoryWasClearedDuringIt() = runBlocking {
-        val store = AppStateStore(FakePlatformStateStorage())
-        store.setHistory(listOf(historyEntry("a")))
-
-        val ticket = store.beginHistoryImport()
-        store.clearHistory()
-        store.mergeImportedHistory(listOf(historyEntry("a"), historyEntry("b")), ticket)
-
-        assertEquals(emptyList(), store.history.first())
-    }
-
-    private fun debouncedScrollStore(storage: FakePlatformStateStorage, fileSystem: FileSystem) = AppStateStore(
-        storage = storage,
-        historyFileStore = AppStateHistoryFileStore(fileSystem, json, "AppStateStoreTest"),
-        json = json,
-        scrollDebounceDelayMillis = 10L
-    )
-
-    private suspend fun reopenedHistory(storage: FakePlatformStateStorage, fileSystem: FileSystem) = AppStateStore(
-        storage = storage,
-        historyFileStore = AppStateHistoryFileStore(fileSystem, json, "AppStateStoreTest"),
-        json = json
-    ).history.first()
-
-    private fun scrollRequest(threadId: String, index: Int, forcePersist: Boolean = false) =
-        AppStateHistoryScrollUpdateRequest(
-            threadId = threadId,
-            index = index,
-            offset = 0,
-            boardId = "b",
-            title = "title-$threadId",
-            titleImageUrl = "thumb-$threadId",
-            boardName = "board",
-            boardUrl = "https://may.2chan.net/b/futaba.php",
-            replyCount = 1,
-            forcePersist = forcePersist
-        )
 
     @Test
     fun seedPayload_toSeedBundles_splitsBoardsHistoryAndPreferences() {
@@ -1222,7 +1241,6 @@ internal class FakePlatformStateStorage : BaseInMemoryPlatformStateStorage() {
     var failThreadSummaryModeUpdate = false
     var failAiPostFilterUpdate = false
     var failAiCommandUpdate = false
-    var failTelemetryCollectionUpdate = false
     var failCatalogModeUpdate = false
     var failSelfPostIdentifiersUpdate = false
     var failPreferredFileManagerUpdate = false
@@ -1260,11 +1278,6 @@ internal class FakePlatformStateStorage : BaseInMemoryPlatformStateStorage() {
     override suspend fun updateAiCommandEnabled(enabled: Boolean) {
         if (failAiCommandUpdate) error("AI command write failed")
         super.updateAiCommandEnabled(enabled)
-    }
-
-    override suspend fun updateTelemetryCollectionEnabled(enabled: Boolean) {
-        if (failTelemetryCollectionUpdate) error("telemetry collection write failed")
-        super.updateTelemetryCollectionEnabled(enabled)
     }
 
     override suspend fun updateCatalogModeMapJson(value: String) {
@@ -1353,5 +1366,21 @@ private class CountingHistoryFileSystem(
             return Result.failure(IllegalStateException("backup write failed"))
         }
         return delegate.writeString(path, content)
+    }
+}
+
+/** Throws a non-"unavailable" failure from the next read once, as an SQLite error would. */
+private class FailingOnceHistoryStore(private val delegate: AppStateHistoryStore) : AppStateHistoryStore by delegate {
+    @Volatile var failNext = false
+
+    override suspend fun readHistorySnapshot(
+        clearLegacyHistoryJson: (suspend () -> Unit)?,
+        readLegacyHistoryJson: suspend () -> String?
+    ): List<ThreadHistoryEntry> {
+        if (failNext) {
+            failNext = false
+            throw IllegalStateException("database disk image is malformed")
+        }
+        return delegate.readHistorySnapshot(clearLegacyHistoryJson, readLegacyHistoryJson)
     }
 }

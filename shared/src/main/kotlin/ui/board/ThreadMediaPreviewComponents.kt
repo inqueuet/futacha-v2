@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,9 +46,19 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.media.prompt.GenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptInfoAction
@@ -99,26 +107,23 @@ internal fun ThreadMediaPreviewDialog(
     onNavigatePrevious: () -> Unit,
     onSave: (MediaPreviewEntry) -> Unit,
     onImageSearch: ((MediaPreviewEntry) -> Unit)? = null,
-    onShowPost: ((MediaPreviewEntry) -> Unit)? = null
+    onShowPost: ((MediaPreviewEntry) -> Unit)? = null,
+    onCopyImage: ((MediaPreviewEntry) -> Unit)? = null
 ) {
     val trackedDismiss = {
-        AnalyticsTracker.uiControl("media_preview", "画像・動画プレビューを閉じる")
         onDismiss()
     }
     val trackedNext = {
-        AnalyticsTracker.uiControl("media_preview", "次の添付を表示")
         onNavigateNext()
     }
     val trackedPrevious = {
-        AnalyticsTracker.uiControl("media_preview", "前の添付を表示")
         onNavigatePrevious()
     }
     // Remembered here, above the image and video dialogs, so turning to a video keeps a copy in progress and its notice
     // (re-audit M26: the image dialog left, and the copy stopped without a word).
-    val copyImage = com.valoser.futacha.shared.ui.image.rememberImageClipboardAction(
-        state.entry.url.takeIf { state.entry.mediaType == MediaType.Image },
-        LocalFutachaSharedFeatures.current?.httpClient
-    )
+    val copyImage: (() -> Unit)? = onCopyImage
+        ?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(state.entry.url) }
+        ?.let { copy -> { copy(state.entry) } }
     when (state.entry.mediaType) {
         MediaType.Image -> {
             val displayTitle by rememberMediaPreviewDisplayTitle(state.entry)
@@ -135,7 +140,9 @@ internal fun ThreadMediaPreviewDialog(
                 onImageSearch = onImageSearch?.let { search -> { search(state.entry) } },
                 isSaveEnabled = state.isSaveEnabled,
                 isSaveInProgress = state.isSaveInProgress,
-                copyImage = copyImage
+                copyImage = copyImage,
+                previousEntry = state.previousEntry,
+                nextEntry = state.nextEntry
             )
         }
 
@@ -149,7 +156,9 @@ internal fun ThreadMediaPreviewDialog(
             onSave = { onSave(state.entry) },
                 onShowPost = onShowPost?.let { show -> { show(state.entry) } },
             isSaveEnabled = state.isSaveEnabled,
-            isSaveInProgress = state.isSaveInProgress
+            isSaveInProgress = state.isSaveInProgress,
+            previousEntry = state.previousEntry,
+            nextEntry = state.nextEntry
         )
     }
 }
@@ -173,13 +182,18 @@ internal fun ThreadMediaPreviewDialogFrame(
     onDismiss: () -> Unit,
     onNavigateNext: () -> Unit,
     onNavigatePrevious: () -> Unit,
+    modifier: Modifier = Modifier,
     isSwipeNavigationEnabled: Boolean = true,
     isTapNavigationEnabled: Boolean = true,
     isEdgeTapNavigationEnabled: Boolean = true,
     isNavigationOverlayVisible: Boolean = true,
     navigationOverlayPadding: PaddingValues = PaddingValues(horizontal = 8.dp),
     swipeNavigationPadding: PaddingValues = PaddingValues(),
-    containerModifier: Modifier = Modifier,
+    /** False when there is only one attachment: a swipe springs back instead of turning the page. */
+    canNavigate: Boolean = true,
+    /** What slides in from the left/right while the page follows the finger (as in としあき(仮)'s viewer). */
+    previousPreview: (@Composable () -> Unit)? = null,
+    nextPreview: (@Composable () -> Unit)? = null,
     content: @Composable BoxScope.(IntSize) -> Unit
 ) {
     val windowSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
@@ -204,10 +218,16 @@ internal fun ThreadMediaPreviewDialogFrame(
     val swipeBottomPaddingPx = remember(density, swipeNavigationPadding) {
         with(density) { swipeNavigationPadding.calculateBottomPadding().toPx() }
     }
+    val touchSlopPx = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
+    val pager = remember { ThreadMediaPreviewPageTurner() }
+    pager.scope = rememberCoroutineScope()
+    pager.width = previewSize.width.toFloat()
+    pager.onNext = onNavigateNext
+    pager.onPrevious = onNavigatePrevious
+    val navigationEnabled = canNavigate && (isSwipeNavigationEnabled || isTapNavigationEnabled)
 
     FutachaAppLockAwareWindow { Dialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("media_preview", "画像・動画プレビューを閉じる")
             onDismiss()
         },
         properties = DialogProperties(
@@ -222,7 +242,15 @@ internal fun ThreadMediaPreviewDialogFrame(
                 .privacyWindowFilter()
                 .background(Color.Black)
                 .onSizeChanged { previewSize = it }
-                .pointerInput(navigationKey, isSwipeNavigationEnabled, swipeNavigationPadding, swipeDownToClose) {
+                .semantics {
+                    if (navigationEnabled) {
+                        customActions = listOf(
+                            CustomAccessibilityAction("前の添付へ移動") { pager.turn(-1); true },
+                            CustomAccessibilityAction("次の添付へ移動") { pager.turn(1); true }
+                        )
+                    }
+                }
+                .pointerInput(navigationKey, isSwipeNavigationEnabled, swipeNavigationPadding, swipeDownToClose, canNavigate) {
                     if (!isSwipeNavigationEnabled) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(
@@ -244,6 +272,8 @@ internal fun ThreadMediaPreviewDialogFrame(
                         var totalDx = 0f
                         var totalDy = 0f
                         var cancelled = false
+                        var following = false
+                        var locked = false
 
                         while (true) {
                             val event = awaitPointerEvent(
@@ -265,26 +295,60 @@ internal fun ThreadMediaPreviewDialogFrame(
                             val delta = change.positionChange()
                             totalDx += delta.x
                             totalDy += delta.y
+                            if (!locked && (abs(totalDx) > touchSlopPx || abs(totalDy) > touchSlopPx)) {
+                                locked = true
+                                // The page follows the finger only for a horizontal drag.
+                                following = canNavigate && abs(totalDx) > abs(totalDy)
+                                if (following) pager.grab()
+                            }
+                            if (following) pager.follow(totalDx)
                         }
-                        if (cancelled) return@awaitEachGesture
+                        if (cancelled) {
+                            if (following) pager.settle(0)
+                            return@awaitEachGesture
+                        }
                         when (resolveSwipeNavigationAction(totalDx, totalDy, swipeThresholdPx, swipeDownToClose)) {
-                            SwipeNavigationAction.Close -> onDismiss()
-                            SwipeNavigationAction.Next -> onNavigateNext()
-                            SwipeNavigationAction.Previous -> onNavigatePrevious()
-                            SwipeNavigationAction.None -> Unit
+                            SwipeNavigationAction.Close -> { pager.settle(0); onDismiss() }
+                            SwipeNavigationAction.Next -> if (canNavigate) pager.turn(1) else pager.settle(0)
+                            SwipeNavigationAction.Previous -> if (canNavigate) pager.turn(-1) else pager.settle(0)
+                            SwipeNavigationAction.None -> pager.settle(0)
                         }
                     }
                 }
-                .then(containerModifier)
+                .then(modifier)
         ) {
-            content(previewSize)
-            if (isNavigationOverlayVisible && isTapNavigationEnabled) {
+            val offset = pager.offset
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("futacha-media-preview-page")
+                    .graphicsLayer { translationX = pager.offset }
+            ) {
+                content(previewSize)
+            }
+            if (offset != 0f) {
+                previousPreview?.let { preview ->
+                    Box(
+                        Modifier.fillMaxSize().clipToBounds()
+                            .testTag("futacha-media-preview-previous-page")
+                            .graphicsLayer { translationX = pager.offset - previewSize.width }
+                            .background(Color.Black)
+                    ) { preview() }
+                }
+                nextPreview?.let { preview ->
+                    Box(
+                        Modifier.fillMaxSize().clipToBounds()
+                            .testTag("futacha-media-preview-next-page")
+                            .graphicsLayer { translationX = pager.offset + previewSize.width }
+                            .background(Color.Black)
+                    ) { preview() }
+                }
+            }
+            if (isNavigationOverlayVisible && isTapNavigationEnabled && isEdgeTapNavigationEnabled && canNavigate) {
                 ThreadMediaPreviewNavigationOverlay(
                     navigationKey = navigationKey,
-                    onNavigateNext = onNavigateNext,
-                    onNavigatePrevious = onNavigatePrevious,
-                    isTapNavigationEnabled = isTapNavigationEnabled,
-                    isEdgeTapNavigationEnabled = isEdgeTapNavigationEnabled,
+                    onNavigateNext = { pager.turn(1) },
+                    onNavigatePrevious = { pager.turn(-1) },
                     paddingValues = navigationOverlayPadding
                 )
             }
@@ -292,15 +356,75 @@ internal fun ThreadMediaPreviewDialogFrame(
     } }
 }
 
+/**
+ * Drives the horizontal page offset of the ふたちゃ viewer: the page follows the finger, then slides out while the
+ * neighbour slides in, and only then is the index changed (so one Dialog hosts every page and no two windows animate).
+ */
+@androidx.compose.runtime.Stable
+internal class ThreadMediaPreviewPageTurner {
+    var offset by mutableFloatStateOf(0f)
+        private set
+    var scope: kotlinx.coroutines.CoroutineScope? = null
+    var width: Float = 0f
+    var onNext: () -> Unit = {}
+    var onPrevious: () -> Unit = {}
+    private var job: kotlinx.coroutines.Job? = null
+    private var turning = false
+
+    fun grab() {
+        if (turning) return
+        job?.cancel()
+    }
+
+    fun follow(dx: Float) {
+        if (turning) return
+        offset = if (width > 0f) dx.coerceIn(-width, width) else dx
+    }
+
+    fun settle(target: Int) {
+        if (turning) return
+        job?.cancel()
+        val start = offset
+        if (start == 0f) return
+        job = scope?.launch {
+            androidx.compose.animation.core.animate(start, 0f, animationSpec = tween(180)) { value, _ -> offset = value }
+        } ?: run { offset = 0f; null }
+    }
+
+    /** [direction] 1 = next, -1 = previous. */
+    fun turn(direction: Int) {
+        if (turning) return
+        job?.cancel()
+        val launchScope = scope
+        if (launchScope == null || width <= 0f) {
+            offset = 0f
+            if (direction > 0) onNext() else onPrevious()
+            return
+        }
+        turning = true
+        val start = offset
+        val target = -direction * width
+        job = launchScope.launch {
+            try {
+                androidx.compose.animation.core.animate(start, target, animationSpec = tween(220)) { value, _ -> offset = value }
+            } finally {
+                // Change the page and recentre in the same frame: the neighbour that slid in becomes the page.
+                if (direction > 0) onNext() else onPrevious()
+                offset = 0f
+                turning = false
+            }
+        }
+    }
+}
+
 @Composable
 private fun BoxScope.ThreadMediaPreviewNavigationOverlay(
     navigationKey: String,
     onNavigateNext: () -> Unit,
     onNavigatePrevious: () -> Unit,
-    isTapNavigationEnabled: Boolean,
-    isEdgeTapNavigationEnabled: Boolean,
     paddingValues: PaddingValues
 ) {
+    // Invisible edge tap zones (the arrows were removed at the user's request; TalkBack uses the custom actions).
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -308,23 +432,9 @@ private fun BoxScope.ThreadMediaPreviewNavigationOverlay(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ThreadMediaPreviewNavigationZone(
-            navigationKey = "$navigationKey-prev",
-            onNavigate = onNavigatePrevious,
-            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = "前の添付へ移動",
-            isTapNavigationEnabled = isTapNavigationEnabled,
-            isEdgeTapNavigationEnabled = isEdgeTapNavigationEnabled
-        )
+        ThreadMediaPreviewNavigationZone("$navigationKey-prev", onNavigatePrevious, "futacha-media-preview-edge-previous")
         Spacer(modifier = Modifier.weight(1f))
-        ThreadMediaPreviewNavigationZone(
-            navigationKey = "$navigationKey-next",
-            onNavigate = onNavigateNext,
-            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-            contentDescription = "次の添付へ移動",
-            isTapNavigationEnabled = isTapNavigationEnabled,
-            isEdgeTapNavigationEnabled = isEdgeTapNavigationEnabled
-        )
+        ThreadMediaPreviewNavigationZone("$navigationKey-next", onNavigateNext, "futacha-media-preview-edge-next")
     }
 }
 
@@ -332,34 +442,32 @@ private fun BoxScope.ThreadMediaPreviewNavigationOverlay(
 private fun ThreadMediaPreviewNavigationZone(
     navigationKey: String,
     onNavigate: () -> Unit,
-    imageVector: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    isTapNavigationEnabled: Boolean,
-    isEdgeTapNavigationEnabled: Boolean
+    tag: String
 ) {
     Box(
         modifier = Modifier
             .width(72.dp)
-            .then(if (isEdgeTapNavigationEnabled) Modifier.fillMaxHeight()
-                .pointerInput(navigationKey, isTapNavigationEnabled) {
-                    if (!isTapNavigationEnabled) return@pointerInput
-                    detectTapGestures(onTap = { onNavigate() })
-                } else Modifier),
-        contentAlignment = Alignment.Center
-    ) {
-        IconButton(
-            onClick = onNavigate,
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.Black.copy(alpha = 0.28f),
-                contentColor = Color.White
-            )
-        ) {
-            Icon(
-                imageVector = imageVector,
-                contentDescription = contentDescription
-            )
-        }
-    }
+            .fillMaxHeight()
+            .testTag(tag)
+            .pointerInput(navigationKey) {
+                detectTapGestures(onTap = { onNavigate() })
+            }
+    )
+}
+
+/** The neighbour shown sliding in during a swipe: its thumbnail (or the image itself), fitted on black. */
+@Composable
+internal fun ThreadMediaNeighborPreview(entry: MediaPreviewEntry) {
+    val url = entry.previewUrl?.takeIf { it.isNotBlank() }
+        ?: entry.url.takeIf { entry.mediaType == MediaType.Image }
+        ?: return
+    coil3.compose.AsyncImage(
+        model = url,
+        contentDescription = null,
+        imageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader.current,
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+        modifier = Modifier.fillMaxSize()
+    )
 }
 
 @Composable

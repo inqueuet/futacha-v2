@@ -36,7 +36,7 @@ import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 import com.valoser.futacha.shared.ui.compat.compatMediaIdentity
 import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
 import com.valoser.futacha.shared.ui.compat.resolveCompatPostPreviewUrl
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 
 private val GalleryBackground = Color(0xFF000000)
 private val GalleryBar = Color(0xFF111111)
@@ -57,7 +57,7 @@ internal fun FutaberGalleryScreen(
     /** The shared viewer settings' (portrait, landscape) column counts (an extension); null keeps the original's 3. */
     sharedColumns: Pair<Int, Int>? = null
 ) {
-    PlatformBackHandler(onBack = onClose)
+    BackHandler(onBack = onClose)
     val keys = androidx.compose.runtime.remember(mediaPosts) { compatUniqueMediaKeys(mediaPosts) }
     Column(Modifier.fillMaxSize().background(GalleryBackground).testTag("futaber-gallery")) {
         Row(

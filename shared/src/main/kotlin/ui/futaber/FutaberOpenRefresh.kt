@@ -17,7 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -152,7 +152,7 @@ internal fun futaberTutorialRepository(threadDelayMillis: Long = futaberTestThre
 @Composable
 internal fun FutaberCatalogOpeningLayer(opener: FutaberCatalogOpener?) {
     if (opener == null || !opener.isLoading) return
-    PlatformBackHandler(iosEdgeGestureEnabled = false) { opener.cancel() }
+    BackHandler { opener.cancel() }
     FutaberHud()
 }
 
@@ -204,6 +204,7 @@ internal class FutaberEndPull(private val thresholdPx: Float) {
  * (Android) or bounces (iOS) as before. The finger's movement counts only while the list is at its end (iOS's bounce
  * takes the scroll's left-over itself, so the nested scroll's left-over is not a measure there); a fling never counts.
  */
+@Suppress("ModifierFactoryExtensionFunction") // Remembers gesture state; a Modifier.Node rewrite is a Phase 12 candidate.
 @Composable
 internal fun rememberFutaberEndPull(listState: LazyListState, enabled: Boolean, onRefresh: () -> Unit): Modifier {
     if (!enabled) return Modifier

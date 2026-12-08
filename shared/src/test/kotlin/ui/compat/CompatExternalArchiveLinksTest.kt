@@ -1,15 +1,9 @@
 package com.valoser.futacha.shared.ui.compat
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.headersOf
-import io.ktor.http.parseQueryString
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.web.parseQueryString
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -19,29 +13,25 @@ class CompatExternalArchiveLinksTest {
     @Test
     fun existingTsumanneEntryIsOpenedWithoutPostingDuplicate() = runBlocking {
         val requests = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requests += "${request.method.value} ${request.url.encodedPath}"
-                    assertEquals("https://tsumanne.net/my/", request.headers[HttpHeaders.Referrer])
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requests += "${request.method} ${request.encodedPath}"
+                    assertEquals("https://tsumanne.net/my/", request.header("Referer"))
                     assertEquals(
                         "https://may.2chan.net/b/res/123.htm",
-                        request.url.parameters["w"]
+                        request.queryParameter("w")
                     )
-                    assertEquals("URL", request.url.parameters["sbmt"])
-                    assertEquals("json", request.url.parameters["format"])
+                    assertEquals("URL", request.queryParameter("sbmt"))
+                    assertEquals("json", request.queryParameter("format"))
                     respond(
                         "{\"success\":true,\"logs\":[{\"path\":\"data/2026/08/09/123/\"}]}",
-                        HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentType, "application/json")
+                        200,
+                        mapOf("Content-Type" to "application/json")
                     )
-                }
-            }
         }
 
         try {
             val result = registerCompatTsumanne(
-                client,
+                client.http,
                 "https://may.2chan.net/b/res/123.htm",
                 "タイトル"
             )
@@ -55,36 +45,33 @@ class CompatExternalArchiveLinksTest {
     @Test
     fun unregisteredTsumanneEntryUsesReferenceFormAndReturnsBoard() = runBlocking {
         val requests = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requests += "${request.method.value} ${request.url.encodedPath}"
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requests += "${request.method} ${request.encodedPath}"
+                    when (request.encodedPath) {
                         "/si/indexes.php" -> respond(
                             "{\"success\":true,\"logs\":[]}",
-                            HttpStatusCode.OK,
-                            headersOf(HttpHeaders.ContentType, "application/json")
+                            200,
+                            mapOf("Content-Type" to "application/json")
                         )
                         "/si/input.php" -> {
-                            assertEquals(HttpMethod.Post, request.method)
-                            assertEquals("https://tsumanne.net/si/", request.headers[HttpHeaders.Referrer])
-                            val body = request.body as? OutgoingContent.ByteArrayContent
-                                ?: error("expected form body, got ${request.body::class}")
-                            val form: Parameters = parseQueryString(body.bytes().decodeToString())
+                            assertEquals("POST", request.method)
+                            assertEquals("https://tsumanne.net/si/", request.header("Referer"))
+                            check(request.header("Content-Type").orEmpty().startsWith("application/x-www-form-urlencoded")) {
+                                "expected form body, got ${request.header("Content-Type")}"
+                            }
+                            val form: Parameters = parseQueryString(request.bodyText)
                             assertEquals("https://img.2chan.net/b/res/456.htm", form["url"])
                             assertEquals("タイトル", form["category"])
                             assertEquals("追加", form["sbmt"])
-                            respond("registered", HttpStatusCode.OK, headersOf())
+                            respond("registered", 200, emptyMap())
                         }
                         else -> error("unexpected URL: ${request.url}")
                     }
-                }
-            }
         }
 
         try {
             val result = registerCompatTsumanne(
-                client,
+                client.http,
                 "https://img.2chan.net/b/res/456.htm",
                 "タイトル\n本文"
             )
@@ -101,18 +88,14 @@ class CompatExternalArchiveLinksTest {
     @Test
     fun tsumanneRejectsUnsupportedBoardsBeforeNetworkAccess() = runBlocking {
         var requested = false
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler {
+        val client = FakeHttp(HttpStack.OkHttp) {
                     requested = true
                     error("network must not be used")
-                }
-            }
         }
 
         try {
             val result = registerCompatTsumanne(
-                client,
+                client.http,
                 "https://dec.2chan.net/1/res/789.htm",
                 "タイトル"
             )

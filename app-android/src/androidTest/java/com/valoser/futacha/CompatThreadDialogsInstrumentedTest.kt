@@ -130,7 +130,7 @@ class CompatThreadDialogsInstrumentedTest {
         rule.onAllNodesWithTag("compat-quote-popup").assertCountEquals(0)
 
         // レス抽出 is a default toolbar command, so the other menu omits it.
-        rule.onNodeWithContentDescription("レス抽出").performClick()
+        rule.onNodeWithContentDescription("レス抽出").performScrollTo().performClick()
         rule.onNodeWithText("画像レス").performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithTag("compat-extraction-popup").fetchSemanticsNodes(false).isNotEmpty()
@@ -142,7 +142,7 @@ class CompatThreadDialogsInstrumentedTest {
 
     @Test fun largeExtractionBuildsOnlyVisibleRowsAndScrollsToTheLast() {
         showThread(extraImagePosts = 300)
-        rule.onNodeWithContentDescription("レス抽出").performClick()
+        rule.onNodeWithContentDescription("レス抽出").performScrollTo().performClick()
         rule.onNodeWithText("画像レス").performClick()
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag("compat-extraction-popup-list").fetchSemanticsNodes(false).isNotEmpty()

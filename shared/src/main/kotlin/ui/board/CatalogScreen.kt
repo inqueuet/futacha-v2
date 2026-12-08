@@ -57,10 +57,10 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -70,6 +70,18 @@ import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.time.ExperimentalTime
 
+/**
+ * What one initial catalog load was for. [repository] is the screen's real repository: the shared-board wrapper in
+ * front of it is created again each time the catalog comes back on screen, so keying on it reloaded at every return
+ * from a thread (audit2 S06-01).
+ */
+internal fun catalogInitialLoadKey(
+    boardUrl: String?,
+    catalogMode: Any?,
+    repository: BoardRepository,
+    navigationStay: Any?
+): List<Any?> = listOf(boardUrl, catalogMode, repository, navigationStay)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalTime::class, FlowPreview::class)
 @Composable
 fun CatalogScreen(
@@ -77,10 +89,10 @@ fun CatalogScreen(
     screenContract: ScreenContract,
     onBack: () -> Unit,
     onThreadSelected: (CatalogItem) -> Unit,
+    modifier: Modifier = Modifier,
     dependencies: CatalogScreenDependencies = CatalogScreenDependencies(),
     aiCommand: FutachaAiCommand? = null,
-    onAiCommandConsumed: (FutachaAiCommand) -> Unit = {},
-    modifier: Modifier = Modifier
+    onAiCommandConsumed: (FutachaAiCommand) -> Unit = {}
 ) {
     CatalogScreenContent(
         args = buildCatalogScreenContentArgsFromContract(
@@ -103,6 +115,7 @@ fun CatalogScreen(
     history: List<ThreadHistoryEntry>,
     onBack: () -> Unit,
     onThreadSelected: (CatalogItem) -> Unit,
+    modifier: Modifier = Modifier,
     historyCallbacks: ScreenHistoryCallbacks = ScreenHistoryCallbacks(),
     onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit = historyCallbacks.onHistoryEntrySelected,
     onHistoryEntryDismissed: (ThreadHistoryEntry) -> Unit = historyCallbacks.onHistoryEntryDismissed,
@@ -119,8 +132,7 @@ fun CatalogScreen(
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = dependencies.fileSystem,
     aiCommand: FutachaAiCommand? = null,
     onAiCommandConsumed: (FutachaAiCommand) -> Unit = {},
-    modifier: Modifier = Modifier,
-    httpClient: HttpClient? = dependencies.httpClient
+    httpClient: FutachaHttp? = dependencies.httpClient
 ) {
     CatalogScreen(
         board = board,
@@ -224,6 +236,7 @@ private fun CatalogScreenContent(
     var overlayState by searchOverlayStateRefs.overlayState
     var createThreadDraft by draftDisplayStateRefs.createThreadDraft
     var createThreadImage by draftDisplayStateRefs.createThreadImage
+    var createThreadPendingImage by draftDisplayStateRefs.createThreadPendingImage
     var isCreateThreadSubmitting by remember(board?.id) { mutableStateOf(false) }
     com.valoser.futacha.shared.ui.ReportPostingInFlight(isCreateThreadSubmitting)
     // Leaving the catalog while a thread is being created cancels the request.
@@ -247,6 +260,11 @@ private fun CatalogScreenContent(
     val boardWatchWordsForEditing = persistentBindings.boardWatchWordsOverride ?: persistentBindings.watchWords
     val lastUsedDeleteKey = persistentBindings.lastUsedDeleteKey
     val updateLastUsedDeleteKey = persistentBindings.updateLastUsedDeleteKey
+    // A スレ立て dialog opened before the saved delete key was read gets it as soon as it arrives.
+    LaunchedEffect(lastUsedDeleteKey, overlayState.showCreateThreadDialog) {
+        lateCreateThreadDeleteKeyAutofill(overlayState.showCreateThreadDialog, createThreadDraft.password, lastUsedDeleteKey)
+            ?.let { createThreadDraft = updateCreateThreadDraftPassword(createThreadDraft, it) }
+    }
     val archiveSearchJson = runtimeHandles.archiveSearchJson
     var pastSearchRuntimeState by searchOverlayStateRefs.pastSearchRuntimeState
     var hasSyncedCatalogMode by remember(board?.id) { mutableStateOf(false) }
@@ -388,7 +406,7 @@ private fun CatalogScreenContent(
                         viewedFirstSkipNext[0] = false
                         viewedFirstThreadId = null
                     } else if (viewedFirstEnabled) {
-                        viewedFirstThreadId = latestFeedbackHistory[0].filter { it.boardId == board?.id }
+                        viewedFirstThreadId = latestFeedbackHistory[0].filter { it.boardId == board.id }
                             .maxByOrNull { it.lastVisitedEpochMillis }?.threadId
                         viewedFirstModeName = catalogMode.name
                     }
@@ -401,10 +419,12 @@ private fun CatalogScreenContent(
             activeRepository = activeRepository,
             currentCreateThreadDraft = { createThreadDraft },
             currentCreateThreadImage = { createThreadImage },
+            currentCreateThreadPendingImage = { createThreadPendingImage },
             currentIsCreateThreadSubmitting = { isCreateThreadSubmitting },
             setIsCreateThreadSubmitting = { isCreateThreadSubmitting = it },
             setCreateThreadDraft = { createThreadDraft = it },
             setCreateThreadImage = { createThreadImage = it },
+            setCreateThreadPendingImage = { createThreadPendingImage = it },
             setShowCreateThreadDialog = { isVisible ->
                 overlayState = setCatalogCreateThreadDialogVisible(overlayState, isVisible)
             },
@@ -608,19 +628,32 @@ private fun CatalogScreenContent(
             lifecycleBindings.onDispose()
         }
     }
-    PlatformBackHandler(enabled = lifecycleBindings.backAction == CatalogBackAction.CloseDrawer) {
+    BackHandler(enabled = lifecycleBindings.backAction == CatalogBackAction.CloseDrawer) {
         lifecycleBindings.onCloseDrawerBack()
     }
-    PlatformBackHandler(enabled = lifecycleBindings.backAction == CatalogBackAction.ExitSearch) {
+    BackHandler(enabled = lifecycleBindings.backAction == CatalogBackAction.ExitSearch) {
         lifecycleBindings.onExitSearchBack()
     }
-    PlatformBackHandler(enabled = lifecycleBindings.backAction == CatalogBackAction.NavigateBack) {
+    BackHandler(enabled = lifecycleBindings.backAction == CatalogBackAction.NavigateBack) {
         lifecycleBindings.onNavigateBack()
     }
 
+    val navigationStay = LocalFutachaNavigationStay.current
+    val catalogRuntime = rememberCatalogRuntimeViewModel(resolveCatalogScreenSaveableKey(board?.id, board?.url))
+    androidx.compose.runtime.DisposableEffect(catalogRuntime) {
+        onDispose { catalogRuntime.releaseScreen() }
+    }
     if (hasSyncedCatalogMode) {
-        // Re-run when the real repository replaces Android's startup placeholder.
-        LaunchedEffect(board?.url, catalogMode, activeRepository) {
+        // Re-run when the real repository replaces Android's startup placeholder. Back from a thread the catalog's
+        // entry still holds the finished load for the same board and mode, so it shows as it was (11-5).
+        // Keyed on the real repository, not the shared-board wrapper: the wrapper is created again whenever the catalog
+        // comes back on screen (it has no equals), so the finished load never matched and every return reloaded (audit2
+        // S06-01).
+        val loadRepository = screenSetupHandles.activeRepository
+        LaunchedEffect(board?.url, catalogMode, loadRepository) {
+            val loadKey = catalogInitialLoadKey(board?.url, catalogMode, loadRepository, navigationStay)
+            if (catalogRuntime.hasFinishedLoadFor(loadKey)) return@LaunchedEffect
+            catalogRuntime.startedLoadFor(loadKey)
             lifecycleBindings.onInitialLoad()
         }
     }
@@ -664,6 +697,8 @@ private fun CatalogScreenContent(
             setCreateThreadDraft = { createThreadDraft = it },
             createThreadImage = createThreadImage,
             setCreateThreadImage = { createThreadImage = it },
+            createThreadPendingImage = createThreadPendingImage,
+            setCreateThreadPendingImage = { createThreadPendingImage = it },
             isCreateThreadSubmitting = isCreateThreadSubmitting,
             setCreateThreadDialogVisible = { isVisible ->
                 overlayState = setCatalogCreateThreadDialogVisible(overlayState, isVisible)
@@ -700,8 +735,8 @@ private fun CatalogScreenContent(
         } }, onRefresh = performRefresh, onOpenHistoryThread = onHistoryEntrySelected, readHistory = history,
         viewedFirstThreadId = viewedFirstThreadId.takeIf { viewedFirstModeName == catalogMode.name },
         ngFilteringEnabled = scaffoldBindings.catalogNgFilteringEnabled,
-        createThreadDraft = futachaCreateThreadDraftFormBinding({ createThreadDraft }, { createThreadImage },
-            { createThreadDraft = it }, { createThreadImage = it }, { overlayState.showCreateThreadDialog },
+        createThreadDraft = futachaCreateThreadDraftFormBinding({ createThreadDraft }, { createThreadImage }, { createThreadPendingImage },
+            { createThreadDraft = it }, { createThreadImage = it }, { createThreadPendingImage = it }, { overlayState.showCreateThreadDialog },
             // Sending starts once the first posting notice (if any) was accepted: until then the stored draft stays
             // (re-audit L32: it went when the send was pressed, and was lost if the app ended after "同意しない").
             isSubmitting = { isCreateThreadSubmitting && postingNoticeShown })

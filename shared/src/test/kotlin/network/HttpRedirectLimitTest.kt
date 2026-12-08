@@ -1,60 +1,58 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.plugins.SendCountExceedException
-import io.ktor.client.request.forms.submitForm
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.FutabaHopInterceptor
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.HttpMethod
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** Engine-independent check of the redirect cap every platform client installs (also runs on iOS Native). */
+/** Engine-independent check of the redirect cap every platform client installs (the OkHttp hop interceptor). */
 class HttpRedirectLimitTest {
-    private val methods = mutableListOf<HttpMethod>()
+    private val stack = HttpStack.OkHttp
+    private val methods = java.util.Collections.synchronizedList(mutableListOf<HttpMethod>())
 
-    private fun loopingClient(okAfter: Int = Int.MAX_VALUE) =
-        HttpClient(MockEngine(MockEngineConfig().apply {
-            addHandler { request ->
-                methods += request.method
-                if (methods.size > okAfter) respond("ok", HttpStatusCode.OK)
-                else respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/loop"))
-            }
-        })) {
-            // Same redirect and read retry setup as the platform factories.
-            installPostRedirectFollowingAndReadRetry { delayMillis { 1L } }
+    /** The hop interceptor (redirects and read retries of the platform factories). */
+    private fun client(handler: suspend FakeHttpScope.(FakeRequest) -> FakeResponse): FakeHttp = FakeHttp(stack, okHttp = {
+        addInterceptor(FutabaHopInterceptor(null, retryDelayMillis = { 1L }))
+    }) { methods += HttpMethod.parse(it.method); handler(it) }
+
+    private class Answer(val status: Int, val text: String)
+
+    /** Ktor's submitForm: a urlencoded POST. */
+    private suspend fun FakeHttp.submitForm(url: String, vararg fields: Pair<String, String>): Answer =
+        http.execute(HttpRequestSpec(HttpMethodName.POST, url, body = HttpBodySpec.Form(fields.toList()))) {
+            Answer(it.status, it.body.readUtf8())
         }
+
+    private suspend fun FakeHttp.getText(url: String): String = http.get(url) { it.body.readUtf8() }
+
+    private fun loopingClient(okAfter: Int = Int.MAX_VALUE) = client {
+        if (methods.size > okAfter) respond("ok") else respond("", 302, mapOf("Location" to "/loop"))
+    }
 
     /** POST answered 302; the redirected GET answers 500 for the first [failingGets] GETs. */
-    private fun postRedirectingToFailingGetClient(failingGets: Int) =
-        HttpClient(MockEngine(MockEngineConfig().apply {
-            addHandler { request ->
-                methods += request.method
-                when {
-                    request.method == HttpMethod.Post ->
-                        respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/b/res/1.htm"))
-                    methods.count { it == HttpMethod.Get } <= failingGets ->
-                        respond("busy", HttpStatusCode.InternalServerError)
-                    else -> respond("ok", HttpStatusCode.OK)
-                }
-            }
-        })) {
-            installPostRedirectFollowingAndReadRetry { delayMillis { 1L } }
+    private fun postRedirectingToFailingGetClient(failingGets: Int) = client { request ->
+        when {
+            request.method == "POST" -> respond("", 302, mapOf("Location" to "/b/res/1.htm"))
+            methods.count { it == HttpMethod.Get } <= failingGets -> respond("busy", 500)
+            else -> respond("ok")
         }
+    }
 
     @Test fun getRedirectLoopFailsAfterTheSendLimit() = runBlocking {
         val client = loopingClient()
         try {
-            assertFailsWith<SendCountExceedException> { client.get("https://may.2chan.net/loop") }
+            assertTooManySends(stack) { client.getText("https://may.2chan.net/loop") }
             assertEquals(MAX_SENDS_PER_CALL, methods.size)
             assertEquals(20, MAX_SENDS_PER_CALL)
         } finally { client.close() }
@@ -63,8 +61,8 @@ class HttpRedirectLimitTest {
     @Test fun postFollowedAsGetIntoALoopAlsoStopsAtTheSendLimit() = runBlocking {
         val client = loopingClient()
         try {
-            assertFailsWith<SendCountExceedException> {
-                client.submitForm("https://may.2chan.net/b/futaba.php", Parameters.build { append("com", "x") })
+            assertTooManySends(stack) {
+                client.submitForm("https://may.2chan.net/b/futaba.php", "com" to "x")
             }
             assertEquals(MAX_SENDS_PER_CALL, methods.size)
             assertEquals(listOf(HttpMethod.Post), methods.filter { it == HttpMethod.Post })
@@ -74,7 +72,7 @@ class HttpRedirectLimitTest {
     @Test fun postFollowedAsGetThroughAFurtherRedirectNeverResendsThePost() = runBlocking {
         val client = loopingClient(okAfter = 3)
         try {
-            assertEquals("ok", client.submitForm("https://may.2chan.net/b/futaba.php", Parameters.build { append("com", "x") }).bodyAsText())
+            assertEquals("ok", client.submitForm("https://may.2chan.net/b/futaba.php", "com" to "x").text)
             assertEquals(listOf(HttpMethod.Post, HttpMethod.Get, HttpMethod.Get, HttpMethod.Get), methods)
         } finally { client.close() }
     }
@@ -84,8 +82,8 @@ class HttpRedirectLimitTest {
     @Test fun postWhoseRedirectedGetKeepsAnswering5xxIsSentExactlyOnce() = runBlocking {
         val client = postRedirectingToFailingGetClient(failingGets = Int.MAX_VALUE)
         try {
-            val response = client.submitForm("https://may.2chan.net/b/futaba.php", Parameters.build { append("com", "x") })
-            assertEquals(HttpStatusCode.InternalServerError, response.status)
+            val response = client.submitForm("https://may.2chan.net/b/futaba.php", "com" to "x")
+            assertEquals(500, response.status)
             assertEquals(1, methods.count { it == HttpMethod.Post })
             assertEquals(listOf(HttpMethod.Post, HttpMethod.Get, HttpMethod.Get, HttpMethod.Get), methods)
         } finally { client.close() }
@@ -94,8 +92,8 @@ class HttpRedirectLimitTest {
     @Test fun postWhoseRedirectedGetRecoversAfterA5xxRetriesOnlyTheGet() = runBlocking {
         val client = postRedirectingToFailingGetClient(failingGets = 1)
         try {
-            val response = client.submitForm("https://may.2chan.net/b/futaba.php", Parameters.build { append("com", "x") })
-            assertEquals("ok", response.bodyAsText())
+            val response = client.submitForm("https://may.2chan.net/b/futaba.php", "com" to "x")
+            assertEquals("ok", response.text)
             assertEquals(listOf(HttpMethod.Post, HttpMethod.Get, HttpMethod.Get), methods)
         } finally { client.close() }
     }
@@ -103,7 +101,7 @@ class HttpRedirectLimitTest {
     @Test fun getAnswering5xxIsStillRetried() = runBlocking {
         val client = postRedirectingToFailingGetClient(failingGets = 2)
         try {
-            assertEquals("ok", client.get("https://may.2chan.net/b/res/1.htm").bodyAsText())
+            assertEquals("ok", client.getText("https://may.2chan.net/b/res/1.htm"))
             assertEquals(listOf(HttpMethod.Get, HttpMethod.Get, HttpMethod.Get), methods)
         } finally { client.close() }
     }
@@ -111,7 +109,7 @@ class HttpRedirectLimitTest {
     @Test fun ordinaryRedirectChainsBelowTheLimitStillSucceed() = runBlocking {
         val client = loopingClient(okAfter = MAX_SENDS_PER_CALL - 1)
         try {
-            assertEquals("ok", client.get("https://may.2chan.net/loop").bodyAsText())
+            assertEquals("ok", client.getText("https://may.2chan.net/loop"))
             assertEquals(MAX_SENDS_PER_CALL, methods.size)
         } finally { client.close() }
     }

@@ -12,7 +12,7 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 
@@ -65,7 +65,7 @@ internal data class ThreadScreenAsyncBindingsInputs(
     val offlineLookupContext: OfflineThreadLookupContext,
     val offlineSources: List<OfflineThreadSource>,
     val currentThreadUrlOverride: () -> String?,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val autoSaveRepository: SavedThreadRepository?,
     val manualSaveRepository: SavedThreadRepository?,
@@ -350,7 +350,7 @@ internal fun buildThreadScreenAsyncBindingsBundle(
     offlineLookupContext: OfflineThreadLookupContext,
     offlineSources: List<OfflineThreadSource>,
     currentThreadUrlOverride: () -> String?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     autoSaveRepository: SavedThreadRepository?,
     manualSaveRepository: SavedThreadRepository?,
@@ -467,14 +467,13 @@ internal fun rememberThreadScreenAsyncBindingsBundle(
     archiveSearchJson: Json,
     offlineLookupContext: OfflineThreadLookupContext,
     offlineSources: List<OfflineThreadSource>,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     autoSaveRepository: SavedThreadRepository?,
     manualSaveRepository: SavedThreadRepository?,
     compatibilityStore: CompatibilityStore? = null,
     asyncRuntimeBindingsBundle: ThreadScreenAsyncRuntimeBindingsBundle,
-    preferencesState: ScreenPreferencesState,
-    isAndroidPlatform: Boolean
+    preferencesState: ScreenPreferencesState
 ): ThreadScreenAsyncBindingsBundle {
     val latestHistory = rememberUpdatedState(history)
     val flatSave = rememberUpdatedState(
@@ -529,11 +528,9 @@ internal fun rememberThreadScreenAsyncBindingsBundle(
                 manualSaveLocation = preferencesState.manualSaveLocation,
                 resolvedManualSaveDirectory = preferencesState.resolvedManualSaveDirectory,
                 requiresManualLocationSelection = requiresThreadManualSaveLocationSelection(
-                    isAndroidPlatform,
                     preferencesState.manualSaveLocation
                 ),
                 shouldRequireManualSaveDirectoryChange = shouldRequireAndroidManualSaveDirectoryChange(
-                    isAndroidPlatform = isAndroidPlatform,
                     manualSaveLocation = preferencesState.manualSaveLocation,
                     manualSaveDirectory = preferencesState.manualSaveDirectory
                 ),

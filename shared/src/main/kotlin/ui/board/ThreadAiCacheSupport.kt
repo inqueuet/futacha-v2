@@ -62,7 +62,7 @@ private fun <K, T> trimAiCache(cache: LinkedHashMap<K, T>, maxEntries: Int) {
     while (cache.size > maxEntries) {
         val iterator = cache.entries.iterator()
         if (!iterator.hasNext()) break
-        iterator.next()
+        val _ = iterator.next()
         iterator.remove()
     }
 }

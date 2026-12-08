@@ -10,7 +10,6 @@ import com.valoser.futacha.shared.watch.WatchBoard
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -19,7 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Pins which message forms the released watch accepts on the snapshot path (Phase 5, P5-0). */
+/** Since Phase 9 (9-1) the snapshot comes only as a DataItem; a snapshot message is ignored. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class WatchDataLayerListenerRobolectricTest {
@@ -55,19 +54,33 @@ class WatchDataLayerListenerRobolectricTest {
         context.getSharedPreferences("futacha_watch_snapshot", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    /**
+     * Gemini 12-07 whole-code audit: the listener returned before the snapshot was written, and a process frozen just
+     * after lost the write and the ACK. The save it now waits for has finished when it returns.
+     */
     @Test
-    fun aRawJsonMessageFromAnOlderPhoneIsSaved() {
+    fun theSaveTheListenerWaitsForHasWrittenTheSnapshotWhenItReturns() {
         val s = snapshot(System.currentTimeMillis() - 1_000L)
-        service.onMessageReceived(message(WATCH_SNAPSHOT_PATH, json.encodeToString(WatchSnapshot.serializer(), s).encodeToByteArray()))
-        assertEquals(s, stored())
+        val acknowledged = kotlinx.coroutines.runBlocking { WatchSnapshotStore.saveEncoded(context, json.encodeToString(WatchSnapshot.serializer(), s)) }
+        org.junit.Assert.assertTrue(acknowledged)
+        org.junit.Assert.assertEquals("written before the call returned", s.generatedAtMillis, WatchSnapshotStore.observe().value?.generatedAtMillis)
+        val listener = java.io.File("src/main/java/com/valoser/futacha/wear/sync/WatchDataLayerListenerService.kt").readText()
+        org.junit.Assert.assertFalse("the listener does not hand the save to a background scope", "EncodedAsync(" in listener)
     }
 
     @Test
-    fun aDataMapMessageIsSaved() {
+    fun aRawJsonMessageFromAnOlderPhoneIsNotSaved() {
+        val s = snapshot(System.currentTimeMillis() - 1_000L)
+        service.onMessageReceived(message(WATCH_SNAPSHOT_PATH, json.encodeToString(WatchSnapshot.serializer(), s).encodeToByteArray()))
+        assertNull(stored())
+    }
+
+    @Test
+    fun aDataMapMessageIsNotSaved() {
         val s = snapshot(System.currentTimeMillis() - 1_000L)
         val map = DataMap().apply { putString(WATCH_SNAPSHOT_KEY, json.encodeToString(WatchSnapshot.serializer(), s)) }
         service.onMessageReceived(message(WATCH_SNAPSHOT_PATH, map.toByteArray()))
-        assertEquals(s, stored())
+        assertNull(stored())
     }
 
     @Test

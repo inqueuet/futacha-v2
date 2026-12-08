@@ -101,6 +101,28 @@ class FutaberParityB23InstrumentedTest {
 
     private fun absent(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
 
+    /**
+     * 12-4: the reopened post screen focuses the comment and the rising keyboard moves the buttons; a click sent while
+     * it moved missed (クリア did nothing in 1 of 20 alone on emulator-5580, the click within half a second of the
+     * keyboard's show). Wait until the system shows the keyboard and [tag] has stayed in place for 300 ms (as 0c19128).
+     */
+    private fun waitForTheKeyboardToSettle(tag: String) {
+        val device = androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        )
+        rule.waitUntil(10_000) {
+            device.executeShellCommand("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
+        }
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = 0L
+        rule.waitUntil(10_000) {
+            val bounds = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+            val now = android.os.SystemClock.uptimeMillis()
+            if (bounds != last) { last = bounds; since = now }
+            now - since >= 300
+        }
+    }
+
     private fun preference(key: String): String? = runBlocking { app.compatibilityStore.loadPreference(key) }
 
     private fun turnOn(vararg extensionKeys: String) = runBlocking {
@@ -256,6 +278,7 @@ class FutaberParityB23InstrumentedTest {
             assertTrue(runBlocking { fs.exists(locator) })
 
             // Clearing removes the text, the attachment, the draft and the file.
+            waitForTheKeyboardToSettle("futaber-post-clear")
             rule.onNodeWithTag("futaber-post-clear").performClick()
             rule.waitUntil(15_000) { preference("compat.futaber.drafts")?.contains("attachmentLocator") != true }
             rule.waitUntil(10_000) { !runBlocking { fs.exists(locator) } }

@@ -1,6 +1,11 @@
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import android.os.Build
+import android.view.WindowManager
 import androidx.lifecycle.lifecycleScope
 import android.content.Intent
 import android.graphics.Color
@@ -55,6 +60,14 @@ internal fun isInsidePrivateAppStorage(canonicalPath: String, privateRoots: Coll
     }
 }
 
+/**
+ * The provider part of a content URI's authority. `content://0@<authority>/...` names a user before the authority,
+ * and the resolver opens the same provider for the app's own user, so the user part must be dropped before asking
+ * whose provider it is (L128; MainActivity applies the same rule to shared attachments).
+ */
+internal fun contentProviderAuthority(rawAuthority: String?): String? =
+    rawAuthority?.substringAfterLast('@')?.takeIf { it.isNotEmpty() }
+
 internal enum class SavedHtmlNavigation { LOAD_IN_VIEW, OPEN_EXTERNALLY, BLOCK }
 
 /**
@@ -79,13 +92,19 @@ internal fun savedHtmlNavigation(
 }
 
 /** Opens an exported/saved thread HTML file without enabling script or remote resources. */
+@dagger.hilt.android.AndroidEntryPoint
 class SavedHtmlViewerActivity : ComponentActivity() {
+    // Taken lazily (10-11): read only to follow the app-lock setting, after the first frame's protection.
+    @javax.inject.Inject
+    internal lateinit var appStateStoreProvider: dagger.Lazy<com.valoser.futacha.shared.state.AppStateStore>
+
     private lateinit var webView: WebView
     private var sourceUri: Uri? = null
     private var webViewDestroyed = false
     private var renderProcessGoneCount = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         renderProcessGoneCount = savedInstanceState?.getInt(STATE_RENDER_PROCESS_GONE_COUNT) ?: 0
         val uri = intent?.data
@@ -117,14 +136,13 @@ class SavedHtmlViewerActivity : ComponentActivity() {
                         isSameDocumentProvider = target.authority == sourceUri?.authority
                     )
                     if (navigation == SavedHtmlNavigation.LOAD_IN_VIEW) {
-                        lifecycleScope.launch {
-                            val allowed = withContext(Dispatchers.IO) { !isPrivateAppUri(target) }
-                            if (allowed && !webViewDestroyed && !isFinishing && !isDestroyed) webView.loadUrl(target.toString())
-                        }
+                        // Read and sanitize the page like the first document; loadUrl would skip the size limit
+                        // and the sanitizer.
+                        loadSavedHtml(target, finishOnFailure = false)
                         return true
                     }
                     if (navigation == SavedHtmlNavigation.OPEN_EXTERNALLY) {
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, target)) }
+                        val _ = runCatching { startActivity(Intent(Intent.ACTION_VIEW, target)) }
                     }
                     return true
                 }
@@ -154,15 +172,30 @@ class SavedHtmlViewerActivity : ComponentActivity() {
             }
         }
         setContentView(webView)
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        protectSnapshotsWhileAppLockIsSet()
+        loadSavedHtml(uri, finishOnFailure = true)
+    }
+
+    private fun loadSavedHtml(uri: Uri, finishOnFailure: Boolean) {
         lifecycleScope.launch {
             val sanitizedHtml = withContext(Dispatchers.IO) {
-                if (isPrivateAppUri(uri)) null else readSavedHtmlDocument(uri)?.let(::sanitizeSavedHtmlDocument)
+                val isHtml = finishOnFailure || isSupportedSavedHtmlDocument(
+                    runCatching { contentResolver.getType(uri) }.getOrNull(),
+                    uri.path
+                )
+                if (!isHtml || isPrivateAppUri(uri)) null else readSavedHtmlDocument(uri)?.let(::sanitizeSavedHtmlDocument)
             }
             if (webViewDestroyed || isFinishing || isDestroyed) return@launch
             if (sanitizedHtml == null) {
-                finish()
+                if (finishOnFailure) finish()
                 return@launch
             }
+            sourceUri = uri
             webView.loadDataWithBaseURL(
                 savedHtmlDocumentBaseUrl(uri),
                 sanitizedHtml,
@@ -170,6 +203,31 @@ class SavedHtmlViewerActivity : ComponentActivity() {
                 "UTF-8",
                 null
             )
+        }
+    }
+
+    /**
+     * MainActivity keeps the app out of the recent-apps snapshot while an app lock is set; a saved thread opened
+     * here is the app's window too. The lock screen itself is not shown: the document is an exported file that any
+     * file manager can already read.
+     */
+    private fun protectSnapshotsWhileAppLockIsSet() {
+        val store = runCatching { appStateStoreProvider.get() }.getOrNull()
+        applySnapshotProtection(true) // Until the setting is read.
+        if (store == null) return
+        lifecycleScope.launch {
+            runCatching { store.appLockPasswordHash.collect { applySnapshotProtection(it != null) } }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; applySnapshotProtection(true) }
+        }
+    }
+
+    private fun applySnapshotProtection(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            setRecentsScreenshotEnabled(!enabled)
+        } else if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
@@ -200,9 +258,7 @@ class SavedHtmlViewerActivity : ComponentActivity() {
         val roots = buildList {
             add(applicationInfo.dataDir)
             add(filesDir.parentFile?.path)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                add(applicationInfo.deviceProtectedDataDir)
-            }
+            add(applicationInfo.deviceProtectedDataDir)
         }.filterNotNull().flatMap { root ->
             listOfNotNull(root, runCatching { java.io.File(root).canonicalPath }.getOrNull())
         }
@@ -211,7 +267,10 @@ class SavedHtmlViewerActivity : ComponentActivity() {
 
     private fun isPrivateAppUri(uri: Uri): Boolean {
         if (uri.scheme == "file") return isPrivateAppFileUri(uri)
-        if (uri.scheme != "content" || uri.authority != "$packageName.fileprovider") return false
+        if (uri.scheme != "content") return false
+        val authority = contentProviderAuthority(uri.authority) ?: return true
+        val owner = runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+        if (owner != packageName) return false
         // The provider exposes internal files/cache as well as external saves.
         // Resolve the descriptor so aliases and links obey the same rule as file://.
         return runCatching {

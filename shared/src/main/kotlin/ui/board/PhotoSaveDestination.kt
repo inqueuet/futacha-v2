@@ -8,14 +8,14 @@ import com.valoser.futacha.shared.util.*
 import com.valoser.futacha.shared.service.SingleMediaSaveService
 import com.valoser.futacha.shared.service.SavedMediaType
 import com.valoser.futacha.shared.model.SaveLocation
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.*
 import kotlin.uuid.Uuid
 
 /** A shared destination choice for both modes; Files remains the normal Android action. */
 @Composable
 internal fun rememberPhotoSaveDestination(
-    httpClient: HttpClient?, fileSystem: FileSystem?,
+    httpClient: FutachaHttp?, fileSystem: FileSystem?,
     /** Where the save runs; a longer-lived scope keeps it (and its result) when the screen closes. */
     saveScope: CoroutineScope? = null,
     onMessage: (String) -> Unit
@@ -53,7 +53,7 @@ internal fun rememberPhotoSaveDestination(
 }
 
 internal suspend fun saveMediaToPhotos(
-    url: String, client: HttpClient, fs: FileSystem,
+    url: String, client: FutachaHttp, fs: FileSystem,
     requestPermission: suspend () -> Unit = ::requestPhotoLibraryAddPermission,
     saveFile: suspend (String, Boolean) -> Unit = ::saveFileToPhotoLibrary
 ) {
@@ -65,7 +65,7 @@ internal suspend fun saveMediaToPhotos(
             outputFileNameOverride = if (com.valoser.futacha.shared.ui.image.isTutorialImageUrl(url)) "tutorial.png" else null
         ).getOrThrow()
         val path = fs.resolveSavedFile(SaveLocation.Path(temporaryDirectory), saved.relativePath).getOrThrow()
-        // Photos reads the file asynchronously. Keep it until the completion callback, even if the screen closes.
+        // The gallery copy (MediaStore insert) reads the file; finish it even if the screen closes, then delete it.
         withContext(NonCancellable) { saveFile(path, saved.mediaType == SavedMediaType.VIDEO) }
     } finally {
         withContext(NonCancellable + AppDispatchers.io) { fs.deleteRecursively(temporaryDirectory) }

@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
@@ -13,16 +15,13 @@ import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.*
 import org.junit.Assert.*
 
 /**
  * 更新の失敗（2026-11-08に原作で確かめた）：原作は本文と題名を消して「！」だけを出し、更新し直すと戻る。
- * 「更新に失敗しても本文を残す」（従来の動き）では本文を残して理由を知らせる。通信は手元の模擬だけ。
+ * 通信は手元の模擬だけ。
  */
 class FtutterRefreshFailureInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -44,7 +43,7 @@ class FtutterRefreshFailureInstrumentedTest {
         }
     }
     private lateinit var loader: ImageLoader
-    private val client = HttpClient(MockEngine { respond("") })
+    private val client = FakeHttp(HttpStack.OkHttp) { respond("") }
     private fun post(id: String) = Post(id, author = null, subject = null, timestamp = "", messageHtml = "fail-body-$id", imageUrl = null, thumbnailUrl = null)
     @Before fun prepare() { loader = ImageLoader.Builder(rule.activity).build() }
     @After fun cleanup() {
@@ -55,7 +54,7 @@ class FtutterRefreshFailureInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
-                    FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client,
+                    FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client?.http,
                         preferences, parseFtutterDesign(preferences), entry, emptySet(), null,
                         { _, _ -> }, {}, {}, {}, { _, _, _, _ -> }, {}, {}, {}, { notices += it })
                 }
@@ -84,15 +83,6 @@ class FtutterRefreshFailureInstrumentedTest {
         rule.onAllNodesWithTag("ftutter-thread-failed").assertCountEquals(0)
         rule.onAllNodesWithTag("ftutter-thread-title-failed").assertCountEquals(0)
     }
-    @Test fun theLegacySwitchKeepsThePostsAndTellsTheReason() {
-        start(mapOf(FTUTTER_LEGACY_KEEP_ON_FAILURE_KEY to "true"))
-        val before = fetches
-        failure = NetworkException("offline fixture", statusCode = null)
-        refreshAndWait(before + 1)
-        rule.waitUntil(5_000) { notices.isNotEmpty() }
-        rule.onNodeWithText("fail-body-100").assertExists()
-        rule.onAllNodesWithTag("ftutter-thread-failed").assertCountEquals(0)
-    }
     @Test fun aFallenThreadStillKeepsItsPosts() {
         start(emptyMap())
         val before = fetches
@@ -107,7 +97,7 @@ class FtutterRefreshFailureInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
-                    FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client,
+                    FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client?.http,
                         emptyMap(), parseFtutterDesign(emptyMap()), entry, emptySet(), null,
                         { _, _ -> }, {}, {}, {}, { _, _, _, _ -> }, {}, {}, {}, { notices += it })
                 }
@@ -122,7 +112,7 @@ class FtutterRefreshFailureInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
-                    FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client,
+                    FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client?.http,
                         preferences, parseFtutterDesign(preferences), entry, emptySet(), null,
                         { _, _ -> }, {}, {}, {}, { _, _, _, _ -> }, {}, {}, {}, { notices += it })
                 }
@@ -134,21 +124,17 @@ class FtutterRefreshFailureInstrumentedTest {
         failure = NetworkException("gone fixture", statusCode = 404)
         openNeverLoaded(emptyMap())
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("ftutter-thread-fallen").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNode(hasText("スレッドは落ちています") and hasAnyAncestor(hasTestTag("ftutter-end-band"))).assertIsDisplayed()
+        // The quiet archive look-up runs first; once it misses, the band says so (exact text), as 05e02d5.
+        rule.waitUntil(15_000) { archiveAsks >= 1 }
+        val band = hasText("スレッドは落ちています（過去ログは見つかりませんでした）") and hasAnyAncestor(hasTestTag("ftutter-end-band"))
+        rule.waitUntil(10_000) { rule.onAllNodes(band).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(band).assertIsDisplayed()
         rule.onNodeWithTag("ftutter-kokomade").assertIsDisplayed()
         rule.onAllNodesWithTag("ftutter-thread-error").assertCountEquals(0)
         rule.onAllNodesWithTag("ftutter-archive").assertCountEquals(0)
         rule.onAllNodesWithText("再読み込み").assertCountEquals(0)
         rule.waitForIdle()
         assertTrue("原作は知らせを出さない: $notices", notices.isEmpty())
-    }
-    @Test fun theLegacyFallenSwitchKeepsTheTextAndTheButtons() {
-        failure = NetworkException("gone fixture", statusCode = 404)
-        openNeverLoaded(mapOf(FTUTTER_LEGACY_FALLEN_KEY to "true"))
-        rule.waitUntil(10_000) { rule.onAllNodesWithTag("ftutter-thread-error").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("再読み込み").assertIsDisplayed()
-        rule.onAllNodesWithTag("ftutter-thread-fallen").assertCountEquals(0)
-        rule.waitUntil(5_000) { notices.contains("スレッドは落ちています") }
     }
     /** User request 2026-11-12: like the other modes, a fallen thread fetches its archive by itself (the original needs the button). */
     @Test fun aFallenThreadFetchesItsArchiveWithoutTheButton() {

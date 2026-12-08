@@ -64,6 +64,33 @@ class CompatibilityCatalogNgManagementTest {
         assertFalse(hasCompatCatalogManagementDuplicate(rules, "different"))
     }
 
+    @Test
+    fun deleteAllRemovesOnlyTheListedRulesOfThisBoard() {
+        // audit2 S17B-01: 「全て削除」 for board-a removed board-b's rules of the same kind too.
+        val rules = listOf(
+            rule("ignore-a", CompatNgKind.CATALOG_IGNORE, "board-a", "a", 1),
+            rule("word-all", CompatNgKind.CATALOG_WORD, "*", "all", 2),
+            rule("ignore-b", CompatNgKind.CATALOG_IGNORE, "board-b", "b", 3),
+            rule("word-b", CompatNgKind.CATALOG_WORD, "board-b", "bb", 4),
+            rule("extract-a", CompatNgKind.CATALOG_EXTRACT, "board-a", "watch", 5)
+        )
+        val listed = compatCatalogManagementRules(rules, "board-a", CompatNgKind.CATALOG_IGNORE)
+
+        assertEquals(
+            setOf("ignore-a", "word-all"),
+            compatCatalogBulkDeleteIds(listed, "board-a", CompatNgKind.CATALOG_IGNORE).toSet()
+        )
+        // A stale list that somehow holds another board's or another kind's rule still leaves it alone.
+        assertEquals(
+            listOf("ignore-a"),
+            compatCatalogBulkDeleteIds(
+                listOf(rules[0], rules[2], rules[4]),
+                "board-a",
+                CompatNgKind.CATALOG_IGNORE
+            )
+        )
+    }
+
     private fun rule(
         id: String,
         kind: CompatNgKind,

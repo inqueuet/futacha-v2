@@ -82,13 +82,16 @@ class VideoMetadataPreservationTest {
         val uuid = box("uuid", hex("d8fec3d61b0e483c92975828877ec481") + manifest)
         val xmp = box("uuid", hex("be7acfcb97a942e89c71999491e3afac") + "source claim".encodeToByteArray())
         val source = PreservedVideoMetadata.fromScan(scan(minimal() + uuid))
-        assertContentEquals(manifest, Base64.decode(source.sourceC2pa.single()))
-        val preserved = record.copy(sourceC2pa = source.sourceC2pa)
+        // F-7 / S-4 (owner 2026-12-06): a source's manifest is no longer kept (it can hold the place and the device).
+        assertTrue(source.sourceC2pa.isEmpty())
+        // An export written before F-7 still carries one in its record: it is shown as a limitation, and dropped when
+        // that export is edited again.
+        val preserved = record.copy(sourceC2pa = listOf(Base64.encode(manifest)))
         val file = File(box("ftyp", "isom0000".encodeToByteArray()) + uuid + xmp +
             box("moov", uuid + box("trak", box("udta", byteArrayOf()) + xmp) + box("free", byteArrayOf())))
         file.append(preserved)
         val result = scan(file.bytes)
-        assertEquals(preserved, PreservedVideoMetadata.fromScan(result))
+        assertEquals(preserved.copy(sourceC2pa = emptyList()), PreservedVideoMetadata.fromScan(result))
         assertTrue(result.sourceC2pa.isEmpty(), "No active signature may claim authenticity of edited pixels")
         assertFalse(result.fields.any { it.key == "com.adobe.xmp" })
         assertContains(result.generation().limitations, MetadataLimitation.C2PA)

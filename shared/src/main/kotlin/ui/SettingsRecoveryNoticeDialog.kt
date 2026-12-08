@@ -4,7 +4,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import com.valoser.futacha.shared.state.SettingsRecoveryNotices
 
@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.state.SettingsRecoveryNotices
  */
 @Composable
 internal fun SettingsRecoveryNoticeDialog() {
-    val notice by SettingsRecoveryNotices.notice.collectAsState()
+    val notice by SettingsRecoveryNotices.notice.collectAsStateWithLifecycle()
     val current = notice ?: return
     FutachaAppLockAwareWindow {
         AlertDialog(

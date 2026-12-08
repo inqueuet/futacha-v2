@@ -16,13 +16,22 @@ import kotlin.coroutines.cancellation.CancellationException
 
 class AndroidModeSwitchCoordinator(
     private val profileStore: AndroidExperienceProfileStore,
-    private val aliasReconciler: AndroidLauncherAliasReconciler
+    private val aliasReconciler: AndroidLauncherAliasReconciler,
+    // A failure here rolls back as one at the alias step does. Since H-09 a switch from the screen never reaches the
+    // alias step, so the instrumented test of the rollback (ModeSwitchFailureAppLockInstrumentedTest) fails here.
+    private val afterProfilePersisted: suspend () -> Unit = {},
 ) {
     private val mutex = Mutex()
 
+    /**
+     * [reconcileAliases] false (Gemini 12-07 H-09): the launcher aliases are left as they are. A switch made from the
+     * visible MainActivity relies on its held icon change (AppIconManager, applied once the app is hidden): changing an
+     * alias here closed the task or sent the relaunch through the application, which API 35+ blocks from the background.
+     */
     suspend fun switchTo(
         target: ExperienceProfile,
         preferredFutachaIcon: AppIconVariant,
+        reconcileAliases: Boolean = true,
         quiesceOldProfile: suspend () -> Unit = {}
     ): Result<Long> = try {
         Result.success(mutex.withLock {
@@ -31,7 +40,7 @@ class AndroidModeSwitchCoordinator(
             // Always finish that generation before deciding whether the new request is a no-op.
             // A failure here rolled nothing back, so it is reported as such (M4-1).
             if (withContext(Dispatchers.IO) { profileStore.readJournal() } != null) {
-                recoverInterruptedModeSwitch { recoverIncompleteSwitchLocked() }
+                recoverInterruptedModeSwitch { recoverIncompleteSwitchLocked(reconcileAliases) }
             }
             val current = withContext(Dispatchers.IO) { profileStore.readActiveProfile() }
             if (current == target) {
@@ -53,9 +62,12 @@ class AndroidModeSwitchCoordinator(
                 journal = withContext(Dispatchers.IO) {
                     profileStore.persistRequestedProfileWithCommitBarrier(journal)
                 }
-                withContext(Dispatchers.IO) {
-                    aliasReconciler.reconcile(target, profileStore.readPreferredFutachaIcon())
+                if (reconcileAliases) {
+                    withContext(Dispatchers.IO) {
+                        aliasReconciler.reconcile(target, profileStore.readPreferredFutachaIcon())
+                    }
                 }
+                afterProfilePersisted()
                 journal = withContext(Dispatchers.IO) {
                     profileStore.advanceSwitch(journal, ModeSwitchPhase.LAUNCHER_ALIAS_UPDATED)
                 }
@@ -66,7 +78,7 @@ class AndroidModeSwitchCoordinator(
             } catch (failure: Throwable) {
                 // Includes cancellation: an abandoned journal blocks every commit
                 // gate for the rest of the process.
-                rollBackFailedSwitchLocked(current, failure)
+                rollBackFailedSwitchLocked(current, failure, reconcileAliases)
                 throw failure
             }
         })
@@ -86,11 +98,12 @@ class AndroidModeSwitchCoordinator(
         Result.failure(error)
     }
 
-    private suspend fun rollBackFailedSwitchLocked(origin: ExperienceProfile, failure: Throwable) {
+    // Gemini 12-07 r2 R2-M08: a switch that left the aliases (H-09) leaves them in its rollback and recovery too.
+    private suspend fun rollBackFailedSwitchLocked(origin: ExperienceProfile, failure: Throwable, reconcileAliases: Boolean = true) {
         try {
             withContext(NonCancellable + Dispatchers.IO) {
                 rollBackFailedModeSwitch(rollbackStore, origin) {
-                    aliasReconciler.reconcile(origin, profileStore.readPreferredFutachaIcon())
+                    if (reconcileAliases) aliasReconciler.reconcile(origin, profileStore.readPreferredFutachaIcon())
                 }
             }
         } catch (rollbackFailure: Throwable) {
@@ -111,7 +124,7 @@ class AndroidModeSwitchCoordinator(
         override suspend fun clearJournal(journal: ModeSwitchJournal) = profileStore.completeSwitch(journal)
     }
 
-    private suspend fun recoverIncompleteSwitchLocked(): ExperienceProfile {
+    private suspend fun recoverIncompleteSwitchLocked(reconcileAliases: Boolean = true): ExperienceProfile {
         var journal = withContext(Dispatchers.IO) { profileStore.readJournal() }
         if (journal == null) {
             // A completed switch already selected the launcher alias. Do not
@@ -126,8 +139,10 @@ class AndroidModeSwitchCoordinator(
                 profileStore.persistRequestedProfileWithCommitBarrier(journal)
             }
         }
-        withContext(Dispatchers.IO) {
-            aliasReconciler.reconcile(target, profileStore.readPreferredFutachaIcon())
+        if (reconcileAliases) {
+            withContext(Dispatchers.IO) {
+                aliasReconciler.reconcile(target, profileStore.readPreferredFutachaIcon())
+            }
         }
         withContext(Dispatchers.IO) {
             profileStore.completeSwitch(requireNotNull(journal).copy(phase = ModeSwitchPhase.ROOT_REBUILT))

@@ -66,6 +66,15 @@ class MainActivitySharedDraftInstrumentedTest {
         runBlocking {
             app.compatibilityStore.ensureInitialized()
             passwordHash = app.appStateStore.appLockPasswordHash.first()
+            // 12-4: on a freshly cleared install the screen's own seed (a LaunchedEffect) has not run yet, and the
+            // Compose rule holds the clock, so read the boards only after the app's own defaults are in. seedIfEmpty
+            // writes nothing when boards already exist, so registrations are still never rewritten.
+            app.appStateStore.seedIfEmpty(
+                com.valoser.futacha.shared.state.AppStateSeedDefaults(
+                    boards = com.valoser.futacha.shared.ui.board.mockBoardSummaries,
+                    history = com.valoser.futacha.shared.ui.board.mockThreadHistory
+                )
+            )
             tutorial = requireNotNull(app.appStateStore.boards.first().firstOrNull { it.url.contains("example.com/t/") }) {
                 "The owned AVD needs the bundled local tutorial board; this test never rewrites board registrations"
             }
@@ -151,13 +160,49 @@ class MainActivitySharedDraftInstrumentedTest {
     private fun requestDiscardConfirmation() {
         // Cancelling the first confirmation can restore editor focus and reopen the IME.
         // Back must reach the dialog rather than merely hiding that keyboard.
-        Espresso.closeSoftKeyboard()
-        rule.waitForIdle()
-        Espresso.pressBack()
-        rule.waitUntil(10_000) {
-            rule.onAllNodesWithText("添付ファイルを破棄して閉じますか？").fetchSemanticsNodes().isNotEmpty()
+        // 12-4: real Back keys to the focused window, as a person's. Espresso's closeSoftKeyboard and pressBack pick
+        // a root first: right after the confirmation closed, the post dialog's window (TYPE_APPLICATION) had the
+        // focus in WM and input but had not yet told the app, so Espresso picked the activity window and waited 10 s
+        // for focus that it never gets (5 of 30 alone on emulator-5580; the focus dump showed the dialog focused).
+        // The keyboard can also come back just after the check (x86_64, 12-4), so the Back meant for the dialog only
+        // hid it: look again before each Back, at most three, and stop as soon as the confirmation is there.
+        val device = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+        val confirmation = { rule.onAllNodesWithText("添付ファイルを破棄して閉じますか？").fetchSemanticsNodes().isNotEmpty() }
+        repeat(3) {
+            if (confirmation()) return@repeat
+            if (imeShown()) {
+                device.pressBack()
+                awaitPlatform("The first Back only hides the restored keyboard") { !imeShown() }
+            }
+            rule.waitForIdle()
+            if (confirmation()) return@repeat
+            device.pressBack()
+            val _ = runCatching { rule.waitUntil(3_000) { confirmation() } }
         }
+        rule.waitUntil(10_000) { confirmation() }
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertIsDisplayed()
+    }
+    /** The system's own answer (the dialog's window holds the keyboard, not the activity's). */
+    private fun imeShown() = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
+        .executeShellCommand("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
+    /**
+     * 12-4: on return from the share the system restores the dialog's keyboard and then hides it again (~0.5 s), and
+     * the button moves with it. A tap sent meanwhile missed it (2 of 20 alone on emulator-5580). Wait until the
+     * keyboard state has held for 500 ms and the button for 300 ms, whichever state the keyboard ends in.
+     */
+    private fun waitForTheLayoutToSettle(text: String) {
+        var shown: Boolean? = null
+        var shownSince = 0L
+        var bounds: androidx.compose.ui.geometry.Rect? = null
+        var boundsSince = 0L
+        rule.waitUntil(10_000) {
+            val now = SystemClock.uptimeMillis()
+            val ime = imeShown()
+            if (ime != shown) { shown = ime; shownSince = now }
+            val b = rule.onNodeWithText(text).fetchSemanticsNode().boundsInWindow
+            if (b != bounds) { bounds = b; boundsSince = now }
+            now - shownSince >= 500 && now - boundsSince >= 300
+        }
     }
     private fun unlock() {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("解除").fetchSemanticsNodes().isNotEmpty() }
@@ -169,7 +214,9 @@ class MainActivitySharedDraftInstrumentedTest {
         openDraft(); share()
         rule.onNodeWithTag("ftutter-post-comment").assertTextContains(marker)
         rule.onNodeWithTag("ftutter-post-detach").assertDoesNotExist()
-        rule.onNodeWithText("共有された画像を添付").performScrollTo().performClick()
+        rule.onNodeWithText("共有された画像を添付").performScrollTo()
+        waitForTheLayoutToSettle("共有された画像を添付")
+        rule.onNodeWithText("共有された画像を添付").performClick()
         awaitTag("ftutter-post-detach")
         assertNull(IncomingSharedAttachment.pending.value)
         requestDiscardConfirmation()

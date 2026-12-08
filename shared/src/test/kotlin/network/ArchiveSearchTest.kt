@@ -1,11 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -18,31 +15,31 @@ class ArchiveSearchTest {
     fun sourceFailureIsDistinctFromSuccessfulEmptySearchAndKeepsOtherResults() = runBlocking {
         for (failed in listOf(false, true)) {
             val failures = mutableListOf<String>()
-            val client = HttpClient(MockEngine) { engine { addHandler { request ->
-                when (request.url.host) {
-                    "may.inqueuet.com" -> respond("""{"results":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-                    "kako.futakuro.com" -> respond("", if (failed) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK)
-                    "futabaforest.net" -> respond("<html></html>", HttpStatusCode.OK)
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                when (request.host) {
+                    "may.inqueuet.com" -> respond("""{"results":[]}""", 200, mapOf("Content-Type" to "application/json"))
+                    "kako.futakuro.com" -> respond("", if (failed) 503 else 200)
+                    "futabaforest.net" -> respond("<html></html>", 200)
                     else -> error("Unexpected host")
                 }
-            } } }
+            }
             try {
-                assertEquals(emptyList(), searchInqueuetArchiveThreads(client, Json { ignoreUnknownKeys = true }, "test", ArchiveSearchScope("may", "b"), onSourceFailure = failures::add))
+                assertEquals(emptyList(), searchInqueuetArchiveThreads(client.http, Json { ignoreUnknownKeys = true }, "test", ArchiveSearchScope("may", "b"), onSourceFailure = failures::add))
                 assertEquals(if (failed) 1 else 0, failures.size)
                 if (failed) kotlin.test.assertTrue(failures.single().startsWith("ふたポ："))
             } finally { client.close() }
         }
         val failures = mutableListOf<String>()
-        val client = HttpClient(MockEngine) { engine { addHandler { request ->
-            when (request.url.host) {
-                "may.inqueuet.com" -> respond("down", HttpStatusCode.ServiceUnavailable)
-                "kako.futakuro.com" -> respond(futapoLine, HttpStatusCode.OK)
-                "futabaforest.net" -> respond("down", HttpStatusCode.ServiceUnavailable)
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            when (request.host) {
+                "may.inqueuet.com" -> respond("down", 503)
+                "kako.futakuro.com" -> respond(futapoLine, 200)
+                "futabaforest.net" -> respond("down", 503)
                 else -> error("Unexpected host")
             }
-        } } }
+        }
         try {
-            assertEquals("1440038751", searchInqueuetArchiveThreads(client, Json { ignoreUnknownKeys = true }, "test", ArchiveSearchScope("may", "b"), includeAllSources = true, onSourceFailure = failures::add).single().threadId)
+            assertEquals("1440038751", searchInqueuetArchiveThreads(client.http, Json { ignoreUnknownKeys = true }, "test", ArchiveSearchScope("may", "b"), includeAllSources = true, onSourceFailure = failures::add).single().threadId)
             assertEquals(2, failures.size)
         } finally { client.close() }
     }
@@ -132,15 +129,11 @@ class ArchiveSearchTest {
             emptyList(),
             buildDirectArchiveSearchItems("1".repeat(21), ArchiveSearchScope("may", "b"))
         )
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { error("Oversized query must be rejected before a request") }
-            }
-        }
+        val client = FakeHttp(HttpStack.OkHttp) { error("Oversized query must be rejected before a request") }
         try {
             assertFailsWith<IllegalArgumentException> {
                 searchInqueuetArchiveThreads(
-                    httpClient = client,
+                    httpClient = client.http,
                     archiveSearchJson = Json { ignoreUnknownKeys = true },
                     query = "x".repeat(513),
                     scope = ArchiveSearchScope("may", "b")
@@ -155,13 +148,11 @@ class ArchiveSearchTest {
     @Test
     fun searchInqueuetArchiveThreads_callsSearchEndpointAndMapsSnakeCaseResponse() = runBlocking {
         val requestedUrls = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requestedUrls += request.url.toString()
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requestedUrls += request.url
+                    when (request.encodedPath) {
                         "/search" -> respond(
-                            content = """
+                            body = """
                                 {
                                   "q": "フィギュア",
                                   "server": "may",
@@ -185,22 +176,20 @@ class ArchiveSearchTest {
                                   ]
                                 }
                             """.trimIndent(),
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "application/json")
                         )
                         "/b/res/1416523187.htm" -> respond(
-                            content = "<html><body>ok</body></html>",
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "text/html; charset=Shift_JIS")
+                            body = "<html><body>ok</body></html>",
+                            status = 200,
+                            headers = mapOf("Content-Type" to "text/html; charset=Shift_JIS")
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "フィギュア",
             scope = ArchiveSearchScope(server = "may", board = "b")
@@ -228,12 +217,10 @@ class ArchiveSearchTest {
     @Test
     fun searchInqueuetArchiveThreads_rejectsUntrustedResultUrlsBeforeProbing() = runBlocking {
         val requestedUrls = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requestedUrls += request.url.toString()
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requestedUrls += request.url
                     respond(
-                        content = """
+                        body = """
                             {
                               "results": [
                                 {
@@ -245,15 +232,13 @@ class ArchiveSearchTest {
                               ]
                             }
                         """.trimIndent(),
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "application/json")
+                        status = 200,
+                        headers = mapOf("Content-Type" to "application/json")
                     )
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "test",
             scope = ArchiveSearchScope(server = "may", board = "b")
@@ -269,12 +254,10 @@ class ArchiveSearchTest {
 
     @Test
     fun searchInqueuetArchiveThreads_usesDirectCandidateForThreadNumberAndFetchesThumbnail() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    assertEquals("https://may.inqueuet.com/b/res/1415555296.htm", request.url.toString())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    assertEquals("https://may.inqueuet.com/b/res/1415555296.htm", request.url)
                     respond(
-                        content = """
+                        body = """
                             <html><body>
                               <div class="thre" data-res="1415555296">
                                 <a href="/b/src/1782110274559.png">
@@ -283,15 +266,13 @@ class ArchiveSearchTest {
                               </div>
                             </body></html>
                         """.trimIndent(),
-                        status = HttpStatusCode.OK,
-                        headers = headersOf(HttpHeaders.ContentType, "text/html; charset=Shift_JIS")
+                        status = 200,
+                        headers = mapOf("Content-Type" to "text/html; charset=Shift_JIS")
                     )
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "1415555296",
             scope = ArchiveSearchScope(server = "may", board = "b")
@@ -305,13 +286,11 @@ class ArchiveSearchTest {
     @Test
     fun searchInqueuetArchiveThreads_fetchesThreadHeadThumbnailWhenSearchResultHasNoThumb() = runBlocking {
         val requestedUrls = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requestedUrls += request.url.toString()
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requestedUrls += request.url
+                    when (request.encodedPath) {
                         "/search" -> respond(
-                            content = """
+                            body = """
                                 {
                                   "q": "株",
                                   "server": "may",
@@ -334,11 +313,11 @@ class ArchiveSearchTest {
                                   ]
                                 }
                             """.trimIndent(),
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "application/json")
                         )
                         "/b/res/1416564780.htm" -> respond(
-                            content = """
+                            body = """
                                 <html><body>
                                   <div class="thre" data-res="1416564780">
                                     <a href="/b/src/1782110274559.png" target="_blank">
@@ -347,17 +326,15 @@ class ArchiveSearchTest {
                                   </div>
                                 </body></html>
                             """.trimIndent(),
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "text/html; charset=Shift_JIS")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "text/html; charset=Shift_JIS")
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "株",
             scope = ArchiveSearchScope(server = "may", board = "b"),
@@ -377,13 +354,11 @@ class ArchiveSearchTest {
     @Test
     fun searchInqueuetArchiveThreads_filtersSearchResultsReturning404EvenWithThumb() = runBlocking {
         val requestedUrls = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requestedUrls += request.url.toString()
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requestedUrls += request.url
+                    when (request.encodedPath) {
                         "/search" -> respond(
-                            content = """
+                            body = """
                                 {
                                   "q": "株",
                                   "server": "may",
@@ -405,22 +380,20 @@ class ArchiveSearchTest {
                                   ]
                                 }
                             """.trimIndent(),
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "application/json")
                         )
                         "/b/res/1417196768.htm" -> respond(
-                            content = "not found",
-                            status = HttpStatusCode.NotFound,
-                            headers = headersOf(HttpHeaders.ContentType, "text/plain; charset=UTF-8")
+                            body = "not found",
+                            status = 404,
+                            headers = mapOf("Content-Type" to "text/plain; charset=UTF-8")
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "株",
             scope = ArchiveSearchScope(server = "may", board = "b"),
@@ -439,21 +412,17 @@ class ArchiveSearchTest {
 
     @Test
     fun searchInqueuetArchiveThreads_filtersDirectCandidateReturning404() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    assertEquals("https://may.inqueuet.com/b/res/1415555296.htm", request.url.toString())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    assertEquals("https://may.inqueuet.com/b/res/1415555296.htm", request.url)
                     respond(
-                        content = "not found",
-                        status = HttpStatusCode.NotFound,
-                        headers = headersOf(HttpHeaders.ContentType, "text/plain; charset=UTF-8")
+                        body = "not found",
+                        status = 404,
+                        headers = mapOf("Content-Type" to "text/plain; charset=UTF-8")
                     )
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "1415555296",
             scope = ArchiveSearchScope(server = "may", board = "b")
@@ -464,12 +433,10 @@ class ArchiveSearchTest {
 
     @Test
     fun searchInqueuetArchiveThreads_keepsResultWhenProbeReturnsServerError() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    when (request.encodedPath) {
                         "/search" -> respond(
-                            content = """
+                            body = """
                                 {
                                   "q": "株",
                                   "server": "may",
@@ -490,22 +457,20 @@ class ArchiveSearchTest {
                                   ]
                                 }
                             """.trimIndent(),
-                            status = HttpStatusCode.OK,
-                            headers = headersOf(HttpHeaders.ContentType, "application/json")
+                            status = 200,
+                            headers = mapOf("Content-Type" to "application/json")
                         )
                         "/b/res/1417196768.htm" -> respond(
-                            content = "server error",
-                            status = HttpStatusCode.InternalServerError,
-                            headers = headersOf(HttpHeaders.ContentType, "text/plain; charset=UTF-8")
+                            body = "server error",
+                            status = 500,
+                            headers = mapOf("Content-Type" to "text/plain; charset=UTF-8")
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
                 }
-            }
-        }
 
         val items = searchInqueuetArchiveThreads(
-            httpClient = client,
+            httpClient = client.http,
             archiveSearchJson = Json { ignoreUnknownKeys = true },
             query = "株",
             scope = ArchiveSearchScope(server = "may", board = "b"),
@@ -525,28 +490,24 @@ class ArchiveSearchTest {
         </tr></table>
     """.trimIndent()
 
-    private fun io.ktor.client.engine.mock.MockRequestHandleScope.emptyInqueuet() = respond(
-        """{"q":"SKYRIM","count":0,"results":[]}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json")
+    private fun FakeHttpScope.emptyInqueuet() = respond(
+        """{"q":"SKYRIM","count":0,"results":[]}""", 200, mapOf("Content-Type" to "application/json")
     )
 
-    private suspend fun search(client: HttpClient, scope: ArchiveSearchScope? = ArchiveSearchScope("may", "b")) =
-        searchInqueuetArchiveThreads(client, Json { ignoreUnknownKeys = true }, "SKYRIM", scope)
+    private suspend fun search(client: FakeHttp, scope: ArchiveSearchScope? = ArchiveSearchScope("may", "b")) =
+        searchInqueuetArchiveThreads(client.http, Json { ignoreUnknownKeys = true }, "SKYRIM", scope)
 
     @Test
     fun noInqueuetHit_isAnsweredByFutapoWithTheThreadsOwnBoardUrl() = runBlocking {
         val requested = mutableListOf<String>()
-        val engineClient = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requested += request.url.host
-                    when (request.url.host) {
+        val engineClient = FakeHttp(HttpStack.OkHttp) { request ->
+                    requested += request.host
+                    when (request.host) {
                         "may.inqueuet.com" -> emptyInqueuet()
-                        "kako.futakuro.com" -> respond(futapoLine, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/plain; charset=utf-8"))
+                        "kako.futakuro.com" -> respond(futapoLine, 200, mapOf("Content-Type" to "text/plain; charset=utf-8"))
                         else -> error("Unexpected request: ${request.url}")
                     }
                 }
-            }
-        }
         val items = search(engineClient)
         assertEquals(listOf("may.inqueuet.com", "kako.futakuro.com"), requested)
         val item = items.single()
@@ -562,19 +523,15 @@ class ArchiveSearchTest {
     @Test
     fun futapoWithoutHit_fallsThroughToFutabaForest() = runBlocking {
         val requested = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requested += request.url.host
-                    when (request.url.host) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requested += request.host
+                    when (request.host) {
                         "may.inqueuet.com" -> emptyInqueuet()
-                        "kako.futakuro.com" -> respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/plain; charset=utf-8"))
-                        "futabaforest.net" -> respond(forestHtml, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html; charset=utf-8"))
+                        "kako.futakuro.com" -> respond("", 200, mapOf("Content-Type" to "text/plain; charset=utf-8"))
+                        "futabaforest.net" -> respond(forestHtml, 200, mapOf("Content-Type" to "text/html; charset=utf-8"))
                         else -> error("Unexpected request: ${request.url}")
                     }
                 }
-            }
-        }
         val items = search(client)
         assertEquals(listOf("may.inqueuet.com", "kako.futakuro.com", "futabaforest.net"), requested)
         assertEquals(listOf("1440038751", "1439844797"), items.map { it.threadId })
@@ -588,20 +545,16 @@ class ArchiveSearchTest {
     @Test
     fun inqueuetHit_isNotSupplementedByOtherSites() = runBlocking {
         val requested = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requested += request.url.host
-                    when (request.url.encodedPath) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requested += request.host
+                    when (request.encodedPath) {
                         "/search" -> respond(
                             """{"results":[{"server":"may","board":"b","thread_no":"1416523187","reply_count":232,"title":"t","archive_url":"https://may.inqueuet.com/b/res/1416523187.htm"}]}""",
-                            HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json")
+                            200, mapOf("Content-Type" to "application/json")
                         )
-                        else -> respond("<html></html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html"))
+                        else -> respond("<html></html>", 200, mapOf("Content-Type" to "text/html"))
                     }
                 }
-            }
-        }
         assertEquals("1416523187", search(client).single().threadId)
         assertEquals(setOf("may.inqueuet.com"), requested.toSet())
         client.close()
@@ -610,20 +563,20 @@ class ArchiveSearchTest {
     @Test
     fun explicitAdditionalSearchMergesEverySiteEvenWhenPrimaryHasResultsAndDeduplicates() = runBlocking {
         val requested = mutableListOf<String>()
-        val client = HttpClient(MockEngine) { engine { addHandler { request ->
-            requested += request.url.host
-            when (request.url.host) {
-                "may.inqueuet.com" -> if (request.url.encodedPath == "/search") respond(
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requested += request.host
+            when (request.host) {
+                "may.inqueuet.com" -> if (request.encodedPath == "/search") respond(
                     """{"results":[{"server":"may","board":"b","thread_no":"1440038751","reply_count":232,"title":"SKYRIM","archive_url":"https://may.inqueuet.com/b/res/1440038751.htm"}]}""",
-                    HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-                    else respond("<html></html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html"))
-                "kako.futakuro.com" -> respond(futapoLine, HttpStatusCode.OK)
-                "futabaforest.net" -> respond(forestHtml.replace("1440038751", "1439844797"), HttpStatusCode.OK)
+                    200, mapOf("Content-Type" to "application/json"))
+                    else respond("<html></html>", 200, mapOf("Content-Type" to "text/html"))
+                "kako.futakuro.com" -> respond(futapoLine, 200)
+                "futabaforest.net" -> respond(forestHtml.replace("1440038751", "1439844797"), 200)
                 else -> error("Unexpected request: ${request.url}")
             }
-        } } }
+        }
         try {
-            val items = searchInqueuetArchiveThreads(client, Json { ignoreUnknownKeys = true }, "SKYRIM", ArchiveSearchScope("may", "b"), limit = 1, includeAllSources = true)
+            val items = searchInqueuetArchiveThreads(client.http, Json { ignoreUnknownKeys = true }, "SKYRIM", ArchiveSearchScope("may", "b"), limit = 1, includeAllSources = true)
             assertEquals(listOf("1440038751", "1439844797"), items.map { it.threadId })
             kotlin.test.assertTrue(requested.containsAll(listOf("may.inqueuet.com", "kako.futakuro.com", "futabaforest.net")))
         } finally { client.close() }
@@ -632,18 +585,14 @@ class ArchiveSearchTest {
     @Test
     fun inqueuetFailure_isReportedOnlyWhenTheOtherSitesHaveNothing() = runBlocking {
         for (otherSitesHaveIt in listOf(true, false)) {
-            val client = HttpClient(MockEngine) {
-                engine {
-                    addHandler { request ->
-                        when (request.url.host) {
-                            "may.inqueuet.com" -> respond("down", HttpStatusCode.InternalServerError)
-                            "kako.futakuro.com" -> respond(if (otherSitesHaveIt) futapoLine else "", HttpStatusCode.OK)
-                            "futabaforest.net" -> respond("<html></html>", HttpStatusCode.OK)
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                        when (request.host) {
+                            "may.inqueuet.com" -> respond("down", 500)
+                            "kako.futakuro.com" -> respond(if (otherSitesHaveIt) futapoLine else "", 200)
+                            "futabaforest.net" -> respond("<html></html>", 200)
                             else -> error("Unexpected request: ${request.url}")
                         }
                     }
-                }
-            }
             if (otherSitesHaveIt) {
                 assertEquals("1440038751", search(client).single().threadId)
             } else {
@@ -656,14 +605,10 @@ class ArchiveSearchTest {
     @Test
     fun otherSitesAreNotAskedForABoardTheyDoNotCover() = runBlocking {
         val requested = mutableListOf<String>()
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requested += request.url.host
-                    if (request.url.host.endsWith("inqueuet.com")) emptyInqueuet() else error("Unexpected request: ${request.url}")
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    requested += request.host
+                    if (request.host.endsWith("inqueuet.com")) emptyInqueuet() else error("Unexpected request: ${request.url}")
                 }
-            }
-        }
         assertEquals(emptyList(), search(client, ArchiveSearchScope("dat", "b")))
         assertEquals(emptyList(), search(client, null))
         assertEquals(listOf("dat.inqueuet.com", "may.inqueuet.com"), requested)

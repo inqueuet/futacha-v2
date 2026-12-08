@@ -69,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -95,7 +96,7 @@ import com.valoser.futacha.shared.compat.compatToolbarOffersHidden
 import com.valoser.futacha.shared.compat.compatToolbarStateLabel
 import com.valoser.futacha.shared.compat.compatToolbarGlyph
 import com.valoser.futacha.shared.compat.compatToolbarShowsOverflow
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.ui.util.ScrollableToolbarRow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -161,12 +162,12 @@ fun CompatToolbarEditorScreen(
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var dragTravel by remember { mutableFloatStateOf(0f) }
     var dragPointerY by remember { mutableFloatStateOf(0f) }
-    var dragStartIndex by remember { mutableStateOf(-1) }
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
     var dragStartItems by remember { mutableStateOf<List<CompatToolbarItem>>(emptyList()) }
     var listBounds by remember { mutableStateOf(0f to 0f) }
     var pendingPersist by remember(surface) { mutableStateOf<Job?>(null) }
     var edgeScrollJob by remember(surface) { mutableStateOf<Job?>(null) }
-    var edgeScrollDirection by remember(surface) { mutableStateOf(0) }
+    var edgeScrollDirection by remember(surface) { mutableIntStateOf(0) }
 
     fun applyDragTravel() {
         val key = draggedKey ?: return
@@ -243,7 +244,7 @@ fun CompatToolbarEditorScreen(
         }
     }
 
-    PlatformBackHandler(enabled = true) { leaveAfterSaving() }
+    BackHandler(enabled = true) { leaveAfterSaving() }
 
     Scaffold(
         containerColor = palette.background,

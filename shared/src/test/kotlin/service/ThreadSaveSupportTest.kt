@@ -5,8 +5,7 @@ import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.http.ContentType
-import io.ktor.utils.io.ByteReadChannel
+import com.valoser.futacha.shared.network.web.ContentType
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlin.test.Test
@@ -1014,7 +1013,8 @@ class ThreadSaveSupportTest {
     fun threadSaveStreamBufferSupport_readsBoundedChannelBytes() {
         runBlocking {
         val bytes = readThreadSaveChannelBytes(
-            channel = ByteReadChannel("hello".encodeToByteArray()),
+            readChunk = chunksOf("hello"),
+            cancel = {},
             config = ThreadSaveChannelReadConfig(
                 maxBytes = 16,
                 streamReadBufferBytes = 4,
@@ -1036,7 +1036,8 @@ class ThreadSaveSupportTest {
         runBlocking {
             assertFailsWith<IllegalStateException> {
                 readThreadSaveChannelBytes(
-                    channel = ByteReadChannel("toolarge".encodeToByteArray()),
+                    readChunk = chunksOf("toolarge"),
+            cancel = {},
                     config = ThreadSaveChannelReadConfig(
                         maxBytes = 4,
                         streamReadBufferBytes = 2,
@@ -1082,4 +1083,10 @@ class ThreadSaveSupportTest {
         assertEquals("locked", result)
         assertTrue(locks.isEmpty())
     }
+}
+
+/** A body read in chunks like the port's stream (-1 at the end), in place of Ktor's ByteReadChannel. */
+private fun chunksOf(text: String): suspend (ByteArray) -> Int {
+    val input = java.io.ByteArrayInputStream(text.encodeToByteArray())
+    return { buffer -> input.read(buffer, 0, buffer.size) }
 }

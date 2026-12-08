@@ -19,6 +19,8 @@ internal class ReadAloudStatusUpdateOrdering {
     private var latestAppliedAtMillis = 0L
     private var latestSessionId = 0L
     private var latestSequence = 0L
+    /** Sessions a newer one replaced, most recent last (audit 05). */
+    private val retiredSessionIds = ArrayDeque<Long>()
 
     /** Returns the snapshot with [update] applied, or null when a newer update was already applied. */
     fun apply(base: WatchSnapshot, update: WatchReadAloudStatusUpdate, nowMillis: Long): WatchSnapshot? {
@@ -26,7 +28,15 @@ internal class ReadAloudStatusUpdateOrdering {
             if (update.sessionId == latestSessionId) {
                 if (update.sequence < latestSequence) return null
             } else {
+                // A late update from a phone process a newer one already replaced is dropped (audit 05): the old
+                // process's "speaking" arriving after the new one's "stopped" was taken as a new session and brought
+                // the stopped reading back.
+                if (update.sessionId in retiredSessionIds) return null
                 // A new phone process starts a new numbering; it supersedes the old one.
+                if (latestSessionId != 0L) {
+                    retiredSessionIds.addLast(latestSessionId)
+                    while (retiredSessionIds.size > RETIRED_SESSION_IDS_MAX) retiredSessionIds.removeFirst()
+                }
                 latestSessionId = update.sessionId
             }
             latestSequence = update.sequence
@@ -39,5 +49,9 @@ internal class ReadAloudStatusUpdateOrdering {
             latestAppliedAtMillis = update.updatedAtMillis
         }
         return base.withReadAloudStatusUpdate(update = update, nowMillis = nowMillis)
+    }
+
+    private companion object {
+        const val RETIRED_SESSION_IDS_MAX = 16
     }
 }

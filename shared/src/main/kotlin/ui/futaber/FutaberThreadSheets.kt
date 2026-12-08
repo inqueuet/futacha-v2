@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
 import com.valoser.futacha.shared.ui.compat.CompatReverseImageSearchScreen
 import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 
 // L-B5: the thread's sheets and panels that came with the original's order (M23 the copy panel, M24 the report's sheet,
@@ -141,7 +141,7 @@ private fun FutaberDirectImageSearchHost(
     }
     val shown = result
     if (shown == null) {
-        PlatformBackHandler { onDone() }
+        BackHandler { onDone() }
         FutaberHud()
     } else {
         FutachaAppLockAwareWindow {

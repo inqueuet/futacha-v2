@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.normalizeBoardUrl
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 
 private val BOARD_MANAGEMENT_IPV4_REGEX = Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$")
 internal const val BOARD_MANAGEMENT_NAME_MAX_CHARS = 200

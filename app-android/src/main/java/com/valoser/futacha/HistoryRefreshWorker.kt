@@ -24,15 +24,15 @@ import com.valoser.futacha.shared.compat.compatForegroundLastCheckStoredValue
 import com.valoser.futacha.shared.compat.parseCompatForegroundNetworkPolicy
 import com.valoser.futacha.shared.compat.parseCompatWatchWords
 import com.valoser.futacha.shared.compat.refreshCompatTabsInBackground
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.analytics.CrashReporter
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
 import com.valoser.futacha.shared.analytics.analyticsFailureCategory
 import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
 import com.valoser.futacha.shared.service.CatalogWatchAlertRefresher
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.service.HistoryRefreshCommitRejectedException
 import com.valoser.futacha.shared.service.WatchAlertNotificationLedger
+import com.valoser.futacha.shared.state.room.compat.WatchAlertLedgerChoice
+import com.valoser.futacha.shared.state.room.rowset.WatchAlertLedgerStore
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -42,19 +42,57 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeUnit
 
-class HistoryRefreshWorker(
-    appContext: Context,
-    params: WorkerParameters
+@androidx.hilt.work.HiltWorker
+class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
+    @dagger.assisted.Assisted appContext: Context,
+    @dagger.assisted.Assisted params: WorkerParameters,
+    private val experienceProfileStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidExperienceProfileStore>,
+    private val appStateStoreProvider: dagger.Lazy<com.valoser.futacha.shared.state.AppStateStore>,
+    private val compatibilityStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidCompatibilityStore>,
+    private val networkServicesProvider: dagger.Lazy<com.valoser.futacha.di.NetworkServices>
 ) : CoroutineWorker(appContext, params) {
+    // The same @Singleton objects FutachaApplication holds (10-11). The network ones throw, as the
+    // Application's accessors did, when read before the network services are ready.
+    private val experienceProfileStore get() = experienceProfileStoreProvider.get()
+    private val appStateStore get() = appStateStoreProvider.get()
+    private val compatibilityStore get() = compatibilityStoreProvider.get()
+    private val networkServices get() = networkServicesProvider.get()
+    private val boardRepository get() = requireNetworkValue("boardRepository", networkServices.boardRepository)
+    private val historyRefresher get() = requireNetworkValue("historyRefresher", networkServices.historyRefresher)
+    private val catalogWatchAlertRefresher
+        get() = requireNetworkValue("catalogWatchAlertRefresher", networkServices.catalogWatchAlertRefresher)
+    private val watchSyncManager get() = requireNetworkValue("watchSyncManager", networkServices.watchSyncManager)
 
-    override suspend fun doWork(): Result {
-        val app = applicationContext.applicationContext as? FutachaApplication
-            ?: return Result.failure()
+    private fun <T : Any> requireNetworkValue(name: String, value: T?): T =
+        value ?: error("NetworkServices.$name is not initialized.")
+
+    // 12-S1 (design part 2, 1-4): nothing before the compatibility database opened; a stop or a slow open leaves
+    // this run to the next one.
+    override suspend fun doWork(): Result = BackgroundDatabaseGate.runWhenOpen(applicationContext, quiet = Result.success()) {
+        doWorkWhenDatabaseOpen()
+    }
+
+    /**
+     * 12-S4 (design part 2, 5-2): where this run reads and writes what was already notified - SharedPreferences, or
+     * watch_alert_ledger once imported. Null when the choice failed: this run then notifies nothing (and marks
+     * nothing), and the next run delivers the matches.
+     */
+    @Volatile private var watchAlertLedger: WatchAlertLedgerStore? = null
+
+    private suspend fun doWorkWhenDatabaseOpen(): Result {
+        watchAlertLedger = try {
+            WatchAlertLedgerChoice.choose(applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "The notified ledger is not available this run; nothing is notified: ${e.message}")
+            null
+        }
         val expectedGeneration = inputData.getLong(INPUT_PROFILE_GENERATION, -1L)
         // The switch that enqueued this work may not have cleared its journal yet (M4-3).
         val journalCleared = awaitModeSwitchJournalCleared(
             expectedGeneration = expectedGeneration,
-            readJournalGeneration = { app.experienceProfileStore.readJournal()?.generation },
+            readJournalGeneration = { experienceProfileStore.readJournal()?.generation },
             maxWaitMillis = MODE_SWITCH_JOURNAL_WAIT_MILLIS
         )
         if (!journalCleared) {
@@ -62,8 +100,21 @@ class HistoryRefreshWorker(
             return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.success()
         }
         val coverage = BackgroundRunCoverage()
+        return try {
+            runGated(expectedGeneration, coverage)
+        } finally {
+            // The alert for the watch is a message sent from the sync manager's scope. Once this worker returns the
+            // process may be frozen, and a message that was still waiting for the watch lookup was never sent, while
+            // the ledger already counted its matches as notified (Phase 11 audit). Wait for it, for a bounded time.
+            awaitJobsBounded(watchAlertSends.toList(), WATCH_ALERT_SEND_WAIT_MILLIS)
+        }
+    }
+
+    private val watchAlertSends = java.util.concurrent.CopyOnWriteArrayList<kotlinx.coroutines.Job>()
+
+    private suspend fun runGated(expectedGeneration: Long, coverage: BackgroundRunCoverage): Result {
         return historyRefreshRunGate.runExclusive(
-            key = app.experienceProfileStore.readActiveProfile() to expectedGeneration,
+            key = experienceProfileStore.readActiveProfile() to expectedGeneration,
             maxWaitMillis = RUN_GATE_MAX_WAIT_MILLIS,
             // Result.Success is restricted API; this worker only returns data-less
             // successes, and Result.Success compares by its output data. A run
@@ -74,24 +125,23 @@ class HistoryRefreshWorker(
                 Result.success()
             }
         ) {
-            doExclusiveWork(app, expectedGeneration, coverage)
+            doExclusiveWork(expectedGeneration, coverage)
         }
     }
 
     private suspend fun doExclusiveWork(
-        app: FutachaApplication,
         expectedGeneration: Long,
         coverage: BackgroundRunCoverage
     ): Result {
-        val activeProfile = app.experienceProfileStore.readActiveProfile()
+        val activeProfile = experienceProfileStore.readActiveProfile()
         if (!activeProfile.usesAppStateData) {
-            return doCompatibilityWork(app, expectedGeneration)
+            return doCompatibilityWork(expectedGeneration)
         }
         // ふたちゃ and ふたばー share the AppState data, so the commit gate follows the
         // profile that was active when this run started; a later switch refuses commits.
         fun isCurrentModernGeneration(): Boolean =
             expectedGeneration >= 0L &&
-                app.experienceProfileStore.isGenerationCommitAllowed(
+                experienceProfileStore.isGenerationCommitAllowed(
                     activeProfile,
                     expectedGeneration
                 )
@@ -102,8 +152,8 @@ class HistoryRefreshWorker(
 
         val enabledState = try {
             BackgroundWorkerEnabledState(
-                isBackgroundRefreshEnabled = app.appStateStore.isBackgroundRefreshEnabled.first(),
-                isWatchAlertEnabled = app.appStateStore.isWatchAlertEnabled.first()
+                isBackgroundRefreshEnabled = appStateStore.isBackgroundRefreshEnabled.first(),
+                isWatchAlertEnabled = appStateStore.isWatchAlertEnabled.first()
             )
         } catch (e: CancellationException) {
             throw e
@@ -120,8 +170,8 @@ class HistoryRefreshWorker(
         // On a cold WorkManager start its preferences are still the empty
         // placeholder, which would silently disable shared patrol/liveness.
         val sharedFeaturesEnabled = try {
-            app.compatibilityStore.ensureInitialized()
-            com.valoser.futacha.shared.compat.sharedFeatureRefreshEnabled(app.compatibilityStore.preferences.first())
+            compatibilityStore.ensureInitialized()
+            com.valoser.futacha.shared.compat.sharedFeatureRefreshEnabled(compatibilityStore.preferences.first())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -130,27 +180,21 @@ class HistoryRefreshWorker(
         }
         if (!enabledState.hasAnyEnabled && !sharedFeaturesEnabled) {
             Logger.d(TAG, "Background refresh disabled; skipping work")
-            trackBackgroundRefreshEvent(
-                activeProfile,
-                "background_refresh_result",
-                mapOf("source" to "workmanager", "result" to "disabled")
-            )
             return Result.success()
         }
         awaitNetworkServicesOrResult()?.let { return it }
 
         return try {
-            trackBackgroundRefreshEvent(activeProfile, "background_refresh_started", mapOf("source" to "workmanager"))
             CrashReporter.log("background_refresh_started source=workmanager")
             withTimeout(REFRESH_TIMEOUT_MILLIS) {
                 if (sharedFeaturesEnabled) {
-                    com.valoser.futacha.shared.compat.refreshSharedFeatures(app.compatibilityStore,
-                        app.boardRepository, isWifiConnected(), onNewMatches = { matches ->
-                            deliverNewWatchAlertMatches(applicationContext, matches.map { it.toCatalogWatchAlertMatch() }) { fresh ->
+                    com.valoser.futacha.shared.compat.refreshSharedFeatures(compatibilityStore,
+                        boardRepository, isWifiConnected(), onNewMatches = { matches ->
+                            deliverNewWatchAlertMatches(watchAlertLedger, matches.map { it.toCatalogWatchAlertMatch() }) { fresh ->
                                 isCurrentModernGeneration() && WatchAlertNotifier(applicationContext).notifyMatches(fresh)
                             }
                         }, commitGate = { commit ->
-                            app.experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
+                            experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
                         }, budgetMillis = SHARED_FEATURES_BUDGET_MILLIS)
                 }
                 // A foreground history refresh may hold the refresher's lock. Skip
@@ -159,19 +203,19 @@ class HistoryRefreshWorker(
                     val refreshed = coverage.runSkippingIfBusy(
                         isBusy = { it is HistoryRefresher.RefreshAlreadyRunningException }
                     ) {
-                        app.historyRefresher.refresh(
+                        historyRefresher.refresh(
                             autoSaveBudgetMillis = AUTO_SAVE_BUDGET_MILLIS,
                             maxThreadsPerRun = MAX_THREADS_PER_RUN,
                             maxAutoSavesPerRun = MAX_AUTO_SAVES_PER_RUN,
                             historyCommitGate = { commit ->
-                                app.experienceProfileStore.runIfGenerationCurrent(
+                                experienceProfileStore.runIfGenerationCurrent(
                                     activeProfile,
                                     expectedGeneration,
                                     commit
                                 )
                             },
                             autoSaveCommitGate = { commit ->
-                                app.experienceProfileStore.runIfGenerationCurrent(
+                                experienceProfileStore.runIfGenerationCurrent(
                                     activeProfile,
                                     expectedGeneration,
                                     commit
@@ -190,11 +234,11 @@ class HistoryRefreshWorker(
                     ) {
                         // Also called with the matches found so far when the run
                         // timeout cuts the check off, so they are not all dropped.
-                        app.catalogWatchAlertRefresher.refresh(commitGate = { commit ->
+                        catalogWatchAlertRefresher.refresh(commitGate = { commit ->
                             // Its cursor and diagnostics are not written after a mode switch (re-audit L82).
-                            app.experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
+                            experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
                         }, onMatchesFound = { matches ->
-                            deliverCatalogWatchAlertMatches(app, matches, ::isCurrentModernGeneration)
+                            deliverCatalogWatchAlertMatches(matches, ::isCurrentModernGeneration)
                         })
                     }
                     if (result == null) {
@@ -204,17 +248,6 @@ class HistoryRefreshWorker(
                     }
                 }
             }
-            val errorSnapshot = app.historyRefresher.lastRefreshError.value
-            trackBackgroundRefreshEvent(
-                activeProfile,
-                "background_refresh_result",
-                mapOf(
-                    "source" to "workmanager",
-                    "result" to "success",
-                    "thread_count_bucket" to analyticsCountBucket(errorSnapshot?.totalThreads ?: 0),
-                    "error_count_bucket" to analyticsCountBucket(errorSnapshot?.errorCount ?: 0)
-                )
-            )
             CrashReporter.setKey("last_background_refresh_result", "success")
             Result.success()
         } catch (e: HistoryRefreshCommitRejectedException) {
@@ -222,16 +255,6 @@ class HistoryRefreshWorker(
             Result.success()
         } catch (e: TimeoutCancellationException) {
             Logger.w(TAG, "Background refresh timed out after ${REFRESH_TIMEOUT_MILLIS}ms")
-            trackBackgroundRefreshEvent(
-                activeProfile,
-                "background_refresh_result",
-                mapOf(
-                    "source" to "workmanager",
-                    "result" to "failure",
-                    "failure_category" to "timeout",
-                    "attempt_bucket" to analyticsCountBucket(runAttemptCount + 1)
-                )
-            )
             CrashReporter.recordNonFatal(
                 e,
                 keys = mapOf(
@@ -248,16 +271,6 @@ class HistoryRefreshWorker(
         } catch (t: Exception) {
             Logger.e(TAG, "Background history refresh failed", t)
             val category = analyticsFailureCategory(t)
-            trackBackgroundRefreshEvent(
-                activeProfile,
-                "background_refresh_result",
-                mapOf(
-                    "source" to "workmanager",
-                    "result" to "failure",
-                    "failure_category" to category,
-                    "attempt_bucket" to analyticsCountBucket(runAttemptCount + 1)
-                )
-            )
             CrashReporter.recordNonFatal(
                 t,
                 keys = mapOf(
@@ -268,7 +281,7 @@ class HistoryRefreshWorker(
             )
             // Reading historyRefresher here would throw again when the failure came
             // from services that were never initialised.
-            if (hasHistoryFlushFailure(app.historyRefresherOrNull?.lastRefreshError?.value?.stageCounts.orEmpty())) {
+            if (hasHistoryFlushFailure(networkServices.historyRefresher?.lastRefreshError?.value?.stageCounts.orEmpty())) {
                 Logger.e(TAG, "History flush failed; skipping immediate retry to avoid retry churn")
                 return Result.failure()
             }
@@ -281,12 +294,11 @@ class HistoryRefreshWorker(
     }
 
     private suspend fun doCompatibilityWork(
-        app: FutachaApplication,
         expectedGeneration: Long
     ): Result {
         fun isCurrentGeneration(): Boolean =
             expectedGeneration >= 0L &&
-                app.experienceProfileStore.isGenerationCommitAllowed(
+                experienceProfileStore.isGenerationCommitAllowed(
                     ExperienceProfile.TOSHIAKI_COMPAT,
                     expectedGeneration
                 )
@@ -295,8 +307,8 @@ class HistoryRefreshWorker(
         return try {
             // The Application initializes this store asynchronously. Waiting here
             // makes a cold-start WorkManager run see the same tabs/preferences as UI.
-            app.compatibilityStore.ensureInitialized()
-            val preferences = app.compatibilityStore.preferences.first()
+            compatibilityStore.ensureInitialized()
+            val preferences = compatibilityStore.preferences.first()
             val updatePolicy = parseCompatForegroundNetworkPolicy(
                 preferences["compat.background.backgroundThreadUpdateCheck"]
             )
@@ -317,7 +329,7 @@ class HistoryRefreshWorker(
             awaitNetworkServicesOrResult()?.let { return it }
 
             val commitGate: suspend (suspend () -> Unit) -> Boolean = { commit ->
-                app.experienceProfileStore.runIfGenerationCurrent(
+                experienceProfileStore.runIfGenerationCurrent(
                     ExperienceProfile.TOSHIAKI_COMPAT,
                     expectedGeneration,
                     commit
@@ -325,8 +337,8 @@ class HistoryRefreshWorker(
             }
             withTimeout(REFRESH_TIMEOUT_MILLIS) {
                 refreshCompatTabsInBackground(
-                    store = app.compatibilityStore,
-                    repository = app.boardRepository,
+                    store = compatibilityStore,
+                    repository = boardRepository,
                     maxTabs = MAX_COMPAT_TABS_PER_RUN,
                     checkUpdates = updateAllowed,
                     checkExistence = existenceAllowed,
@@ -340,7 +352,7 @@ class HistoryRefreshWorker(
                     // phase must not drop notifications for matches already marked seen.
                     onWatchMatchesRecorded = { recorded ->
                         deliverNewWatchAlertMatches(
-                            applicationContext,
+                            watchAlertLedger,
                             recorded.map { it.toCatalogWatchAlertMatch() }
                         ) { notifyMatches ->
                             if (!isCurrentGeneration() ||
@@ -354,13 +366,13 @@ class HistoryRefreshWorker(
                 val completedAt = compatForegroundLastCheckStoredValue(System.currentTimeMillis())
                 commitGate {
                     if (updateAllowed) {
-                        app.compatibilityStore.savePreference(
+                        compatibilityStore.savePreference(
                             COMPAT_BACKGROUND_UPDATE_TIME_PREFERENCE,
                             completedAt
                         )
                     }
                     if (existenceAllowed) {
-                        app.compatibilityStore.savePreference(
+                        compatibilityStore.savePreference(
                             COMPAT_BACKGROUND_EXISTENCE_TIME_PREFERENCE,
                             completedAt
                         )
@@ -381,15 +393,21 @@ class HistoryRefreshWorker(
     }
 
     private fun deliverCatalogWatchAlertMatches(
-        app: FutachaApplication,
         matches: List<CatalogWatchAlertMatch>,
         isCurrentGeneration: () -> Boolean
     ) {
-        deliverNewWatchAlertMatches(applicationContext, matches) { newMatches ->
+        deliverNewWatchAlertMatches(watchAlertLedger, matches) { newMatches ->
             if (!isCurrentGeneration()) return@deliverNewWatchAlertMatches false
             val notifier = WatchAlertNotifier(applicationContext)
-            val notified = notifier.notifyMatches(newMatches)
-            app.watchSyncManager.sendWatchAlert(newMatches)
+            // The watch's own alert first: only when it is sent does the phone's alert stay off the watch (H-07).
+            // Owner 2026-12-07 (external review): under the app lock the watch gets the count only. Its own alert carries
+            // the boards and titles, so it is not sent; the phone's alert (count only) is bridged to the watch instead.
+            val watchSend = if (notifier.hidesDetails()) null else watchSyncManager.sendWatchAlert(newMatches)?.also(watchAlertSends::add)
+            // r2 R2-M07: posted again untagged (same id) when that send turns out to have failed.
+            val notificationId = notifier.newNotificationId()
+            val notified = notifyAlongsideWatchSend(watchSend) { watchShowsItsOwn ->
+                notifier.notifyMatches(newMatches, watchShowsItsOwn = watchShowsItsOwn, notificationId = notificationId)
+            }
             // A failed post is retried next run. When the user disabled
             // notifications, retrying cannot help and would resend the
             // Watch alert every run, so the matches are recorded anyway.
@@ -423,14 +441,13 @@ class HistoryRefreshWorker(
 
     /** Returns the result to finish with when network services are not usable, or null to continue. */
     private suspend fun awaitNetworkServicesOrResult(): Result? {
-        val app = applicationContext.applicationContext as? FutachaApplication ?: return null
         return when (
-            awaitBackgroundNetworkServices(app.networkServicesReady, app.networkServicesError, NETWORK_SERVICES_WAIT_MILLIS)
+            awaitBackgroundNetworkServices(networkServices.ready, networkServices.error, NETWORK_SERVICES_WAIT_MILLIS)
         ) {
             NetworkServicesReadiness.READY -> null
             NetworkServicesReadiness.FAILED -> {
                 // This process does not retry initialisation; a later run starts fresh.
-                Logger.e(TAG, "Network services failed to initialise: ${app.networkServicesError.value}")
+                Logger.e(TAG, "Network services failed to initialise: ${networkServices.error.value}")
                 Result.failure()
             }
             NetworkServicesReadiness.TIMED_OUT -> {
@@ -470,17 +487,18 @@ class HistoryRefreshWorker(
         private const val MAX_SETTING_READ_RETRIES = 3
         private const val MAX_RETRY_ATTEMPTS = 3
 
-        private val constraints: Constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+        /** [unmeteredOnly]: every enabled part is Wi-Fi only, so the run waits for an unmetered network. */
+        internal fun constraintsFor(unmeteredOnly: Boolean): Constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (unmeteredOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
 
-        fun enqueuePeriodic(workManager: WorkManager, profileGeneration: Long) {
+        fun enqueuePeriodic(workManager: WorkManager, profileGeneration: Long, unmeteredOnly: Boolean = false) {
             val request: PeriodicWorkRequest = PeriodicWorkRequestBuilder<HistoryRefreshWorker>(
                 INTERVAL_MINUTES,
                 TimeUnit.MINUTES
             )
-                .setConstraints(constraints)
+                .setConstraints(constraintsFor(unmeteredOnly))
                 .setInputData(workDataOf(INPUT_PROFILE_GENERATION to profileGeneration))
                 .setBackoffCriteria(
                     BackoffPolicy.EXPONENTIAL,
@@ -496,9 +514,9 @@ class HistoryRefreshWorker(
             )
         }
 
-        fun enqueueImmediate(workManager: WorkManager, profileGeneration: Long) {
+        fun enqueueImmediate(workManager: WorkManager, profileGeneration: Long, unmeteredOnly: Boolean = false) {
             val request: OneTimeWorkRequest = OneTimeWorkRequestBuilder<HistoryRefreshWorker>()
-                .setConstraints(constraints)
+                .setConstraints(constraintsFor(unmeteredOnly))
                 .setInputData(workDataOf(INPUT_PROFILE_GENERATION to profileGeneration))
                 .setBackoffCriteria(
                     BackoffPolicy.EXPONENTIAL,
@@ -541,64 +559,55 @@ class HistoryRefreshWorker(
     }
 }
 
-/** ふたばー風・ふたったー風モードはAnalyticsを送らない。判定はデータの所有者ではなくプロファイル自体で行う。 */
-internal fun shouldSendBackgroundRefreshAnalytics(profile: ExperienceProfile): Boolean =
-    profile != ExperienceProfile.FUTABER && profile != ExperienceProfile.FTUTTER
-
-private fun trackBackgroundRefreshEvent(
-    profile: ExperienceProfile,
-    name: String,
-    params: Map<String, String> = emptyMap()
-) {
-    if (!shouldSendBackgroundRefreshAnalytics(profile)) return
-    AnalyticsTracker.event(name, params)
-}
-
 /** Process-wide: the periodic and one-time works are different WorkManager entries. */
 private val historyRefreshRunGate = BackgroundRunGate<Pair<ExperienceProfile, Long>>()
 
-/** Posts only matches not yet notified; the ledger is read and written under one lock. */
+/**
+ * Posts only matches not yet notified; the ledger is read and written under one lock. No [ledger] (its choice failed
+ * this run): nothing is posted or marked, and the next run delivers them.
+ */
 private fun deliverNewWatchAlertMatches(
-    context: Context,
+    ledger: WatchAlertLedgerStore?,
     matches: List<CatalogWatchAlertMatch>,
     deliver: (List<CatalogWatchAlertMatch>) -> Boolean
-) = deliverNewMatchesOnce(
-    lock = watchAlertNotificationLedgerLock,
-    matches = matches,
-    filterNew = { filterNewWatchAlertMatches(context, it) },
-    markDelivered = { markWatchAlertMatchesNotified(context, it) },
-    deliver = deliver
-)
+) {
+    if (ledger == null) {
+        if (matches.isNotEmpty()) Logger.w("HistoryRefreshWorker", "${matches.size} matches wait for the next run")
+        return
+    }
+    deliverNewMatchesOnce(
+        lock = watchAlertNotificationLedgerLock,
+        matches = matches,
+        filterNew = { filterNewWatchAlertMatches(ledger, it) },
+        markDelivered = { markWatchAlertMatchesNotified(ledger, it) },
+        deliver = deliver
+    )
+}
 
 private fun filterNewWatchAlertMatches(
-    context: Context,
+    ledger: WatchAlertLedgerStore,
     matches: List<CatalogWatchAlertMatch>
 ): List<CatalogWatchAlertMatch> {
-    val prefs = context.getSharedPreferences("watch_alert_notifications", Context.MODE_PRIVATE)
     return WatchAlertNotificationLedger.filterNewMatches(
-        serializedEntries = prefs.getString(NOTIFIED_MATCH_ENTRIES_PREF, null),
-        legacyKeys = prefs.getStringSet(LEGACY_NOTIFIED_MATCH_KEYS_PREF, emptySet()).orEmpty(),
+        serializedEntries = ledger.read(),
+        legacyKeys = ledger.legacyKeys(),
         matches = matches
     )
 }
 
 private fun markWatchAlertMatchesNotified(
-    context: Context,
+    ledger: WatchAlertLedgerStore,
     matches: List<CatalogWatchAlertMatch>
 ) {
     if (matches.isEmpty()) return
     synchronized(watchAlertNotificationLedgerLock) {
-    val prefs = context.getSharedPreferences("watch_alert_notifications", Context.MODE_PRIVATE)
     val serialized = WatchAlertNotificationLedger.markMatches(
-        serializedEntries = prefs.getString(NOTIFIED_MATCH_ENTRIES_PREF, null),
-        legacyKeys = prefs.getStringSet(LEGACY_NOTIFIED_MATCH_KEYS_PREF, emptySet()).orEmpty(),
+        serializedEntries = ledger.read(),
+        legacyKeys = ledger.legacyKeys(),
         matches = matches,
         nowMillis = System.currentTimeMillis()
     )
-    prefs.edit()
-        .putString(NOTIFIED_MATCH_ENTRIES_PREF, serialized)
-        .remove(LEGACY_NOTIFIED_MATCH_KEYS_PREF)
-        .apply()
+    ledger.write(serialized)
     }
 }
 
@@ -612,5 +621,12 @@ private data class BackgroundWorkerEnabledState(
         get() = isBackgroundRefreshEnabled || isWatchAlertEnabled
 }
 
-private const val NOTIFIED_MATCH_ENTRIES_PREF = "notified_match_entries"
-private const val LEGACY_NOTIFIED_MATCH_KEYS_PREF = "notified_match_keys"
+
+/** Longer than the watch lookup (10 s) the send may wait on, and short enough for a background run. */
+internal const val WATCH_ALERT_SEND_WAIT_MILLIS = 15_000L
+
+/** Waits for [jobs] to end, for at most [timeoutMillis] in all; a job that takes longer is left running. */
+internal suspend fun awaitJobsBounded(jobs: List<kotlinx.coroutines.Job>, timeoutMillis: Long) {
+    if (jobs.isEmpty()) return
+    kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { jobs.forEach { it.join() } }
+}

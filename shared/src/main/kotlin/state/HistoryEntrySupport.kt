@@ -13,6 +13,11 @@ internal fun mergeAppStateHistoryEntry(
     val keepExistingReadState = existing.lastVisitedEpochMillis >= incoming.lastVisitedEpochMillis
     val mergedLastVisited = maxOf(existing.lastVisitedEpochMillis, incoming.lastVisitedEpochMillis)
     val mergedReplyCount = maxOf(existing.replyCount, incoming.replyCount)
+    // S03-05: a later confirmation that the thread is alive takes back the fallen marks; otherwise a mark either
+    // side knows is kept (a background refresh writes from the row it read when it started).
+    val incomingConfirmedAliveLater = incoming.lastConfirmedAliveEpochMillis != null &&
+        incoming.lastConfirmedAliveEpochMillis > (existing.lastConfirmedAliveEpochMillis ?: Long.MIN_VALUE)
+    val mergedStatus = incoming.threadStatus ?: existing.threadStatus
 
     return incoming.copy(
         boardId = incoming.boardId.ifBlank { existing.boardId },
@@ -37,12 +42,19 @@ internal fun mergeAppStateHistoryEntry(
         } else {
             incoming.lastReadPostId
         },
-        threadStatus = incoming.threadStatus ?: existing.threadStatus,
+        threadStatus = if (incomingConfirmedAliveLater) {
+            mergedStatus?.copy(isDead = incoming.threadStatus?.isDead ?: false)
+        } else {
+            mergedStatus
+        },
         lastViewedSnapshot = listOfNotNull(existing.lastViewedSnapshot, incoming.lastViewedSnapshot)
             .maxByOrNull { it.viewedAtEpochMillis },
         hasAutoSave = existing.hasAutoSave || incoming.hasAutoSave,
-        isAutoRefreshDisabled = existing.isAutoRefreshDisabled ||
-            incoming.isAutoRefreshDisabled,
+        isAutoRefreshDisabled = if (incomingConfirmedAliveLater) {
+            incoming.isAutoRefreshDisabled
+        } else {
+            existing.isAutoRefreshDisabled || incoming.isAutoRefreshDisabled
+        },
         // A background refresh writes from the row it read when it started, so a post
         // made meanwhile must not be taken back (L88): the latest own post wins.
         hasSelfPost = existing.hasSelfPost || incoming.hasSelfPost,

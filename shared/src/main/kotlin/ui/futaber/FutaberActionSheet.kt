@@ -49,7 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 
 /**
  * One item of a sheet ([FutaberActionSheet]). A disabled one is shown in grey and cannot be pressed.
@@ -390,15 +390,14 @@ internal fun FutaberScreenLayer(content: @Composable () -> Unit) {
 /**
  * The system's Back for a sheet, an alert, a popover or a menu over the screen: it runs [onBack]; but on Android, while
  * the keyboard is up, the first Back only puts the keyboard away (Android's convention, as the writing screen does: a
- * handler registered after the keyboard's would otherwise take that Back). iOS has no Back key; its edge swipe runs
- * [onBack] unless [iosEdgeGestureEnabled] is false (the operation menu, G34: futaber's does not close by an edge swipe).
+ * handler registered after the keyboard's would otherwise take that Back).
  */
 @Composable
-internal fun FutaberBackHandler(onBack: () -> Unit, iosEdgeGestureEnabled: Boolean = true) {
+internal fun FutaberBackHandler(onBack: () -> Unit) {
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val ime = WindowInsets.ime
     val density = androidx.compose.ui.platform.LocalDensity.current
-    PlatformBackHandler(iosEdgeGestureEnabled = iosEdgeGestureEnabled) {
-        if (com.valoser.futacha.shared.util.isAndroid() && ime.getBottom(density) > 0) keyboard?.hide() else onBack()
+    BackHandler {
+        if (ime.getBottom(density) > 0) keyboard?.hide() else onBack()
     }
 }

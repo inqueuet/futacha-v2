@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 
 @Composable
 internal fun AiHiddenPostsSummaryCard(
@@ -50,7 +49,6 @@ internal fun AiHiddenPostsSummaryCard(
                 )
             }
             OutlinedButton(onClick = {
-                AnalyticsTracker.uiControl("ai_post_filter", "AI非表示レスをすべて表示")
                 onRevealAll()
             }) {
                 Text("すべて表示")
@@ -87,7 +85,6 @@ internal fun AiHiddenPostPlaceholder(
                 modifier = Modifier.weight(1f)
             )
             OutlinedButton(onClick = {
-                AnalyticsTracker.uiControl("ai_post_filter", "AI非表示レスを表示")
                 onReveal()
             }) {
                 Text("表示")

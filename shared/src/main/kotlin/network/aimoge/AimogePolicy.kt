@@ -1,13 +1,9 @@
 package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.util.readResponseBody
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpHeaders
-import io.ktor.http.encodeURLPathPart
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.web.encodeURLPathPart
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -61,7 +57,7 @@ internal fun parseAimogeThreadLimits(obj: JsonObject): AimogeThreadLimits? = Aim
 )
 
 /** Reads the two non-secret settings; null on any failure (the server still checks every post). */
-class AimogePolicyApi(private val client: HttpClient) {
+class AimogePolicyApi(private val http: FutachaHttp) {
     suspend fun clientPolicy(boardSlug: String): AimogeClientPolicy? =
         get("$AIMOGE_API_BASE/client-policy", boardSlug)?.let(::parseAimogeClientPolicy)
 
@@ -69,12 +65,8 @@ class AimogePolicyApi(private val client: HttpClient) {
         get("$AIMOGE_API_BASE/thread-limits/${boardSlug.encodeURLPathPart()}", boardSlug)?.let(::parseAimogeThreadLimits)
 
     private suspend fun get(url: String, boardSlug: String): JsonObject? = try {
-        readResponseBody { client.prepareGet(url) {
-            header("X-Api-Version", AIMOGE_API_VERSION)
-            header(HttpHeaders.Accept, "application/json")
-            header("X-Board-Key", boardSlug)
-        }.execute { response ->
-            if (!response.status.isSuccess()) return@execute null
+        readResponseBody { http.execute(aimogeRequest(HttpMethodName.GET, url, boardSlug)) { response ->
+            if (response.status !in 200..299) return@execute null
             val text = readAimogeControlBody(response)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { policyJson.parseToJsonElement(text).jsonObject }
         } }

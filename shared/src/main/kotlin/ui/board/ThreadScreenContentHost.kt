@@ -193,7 +193,7 @@ internal fun ThreadScreenContentHost(
                 if (bindings.threadFilterCache.size >= THREAD_FILTER_CACHE_MAX_ENTRIES) {
                     val iterator = bindings.threadFilterCache.entries.iterator()
                     if (iterator.hasNext()) {
-                        iterator.next()
+                        val _ = iterator.next()
                         iterator.remove()
                     }
                 }

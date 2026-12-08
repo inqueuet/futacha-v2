@@ -2,10 +2,7 @@ package com.valoser.futacha.shared.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.analytics.CrashReporter
-import com.valoser.futacha.shared.analytics.PerformanceTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
 import com.valoser.futacha.shared.analytics.analyticsFailureCategory
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -53,22 +50,9 @@ internal fun rememberFutachaBindingsRuntimeState(
     onUnregisteredBoard: (FutachaUnregisteredBoardRequest) -> Unit = {}
 ): FutachaBindingsRuntimeState {
     val refreshHistoryEntries: suspend () -> Unit = {
-        AnalyticsTracker.event(
-            "history_refresh_started",
-            mapOf(
-                "source" to "drawer",
-                "history_count_bucket" to analyticsCountBucket(persistedHistory.size)
-            )
-        )
         CrashReporter.log("history_refresh_started source=drawer")
         try {
-            PerformanceTracker.measureSuspend(
-                traceName = "history_refresh_drawer",
-                attributes = mapOf(
-                    "source" to "drawer",
-                    "history_count_bucket" to analyticsCountBucket(persistedHistory.size)
-                )
-            ) {
+            run {
                 val completed = kotlinx.coroutines.withTimeoutOrNull(UI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                     historyRefresher.refresh(
                         boardsSnapshot = persistedBoards,
@@ -83,29 +67,11 @@ internal fun rememberFutachaBindingsRuntimeState(
                     throw UiHistoryRefreshTimeoutException()
                 }
             }
-            val errorSnapshot = historyRefresher.lastRefreshError.value
-            AnalyticsTracker.event(
-                "history_refresh_result",
-                mapOf(
-                    "source" to "drawer",
-                    "result" to "success",
-                    "thread_count_bucket" to analyticsCountBucket(errorSnapshot?.totalThreads ?: 0),
-                    "error_count_bucket" to analyticsCountBucket(errorSnapshot?.errorCount ?: 0)
-                )
-            )
             CrashReporter.setKey("last_history_refresh_result", "success")
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
             val category = analyticsFailureCategory(error)
-            AnalyticsTracker.event(
-                "history_refresh_result",
-                mapOf(
-                    "source" to "drawer",
-                    "result" to "failure",
-                    "failure_category" to category
-                )
-            )
             CrashReporter.recordNonFatal(
                 error,
                 keys = mapOf(
@@ -132,7 +98,6 @@ internal fun rememberFutachaBindingsRuntimeState(
             setThreadSummaryModeEnabled = stateStore::setThreadSummaryModeEnabled,
             setAiPostFilterEnabled = stateStore::setAiPostFilterEnabled,
             setAiCommandEnabled = stateStore::setAiCommandEnabled,
-            setTelemetryCollectionEnabled = stateStore::setTelemetryCollectionEnabled,
             setAppLockPassword = stateStore::setAppLockPassword,
             clearAppLockPassword = stateStore::clearAppLockPassword,
             setManualSaveDirectory = stateStore::setManualSaveDirectory,
@@ -161,6 +126,7 @@ internal fun rememberFutachaBindingsRuntimeState(
         },
         preferredFileManagerPackage = observedRuntimeState.preferredFileManager?.packageName
     )
+    val historyImportPick = remember { FutachaHistoryImportPick() }
     val importedHistoryRepository = remember(fileSystem) {
         buildImportedHistoryRepository(fileSystem)
     }
@@ -195,12 +161,14 @@ internal fun rememberFutachaBindingsRuntimeState(
     )
     val historyArchiveSourceRepositories = remember(
         effectiveAutoSavedThreadRepository,
-        observedRuntimeState.activeSavedThreadsRepository
+        observedRuntimeState.activeSavedThreadsRepository,
+        importedHistoryRepository
     ) {
-        listOfNotNull(
+        futachaHistoryArchiveSources(
             effectiveAutoSavedThreadRepository,
-            observedRuntimeState.activeSavedThreadsRepository
-        ).distinct()
+            observedRuntimeState.activeSavedThreadsRepository,
+            importedHistoryRepository
+        )
     }
     val screenBindings = rememberFutachaScreenBindingsBundle(
         coroutineScope = coroutineScope,
@@ -221,7 +189,6 @@ internal fun rememberFutachaBindingsRuntimeState(
                 isThreadSummaryModeEnabled = observedRuntimeState.isThreadSummaryModeEnabled,
                 isAiPostFilterEnabled = observedRuntimeState.isAiPostFilterEnabled,
                 isAiCommandEnabled = observedRuntimeState.isAiCommandEnabled,
-                isTelemetryCollectionEnabled = observedRuntimeState.isTelemetryCollectionEnabled,
                 isAppLockEnabled = observedRuntimeState.appLockPasswordHash != null,
                 aiAvailability = observedRuntimeState.aiAvailability,
                 manualSaveDirectory = observedRuntimeState.manualSaveDirectory,
@@ -251,7 +218,8 @@ internal fun rememberFutachaBindingsRuntimeState(
                     stateStore = stateStore,
                     fileSystem = fileSystem,
                     sourceRepositories = historyArchiveSourceRepositories,
-                    appVersion = observedRuntimeState.appVersion
+                    appVersion = observedRuntimeState.appVersion,
+                    reportFailedCopies = true
                 )
             },
             onHistoryExportThenClear = {
@@ -283,13 +251,15 @@ internal fun rememberFutachaBindingsRuntimeState(
                     fileSystem = fileSystem,
                     sourceRepositories = historyArchiveSourceRepositories,
                     appVersion = observedRuntimeState.appVersion,
-                    selectedEntries = selectedEntries
+                    selectedEntries = selectedEntries,
+                    reportFailedCopies = true
                 )
             },
             onHistoryLoadImportPreview = {
                 loadLatestFutachaHistoryArchivePreview(
                     stateStore = stateStore,
-                    fileSystem = fileSystem
+                    fileSystem = fileSystem,
+                    pick = historyImportPick
                 )
             },
             onHistoryImport = {
@@ -304,7 +274,8 @@ internal fun rememberFutachaBindingsRuntimeState(
                     stateStore = stateStore,
                     fileSystem = fileSystem,
                     destinationRepository = importedHistoryRepository,
-                    selectedSnapshotIds = selectedSnapshotIds
+                    selectedSnapshotIds = selectedSnapshotIds,
+                    archiveDirectory = historyImportPick.previewedArchiveDirectory
                 )
             },
             onUnregisteredBoard = onUnregisteredBoard

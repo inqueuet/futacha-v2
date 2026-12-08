@@ -38,13 +38,12 @@ import com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf
 import com.valoser.futacha.shared.compat.siteThreadUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_API_BASE
-import com.valoser.futacha.shared.network.aimoge.AimogeApi
-import com.valoser.futacha.shared.network.aimoge.createAimogeHttpClient
+import com.valoser.futacha.shared.network.aimoge.fetchAimogeEvents
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.http.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.web.encodeURLQueryComponent
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
@@ -53,7 +52,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
 // ---- The data (GET /events, no sign-in) ----
@@ -204,18 +202,10 @@ fun AimogeEventCalendarDialog(
     onDismiss: () -> Unit,
     loader: (suspend () -> String)? = null
 ) {
-    // The client is made and closed inside each load, off the main thread: closing a Ktor client on the main thread
-    // can close its sockets there (NetworkOnMainThreadException on Android, the 13.3/230 crash).
+    // The app's shared あいもげ client, never closed (so never closed on the main thread, the 13.3/230 crash).
     val load: suspend () -> String = loader ?: {
-        withContext(Dispatchers.Default) {
-            val client = createAimogeHttpClient(appVersion = "")
-            try {
-                val (from, to) = aimogeCalendarWindow(Clock.System.now())
-                AimogeApi(client).events(from, to)
-            } finally {
-                withContext(NonCancellable) { client.close() }
-            }
-        }
+        val (from, to) = aimogeCalendarWindow(Clock.System.now())
+        fetchAimogeEvents(from, to)
     }
     var reload by remember { mutableIntStateOf(0) }
     var rows by remember { mutableStateOf<List<AimogeCalendarRow>?>(null) }

@@ -24,7 +24,6 @@ internal data class ThreadScreenControllerActionInputs(
 
 internal data class ThreadScreenControllerInteractionInputs(
     val isRefreshing: () -> Boolean,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val onOpenReplyDialog: () -> Unit,
     val onScrollTop: () -> Unit,
     val onScrollBottom: () -> Unit,
@@ -90,7 +89,6 @@ internal fun buildThreadScreenControllerBindingsBundle(
         interactionBindings = buildThreadScreenInteractionBindingsBundle(
             menuInputs = ThreadScreenMenuInteractionInputs(
                 isRefreshing = interactionInputs.isRefreshing,
-                analyticsContext = interactionInputs.analyticsContext,
                 onOpenReplyDialog = interactionInputs.onOpenReplyDialog,
                 onScrollTop = interactionInputs.onScrollTop,
                 onScrollBottom = interactionInputs.onScrollBottom,
@@ -110,7 +108,6 @@ internal fun buildThreadScreenControllerBindingsBundle(
                 coroutineScope = actionInputs.coroutineScope,
                 currentSearchIndex = interactionInputs.currentSearchIndex,
                 currentSearchQuery = interactionInputs.currentSearchQuery,
-                analyticsContext = interactionInputs.analyticsContext,
                 setCurrentSearchIndex = interactionInputs.setCurrentSearchIndex,
                 currentSearchMatches = interactionInputs.currentSearchMatches,
                 onScrollToSearchMatchPostIndex = interactionInputs.onScrollToSearchMatchPostIndex,
@@ -119,7 +116,6 @@ internal fun buildThreadScreenControllerBindingsBundle(
             ),
             postActionInputs = ThreadScreenPostActionInputs(
                 currentOverlayState = interactionInputs.currentOverlayState,
-                analyticsContext = interactionInputs.analyticsContext,
                 setOverlayState = interactionInputs.setOverlayState,
                 lastUsedDeleteKey = interactionInputs.lastUsedDeleteKey,
                 currentSaidaneLabel = interactionInputs.currentSaidaneLabel,

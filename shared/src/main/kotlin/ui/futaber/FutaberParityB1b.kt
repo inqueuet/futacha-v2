@@ -39,7 +39,7 @@ import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.flowOf
@@ -349,6 +349,8 @@ internal class FutaberMediaSaver {
     internal var export: (String, String, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) }
     internal var withSaveDestination: ((SaveLocation?) -> Unit) -> Unit = {}
     internal var choosePhotoSaveDestination: (String, () -> Unit) -> Unit = { _, next -> next() }
+    /** "画像をコピー" (still images); null without a client. */
+    internal var copyImage: ((String) -> Unit)? = null
     internal var boardKey: String = ""
     internal var threadKey: String = ""
     internal var screenOnMessage: (String) -> Unit = {}
@@ -448,7 +450,7 @@ internal val LocalFutaberAppTasks = androidx.compose.runtime.staticCompositionLo
 internal fun rememberFutaberMediaSaver(
     store: CompatibilityStore,
     preferences: Map<String, String>,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     boardKey: String,
     threadKey: String,
@@ -473,6 +475,7 @@ internal fun rememberFutaberMediaSaver(
         holder.onMessage(it.toCompatUserMessage("保存先の設定を記録できませんでした"))
     }
     val choosePhotoSaveDestination = rememberPhotoSaveDestination(httpClient, fileSystem) { holder.onMessage(it) }
+    val copyImage = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(httpClient) { holder.onMessage(it) }
     // Set before the first composition ends too, so a press that comes at once already finds them.
     holder.scope = scope
     holder.saver = saver
@@ -481,6 +484,7 @@ internal fun rememberFutaberMediaSaver(
     holder.export = exportFile
     holder.withSaveDestination = withSaveDestination
     holder.choosePhotoSaveDestination = choosePhotoSaveDestination
+    holder.copyImage = copyImage
     holder.boardKey = boardKey
     holder.threadKey = threadKey
     holder.screenOnMessage = onMessage
@@ -520,6 +524,10 @@ internal fun futaberImageMenuExtraActions(
     return listOf(
         FutaberPostAction("image-save", "保存", enabled = canSave, extra = true) { url?.let { saver?.saveOrShare(it, false) } },
         FutaberPostAction("image-share", "共有", enabled = canSave, extra = true) { url?.let { saver?.saveOrShare(it, true) } }
+    ) + listOfNotNull(
+        saver?.copyImage?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(url) }?.let { copy ->
+            FutaberPostAction("image-copy", "画像をコピー", extra = true) { url?.let(copy) }
+        }
     )
 }
 

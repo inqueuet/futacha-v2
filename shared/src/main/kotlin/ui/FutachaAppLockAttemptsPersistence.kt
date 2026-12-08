@@ -15,8 +15,8 @@ internal const val APP_LOCK_ATTEMPTS_PREFERENCE_KEY = "compat.appLock.attempts"
 
 /** `"failedAttempts,remainingWaitMillis"`, or null for the empty state (the key is then removed). */
 internal fun encodeAppLockAttemptState(state: AppLockAttemptState): String? {
-    val attempts = state.failedAttempts.coerceIn(0, APP_LOCK_MAX_FAILURES_BEFORE_WAIT - 1)
-    val remaining = state.lockoutRemainingMillis.coerceIn(0L, APP_LOCK_FAILURE_WAIT_MILLIS)
+    val attempts = state.failedAttempts.coerceIn(0, APP_LOCK_MAX_COUNTED_FAILURES)
+    val remaining = state.lockoutRemainingMillis.coerceIn(0L, APP_LOCK_LONGEST_WAIT_MILLIS)
     if (attempts == 0 && remaining == 0L) return null
     return "$attempts,$remaining"
 }
@@ -28,8 +28,8 @@ internal fun decodeAppLockAttemptState(raw: String?): AppLockAttemptState {
     val attempts = parts[0].trim().toIntOrNull() ?: return AppLockAttemptState()
     val remaining = parts[1].trim().toLongOrNull() ?: return AppLockAttemptState()
     return AppLockAttemptState(
-        failedAttempts = attempts.coerceIn(0, APP_LOCK_MAX_FAILURES_BEFORE_WAIT - 1),
-        lockoutRemainingMillis = remaining.coerceIn(0L, APP_LOCK_FAILURE_WAIT_MILLIS)
+        failedAttempts = attempts.coerceIn(0, APP_LOCK_MAX_COUNTED_FAILURES),
+        lockoutRemainingMillis = remaining.coerceIn(0L, APP_LOCK_LONGEST_WAIT_MILLIS)
     )
 }
 
@@ -44,15 +44,24 @@ internal class AppLockAttemptsStorage(
     private val mutex = Mutex()
     /** What is stored, as last read or written; null when nothing is. */
     private var stored: String? = null
+    /** The stored value could not be read, so the next save writes whatever it has (never skipped as unchanged). */
+    private var storedUnknown = false
 
+    /**
+     * The persisted state. A store that cannot be read is not taken for a first start (audit 37): a cool-down that
+     * may be stored there goes on, as one whole wait, instead of being dropped with the counter.
+     */
     suspend fun load(): AppLockAttemptState = mutex.withLock {
         val raw = try {
             read()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            null
+            storedUnknown = true
+            stored = null
+            return@withLock AppLockAttemptState(lockoutRemainingMillis = APP_LOCK_FAILURE_WAIT_MILLIS)
         }?.takeIf { it.isNotBlank() }
+        storedUnknown = false
         stored = raw
         decodeAppLockAttemptState(raw)
     }
@@ -60,7 +69,7 @@ internal class AppLockAttemptsStorage(
     /** Returns true when something was written. */
     suspend fun save(state: AppLockAttemptState): Boolean = mutex.withLock {
         val encoded = encodeAppLockAttemptState(state)
-        if (encoded == stored) return@withLock false
+        if (!storedUnknown && encoded == stored) return@withLock false
         try {
             write(encoded)
         } catch (cancelled: CancellationException) {
@@ -69,6 +78,7 @@ internal class AppLockAttemptsStorage(
             return@withLock false
         }
         stored = encoded
+        storedUnknown = false
         true
     }
 }

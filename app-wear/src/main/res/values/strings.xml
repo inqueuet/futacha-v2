@@ -2,5 +2,6 @@
 <resources>
     <string name="app_name">futacha</string>
     <string name="tile_label">futacha 新着</string>
+    <string name="complication_unread_label">futacha 未読</string>
     <string name="tile_description">履歴と監視ワードの新着件数を表示します</string>
 </resources>

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.first
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -118,9 +118,8 @@ internal fun FutachaCatalogFeatureHost(
     val futabaBoard = canonicalizeBoardUrl(boardUrl) != null
     val cachedImageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
     val boardKey = compatBoardKey(boardUrl)
-    val reviewComplianceEnabled = LocalIosReviewCompliance.current.isEnabled
     val scope = rememberCoroutineScope()
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = rememberUrlLauncher()
     // null until the store delivered its rules (the app-wide state usually has
     // them already); an empty initial list let NG'd threads flash first.
@@ -256,7 +255,7 @@ internal fun FutachaCatalogFeatureHost(
         action {
             try {
                 requestFutachaCatalogDeletion(repository, boardUrl, item)
-                message = if (reviewComplianceEnabled) "通報しました" else "DEL依頼を送信しました"
+                message = "DEL依頼を送信しました"
             } finally {
                 reporting = false
             }
@@ -271,7 +270,7 @@ internal fun FutachaCatalogFeatureHost(
         FutachaThreadTool(if (stripVisible) "タブバーを隠す" else "タブバーを表示", Icons.Rounded.Tab) { stripVisible = !stripVisible },
         FutachaThreadTool("更新前のカタログ", Icons.Rounded.History, mode.sharedCatalogSort() != null) { undoOpen = true },
         FutachaThreadTool("消えたスレ・隔離", Icons.Rounded.Inventory2) { droppedOpen = true },
-        FutachaThreadTool(if (preference.replyPriorityEnabled) "レス数による優先表示を解除" else "レス数による優先表示", Icons.Rounded.Sort) {
+        FutachaThreadTool(if (preference.replyPriorityEnabled) "レス数による優先表示を解除" else "レス数による優先表示", Icons.AutoMirrored.Rounded.Sort) {
             val turnOn = !preference.replyPriorityEnabled
             savePreference { it.copy(replyPriorityEnabled = turnOn) }
         },
@@ -450,12 +449,11 @@ internal fun FutachaCatalogFeatureHost(
             }) { Text("題名からNGワードを登録") }
             if (item.fullImageUrl != null || item.thumbnailUrl != null) TextButton(onClick = { imageNg = item; selected = null }) { Text("NG画像に登録") }
             if (futabaBoard) TextButton(enabled = !reporting, onClick = { selected = null; pendingReport = item }) {
-                Text(if (reviewComplianceEnabled) "不適切な投稿を通報" else "DEL依頼を送信")
+                Text("DEL依頼を送信")
             }
             TextButton(onClick = {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(futachaCatalogThreadUrl(boardUrl, item)))
                 selected = null
-                message = "URLをコピーしました"
+                clipboard.setText(futachaCatalogThreadUrl(boardUrl, item)) { message = "URLをコピーしました" }
             }) { Text("URLをコピー") }
             TextButton(onClick = {
                 openUrl(futachaCatalogThreadUrl(boardUrl, item))
@@ -494,8 +492,8 @@ internal fun FutachaCatalogFeatureHost(
     pendingReport?.let { item -> FutachaAppLockAwareWindow {
         AlertDialog(
             onDismissRequest = { pendingReport = null },
-            title = { Text(if (reviewComplianceEnabled) "不適切な投稿を通報" else "削除依頼 No.${item.id}") },
-            text = { Text(futachaReportConfirmationBody(item.id, reviewComplianceEnabled)) },
+            title = { Text("削除依頼 No.${item.id}") },
+            text = { Text(futachaReportConfirmationBody(item.id)) },
             confirmButton = { TextButton(onClick = { requestDeletion(item) }, enabled = !reporting) { Text("通報する") } },
             dismissButton = { TextButton(onClick = { pendingReport = null }) { Text("キャンセル") } }
         )

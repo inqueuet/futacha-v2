@@ -12,7 +12,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalTime::class)
@@ -56,12 +56,12 @@ fun BoardManagementScreen(
     onBoardSelected: (BoardSummary) -> Unit,
     onAddBoard: (String, String) -> Unit,
     onMenuAction: (BoardManagementMenuAction) -> Unit,
+    modifier: Modifier = Modifier,
     historyCallbacks: ScreenHistoryCallbacks = ScreenHistoryCallbacks(),
     onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit = historyCallbacks.onHistoryEntrySelected,
     onHistoryRefresh: suspend () -> Unit = historyCallbacks.onHistoryRefresh,
     onHistoryExport: suspend () -> String = historyCallbacks.onHistoryExport,
     onHistoryImport: suspend () -> String = historyCallbacks.onHistoryImport,
-    modifier: Modifier = Modifier,
     onHistoryEntryDismissed: (ThreadHistoryEntry) -> Unit = historyCallbacks.onHistoryEntryDismissed,
     onHistoryCleared: () -> Unit = historyCallbacks.onHistoryCleared,
     onBoardDeleted: (BoardSummary) -> Unit = {},
@@ -225,7 +225,7 @@ private fun BoardManagementScreenContent(
         }
     }
 
-    PlatformBackHandler(enabled = lifecycleBindings.backAction != BoardManagementBackAction.NONE) {
+    BackHandler(enabled = lifecycleBindings.backAction != BoardManagementBackAction.NONE) {
         lifecycleBindings.onBack()
     }
 

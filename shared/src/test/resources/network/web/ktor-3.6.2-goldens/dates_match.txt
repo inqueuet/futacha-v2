@@ -1,0 +1,28 @@
+Sun, 06 Nov 1994 08:49:37 GMT	[784111777000, Sun, 06 Nov 1994 08:49:37 GMT, GMTDate(seconds=37, minutes=49, hours=8, dayOfWeek=SUNDAY, dayOfMonth=6, dayOfYear=310, month=NOVEMBER, year=1994, timestamp=784111777000)]
+cookie Sun, 06 Nov 1994 08:49:37 GMT	784111777000
+Wed, 21 Oct 2037 07:28:00 GMT	[2139722880000, Wed, 21 Oct 2037 07:28:00 GMT, GMTDate(seconds=0, minutes=28, hours=7, dayOfWeek=WEDNESDAY, dayOfMonth=21, dayOfYear=294, month=OCTOBER, year=2037, timestamp=2139722880000)]
+cookie Wed, 21 Oct 2037 07:28:00 GMT	2139722880000
+Thu, 01 Jan 1970 00:00:00 GMT	[0, Thu, 01 Jan 1970 00:00:00 GMT, GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=THURSDAY, dayOfMonth=1, dayOfYear=1, month=JANUARY, year=1970, timestamp=0)]
+cookie Thu, 01 Jan 1970 00:00:00 GMT	0
+  Mon, 29 Feb 2016 23:59:59 GMT  	throws IllegalStateException
+cookie   Mon, 29 Feb 2016 23:59:59 GMT  	1456790399000
+Sunday, 06-Nov-94 08:49:37 GMT	throws IllegalStateException
+cookie Sunday, 06-Nov-94 08:49:37 GMT	784111777000
+Sun Nov  6 08:49:37 1994	throws IllegalStateException
+cookie Sun Nov  6 08:49:37 1994	784111777000
+Sun, 06-Nov-1994 08:49:37 GMT	[784111777000, Sun, 06 Nov 1994 08:49:37 GMT, GMTDate(seconds=37, minutes=49, hours=8, dayOfWeek=SUNDAY, dayOfMonth=6, dayOfYear=310, month=NOVEMBER, year=1994, timestamp=784111777000)]
+cookie Sun, 06-Nov-1994 08:49:37 GMT	784111777000
+garbage	throws IllegalStateException
+cookie garbage	throws IllegalStateException
+	throws IllegalStateException
+cookie 	throws IllegalStateException
+Sun, 06 Nov 1994 08:49:37	throws IllegalStateException
+cookie Sun, 06 Nov 1994 08:49:37	784111777000
+0	[GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=THURSDAY, dayOfMonth=1, dayOfYear=1, month=JANUARY, year=1970, timestamp=0), Thu, 01 Jan 1970 00:00:00 GMT, THURSDAY, 1, JANUARY, 1970, GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=THURSDAY, dayOfMonth=1, dayOfYear=1, month=JANUARY, year=1970, timestamp=0), true]
+1	[GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=THURSDAY, dayOfMonth=1, dayOfYear=1, month=JANUARY, year=1970, timestamp=1), Thu, 01 Jan 1970 00:00:00 GMT, THURSDAY, 1, JANUARY, 1970, GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=THURSDAY, dayOfMonth=1, dayOfYear=1, month=JANUARY, year=1970, timestamp=0), true]
+784111777000	[GMTDate(seconds=37, minutes=49, hours=8, dayOfWeek=SUNDAY, dayOfMonth=6, dayOfYear=310, month=NOVEMBER, year=1994, timestamp=784111777000), Sun, 06 Nov 1994 08:49:37 GMT, SUNDAY, 310, NOVEMBER, 1994, GMTDate(seconds=37, minutes=49, hours=8, dayOfWeek=SUNDAY, dayOfMonth=6, dayOfYear=310, month=NOVEMBER, year=1994, timestamp=784111777000), true]
+1700000000123	[GMTDate(seconds=20, minutes=13, hours=22, dayOfWeek=TUESDAY, dayOfMonth=14, dayOfYear=318, month=NOVEMBER, year=2023, timestamp=1700000000123), Tue, 14 Nov 2023 22:13:20 GMT, TUESDAY, 318, NOVEMBER, 2023, GMTDate(seconds=20, minutes=13, hours=22, dayOfWeek=TUESDAY, dayOfMonth=14, dayOfYear=318, month=NOVEMBER, year=2023, timestamp=1700000000000), true]
+2200000000000	[GMTDate(seconds=40, minutes=6, hours=23, dayOfWeek=SUNDAY, dayOfMonth=18, dayOfYear=261, month=SEPTEMBER, year=2039, timestamp=2200000000000), Sun, 18 Sep 2039 23:06:40 GMT, SUNDAY, 261, SEPTEMBER, 2039, GMTDate(seconds=40, minutes=6, hours=23, dayOfWeek=SUNDAY, dayOfMonth=18, dayOfYear=261, month=SEPTEMBER, year=2039, timestamp=2200000000000), true]
+-86400000	[GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=WEDNESDAY, dayOfMonth=31, dayOfYear=365, month=DECEMBER, year=1969, timestamp=-86400000), Wed, 31 Dec 1969 00:00:00 GMT, WEDNESDAY, 365, DECEMBER, 1969, GMTDate(seconds=0, minutes=0, hours=0, dayOfWeek=WEDNESDAY, dayOfMonth=31, dayOfYear=365, month=DECEMBER, year=1969, timestamp=-86400000), true]
+253402300799999	[GMTDate(seconds=59, minutes=59, hours=23, dayOfWeek=FRIDAY, dayOfMonth=31, dayOfYear=365, month=DECEMBER, year=9999, timestamp=253402300799999), Fri, 31 Dec 9999 23:59:59 GMT, FRIDAY, 365, DECEMBER, 9999, GMTDate(seconds=59, minutes=59, hours=23, dayOfWeek=FRIDAY, dayOfMonth=31, dayOfYear=365, month=DECEMBER, year=9999, timestamp=253402300799000), true]
+components	784111777000

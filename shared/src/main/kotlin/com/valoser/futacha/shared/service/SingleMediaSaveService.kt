@@ -12,8 +12,8 @@ import com.valoser.futacha.shared.media.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
-import io.ktor.client.HttpClient
-import io.ktor.http.ContentType
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.ContentType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -32,7 +32,7 @@ class MediaSaveDestinationException(cause: Throwable) : IllegalStateException(
 /** Single media (image/video) save service used from media preview dialogs. */
 @OptIn(ExperimentalTime::class)
 class SingleMediaSaveService(
-    private val httpClient: HttpClient,
+    private val httpClient: FutachaHttp,
     private val fileSystem: FileSystem,
     private val originalMediaSource: OriginalMediaSource? = httpClient.originalMediaSourceOrNull()
 ) {
@@ -48,6 +48,16 @@ class SingleMediaSaveService(
         useTypeSubdirectory: Boolean = true,
         outputFileNameOverride: String? = null,
         responseMediaFileName: ((String) -> String)? = null,
+        /**
+         * Locks only this file instead of the whole folder, so a bulk save can write several files of one
+         * folder at once (R-1a). The caller must give every file its own name.
+         */
+        lockPerFile: Boolean = false,
+        /**
+         * Skips the download when a non-empty file of the fixed name [outputFileNameOverride] is already in the
+         * folder (R-1b). Only with a fixed name and no type subfolder; the result then has alreadySaved = true.
+         */
+        skipIfAlreadySaved: Boolean = false,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<SavedMediaFile> = withContext(AppDispatchers.io) {
         val normalizedUrl = mediaUrl.trim()
@@ -61,7 +71,7 @@ class SingleMediaSaveService(
             storageId = "media__${storageId.ifBlank { "manual_root" }}",
             baseDirectory = baseDirectory,
             baseSaveLocation = baseSaveLocation
-        )
+        ).let { if (lockPerFile) "$it#$normalizedUrl" else it }
 
         val saveResult = ThreadStorageLockRegistry.withStorageLockOrNull(
             storageId = lockKey,
@@ -70,6 +80,10 @@ class SingleMediaSaveService(
                 try {
                     Result.success(run {
                         requireWritableDestination(baseSaveLocation)
+                        if (skipIfAlreadySaved && responseMediaFileName == null && !useTypeSubdirectory) {
+                            alreadySavedFile(outputFileNameOverride, baseSaveLocation, baseDirectory, storageId)
+                                ?.let { return@run it }
+                        }
                         val startedAtMillis = Clock.System.now().toEpochMilliseconds()
                         withMediaSaveSource(httpClient, fileSystem, normalizedUrl, originalMediaSource) { source ->
                             val headerContentLength = source.declaredSize
@@ -178,6 +192,36 @@ class SingleMediaSaveService(
         }
         saveResult ?: Result.failure(
             IllegalStateException("保存処理が混雑しています。しばらく待ってから再試行してください。")
+        )
+    }
+
+    /** The file a bulk save already wrote under [fixedName], or null when it must be downloaded (R-1b). */
+    private suspend fun alreadySavedFile(
+        fixedName: String?,
+        baseSaveLocation: SaveLocation?,
+        baseDirectory: String,
+        storageId: String
+    ): SavedMediaFile? {
+        val fileName = fixedName?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?.sanitizeFileNameCandidate()?.takeIf { it.isNotBlank() } ?: return null
+        val relativePath = buildThreadSaveStorageTarget(baseSaveLocation, baseDirectory, storageId)
+            .relativeStoragePath(fileName)
+        val size = try {
+            fileSystem.getFileSize(baseSaveLocation ?: SaveLocation.Path(baseDirectory), relativePath)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            0L
+        }
+        if (size <= 0L) return null
+        val extension = fileName.substringAfterLast('.', "").lowercase()
+        return SavedMediaFile(
+            fileName = fileName,
+            relativePath = relativePath,
+            mediaType = resolveSavedMediaType(extension, null),
+            byteSize = size,
+            savedAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+            alreadySaved = true
         )
     }
 
@@ -396,7 +440,9 @@ data class SavedMediaFile(
     val relativePath: String,
     val mediaType: SavedMediaType,
     val byteSize: Long,
-    val savedAtEpochMillis: Long
+    val savedAtEpochMillis: Long,
+    /** True when a bulk save found this file already in the folder and did not download it again (R-1b). */
+    val alreadySaved: Boolean = false
 )
 
 enum class SavedMediaType {

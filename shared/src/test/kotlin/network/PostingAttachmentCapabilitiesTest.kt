@@ -1,12 +1,7 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.toByteArray
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
@@ -17,24 +12,24 @@ class PostingAttachmentCapabilitiesTest {
         for (create in listOf(false, true)) {
             var posts = 0
             var wire = ""
-            val client = HttpClient(MockEngine { request ->
-                if (request.method == HttpMethod.Get) respond(form("GIF JPG PNG WEBM MP4"))
+            val fake = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.method == "GET") respond(form("GIF JPG PNG WEBM MP4"))
                 else {
                     posts++
-                    wire = request.body.toByteArray().decodeToString()
+                    wire = request.bodyText
                     respond("""{"status":"ok","thisno":124,"thread":124}""",
-                        headers = headersOf(HttpHeaders.ContentType, "application/json"))
+                        headers = mapOf("Content-Type" to "application/json"))
                 }
-            })
+            }
             try {
-                val api = HttpBoardApi(client)
+                val api = HttpBoardApi(fake.http)
                 assertTrue("webp" in api.fetchPostingCapabilities("https://may.2chan.net/b/", if (create) null else "123").supportedExtensions)
-                if (create) api.createThread("https://may.2chan.net/b/", "", "", "", "draft", "key", byteArrayOf(1), "image.WEBP", false)
-                else api.replyToThread("https://may.2chan.net/b/", "123", "", "", "", "draft", "key", byteArrayOf(1), "image.WEBP", false)
+                if (create) api.createThread("https://may.2chan.net/b/", "", "", "", "draft", "key", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(byteArrayOf(1), "image.WEBP")), false)
+                else api.replyToThread("https://may.2chan.net/b/", "123", "", "", "", "draft", "key", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(byteArrayOf(1), "image.WEBP")), false)
                 assertEquals(1, posts)
                 assertTrue(wire.contains("image/webp"), wire)
                 assertTrue(wire.contains("image.WEBP"), wire)
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 
@@ -44,20 +39,20 @@ class PostingAttachmentCapabilitiesTest {
             Triple("https://may.2chan.net/b/", "mp4", 1),
             Triple("https://may.2chan.net/b/", "webp", 1001))) {
             var posts = 0
-            val client = HttpClient(MockEngine { request ->
-                if (request.method == HttpMethod.Post) posts++
+            val fake = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.method == "POST") posts++
                 respond(form("GIF JPG PNG"))
-            })
+            }
             try {
-                val api = HttpBoardApi(client)
+                val api = HttpBoardApi(fake.http)
                 val capabilities = api.fetchPostingCapabilities(board, "123")
                 if (size == 1) assertFalse(extension in capabilities.supportedExtensions)
                 else assertEquals(1000, capabilities.maxFileSizeBytes)
                 assertFailsWith<NetworkException> {
-                    api.replyToThread(board, "123", "", "", "", "draft", "key", ByteArray(size), "image.$extension", false)
+                    api.replyToThread(board, "123", "", "", "", "draft", "key", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(ByteArray(size), "image.$extension")), false)
                 }
                 assertEquals(0, posts)
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 }

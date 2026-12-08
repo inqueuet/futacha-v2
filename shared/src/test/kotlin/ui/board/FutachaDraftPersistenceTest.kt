@@ -71,8 +71,8 @@ class FutachaDraftPersistenceTest {
         assertTrue(FutachaDraftFields(subject = "題名").hasDraftContent())
         assertTrue(FutachaDraftFields(image = ImageData(byteArrayOf(1), "a.png")).hasDraftContent())
         // What is left after a successful reply (subject, comment, password and picture cleared) is empty.
-        val sent = clearThreadReplyDraftAfterSubmit(ThreadReplyDraft("としあき", "sage", "題", "本文", "key", ImageData(byteArrayOf(1), "a.png")))
-        assertFalse(FutachaDraftFields(sent.name, sent.email, sent.subject, sent.comment, sent.imageData).hasDraftContent())
+        val sent = clearThreadReplyDraftAfterSubmit(ThreadReplyDraft("としあき", "sage", "題", "本文", "key", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(1), "a.png")), pendingInput = ImageData(byteArrayOf(2), "b.png")))
+        assertFalse(FutachaDraftFields(sent.name, sent.email, sent.subject, sent.comment, sent.pendingInput ?: sent.imageData?.image).hasDraftContent())
     }
 
     @Test
@@ -116,7 +116,7 @@ class FutachaDraftPersistenceTest {
         assertEquals(1, attachmentFiles(directory).size)
         val sent = clearThreadReplyDraftAfterSubmit(ThreadReplyDraft("としあき", "sage", "題", "本文2", "", null))
         assertEquals(FutachaDraftWrite.Deleted, persistFutachaDraft(store, fs, owner,
-            FutachaDraftFields(sent.name, sent.email, sent.subject, sent.comment, sent.imageData), reopened))
+            FutachaDraftFields(sent.name, sent.email, sent.subject, sent.comment, sent.imageData?.image), reopened))
         assertNull(store.loadDraft(tabKey))
         assertTrue(attachmentFiles(directory).isEmpty())
     }
@@ -197,5 +197,63 @@ class FutachaDraftPersistenceTest {
         persistFutachaDraft(store, fs, FutachaDraftOwner.Reply(tabKey), FutachaDraftFields(comment = "ふたちゃの本文"), session)
         assertEquals("key123", store.loadDraft(tabKey)?.deleteKey)
         assertEquals("ふたちゃの本文", store.loadDraft(tabKey)?.comment)
+    }
+
+    /**
+     * SanitizedAttachment step 5 (design 4-2): a restored picture waits as the form's pending input (the form removes its
+     * place and moves it to the attachment). (d) A picture the form already processed (picked while the draft was still
+     * read) stays as it is: the merge hands it back, and it does not go back to the pending input.
+     */
+    @Test
+    fun aRestoredPictureWaitsAsTheInputAndOneTheFormProcessedStays() {
+        var state = ThreadReplyDialogState()
+        val form = futachaReplyDraftFormBinding(ThreadReplyDialogStateBinding({ state }, { state = it }))
+        val stored = ImageData(byteArrayOf(1), "stored.jpg")
+        form.restore(FutachaDraftFields(comment = "本文", image = stored))
+        assertNull(state.draft.imageData)
+        assertTrue(state.draft.pendingInput === stored)
+        assertTrue(form.read().image === stored, "kept in the draft until the form took it")
+
+        val picked = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(2), "picked.jpg"))
+        state = ThreadReplyDialogState(draft = ThreadReplyDraft(comment = "打った", imageData = picked))
+        form.restore(mergeFutachaDraftFields(FutachaDraftFields(comment = "本文", image = stored), form.read()))
+        assertTrue(state.draft.imageData === picked, "the processed picture stays")
+        assertNull(state.draft.pendingInput)
+        assertEquals("本文\n打った", state.draft.comment)
+
+        // The new-thread form of the catalog: the same.
+        var image: com.valoser.futacha.shared.util.SanitizedAttachment? = null
+        var pending: ImageData? = null
+        var draft = CreateThreadDraft()
+        val build = futachaCreateThreadDraftFormBinding({ draft }, { image }, { pending }, { draft = it }, { image = it }, { pending = it }, { true })
+        build.restore(FutachaDraftFields(comment = "本文", image = stored))
+        assertNull(image)
+        assertTrue(pending === stored)
+        image = picked
+        pending = null
+        build.restore(mergeFutachaDraftFields(FutachaDraftFields(comment = "本文", image = stored), build.read()))
+        assertTrue(image === picked)
+        assertNull(pending)
+    }
+
+    /** Audit 2026-12-08 G10: after a failed write the close saw the same fields and did not try again. */
+    @Test fun aFailedWriteIsForgottenSoTheCloseWritesTheSameTextAgain() = runBlocking {
+        val session = FutachaDraftSession()
+        val fields = FutachaDraftFields(comment = "まだ書いてる")
+        session.lastEnqueued = fields
+        var told: Throwable? = null
+        writeEnqueuedFutachaDraft(session, fields, write = { throw IllegalStateException("disk full") }) { told = it }
+        assertEquals("disk full", told?.message)
+        assertNull(session.lastEnqueued, "the same fields are written again")
+
+        // A newer text handed over meanwhile is kept as it is.
+        val newer = FutachaDraftFields(comment = "もっと書いた")
+        session.lastEnqueued = newer
+        writeEnqueuedFutachaDraft(session, fields, write = { throw IllegalStateException("disk full") }) {}
+        assertEquals(newer, session.lastEnqueued)
+
+        session.lastEnqueued = fields
+        writeEnqueuedFutachaDraft(session, fields, write = { FutachaDraftWrite.Saved }) { error("no failure") }
+        assertEquals(fields, session.lastEnqueued)
     }
 }

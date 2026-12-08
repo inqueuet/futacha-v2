@@ -1,22 +1,13 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.prepareGet
-import io.ktor.http.HttpStatusCode
-import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.io.IOException
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -28,27 +19,38 @@ import kotlin.test.assertTrue
  * end: a buffering implementation would never return.
  */
 class HttpBoardApiStreamingTest {
-    // The reader cancels the endless body, so a writer then fails with a closed-channel IOException.
-    // Keep it here: an uncaught one reached kotlinx-coroutines-test and failed a later runTest (T1).
-    private val unexpectedWriterFailures = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
-    private val writers = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, failure ->
-        if (failure !is IOException) unexpectedWriterFailures += failure
-    })
+    private val fakes = mutableListOf<FakeHttp>()
+    private val released = CountDownLatch(1)
 
-    @AfterTest fun stopWriters() {
-        writers.cancel()
-        assertTrue(unexpectedWriterFailures.isEmpty(), "unexpected writer failures: $unexpectedWriterFailures")
+    @AfterTest fun stopBodies() {
+        released.countDown()
+        fakes.forEach { it.close() }
     }
 
-    private fun endlessClient(prefix: String, keepWriting: suspend (ByteChannel) -> Unit) = HttpClient(MockEngine {
-        val channel = ByteChannel()
-        writers.launch {
-            channel.writeFully(prefix.encodeToByteArray())
-            channel.flush()
-            keepWriting(channel)
+    /**
+     * A body that starts with [prefix] and then never ends: [next] gives each following piece, or null for a body
+     * that stalls (it waits until the test ends). It runs on the reading thread, so a pause in [next] is a slow server.
+     */
+    private fun endlessClient(prefix: String, next: () -> ByteArray?): FakeHttp {
+        val body = object : okio.Source {
+            private var pending = prefix.encodeToByteArray()
+            override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                while (pending.isEmpty()) {
+                    pending = next() ?: run {
+                        released.await(30, TimeUnit.SECONDS)
+                        throw IOException("stalled body released")
+                    }
+                }
+                val n = minOf(byteCount, pending.size.toLong()).toInt()
+                sink.write(pending, 0, n)
+                pending = pending.copyOfRange(n, pending.size)
+                return n.toLong()
+            }
+            override fun timeout() = okio.Timeout.NONE
+            override fun close() {}
         }
-        respond(channel, HttpStatusCode.OK)
-    })
+        return FakeHttp(HttpStack.OkHttp) { respondStream(body, status = 200) }.also { fakes += it }
+    }
 
     private fun request(mode: HttpBoardApiTextReadMode) = HttpBoardApiTextGetRequest(
         url = "https://may.2chan.net/b/res/1.htm",
@@ -59,9 +61,9 @@ class HttpBoardApiStreamingTest {
         maxLines = 3
     )
 
-    private suspend fun get(client: HttpClient, request: HttpBoardApiTextGetRequest, maxBytes: Int = 1_000_000) =
+    private suspend fun get(client: FakeHttp, request: HttpBoardApiTextGetRequest, maxBytes: Int = 1_000_000) =
         executeHttpBoardApiTextGet(
-            client = client,
+            client = client.http,
             request = request,
             userAgent = "test",
             accept = "*/*",
@@ -77,7 +79,7 @@ class HttpBoardApiStreamingTest {
 
     @Test
     fun headReadReturnsAfterTheFirstLinesOfAnEndlessBody(): Unit = runBlocking {
-        val client = endlessClient("line1\nline2\nline3\nline4\n") { awaitCancellation() }
+        val client = endlessClient("line1\nline2\nline3\nline4\n") { null }
         try {
             val head = withTimeout(5_000) { get(client, request(HttpBoardApiTextReadMode.HEAD)) }
             assertTrue(head.startsWith("line1\nline2"), head)
@@ -87,7 +89,7 @@ class HttpBoardApiStreamingTest {
     @Test
     fun bodyLimitStopsAnOversizedStreamWhileReceiving(): Unit = runBlocking {
         val chunk = ByteArray(64 * 1024) { 'a'.code.toByte() }
-        val client = endlessClient("") { channel -> while (true) { channel.writeFully(chunk); channel.flush() } }
+        val client = endlessClient("") { chunk }
         try {
             withTimeout(10_000) {
                 assertFailsWith<NetworkException> { get(client, request(HttpBoardApiTextReadMode.BODY), maxBytes = 256 * 1024) }
@@ -98,16 +100,13 @@ class HttpBoardApiStreamingTest {
     @Test
     fun readBudgetExpiryIsANetworkFailureNotACancellation(): Unit = runBlocking {
         // A body that keeps trickling never trips the idle timeout, only the total budget.
-        val client = endlessClient("") { channel ->
-            while (true) {
-                channel.writeFully(byteArrayOf('a'.code.toByte()))
-                channel.flush()
-                delay(20)
-            }
+        val client = endlessClient("") {
+            Thread.sleep(20)
+            byteArrayOf('a'.code.toByte())
         }
         try {
             val failure = withTimeout(5_000) {
-                client.prepareGet("https://example.com/slow").execute { response ->
+                client.http.get("https://example.com/slow") { response ->
                     runCatching { readBoundedHttpResponseBytes(response, 1_000_000, totalTimeoutMillis = 200L) }
                         .exceptionOrNull()
                 }
@@ -120,10 +119,10 @@ class HttpBoardApiStreamingTest {
     @Test
     fun prefixReadReturnsCompleteLinesFromAnEndlessBody(): Unit = runBlocking {
         val line = "<input type=\"hidden\" name=\"chrenc\" value=\"文字\">\n".encodeToByteArray()
-        val client = endlessClient("") { channel -> while (true) { channel.writeFully(line); channel.flush() } }
+        val client = endlessClient("") { line }
         try {
             val prefix = withTimeout(5_000) {
-                client.prepareGet("https://may.2chan.net/b/res/1.htm").execute { response ->
+                client.http.get("https://may.2chan.net/b/res/1.htm") { response ->
                     readHttpBoardApiResponsePrefixAsString(response, 1_000, 256, 3, 10L, 5_000L)
                 }
             }

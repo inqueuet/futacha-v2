@@ -195,7 +195,7 @@ internal fun <T> FtutterOrderEditorDialog(
 
 /** 選択返信（原作 ChooseReplyDialog）：ID・ファイル名・本文の各行を選んで、`>`を付けて書き込みへ。 */
 @Composable
-internal fun FtutterChooseQuoteDialog(candidates: List<String>, onDismiss: () -> Unit, legacy: Boolean = false, onQuote: (String) -> Unit) {
+internal fun FtutterChooseQuoteDialog(candidates: List<String>, onDismiss: () -> Unit, onQuote: (String) -> Unit) {
     val colors = LocalFtutterColors.current
     var chosen by remember { mutableStateOf(setOf<Int>()) }
     FutachaAppLockAwareWindow { AlertDialog(
@@ -211,8 +211,7 @@ internal fun FtutterChooseQuoteDialog(candidates: List<String>, onDismiss: () ->
                     ) {
                         Checkbox(checked = index in chosen, onCheckedChange = null, modifier = Modifier.testTag("ftutter-choose-quote-$index"))
                         // 原作（M42）：大きな字の行。何も選ばなくても「OK」で空の書き込みを開く。
-                        if (legacy) Text(text, color = colors.text)
-                        else Text(text, color = colors.text, fontSize = 16.sp, modifier = Modifier.padding(vertical = 8.dp))
+                        Text(text, color = colors.text, fontSize = 16.sp, modifier = Modifier.padding(vertical = 8.dp))
                     }
                 }
             }
@@ -220,7 +219,7 @@ internal fun FtutterChooseQuoteDialog(candidates: List<String>, onDismiss: () ->
         confirmButton = {
             TextButton(onClick = {
                 onQuote(ftutterChosenQuote(candidates, chosen))
-            }, enabled = !legacy || chosen.isNotEmpty(), modifier = Modifier.testTag("ftutter-choose-quote-ok")) { Text("OK") }
+            }, modifier = Modifier.testTag("ftutter-choose-quote-ok")) { Text("OK") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } }
     ) }
@@ -257,7 +256,8 @@ internal fun FtutterChoiceDialog(title: String?, choices: List<String>, onDismis
         containerColor = colors.popUp,
         title = title?.let { { Text(it, color = colors.text) } },
         text = {
-            Column {
+            // Scrolls: the gesture assignment lists 21 actions, more than the dialog's body holds (audit2 S14B-01).
+            Column(Modifier.verticalScroll(rememberScrollState()).testTag("ftutter-choice-list")) {
                 choices.forEachIndexed { index, label ->
                     Text(
                         label, color = colors.text, fontSize = 16.sp,
@@ -289,17 +289,13 @@ internal fun FtutterConfirmDialog(title: String, message: String, confirmLabel: 
 internal fun ftutterChosenQuote(candidates: List<String>, chosen: Set<Int>): String =
     if (chosen.isEmpty()) "" else ftutterQuoteLines(candidates.filterIndexed { i, _ -> i in chosen })
 
-/** コピーの候補（原作：E-Mail・No・ID・ファイル・本文。IDの行はIPの時も「ID」）。[legacy]は前の形（IPの時は「IP」）。 */
-internal fun ftutterCopyValues(mail: String?, postNo: String, identities: List<Pair<String, String>>, fileName: String?, body: String, legacy: Boolean): List<Pair<String, String>> =
+/** コピーの候補（原作：E-Mail・No・ID・ファイル・本文。IDの行はIPの時も「ID」）。 */
+internal fun ftutterCopyValues(mail: String?, postNo: String, identities: List<Pair<String, String>>, fileName: String?, body: String): List<Pair<String, String>> =
     buildList {
         mail?.takeIf { it.isNotBlank() }?.let { add("E-Mail" to it) }
         add("No" to "No.$postNo")
-        if (legacy) addAll(identities) else identities.firstOrNull()?.let { add("ID" to it.second) }
+        identities.firstOrNull()?.let { add("ID" to it.second) }
         fileName?.takeIf { it.isNotBlank() }?.let { add("ファイル" to it) }
         add("本文" to body)
     }
 
-internal val FTUTTER_LEGACY_POST_BOXES_KEY: String get() = FtutterKeys.PREFIX + "legacyPostBoxes"
-internal const val FTUTTER_LEGACY_POST_BOXES_LABEL = "レスの削除・選択返信・コピーの箱を前の形にする"
-internal const val FTUTTER_LEGACY_POST_BOXES_NOTE =
-    "ONにすると、記事削除は見出し・レス番号・伏せた削除キー・キャンセルのある箱、選択返信は小さな字で何か選ぶまでOKが押せない箱、コピーはIPのレスで「IP」と出します。OFFは原作と同じ形です"

@@ -37,7 +37,8 @@ class FutachaAuditFixes20261007Test {
         assertTrue(tracker.isLockedOut())
         monotonic += 1
         assertFalse(tracker.isLockedOut())
-        assertEquals(0, tracker.failedAttempts)
+        // S15-02: the counter is kept until a correct password, so the next waits are longer.
+        assertEquals(APP_LOCK_MAX_FAILURES_BEFORE_WAIT, tracker.failedAttempts)
     }
 
     @Test
@@ -47,13 +48,13 @@ class FutachaAuditFixes20261007Test {
         restored.restoreOnce(AppLockAttemptState(failedAttempts = 3, lockoutRemainingMillis = 5_000L))
         assertEquals(3, restored.failedAttempts)
         assertEquals(5_000L, restored.remainingMillis())
-        // Only the first restore counts, and a stored value never locks longer than one wait.
+        // Only the first restore counts, and a stored value never locks longer than the longest wait.
         restored.restoreOnce(AppLockAttemptState(failedAttempts = 0, lockoutRemainingMillis = 0L))
         assertEquals(3, restored.failedAttempts)
 
         val clamped = AppLockAttemptTracker({ monotonic })
         clamped.restoreOnce(AppLockAttemptState(0, 24L * 60L * 60L * 1000L))
-        assertEquals(APP_LOCK_FAILURE_WAIT_MILLIS, clamped.remainingMillis())
+        assertEquals(APP_LOCK_LONGEST_WAIT_MILLIS, clamped.remainingMillis())
 
         val snapshot = restored.snapshot()
         assertEquals(3, snapshot.failedAttempts)
@@ -74,10 +75,13 @@ class FutachaAuditFixes20261007Test {
     }
 
     @Test
-    fun aRestoredCounterIsClampedBelowTheWaitThreshold() {
+    fun aRestoredCounterIsClampedToTheCountedMaximum() {
         val tracker = AppLockAttemptTracker({ 0L })
-        tracker.restoreOnce(AppLockAttemptState(failedAttempts = 99))
-        assertEquals(APP_LOCK_MAX_FAILURES_BEFORE_WAIT - 1, tracker.failedAttempts)
+        tracker.restoreOnce(AppLockAttemptState(failedAttempts = Int.MAX_VALUE))
+        assertEquals(APP_LOCK_MAX_COUNTED_FAILURES, tracker.failedAttempts)
+        val kept = AppLockAttemptTracker({ 0L })
+        kept.restoreOnce(AppLockAttemptState(failedAttempts = 99))
+        assertEquals(99, kept.failedAttempts)
     }
 
     @Test

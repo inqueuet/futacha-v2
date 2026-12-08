@@ -25,6 +25,14 @@ class WatchListenerPathsSourceContractTest {
         listOf(WATCH_SNAPSHOT_ACK_PATH, WATCH_REQUEST_SNAPSHOT_PATH, WATCH_COMMAND_PATH).forEach {
             assertEquals(false, it in declared)
         }
+        // State as DataItems, the phone status and alerts as messages (Phase 9, 9-1).
+        val filters = Regex("""<intent-filter>(.*?)</intent-filter>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(manifest.substringAfter(".sync.WatchDataLayerListenerService").substringBefore("</service>"))
+            .map { it.groupValues[1] }.toList()
+        fun pathsFor(action: String) = filters.filter { it.contains(action) }
+            .flatMap { f -> Regex("""android:path="([^"]+)"""").findAll(f).map { it.groupValues[1] }.toList() }.toSet()
+        assertEquals(setOf(WATCH_SNAPSHOT_PATH, WATCH_READ_ALOUD_STATUS_PATH), pathsFor("DATA_CHANGED"))
+        assertEquals(setOf(WATCH_PHONE_STATUS_PATH, WATCH_ALERT_PATH), pathsFor("MESSAGE_RECEIVED"))
         val service = source("src/main/java/com/valoser/futacha/wear/sync/WatchDataLayerListenerService.kt")
         listOf("WATCH_SNAPSHOT_PATH ->", "WATCH_READ_ALOUD_STATUS_PATH ->", "WATCH_PHONE_STATUS_PATH ->", "WATCH_ALERT_PATH ->")
             .forEach { assertEquals(it, true, service.contains(it)) }

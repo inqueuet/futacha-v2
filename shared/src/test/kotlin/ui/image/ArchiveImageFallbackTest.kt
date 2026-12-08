@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.image
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.shared.compat.androidCompatibilityStore
 import com.valoser.futacha.shared.compat.close
 
@@ -7,10 +10,6 @@ import coil3.PlatformContext
 import coil3.memory.MemoryCache
 import coil3.request.*
 import com.valoser.futacha.shared.ui.compat.fetchCompatArchiveThreadPage
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -28,33 +27,33 @@ class ArchiveImageFallbackTest {
         }, "png", this)
     }.toByteArray()
 
-    private fun loader(client: HttpClient) = buildFutachaImageLoader(
+    private fun loader(client: FakeHttp) = buildFutachaImageLoader(
         platformContext = org.robolectric.RuntimeEnvironment.getApplication(),
         fetcherDispatcher = Dispatchers.IO,
         decoderDispatcher = Dispatchers.Default,
         memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024L).build(),
         diskCache = null,
         pressureGate = AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)),
-        imageHttpClient = client
+        imageHttpClient = com.valoser.futacha.shared.network.CoilImageNetwork(client.okHttpClient!!.asNetworkClient(), null)
     )
 
     @Test fun futapoPlaceholderIsRecoveredAsDecodedImageFromForest() = runBlocking {
-        val requests = mutableListOf<String>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
         val source = "https://kako.futakuro.com/futa/may_b/456/"
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            when (request.url.toString()) {
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            when (request.url) {
                 source -> respond("""<div class="thre"><span class="cno">No.456</span>
                     <a href="$futapo">123.jpg</a><a href="http://kako.futakuro.com/futa/404.png">
                     <img src="http://kako.futakuro.com/futa/404s.png"></a><blockquote>OP</blockquote></div>""")
-                futapo -> respond("missing", HttpStatusCode.NotFound)
-                forest -> respond(bytes, headers = headersOf("Content-Type", "image/png"))
+                futapo -> respond("missing", 404)
+                forest -> respond(bytes, headers = mapOf("Content-Type" to "image/png"))
                 else -> error("Unexpected request: ${request.url}")
             }
-        })
+        }
         val loader = loader(client)
         try {
-            val post = fetchCompatArchiveThreadPage(client, source).posts.single()
+            val post = fetchCompatArchiveThreadPage(client.http, source).posts.single()
             for (url in listOf(post.thumbnailUrl, post.imageUrl)) {
                 val result = loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(url).build())
                 assertIs<SuccessResult>(result, (result as? ErrorResult)?.throwable.toString())
@@ -67,14 +66,14 @@ class ArchiveImageFallbackTest {
     }
 
     @Test fun forestMissingThumbnailUsesSameThumbnailOnArchive() = runBlocking {
-        val requests = mutableListOf<String>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
         val thumb = forest.replace("/src/123.jpg", "/thumb/123s.jpg")
         val target = "https://may.inqueuet.com/b/thumb/123s.jpg"
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            if (request.url.toString() == target) respond(bytes)
-            else respond("gone", HttpStatusCode.Gone)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            if (request.url == target) respond(bytes)
+            else respond("gone", 410)
+        }
         val loader = loader(client)
         try {
             val result = loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(thumb).build())
@@ -84,13 +83,13 @@ class ArchiveImageFallbackTest {
     }
 
     @Test fun retainedLiveImageUrlAlsoRecoversAfterThreadHasDisappeared() = runBlocking {
-        val requests = mutableListOf<String>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
         val live = "https://may.2chan.net/b/src/123.jpg"
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            if (request.url.toString() == forest) respond(bytes)
-            else respond("missing", HttpStatusCode.NotFound)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            if (request.url == forest) respond(bytes)
+            else respond("missing", 404)
+        }
         val loader = loader(client)
         try {
             val result = loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(live).build())
@@ -102,14 +101,14 @@ class ArchiveImageFallbackTest {
     }
 
     @Test fun liveExtensionRecoveryStillWorksWithoutRepeatingArchiveSearch() = runBlocking {
-        val requests = mutableListOf<String>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
         val live = "https://may.2chan.net/b/src/123.jpg"
         val png = live.replace(".jpg", ".png")
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            if (request.url.toString() == png) respond(bytes)
-            else respond("missing", HttpStatusCode.NotFound)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            if (request.url == png) respond(bytes)
+            else respond("missing", 404)
+        }
         val loader = loader(client)
         try {
             val result = loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(live)
@@ -121,12 +120,12 @@ class ArchiveImageFallbackTest {
     }
 
     @Test fun nonMissingFailuresDoNotProbeMirrors() = runBlocking {
-        for (status in listOf(HttpStatusCode.Forbidden, HttpStatusCode.InternalServerError)) {
-            val requests = mutableListOf<String>()
-            val client = HttpClient(MockEngine { request ->
-                requests += request.url.toString()
+        for (status in listOf(403, 500)) {
+            val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                requests += request.url
                 respond("failure", status)
-            })
+            }
             val loader = loader(client)
             try {
                 assertIs<ErrorResult>(loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(forest).build()))
@@ -139,13 +138,23 @@ class ArchiveImageFallbackTest {
     @Test fun cancellationStopsMirrorRequest() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
-        val client = HttpClient(MockEngine { request ->
-            if (request.url.host == "kako.futakuro.com") respond("missing", HttpStatusCode.NotFound)
+        // OkHttp runs the fake on its own thread, which a cancelled call does not interrupt (MockEngine's handler was
+        // cancelled with the request): the mirror request waits until its OkHttp call is cancelled instead.
+        val mirrorCall = java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>()
+        val client = FakeHttp(HttpStack.OkHttp, okHttp = {
+            addInterceptor { chain ->
+                if (chain.request().url.host != "kako.futakuro.com") mirrorCall.set(chain.call())
+                chain.proceed(chain.request())
+            }
+        }) { request ->
+            if (request.host == "kako.futakuro.com") respond("missing", 404)
             else {
                 started.complete(Unit)
-                try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                withTimeoutOrNull(10_000) { while (!mirrorCall.get()!!.isCanceled()) delay(10) }
+                    ?.let { cancelled.complete(Unit) }
+                respondError(404)
             }
-        })
+        }
         val loader = loader(client)
         try {
             val job = launch { loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(futapo).build()) }
@@ -156,11 +165,11 @@ class ArchiveImageFallbackTest {
     }
 
     @Test fun missingOnEveryMirrorReturnsErrorWithoutExtensionFanOut() = runBlocking {
-        val requests = mutableListOf<String>()
-        val client = HttpClient(MockEngine { request ->
-            requests += request.url.toString()
-            respond("missing", HttpStatusCode.NotFound)
-        })
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.url
+            respond("missing", 404)
+        }
         val loader = loader(client)
         try {
             assertIs<ErrorResult>(loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication()).data(futapo).build()))

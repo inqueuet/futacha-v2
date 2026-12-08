@@ -19,13 +19,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import okio.Path.Companion.toPath
 import kotlinx.coroutines.flow.first
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpRequestRetryEvent
-import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
-import io.ktor.client.request.get
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
+import com.valoser.futacha.shared.network.http.get
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -51,7 +45,7 @@ class ImageTransportInstrumentedTest {
         )) {
             val bytes = instrumentation.context.assets.open("generation/$file").use { it.readBytes() }
             val directory = java.io.File(context.cacheDir, "original-format-${java.util.UUID.randomUUID()}")
-            val transport = createAndroidImageTransport(AcceptAllCookiesStorage())
+            val transport = createAndroidImageTransport(testCookies(context), com.valoser.futacha.shared.network.http.createRootOkHttpClient())
             val session = transport.originalMediaSession
             session.configure(OriginalMediaCacheConfiguration(directory.path.toPath(), 1024 * 1024))
             val prompts = PromptMediaSource(session, MediaFeatureGate().apply { update(MediaFeatureSettings(promptDisplayEnabled = true)) })
@@ -86,7 +80,7 @@ class ImageTransportInstrumentedTest {
     @Test fun originalSessionSharesOneHttpGetAcrossTwoAndroidDecoders(): Unit = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = java.io.File(context.cacheDir, "original-device-${java.util.UUID.randomUUID()}")
-        val transport = createAndroidImageTransport(AcceptAllCookiesStorage())
+        val transport = createAndroidImageTransport(testCookies(context), com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val session = transport.originalMediaSession
         session.configure(OriginalMediaCacheConfiguration(directory.path.toPath(), 1024 * 1024))
         val prompts = PromptMediaSource(session, MediaFeatureGate().apply { update(MediaFeatureSettings(promptDisplayEnabled = true)) })
@@ -134,35 +128,35 @@ class ImageTransportInstrumentedTest {
         } finally { store.updateMediaFeatureSettings { previous } }
     }
 
-    // The production API intentionally does not expose a general-purpose client.
-    private fun client(transport: FutachaImageTransport): HttpClient =
-        transport.javaClass.getDeclaredField("client").apply { isAccessible = true }.get(transport) as HttpClient
+    private fun testCookies(context: android.content.Context) = PersistentCookieStorage(
+        com.valoser.futacha.shared.util.createFileSystem(context), "private/test-cookies/${java.util.UUID.randomUUID()}.json")
 
-    @Test fun discardedKeepAliveSocketsRecoverWithoutKtorBackoff(): Unit = runBlocking(Dispatchers.IO) {
-        val transport = createAndroidImageTransport(AcceptAllCookiesStorage())
-        val http = client(transport)
-        var retries = 0
-        http.monitor.subscribe(HttpRequestRetryEvent) { retries++ }
+    private suspend fun com.valoser.futacha.shared.network.http.FutachaHttp.text(url: String): String =
+        get(url) { it.body.readUtf8() }
+
+    /** 10-9: on the image port (Ktor's retry monitor is gone); a stale keep-alive socket still costs no backoff. */
+    @Test fun discardedKeepAliveSocketsRecoverWithoutBackoff(): Unit = runBlocking(Dispatchers.IO) {
+        val transport = createAndroidImageTransport(testCookies(InstrumentationRegistry.getInstrumentation().targetContext), com.valoser.futacha.shared.network.http.createRootOkHttpClient())
+        val http = transport.http
         try {
             ImageTransportTestServer().use { server ->
-                (0..2).map { async { http.get(server.url("/warm/$it.jpg")).bodyAsText() } }.awaitAll()
+                (0..2).map { async { http.text(server.url("/warm/$it.jpg")) } }.awaitAll()
                 server.cutConnections(); delay(150)
-                val elapsed = measureTimeMillis { assertEquals("ok", http.get(server.url("/fresh.jpg")).bodyAsText()) }
-                assertEquals(0, retries)
+                val elapsed = measureTimeMillis { assertEquals("ok", http.text(server.url("/fresh.jpg"))) }
                 assertTrue("Unexpected backoff: $elapsed", elapsed < 1000)
-                Log.i("ImageTransportTest", "stale recoveryMs=$elapsed retries=$retries")
+                Log.i("ImageTransportTest", "stale recoveryMs=$elapsed")
             }
         } finally { transport.close() }
     }
 
     @Test fun mutationRequestsAreRejectedOnInitialAndRedirectSends(): Unit = runBlocking(Dispatchers.IO) {
-        val transport = createAndroidImageTransport(AcceptAllCookiesStorage())
-        val http = client(transport)
+        val transport = createAndroidImageTransport(testCookies(InstrumentationRegistry.getInstrumentation().targetContext), com.valoser.futacha.shared.network.http.createRootOkHttpClient())
+        val http = transport.http
         try {
             ImageTransportTestServer().use { server ->
-                assertTrue(runCatching { http.post(server.url("/fresh.jpg")) { setBody("dummy") } }.isFailure)
-                assertTrue(runCatching { http.get(server.url("/sd.php")) }.isFailure)
-                assertTrue(runCatching { http.get(server.url("/redirect.jpg")) }.isFailure)
+                assertTrue(runCatching { http.execute(com.valoser.futacha.shared.network.http.HttpRequestSpec(com.valoser.futacha.shared.network.http.HttpMethodName.POST, server.url("/fresh.jpg"), body = com.valoser.futacha.shared.network.http.HttpBodySpec.Text("dummy"))) { it.body.readUtf8() } }.isFailure)
+                assertTrue(runCatching { http.text(server.url("/sd.php")) }.isFailure)
+                assertTrue(runCatching { http.text(server.url("/redirect.jpg")) }.isFailure)
                 assertEquals(0, server.count("/fresh.jpg"))
                 assertEquals(0, server.count("/sd.php"))
                 assertEquals(1, server.count("/redirect.jpg"))
@@ -171,15 +165,15 @@ class ImageTransportInstrumentedTest {
     }
 
     @Test fun redirectCookiesAreSelectedForEachHostAndIntermediateCookiesPersist(): Unit = runBlocking(Dispatchers.IO) {
-        val transport = createAndroidImageTransport(AcceptAllCookiesStorage())
-        val http = client(transport)
+        val transport = createAndroidImageTransport(testCookies(InstrumentationRegistry.getInstrumentation().targetContext), com.valoser.futacha.shared.network.http.createRootOkHttpClient())
+        val http = transport.http
         try {
             ImageTransportTestServer().use { server ->
-                http.get(server.url("/set.jpg?value=hostOnly")).bodyAsText()
-                assertTrue(http.get(server.url("/echo.jpg")).bodyAsText().contains("probe=hostOnly"))
-                assertFalse(http.get(server.url("/cross-host.jpg")).bodyAsText().contains("probe=hostOnly"))
-                assertTrue(http.get(server.url("/set-redirect.jpg")).bodyAsText().contains("probe=redirected"))
-                assertTrue(http.get(server.url("/echo.jpg")).bodyAsText().contains("probe=redirected"))
+                http.text(server.url("/set.jpg?value=hostOnly"))
+                assertTrue(http.text(server.url("/echo.jpg")).contains("probe=hostOnly"))
+                assertFalse(http.text(server.url("/cross-host.jpg")).contains("probe=hostOnly"))
+                assertTrue(http.text(server.url("/set-redirect.jpg")).contains("probe=redirected"))
+                assertTrue(http.text(server.url("/echo.jpg")).contains("probe=redirected"))
             }
         } finally { transport.close() }
     }

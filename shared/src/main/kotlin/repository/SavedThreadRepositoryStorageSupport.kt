@@ -72,6 +72,10 @@ internal suspend fun SavedThreadRepository.getFileSizeAt(relativePath: String): 
     }
 }
 
+/** 12-S2: the file's last change time, or null where it is not known (a SaveLocation other than a path). */
+internal suspend fun SavedThreadRepository.lastModifiedAt(relativePath: String): Long? =
+    if (useSaveLocationApi) null else fileSystem.lastModifiedMillis(buildStoragePath(relativePath))
+
 internal suspend fun SavedThreadRepository.existsAt(relativePath: String): Boolean {
     return if (useSaveLocationApi) {
         fileSystem.exists(resolvedSaveLocation, relativePath)

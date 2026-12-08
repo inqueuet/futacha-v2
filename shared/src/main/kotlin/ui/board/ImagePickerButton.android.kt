@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.core.content.edit
 import androidx.activity.result.PickVisualMediaRequest
 import com.valoser.futacha.shared.util.MAX_PICKED_IMAGE_BYTES
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,14 +61,14 @@ private fun rememberedCompatPickerComponent(context: Context): ComponentName? {
         component
     }.getOrElse {
         context.getSharedPreferences(COMPAT_PICKER_PREFERENCES, Context.MODE_PRIVATE)
-            .edit().remove(COMPAT_PICKER_COMPONENT_KEY).apply()
+            .edit { remove(COMPAT_PICKER_COMPONENT_KEY) }
         null
     }
 }
 
 private fun rememberCompatPickerComponent(context: Context, component: ComponentName) {
     context.getSharedPreferences(COMPAT_PICKER_PREFERENCES, Context.MODE_PRIVATE)
-        .edit().putString(COMPAT_PICKER_COMPONENT_KEY, component.flattenToString()).apply()
+        .edit { putString(COMPAT_PICKER_COMPONENT_KEY, component.flattenToString()) }
 }
 
 // "image/jpeg,image/png" picks only those types: the intent type is the shared top-level type and the list goes in EXTRA_MIME_TYPES.
@@ -120,13 +121,20 @@ private fun photoPickerSystemLimit(): Int =
 /**
  * Picks several pictures at once (Android: the system's multiple GET_CONTENT; iOS: PHPicker with a limit of
  * [maxCount]). Null where the platform has no such picker, so the entry is not shown. Each picture is read with the
- * single picker's limits; the ones that cannot be read are dropped and told through [onSelectionError].
+ * single picker's limits; the ones that cannot be read are dropped. What there is to tell about the pick (pictures that
+ * could not be read, more than [maxCount] chosen) goes to [onImagesSelected] with the pictures, for the receiver to put
+ * before its own message (external review 2026-12-08: told through [onSelectionError] first, it was replaced at once by
+ * the receiver's 「1枚目を添付しました」, or cleared); [onSelectionError] tells it only when no picture was read.
+ *
+ * Owner 2026-12-07 (external review 12-07): each picture is written to a temp file in the app cache as soon as it is
+ * read, so the pick holds one picture in memory at a time (it held up to 10 × 32 MB). The receiver reads them back one
+ * by one and discards them ([com.valoser.futacha.shared.ui.compat.applyCompatPickedPictures] does both).
  */
 @Composable
 fun rememberMultipleImagePickerLauncher(
     maxCount: Int,
     maxBytes: Long = MAX_PICKED_IMAGE_BYTES,
-    onImagesSelected: (List<com.valoser.futacha.shared.util.ImageData>) -> Unit,
+    onImagesSelected: (pictures: List<com.valoser.futacha.shared.util.PickedPicture>, notice: String?) -> Unit,
     onSelectionError: (String) -> Unit = {}
 ): (() -> Unit)? {
     val context = pickerHostContext(LocalContext.current)
@@ -140,16 +148,28 @@ fun rememberMultipleImagePickerLauncher(
     ) { uris, session ->
         if (uris.isEmpty() || isActivityUnavailable(context)) return@rememberExperienceProfileActivityResultLauncher
         coroutineScope.launch {
-            val picked = uris.take(maxCount).mapNotNull { uri ->
-                val data = withContext(Dispatchers.IO) { readImageDataFromUri(context, uri, maxBytes) } ?: return@mapNotNull null
-                if (data.fileName.substringAfterLast('.', "").lowercase() in setOf("heic", "heif")) {
-                    compressCompatPostImage(data, maxBytes.toInt()).getOrNull()
-                } else data
+            val directory = java.io.File(context.cacheDir, com.valoser.futacha.shared.util.PICKED_PICTURES_DIRECTORY)
+            withContext(Dispatchers.IO) { com.valoser.futacha.shared.util.PickedPicture.sweep(directory) }
+            val picked = mutableListOf<com.valoser.futacha.shared.util.PickedPicture>()
+            // Whether each chosen picture could be read, in the order chosen (G12: which one became the first).
+            val readInOrder = mutableListOf<Boolean>()
+            var read = false
+            try {
+                for (uri in uris.take(maxCount)) {
+                    val before = picked.size
+                    stageMultiplePick(context, uri, maxBytes, directory, picked)
+                    readInOrder += picked.size > before
+                }
+                read = true
+            } finally {
+                if (!read) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
             }
-            if (!isExperienceProfileSessionCurrent(session, profileController)) return@launch
-            if (picked.size < minOf(uris.size, maxCount)) failed(ATTACHMENT_LOAD_FAILURE_MESSAGE)
-            if (uris.size > maxCount) failed("選べるのは${maxCount}枚までです。先の${maxCount}枚を使います")
-            if (picked.isNotEmpty()) selected(picked)
+            if (!isExperienceProfileSessionCurrent(session, profileController)) {
+                picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
+                return@launch
+            }
+            val notice = multiplePickNotice(readInOrder, chosen = uris.size, maxCount = maxCount)
+            if (picked.isNotEmpty()) selected(picked, notice) else notice?.let(failed)
         }
     }
     return {
@@ -161,6 +181,49 @@ fun rememberMultipleImagePickerLauncher(
             "画像・動画の選択に対応したアプリがありません"
         )
     }
+}
+
+/** Reads one chosen picture and stages it into [picked]; one that cannot be read or written is left out. */
+private suspend fun stageMultiplePick(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    maxBytes: Long,
+    directory: java.io.File,
+    picked: MutableList<com.valoser.futacha.shared.util.PickedPicture>,
+) {
+    val data = withContext(Dispatchers.IO) { readImageDataFromUri(context, uri, maxBytes) } ?: return
+    val normalized = if (data.fileName.substringAfterLast('.', "").lowercase() in setOf("heic", "heif")) {
+        compressCompatPostImage(data, maxBytes.toInt()).getOrNull()
+    } else data
+    if (normalized != null) {
+        // A picture that cannot be written counts as one that could not be read.
+        runCatching { com.valoser.futacha.shared.util.PickedPicture.stage(directory, normalized) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull()?.let(picked::add)
+    }
+}
+
+/**
+ * What a several-picture pick tells before the receiver's own message: [multiplePickReadMessage], and that only the first
+ * [maxCount] of [chosen] pictures are used. Null when there is nothing to tell.
+ */
+internal fun multiplePickNotice(readInOrder: List<Boolean>, chosen: Int, maxCount: Int): String? =
+    listOfNotNull(
+        multiplePickReadMessage(readInOrder),
+        if (chosen > maxCount) "選べるのは${maxCount}枚までです。先の${maxCount}枚を使います" else null,
+    ).joinToString("。").ifEmpty { null }
+
+/**
+ * The message of a several-picture pick some of whose pictures could not be read ([readInOrder]: one flag per chosen
+ * picture, in order), null when all were read. When the first could not be read, the one used first instead is named
+ * (audit 2026-12-08 G12: the rest moved up silently, so another picture became the first).
+ */
+internal fun multiplePickReadMessage(readInOrder: List<Boolean>): String? {
+    if (readInOrder.all { it }) return null
+    val firstRead = readInOrder.indexOfFirst { it }
+    return if (readInOrder.firstOrNull() == false && firstRead > 0) {
+        "$ATTACHMENT_LOAD_FAILURE_MESSAGE。1枚目を読めなかったので、${firstRead + 1}枚目を1枚目として使います"
+    } else ATTACHMENT_LOAD_FAILURE_MESSAGE
 }
 
 /**

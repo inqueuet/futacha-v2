@@ -81,10 +81,8 @@ class FakeBoardRepository(
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? {
         onAccess()
         return null
@@ -97,10 +95,8 @@ class FakeBoardRepository(
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? {
         onAccess()
         // Return a mock thread ID

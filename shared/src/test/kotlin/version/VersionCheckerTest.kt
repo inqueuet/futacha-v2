@@ -7,15 +7,6 @@ import kotlin.test.assertTrue
 
 class VersionCheckerTest {
     @Test
-    fun iosUpdatePrompt_isFlexibleUntilDaySevenAndImmediateAfterward() {
-        assertEquals(UpdatePromptStyle.FLEXIBLE, selectIosUpdatePromptStyle(0))
-        assertEquals(UpdatePromptStyle.FLEXIBLE, selectIosUpdatePromptStyle(1))
-        assertEquals(UpdatePromptStyle.FLEXIBLE, selectIosUpdatePromptStyle(6))
-        assertEquals(UpdatePromptStyle.IMMEDIATE, selectIosUpdatePromptStyle(7))
-        assertEquals(UpdatePromptStyle.IMMEDIATE, selectIosUpdatePromptStyle(30))
-    }
-
-    @Test
     fun updateStaleness_usesCompletedDaysAndClampsFutureDates() {
         val day = 86_400_000L
         assertEquals(0, calculateUpdateStalenessDays(10 * day, 9 * day))

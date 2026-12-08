@@ -16,7 +16,9 @@ import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
@@ -27,7 +29,8 @@ internal fun FutachaPostToolbar(
     comment: String,
     onCommentChange: (String) -> Unit,
     password: String,
-    onImageSelected: (ImageData) -> Unit,
+    /** True when the form took the picture (G13). */
+    onImageSelected: (ImageData) -> Boolean,
     onChooseImage: () -> Unit,
     onChooseVideo: () -> Unit,
     onPasteImage: () -> Unit,
@@ -40,9 +43,16 @@ internal fun FutachaPostToolbar(
     attachmentPickerPreference: com.valoser.futacha.shared.util.AttachmentPickerPreference,
     preferredFileManagerPackage: String?,
     /** The form's attachment now, so a multiple pick knows whether its first picture becomes it. */
-    currentAttachment: ImageData? = null,
+    currentAttachment: SanitizedAttachment? = null,
     /** False on a reply that takes no normal attachment (img): every picked picture then goes to あぷ小. */
-    attachmentAllowed: Boolean = true
+    attachmentAllowed: Boolean = true,
+    /**
+     * P12-12 / C-2: the location/EXIF removal for the 2nd picture onward of a multiple pick (the あいもげ extras and the
+     * あぷ小 uploads) and for the あぷ小 pick (SanitizedAttachment step 5: always given; design 3).
+     */
+    prepareExtra: suspend (ImageData) -> Result<SanitizedAttachment> = { SanitizedAttachment.picked(it) },
+    /** Which form of the board this is (reply or new thread): a closed form's あいもげ pictures come back only to it. */
+    aimogeFormKey: Any? = null,
 ) {
     val scope = rememberCoroutineScope()
     val latestComment by rememberUpdatedState(comment)
@@ -58,7 +68,7 @@ internal fun FutachaPostToolbar(
     DisposableEffect(Unit) { onDispose { shown.value = false } }
     var busy by remember { mutableStateOf(false) }
     var sendConfirmation by remember { mutableStateOf<String?>(null) }
-    var upsAttachment by remember { mutableStateOf<ImageData?>(null) }
+    var upsAttachment by remember { mutableStateOf<SanitizedAttachment?>(null) }
     var upsComment by remember { mutableStateOf("") }
     var upsDeleteKey by remember { mutableStateOf(password) }
     fun perform(block: suspend () -> Unit) {
@@ -89,24 +99,34 @@ internal fun FutachaPostToolbar(
         onSelectionError = { message = it },
         onImageSelected = { picked ->
             scope.launch {
-                val prepared = com.valoser.futacha.shared.ui.compat.prepareCompatUpsUpload(picked).getOrNull()
-                if (prepared == null) message = "あぷ小は3000KBまでです"
-                else {
-                    if (prepared.shrunk) message = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_SHRUNK_NOTICE
-                    upsComment = ""
-                    upsDeleteKey = features.preferences.compatStoredPostDeleteKey().ifBlank { password }
-                    upsAttachment = prepared.image
+                // S-1: the picture for あぷ小 loses its place as the attachment does.
+                when (val pick = com.valoser.futacha.shared.ui.compat.prepareCompatUpsPick(picked, prepareExtra)) {
+                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.StripFailed -> message = "画像の位置情報を削除できませんでした"
+                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.TooLarge -> message = "あぷ小は3000KBまでです"
+                    is com.valoser.futacha.shared.ui.compat.CompatUpsPick.Ready -> {
+                        val prepared = pick.prepared
+                        if (prepared.shrunk) message = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_SHRUNK_NOTICE
+                        upsComment = ""
+                        upsDeleteKey = features.preferences.compatStoredPostDeleteKey().ifBlank { password }
+                        upsAttachment = prepared.image
+                    }
                 }
             }
         }
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }
     val latestAttachment by rememberUpdatedState(currentAttachment)
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.compat.rememberAimogeExtrasOwner(currentAttachment, boardUrl, aimogeFormKey)
+    // SanitizedAttachment step 3 (owner 2026-12-07, N1/N8): the form's 「位置情報・EXIFを削除」 switch is gone, so the
+    // effects that processed the held あいもげ pictures again when it was turned on (M-07, R2-H1) are gone too: every
+    // picture is picked through [prepareExtra], which always removes the place.
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.compat.compatMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
         onSelectionError = { message = it },
-        onImagesSelected = { picked ->
+        onImagesSelected = { picked, notice ->
+            // A pick that arrives while another tool runs is dropped, as before; its temp files go with it.
+            if (busy) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
             perform {
                 val client = features.httpClient
                 val key = features.preferences.compatStoredPostDeleteKey().ifBlank { password }
@@ -114,8 +134,13 @@ internal fun FutachaPostToolbar(
                     picked, latestAttachment, attachmentAllowed, isAimogeBoard, boardUrl,
                     setAttachment = onImageSelected,
                     upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", key, features.appVersion).getOrThrow() } },
-                    appendName = { onCommentChange(appendCompatPostText(latestComment, it)) }
-                )
+                    appendName = { onCommentChange(appendCompatPostText(latestComment, it)) },
+                    owner = aimogeExtrasOwner,
+                    prepareExtra = prepareExtra,
+                    // C-2: the pictures going to あぷ小 lose their place the same way.
+                    prepareUpload = prepareExtra,
+                    notice = notice
+                ).ifEmpty { null }
             }
         }
     )
@@ -189,7 +214,7 @@ internal fun FutachaPostToolbar(
                 if (editing) CompatToolbarEditorScreen(CompatToolbarSurface.POST, features.store, onBack = { editing = false },
                     master = futachaPostToolbarMaster())
                 else CompatPostDrawingScreen(onSaved = { image ->
-                    onImageSelected(image)
+                    val _ = onImageSelected(image)
                     drawing = false
                     // The person's copy is written afterwards and outlives the post form (L39); a failure is told here while
                     // the toolbar is shown, else as the mode's notice.
@@ -247,3 +272,5 @@ internal fun FutachaPostToolbar(
  */
 internal fun futachaPostToolbarMaster(): List<CompatToolbarMasterItem> =
     compatToolbarMaster(CompatToolbarSurface.POST).map { if (it.key == "discard") it.copy(label = "閉じる") else it }
+
+/** Gemini 12-07 r2 R2-H1: how long a reopened form waits for its held あいもげ pictures to come back to it. */

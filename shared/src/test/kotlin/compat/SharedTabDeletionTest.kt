@@ -12,7 +12,7 @@ import java.nio.file.Files
 import kotlin.test.*
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class SharedTabDeletionTest {
+open class SharedTabDeletionTest {
     private val board = BoardSummary("may", "may", "", "https://may.2chan.net/b/", "")
     private val url = "https://may.2chan.net/b/res/123.htm"
     private val key = compatTabKey(url)

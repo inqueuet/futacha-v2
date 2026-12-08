@@ -14,7 +14,7 @@ import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
 import com.valoser.futacha.shared.ui.board.ScreenContract
 import com.valoser.futacha.shared.ui.board.ThreadScreenDependencies
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 
 internal data class FutachaSavedThreadsDestinationProps(
@@ -41,7 +41,7 @@ internal data class FutachaDestinationAssemblyContext(
     val updateNavigationState: (FutachaNavigationState) -> Unit,
     val stateStore: AppStateStore,
     val sharedRepository: BoardRepository,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?,
     val autoSavedThreadRepository: SavedThreadRepository?,
@@ -106,7 +106,7 @@ internal fun buildFutachaDestinationAssemblyContext(
     updateNavigationState: (FutachaNavigationState) -> Unit,
     stateStore: AppStateStore,
     sharedRepository: BoardRepository,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     cookieRepository: CookieRepository?,
     autoSavedThreadRepository: SavedThreadRepository?,

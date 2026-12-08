@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.state
 
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
+import com.valoser.futacha.shared.service.AutoSaveHistoryRegistry
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -33,7 +34,8 @@ private const val HISTORY_FILE_STORE_READ_PARALLELISM = 8
 private const val HISTORY_FILE_STORE_TOMBSTONE = "{\"deleted\":true}"
 
 /** Existing split history is unavailable, rather than an uninitialized store. */
-internal class AppStateHistoryUnavailableException : IllegalStateException("保存済みの履歴の目録を読み込めませんでした。履歴は変更していません")
+internal class AppStateHistoryUnavailableException(cause: Throwable? = null) :
+    IllegalStateException("保存済みの履歴の目録を読み込めませんでした。履歴は変更していません", cause)
 
 @Serializable
 private data class AppStateHistoryFileManifest(
@@ -54,19 +56,23 @@ internal class AppStateHistoryFileStore(
     private val json: Json,
     private val tag: String,
     /** Write limit; history mutations trim to it before reaching this store. */
-    val maxEntries: Int = APP_STATE_HISTORY_MAX_ENTRIES
-) {
+    override val maxEntries: Int = APP_STATE_HISTORY_MAX_ENTRIES
+) : AppStateHistoryStore {
     private val mutex = Mutex()
 
     /** The deletions kept across restarts, in their own file beside this store (not in its folder or manifest). */
-    fun tombstonePersistence(): AppStateHistoryTombstonePersistence = AppStateHistoryTombstoneFile(fileSystem, json, tag)
+    override fun tombstonePersistence(): AppStateHistoryTombstonePersistence = AppStateHistoryTombstoneFile(fileSystem, json, tag)
     private val _changes = MutableStateFlow(0L)
-    val changes: StateFlow<Long> = _changes
+    override val changes: StateFlow<Long> = _changes
     private val cachedEntryContentHashes = mutableMapOf<String, String>()
     private val snapshotState = MutableStateFlow<List<ThreadHistoryEntry>?>(null)
     private var cachedSnapshot: List<ThreadHistoryEntry>?
         get() = snapshotState.value
-        set(value) { snapshotState.value = value }
+        set(value) {
+            snapshotState.value = value
+            // R-2b: the auto-save size limit keeps the text of the threads in the history.
+            AutoSaveHistoryRegistry.publish(fileSystem, value)
+        }
     private var cachedManifest: AppStateHistoryFileManifest? = null
     private val cachedEntriesByKey = HashMap<String, ThreadHistoryEntry>()
     private val manifestEntryByIdentity = mutableMapOf<String, AppStateHistoryFileManifestEntry>()
@@ -82,14 +88,14 @@ internal class AppStateHistoryFileStore(
      */
     private val unreadableEntries = LinkedHashMap<String, AppStateHistoryFileManifestEntry>()
 
-    suspend fun readHistorySnapshot(
-        clearLegacyHistoryJson: (suspend () -> Unit)? = null,
+    override suspend fun readHistorySnapshot(
+        clearLegacyHistoryJson: (suspend () -> Unit)?,
         readLegacyHistoryJson: suspend () -> String?
     ): List<ThreadHistoryEntry> {
         snapshotState.value?.let { return it }
         var splitStoreVerified = false
-        val snapshot = mutex.withLock {
-            cachedSnapshot?.let { return@withLock it }
+        val snapshot = mutex.withLockOnIo {
+            cachedSnapshot?.let { return@withLockOnIo it }
             withContext(AppDispatchers.io) {
                 val manifest = readManifestOrNull()
                 if (manifest != null) {
@@ -154,11 +160,49 @@ internal class AppStateHistoryFileStore(
         }
     }
 
-    suspend fun persistHistorySnapshot(history: List<ThreadHistoryEntry>) {
-        mutex.withLock {
+    override suspend fun persistHistorySnapshot(history: List<ThreadHistoryEntry>) {
+        mutex.withLockOnIo {
             withContext(AppDispatchers.io) {
                 persistHistorySnapshotLocked(history)
             }
+        }
+    }
+
+    /**
+     * 12-S3 (design part 2, 3-3): this store's history as the import into the history tables takes it, right after
+     * [readHistorySnapshot] returned [snapshot]: each readable entry with the identity its manifest gives it, in the
+     * manifest's order, and the entries the reading dropped - a missing file (its name only), one over 2 MiB (its
+     * bytes), one that does not decode (its bytes) - so the import keeps them instead of dropping them. An entry whose
+     * file is there but could not be read now ([unreadable]) stops the import this time, as this store keeps it for
+     * the next start. Without a manifest (no split store, or the old history_json could not be written into one) the
+     * identities are made as a write would make them.
+     */
+    internal suspend fun readImportSource(snapshot: List<ThreadHistoryEntry>): HistoryImportSource = mutex.withLockOnIo {
+        withContext(AppDispatchers.io) {
+            val manifest = cachedManifest
+                ?: return@withContext HistoryImportSource(
+                    rows = snapshot.mapIndexed { index, entry ->
+                        historyEntryIdentity(entry).ifBlank { buildFallbackHistoryIdentity(index, entry) } to entry
+                    },
+                    skipped = emptyList(),
+                    unreadable = 0,
+                    tooMany = false,
+                    fromManifest = false,
+                )
+            val rows = manifest.orderedEntries.mapNotNull { entry -> cachedEntriesByKey[entry.key]?.let { entry.identity to it } }
+            var unreadable = unreadableEntries.size
+            val skipped = manifest.orderedEntries
+                .filter { it.key !in cachedEntriesByKey && it.key !in unreadableEntries }
+                .mapNotNull { entry ->
+                    val path = historyEntryPath(entry.key)
+                    if (!fileSystem.exists(path)) return@mapNotNull HistoryImportSkip(entry.key, "missing", ByteArray(0))
+                    val raw = fileSystem.readBytes(path).getOrElse {
+                        unreadable++
+                        return@mapNotNull null
+                    }
+                    HistoryImportSkip(entry.key, if (raw.size > HISTORY_FILE_STORE_MAX_ENTRY_BYTES) "too_large" else "undecodable", raw)
+                }
+            HistoryImportSource(rows, skipped, unreadable, tooMany = manifest.orderedEntries.size > HISTORY_FILE_STORE_MAX_ENTRIES)
         }
     }
 
@@ -568,6 +612,21 @@ internal class AppStateHistoryFileStore(
     }
 }
 
+/** 12-S3: see [AppStateHistoryFileStore.readImportSource]. */
+internal class HistoryImportSource(
+    /** Identity and entry, in order. */
+    val rows: List<Pair<String, ThreadHistoryEntry>>,
+    val skipped: List<HistoryImportSkip>,
+    /** Entries whose file is there but could not be read now. */
+    val unreadable: Int,
+    /** More entries than the reader accepts: the reader shows none; the import leaves the source as it is. */
+    val tooMany: Boolean,
+    /** False when there is no split store: the rows came from history_json only, with no file kept beside them. */
+    val fromManifest: Boolean = true,
+)
+
+internal class HistoryImportSkip(val name: String, val reason: String, val raw: ByteArray)
+
 private fun historyFileKey(identity: String): String {
     val prefix = identity
         .lowercase()
@@ -585,7 +644,7 @@ private fun historyFileKey(identity: String): String {
     return "$prefix-${fnv1a64Hex(identity)}"
 }
 
-private fun fnv1a64Hex(value: String): String {
+internal fun fnv1a64Hex(value: String): String {
     var hash = -0x340d631b7bdddcdbL
     value.encodeToByteArray().forEach { byte ->
         hash = hash xor (byte.toLong() and 0xffL)

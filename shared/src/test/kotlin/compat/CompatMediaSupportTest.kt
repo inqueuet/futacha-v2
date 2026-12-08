@@ -3,13 +3,8 @@ package com.valoser.futacha.shared.ui.compat
 import com.valoser.futacha.shared.compat.CompatPostSnapshot
 import com.valoser.futacha.shared.compat.ScrollAnchor
 import com.valoser.futacha.shared.model.CatalogItem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -371,19 +366,19 @@ class CompatMediaSupportTest {
 
     @Test
     fun remoteInfo_usesHeadWithoutDownloadingMediaBody() = runBlocking {
-        val client = HttpClient(MockEngine { request ->
-            assertEquals(HttpMethod.Head, request.method)
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            assertEquals("HEAD", request.method)
             respond(
-                content = "",
-                status = HttpStatusCode.OK,
-                headers = headersOf(
-                    HttpHeaders.ContentType to listOf("image/webp; charset=binary"),
-                    HttpHeaders.ContentLength to listOf("8388608")
+                body = "",
+                status = 200,
+                headers = mapOf(
+                    "Content-Type" to "image/webp; charset=binary",
+                    "Content-Length" to "8388608"
                 )
             )
-        })
+        }
 
-        val result = fetchCompatRemoteMediaInfo(client, "https://may.2chan.net/b/src/test.webp").getOrThrow()
+        val result = fetchCompatRemoteMediaInfo(client.http, "https://may.2chan.net/b/src/test.webp").getOrThrow()
 
         assertEquals("image/webp", result.contentType)
         assertEquals(8_388_608L, result.contentLengthBytes)
@@ -393,9 +388,9 @@ class CompatMediaSupportTest {
 
     @Test
     fun remoteInfo_rejectsFailedStatusAndFormattingHandlesUnknown() = runBlocking {
-        val client = HttpClient(MockEngine { respond("", HttpStatusCode.MethodNotAllowed) })
+        val client = FakeHttp(HttpStack.OkHttp) { respond("", 405) }
 
-        assertTrue(fetchCompatRemoteMediaInfo(client, "https://example.invalid/a.jpg").isFailure)
+        assertTrue(fetchCompatRemoteMediaInfo(client.http, "https://example.invalid/a.jpg").isFailure)
         assertEquals("不明", formatCompatMediaByteSize(null))
         assertEquals("100 B", formatCompatMediaByteSize(100L))
         assertEquals("2 KB (2048 bytes)", formatCompatMediaByteSize(2048L))
@@ -1007,16 +1002,16 @@ class CompatMediaSupportTest {
 
     @Test
     fun cancelledImageHashRequestsReleaseTheirPerUrlLocks() = runBlocking {
-        val client = HttpClient(MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp) {
             kotlinx.coroutines.delay(10_000)
-            respond("", HttpStatusCode.OK)
-        })
+            respond("", 200)
+        }
         val url = "https://may.2chan.net/b/src/phash-cancel-test.jpg"
         val before = compatPhashRequestLockCountForTest()
         // Several concurrent callers contend for the same per-URL lock and are
         // all cancelled by their own (shorter) timeouts.
         List(3) {
-            async { kotlinx.coroutines.withTimeoutOrNull(100) { fetchCompatImagePhash(client, url) } }
+            async { kotlinx.coroutines.withTimeoutOrNull(100) { fetchCompatImagePhash(client.http, url) } }
         }.forEach { it.await() }
         assertEquals(before, compatPhashRequestLockCountForTest())
         client.close()
@@ -1024,10 +1019,10 @@ class CompatMediaSupportTest {
 
     @Test
     fun viewerImageHashHidingPublishesKnownHashesBeforeSlowFetches() = runBlocking {
-        val client = HttpClient(MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp) {
             kotlinx.coroutines.delay(10_000)
-            respond("", HttpStatusCode.OK)
-        })
+            respond("", 200)
+        }
         val posts = listOf(
             CompatPostSnapshot(
                 position = 1,
@@ -1046,7 +1041,7 @@ class CompatMediaSupportTest {
         )
         val updates = mutableListOf<Set<String>>()
         collectCompatImagePhashHiddenPostNos(
-            httpClient = client,
+            httpClient = client.http,
             store = null,
             posts = posts,
             rules = listOf(rule),
@@ -1059,7 +1054,7 @@ class CompatMediaSupportTest {
         assertEquals(listOf(emptySet<String>()), updates)
 
         val noRules = mutableListOf<Set<String>>()
-        collectCompatImagePhashHiddenPostNos(client, null, posts, emptyList(), 10) { noRules += it }
+        collectCompatImagePhashHiddenPostNos(client.http, null, posts, emptyList(), 10) { noRules += it }
         assertEquals(listOf(emptySet<String>()), noRules)
         client.close()
     }

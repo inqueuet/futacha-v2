@@ -54,6 +54,7 @@ import com.valoser.futacha.shared.ui.board.loadHistoryImportSelectionState
 import com.valoser.futacha.shared.ui.exportAllFutachaHistoryArchive
 import com.valoser.futacha.shared.ui.exportSelectedFutachaHistoryArchive
 import com.valoser.futacha.shared.ui.futaber.futaberHistoryMarks
+import com.valoser.futacha.shared.ui.FutachaHistoryImportPick
 import com.valoser.futacha.shared.ui.importLatestFutachaHistoryArchive
 import com.valoser.futacha.shared.ui.loadLatestFutachaHistoryArchivePreview
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -266,7 +267,7 @@ internal class CompatHistoryTools(
         dialog = CompatHistoryToolsDialog.Import(HistoryImportSelectionState.Loading)
         importPreviewLoad.start(
             scope = scope,
-            load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem) } },
+            load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem, importPick) } },
             onResult = { dialog = CompatHistoryToolsDialog.Import(it) }
         )
     }
@@ -279,8 +280,12 @@ internal class CompatHistoryTools(
         stateStore = stateStore,
         fileSystem = fileSystem,
         destinationRepository = importedHistoryRepository,
-        selectedSnapshotIds = snapshotIds
+        selectedSnapshotIds = snapshotIds,
+        // The archive the dialog showed (null for 全件).
+        archiveDirectory = snapshotIds?.let { importPick.previewedArchiveDirectory }
     )
+
+    private val importPick = FutachaHistoryImportPick()
 
     // One export or import at a time, told as it starts, as the refresh below is (L60: each press started one more,
     // all writing at once, and nothing was shown until one ended).

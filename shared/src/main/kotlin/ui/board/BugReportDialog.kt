@@ -8,7 +8,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import com.valoser.futacha.shared.compat.LocalExperienceProfileUiController
@@ -16,7 +15,7 @@ import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.compat.compatPostDeviceInfo
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.util.resolveUrlLaunchRequest
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 
 /** The app's version, known at the top of the app, for a report opened where no version is passed (L35). */
 internal val LocalFutachaAppVersion = androidx.compose.runtime.staticCompositionLocalOf { "" }
@@ -54,7 +53,7 @@ internal fun BugReportDialog(version: String, theme: String, onDismiss: () -> Un
     @Suppress("NAME_SHADOWING")
     val version = version.ifBlank { LocalFutachaAppVersion.current }
     val mode = LocalExperienceProfileUiController.current.activeProfile.displayName
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = rememberUrlLauncher()
     var steps by remember { mutableStateOf("") }
     var copied by remember { mutableStateOf(false) }
@@ -76,15 +75,16 @@ internal fun BugReportDialog(version: String, theme: String, onDismiss: () -> Un
             Text("Cookie・削除キー・投稿本文・画像は自動で含めません。内容を確認してから送ってください。")
         } },
         confirmButton = { Column(horizontalAlignment = Alignment.End) {
-            TextButton(onClick = { clipboard.setText(AnnotatedString(report)); copied = true }, modifier = Modifier.testTag("bug-report-copy")) {
+            TextButton(onClick = { clipboard.setText(report) { copied = true } }, modifier = Modifier.testTag("bug-report-copy")) {
                 Text(if (copied) "コピーしました" else "報告文をコピー")
             }
             TextButton(onClick = {
                 val plan = bugReportMailPlan(report)
                 if (plan.reportToCopy != null) {
-                    clipboard.setText(AnnotatedString(plan.reportToCopy))
-                    copied = true
-                    oversizedMailPlan = plan
+                    clipboard.setText(plan.reportToCopy) {
+                        copied = true
+                        oversizedMailPlan = plan
+                    }
                 } else openUrl(plan.url)
             }) { Text("メールで報告") }
         } },
@@ -96,9 +96,9 @@ internal fun BugReportDialog(version: String, theme: String, onDismiss: () -> Un
             title = { Text("報告文をコピーしました") },
             text = { Text("本文が長いため、メールへ直接渡せません。メールを開いて、コピーした報告文を本文に貼り付けてください。\n宛先: $BUG_REPORT_EMAIL") },
             confirmButton = { TextButton(onClick = {
-                plan.reportToCopy?.let { clipboard.setText(AnnotatedString(it)) }
                 oversizedMailPlan = null
-                openUrl(plan.url)
+                val reportToCopy = plan.reportToCopy
+                if (reportToCopy != null) clipboard.setText(reportToCopy) { openUrl(plan.url) } else openUrl(plan.url)
             }) { Text("メールを開く") } },
             dismissButton = { TextButton(onClick = { oversizedMailPlan = null }) { Text("入力に戻る") } }
         ) }

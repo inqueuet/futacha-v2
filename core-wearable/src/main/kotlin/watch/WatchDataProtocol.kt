@@ -13,6 +13,14 @@ const val WATCH_ALERT_PATH = "/futacha/watch_alert"
  * estimate its own clock offset) and tells the watch when the phone cannot serve it.
  */
 const val WATCH_PHONE_STATUS_PATH = "/futacha/phone_status"
+/** The Data Layer protocol this build speaks (Phase 9, 9-1). Older builds had no number (1). */
+const val WATCH_PROTOCOL_VERSION = 2
+/** Long key in the snapshot DataMap; an older phone does not write it. */
+const val WATCH_PROTOCOL_VERSION_KEY = "protocolVersion"
+/** Capability the phone app declares in res/values/wear.xml. Older builds declare none. */
+const val WATCH_PHONE_CAPABILITY = "futacha_phone_v2"
+/** Capability the watch app declares in res/values/wear.xml. Older builds declare none. */
+const val WATCH_WATCH_CAPABILITY = "futacha_watch_v2"
 const val WATCH_SNAPSHOT_KEY = "snapshot"
 const val WATCH_SNAPSHOT_ACK_KEY = "snapshotAck"
 const val WATCH_COMMAND_KEY = "command"
@@ -30,6 +38,9 @@ const val WATCH_SNAPSHOT_MAX_BOARDS = 80
 const val WATCH_SNAPSHOT_MAX_THREADS = 20
 const val WATCH_SNAPSHOT_MAX_WATCH_WORDS = 50
 const val WATCH_SNAPSHOT_MAX_PREVIEW_POSTS_PER_THREAD = 5
+
+/** Before the watch knows the phone clock, a stored snapshot is taken as broken only this far ahead (audit 04). */
+const val WATCH_SNAPSHOT_UNCALIBRATED_MAX_SKEW_MILLIS = 24 * 60 * 60_000L
 
 /**
  * [tolerateIncomingClockSkew] is for a watch that has not learned the phone clock offset (see
@@ -54,10 +65,18 @@ fun shouldAcceptWatchSnapshot(
     }
     if (tolerateIncomingClockSkew) {
         // Without a trustworthy clock only the stored snapshot's order can be checked, so an
-        // out-of-order older snapshot is taken only when the stored one is itself implausible.
+        // out-of-order older snapshot is taken only when the stored one is itself implausible. That
+        // is judged with a day's margin, not the skew allowed to a calibrated clock (audit 04): a
+        // watch more than five minutes behind found every stored snapshot implausible and took any
+        // older one that arrived late from the same phone.
+        val latestUncalibratedPlausibleMillis = if (nowMillis > Long.MAX_VALUE - WATCH_SNAPSHOT_UNCALIBRATED_MAX_SKEW_MILLIS) {
+            Long.MAX_VALUE
+        } else {
+            nowMillis + WATCH_SNAPSHOT_UNCALIBRATED_MAX_SKEW_MILLIS
+        }
         return currentGeneratedAtMillis == null ||
             currentGeneratedAtMillis <= 0L ||
-            currentGeneratedAtMillis > latestPlausibleMillis ||
+            currentGeneratedAtMillis > latestUncalibratedPlausibleMillis ||
             incomingGeneratedAtMillis >= currentGeneratedAtMillis
     }
     if (incomingGeneratedAtMillis > latestPlausibleMillis) {
@@ -68,6 +87,48 @@ fun shouldAcceptWatchSnapshot(
         currentGeneratedAtMillis <= latestPlausibleMillis
     return !currentIsPlausible || incomingGeneratedAtMillis >= currentGeneratedAtMillis
 }
+
+/**
+ * Orders whole snapshots (12-7 (a)). When the stored and the incoming snapshot come from the same phone process
+ * (same [WatchSnapshot.sessionId]), the phone's counter decides and neither clock does: an older snapshot that arrives
+ * late is refused even when the watch has not learned the phone clock (audit 04), and a newer one is taken even when
+ * the phone clock was set back. The incoming snapshot is still checked against [nowMillis] as before. A new phone
+ * process, or a snapshot without the mark on either side (an older phone or a snapshot an older watch stored), falls
+ * back to the generatedAtMillis comparison.
+ */
+fun shouldAcceptWatchSnapshot(
+    current: WatchSnapshot?,
+    incoming: WatchSnapshot,
+    nowMillis: Long,
+    maxFutureSkewMillis: Long = WATCH_SNAPSHOT_MAX_FUTURE_SKEW_MILLIS,
+    tolerateIncomingClockSkew: Boolean = false
+): Boolean {
+    if (current != null && current.hasSendOrder && incoming.hasSendOrder && current.sessionId == incoming.sessionId) {
+        if (incoming.sequence < current.sequence) return false
+        return shouldAcceptWatchSnapshot(
+            currentGeneratedAtMillis = null,
+            incomingGeneratedAtMillis = incoming.generatedAtMillis,
+            nowMillis = nowMillis,
+            maxFutureSkewMillis = maxFutureSkewMillis,
+            tolerateIncomingClockSkew = tolerateIncomingClockSkew
+        )
+    }
+    return shouldAcceptWatchSnapshot(
+        currentGeneratedAtMillis = current?.generatedAtMillis,
+        incomingGeneratedAtMillis = incoming.generatedAtMillis,
+        nowMillis = nowMillis,
+        maxFutureSkewMillis = maxFutureSkewMillis,
+        tolerateIncomingClockSkew = tolerateIncomingClockSkew
+    )
+}
+
+/**
+ * The snapshot's unread total: the threads' new replies, added as Long and held at Int.MAX_VALUE. The phone, the
+ * payload fitting, the watch and the shape check all count it this way (audit 16: the watch added in Int and stored
+ * a negative total that its own shape check then refused).
+ */
+fun watchUnreadTotal(threads: List<WatchThreadSummary>): Int =
+    threads.sumOf { it.newReplyCount.toLong() }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
 fun WatchSnapshot.hasValidTransportShape(): Boolean {
     if (
@@ -90,11 +151,7 @@ fun WatchSnapshot.hasValidTransportShape(): Boolean {
     ) {
         return false
     }
-    val expectedUnreadTotal = threads
-        .sumOf { it.newReplyCount.toLong() }
-        .coerceAtMost(Int.MAX_VALUE.toLong())
-        .toInt()
-    return unreadTotal == expectedUnreadTotal &&
+    return unreadTotal == watchUnreadTotal(threads) &&
         watchMatchTotal == threads.count { it.isWatchWordMatch }
 }
 
@@ -105,19 +162,39 @@ data class WatchPhoneStatus(
     /** The watch clock value carried by the request being answered; 0 when it had none. */
     val watchSentAtMillis: Long = 0L,
     /** False when the phone is not in a mode that serves the watch (only ふたちゃ does). */
-    val isSupported: Boolean = true
+    val isSupported: Boolean = true,
+    /**
+     * True when a command from the watch was dropped because no phone screen started in time. Optional
+     * (Phase 8, the one allowed change to this JSON): an older watch ignores it, an older phone never sends it.
+     */
+    val droppedCommand: Boolean = false,
+    /** The sender's [WATCH_PROTOCOL_VERSION]. Optional (Phase 9): an older phone never sends it. */
+    val protocolVersion: Int = 1
 )
 
 private const val WATCH_CLOCK_REQUEST_PAYLOAD_MAX_BYTES = 24
 
-/** The snapshot request message carries the watch clock so the phone can echo it back. */
+/**
+ * The snapshot request message carries the watch clock so the phone can echo it back, followed by
+ * ";" and the watch's [WATCH_PROTOCOL_VERSION] (audit 1: the phone must not depend on the watch
+ * capability having propagated to tell a fresh v2 watch from an older one). A pre-9-1 phone reads
+ * no clock from this form; it is outdated anyway and the watch says so.
+ */
 fun encodeWatchClockRequestPayload(watchNowMillis: Long): ByteArray =
-    watchNowMillis.toString().encodeToByteArray()
+    "$watchNowMillis;$WATCH_PROTOCOL_VERSION".encodeToByteArray()
 
 /** Returns 0 for an empty (older watch build) or malformed payload. */
 fun decodeWatchClockRequestPayload(payload: ByteArray): Long {
     if (payload.isEmpty() || payload.size > WATCH_CLOCK_REQUEST_PAYLOAD_MAX_BYTES) return 0L
-    return payload.decodeToString().trim().toLongOrNull()?.takeIf { it > 0L } ?: 0L
+    return payload.decodeToString().substringBefore(';').trim().toLongOrNull()?.takeIf { it > 0L } ?: 0L
+}
+
+/** The protocol version a snapshot request declares; 1 for an older watch build that sends none. */
+fun decodeWatchClockRequestProtocolVersion(payload: ByteArray): Int {
+    if (payload.isEmpty() || payload.size > WATCH_CLOCK_REQUEST_PAYLOAD_MAX_BYTES) return 1
+    val text = payload.decodeToString()
+    if (';' !in text) return 1
+    return text.substringAfter(';').trim().toIntOrNull()?.takeIf { it >= 1 } ?: 1
 }
 
 /**

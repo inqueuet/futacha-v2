@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -25,7 +26,7 @@ internal val LocalPostMarkContext = compositionLocalOf<PostMarkContext?> { null 
 @Composable
 internal fun ManualPostMarkActions(postNo: String, context: PostMarkContext? = LocalPostMarkContext.current) {
     if (context == null) return
-    val preferences by context.store.preferences.collectAsState(emptyMap())
+    val preferences by context.store.preferences.collectAsStateWithLifecycle(emptyMap())
     val marked = remember(preferences[MANUAL_POST_MARKS_KEY], context.threadUrl, postNo) {
         ManualPostMark(manualMarkThreadUrl(context.threadUrl), postNo) in decodeManualPostMarks(preferences[MANUAL_POST_MARKS_KEY])
     }
@@ -58,7 +59,7 @@ internal fun ManualPostMarkActions(postNo: String, context: PostMarkContext? = L
 
 @Composable
 internal fun ManualPostMarkDialog(context: PostMarkContext, currentPostNo: String? = null, onDismiss: () -> Unit) {
-    val preferences by context.store.preferences.collectAsState(emptyMap())
+    val preferences by context.store.preferences.collectAsStateWithLifecycle(emptyMap())
     val threadUrl = manualMarkThreadUrl(context.threadUrl)
     val marked = remember(preferences[MANUAL_POST_MARKS_KEY], threadUrl) {
         decodeManualPostMarks(preferences[MANUAL_POST_MARKS_KEY]).filter { it.threadUrl == threadUrl }.map { it.postNo }.toSet()

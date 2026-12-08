@@ -19,7 +19,7 @@ internal fun parseXmpDocument(bytes: ByteArray, sink: XmpEventSink) {
         "http://xml.org/sax/features/external-general-entities" to false,
         "http://xml.org/sax/features/external-parameter-entities" to false,
         "http://apache.org/xml/features/nonvalidating/load-external-dtd" to false
-    )) runCatching { factory.setFeature(feature, value) }
+    )) { val _ = runCatching { factory.setFeature(feature, value) } }
     val parser = factory.newSAXParser().xmlReader
     var callbackFailure: Throwable? = null
     fun event(action: () -> Unit) {

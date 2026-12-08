@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import kotlin.test.*
-import io.ktor.http.parseQueryString
+import com.valoser.futacha.shared.network.web.parseQueryString
 import com.valoser.futacha.shared.util.resolveUrlLaunchRequest
 
 class BugReportTest {

@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repo.BoardRepository
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 
 internal typealias ThreadScreenResolvedDependencies = ResolvedBoardRepositoryScreenDependencies
@@ -31,7 +31,7 @@ internal data class ThreadScreenContentArgs(
 internal fun resolveThreadScreenDependencies(
     dependencies: ThreadScreenDependencies = ThreadScreenDependencies(),
     repository: BoardRepository? = dependencies.repository,
-    httpClient: HttpClient? = dependencies.httpClient,
+    httpClient: FutachaHttp? = dependencies.httpClient,
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = dependencies.fileSystem,
     cookieRepository: com.valoser.futacha.shared.repository.CookieRepository? = dependencies.cookieRepository,
     stateStore: com.valoser.futacha.shared.state.AppStateStore? = dependencies.stateStore,
@@ -139,7 +139,7 @@ internal fun buildThreadScreenContentArgs(
     onScrollPositionPersistImmediately: (threadId: String, index: Int, offset: Int, postId: String?) -> Unit = { _, _, _, _ -> },
     dependencies: ThreadScreenDependencies = ThreadScreenDependencies(),
     repository: BoardRepository? = dependencies.repository,
-    httpClient: HttpClient? = dependencies.httpClient,
+    httpClient: FutachaHttp? = dependencies.httpClient,
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = dependencies.fileSystem,
     cookieRepository: com.valoser.futacha.shared.repository.CookieRepository? = dependencies.cookieRepository,
     stateStore: com.valoser.futacha.shared.state.AppStateStore? = dependencies.stateStore,

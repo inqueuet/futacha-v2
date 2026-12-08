@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.util.AppDispatchers
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -33,7 +33,7 @@ private val SUPPLEMENT_SOURCE_THREAD_ID_REGEX = Regex("""/res/(\d+)\.html?""", R
 internal class FutachaSharedBoardRepository(
     private val delegate: BoardRepository,
     private val store: CompatibilityStore,
-    private val httpClient: HttpClient?,
+    private val httpClient: FutachaHttp?,
     private val catalogCache: FutachaCatalogMemoryCache = FutachaCatalogMemoryCache()
 ) : BoardRepository by delegate {
     override suspend fun getCatalogFetchSettings(): CatalogFetchSettings =

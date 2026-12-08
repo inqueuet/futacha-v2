@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.util.AppDispatchers
-import io.ktor.http.Headers
+import com.valoser.futacha.shared.network.web.Headers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -80,31 +80,76 @@ internal data class OpenAiUsageState(
 }
 
 /** Numeric diagnostics only: never persist response bodies, credentials, or post text. */
+/** The largest usage record that is read back; nothing larger is written (audit 94). */
+internal const val OPENAI_USAGE_MAX_BYTES = 100_000
+
 internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, private val now: () -> Long) {
+    /** The largest record read or written; a test lowers it. */
+    internal var maxBytes = OPENAI_USAGE_MAX_BYTES
     private val mutex = Mutex()
     private var loaded = false
     private val mutableState = MutableStateFlow(OpenAiUsageState())
     val state = mutableState.asStateFlow()
 
     suspend fun load() = withContext(AppDispatchers.io) { mutex.withLock { loadLocked() } }
-    private fun loadLocked() {
-        if (loaded) return
+
+    /**
+     * Reads the record once. False when it could not be read (audit 93): the next use reads again, and nothing is
+     * written meanwhile, so a store that only fails to read never has its waits and counts replaced by an empty record.
+     * A record that reads but does not parse is another version's or damaged: it is started afresh.
+     */
+    private fun loadLocked(): Boolean {
+        if (loaded) return true
+        val text = try {
+            storage.readUsage()
+        } catch (_: Exception) {
+            mutableState.value = mutableState.value.copy(storageError = true)
+            return false
+        }
         loaded = true
         try {
-            storage.readUsage()?.takeIf { it.length <= 100_000 }?.let {
-                mutableState.value = Json { ignoreUnknownKeys = true }.decodeFromString<OpenAiUsageState>(it)
+            text?.takeIf { it.length <= maxBytes }?.let {
+                mutableState.value = OpenAiUsageJson.decodeFromString<OpenAiUsageState>(it)
             }
         } catch (_: Exception) { mutableState.value = mutableState.value.copy(storageError = true) }
+        return true
     }
     private suspend fun update(block: (OpenAiUsageState) -> OpenAiUsageState) = withContext(AppDispatchers.io) {
         mutex.withLock {
-            loadLocked()
+            val readable = loadLocked()
             val next = block(mutableState.value.rebasedAfterClockRollback(now()))
             if (next == mutableState.value) return@withLock
             mutableState.value = next
-            try { storage.writeUsage(Json.encodeToString(next)) }
+            if (!readable) {
+                mutableState.value = next.copy(storageError = true)
+                return@withLock
+            }
+            // Audit 94: a record over the read limit was written and then read back as nothing at the next start.
+            val text = encodedWithinLimit(next)
+            if (text == null) {
+                mutableState.value = next.copy(storageError = true)
+                return@withLock
+            }
+            try { storage.writeUsage(text) }
             catch (_: Exception) { mutableState.value = next.copy(storageError = true) }
         }
+    }
+
+    /**
+     * The record's text within [maxBytes]: whole when it fits, else without the history no limit uses any more and
+     * without keys that hold nothing to wait for (every active wait and block is kept). Null when even that is too big.
+     */
+    private fun encodedWithinLimit(state: OpenAiUsageState): String? {
+        Json.encodeToString(state).takeIf { it.encodeToByteArray().size <= maxBytes }?.let { return it }
+        val time = now()
+        val trimmed = state.copy(
+            hours = state.recentHours(time),
+            minute = state.recentMinute(time),
+            keys = state.keys.filter { (id, key) ->
+                id == state.activeKeyId || key.blockedReason.isNotEmpty() || key.requiredWait(time, 0) > 0
+            }
+        )
+        return Json.encodeToString(trimmed).takeIf { it.encodeToByteArray().size <= maxBytes }
     }
 
     /** Shifts stored deadlines when the device clock moved backwards (see [rebasedAfterClockRollback]). */
@@ -147,7 +192,22 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         return (until - time).coerceAtLeast(0)
     }
 
-    suspend fun attempt(tokens: Int) = update { s ->
+    suspend fun attempt(tokens: Int) = update { attempted(it, tokens) }
+
+    /**
+     * A moderation request's overall and per-key attempts, in one update and one write (audit 95: four writes of the
+     * same record per request, and a process stopped between them advanced only one of the counts).
+     */
+    suspend fun attempts(tokens: Int, keyId: String) = update { keyAttempted(attempted(it, tokens), keyId, tokens) }
+
+    /** A response's overall (moderation only) and per-key records, in one update and one write (audit 95). */
+    suspend fun responses(keyId: String, moderation: Boolean, status: Int, headers: Headers, permanentQuota: Boolean) =
+        update { s ->
+            val overall = if (moderation) responded(s, status, headers, permanentQuota) else s
+            keyResponded(overall, keyId, status, headers, permanentQuota)
+        }
+
+    private fun attempted(s: OpenAiUsageState, tokens: Int): OpenAiUsageState = run {
         val time = now()
         val hour = time / HOUR * HOUR
         val hours = s.recentHours(time).toMutableList()
@@ -171,7 +231,8 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
             remainingTokens = s.remainingTokens, tokensResetAt = s.tokensResetAt,
             remainingProjectTokens = s.remainingProjectTokens, projectTokensResetAt = s.projectTokensResetAt)))
     }
-    suspend fun keyAttempt(id: String, tokens: Int) = update { s ->
+    suspend fun keyAttempt(id: String, tokens: Int) = update { keyAttempted(it, id, tokens) }
+    private fun keyAttempted(s: OpenAiUsageState, id: String, tokens: Int): OpenAiUsageState = run {
         val key = s.keys[id] ?: OpenAiKeyUsage()
         s.copy(activeKeyId = id, keys = s.keys + (id to key.copy(attempts = key.attempts + 1, estimatedTokens = key.estimatedTokens + tokens)))
     }
@@ -180,7 +241,9 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         // An explicit retry may clear a billing/authentication hold, never Retry-After.
         s.copy(keys = s.keys + (id to key.copy(blockedReason = "")))
     }
-    suspend fun keyResponse(id: String, status: Int, headers: Headers, permanentQuota: Boolean) = update { s ->
+    suspend fun keyResponse(id: String, status: Int, headers: Headers, permanentQuota: Boolean) =
+        update { keyResponded(it, id, status, headers, permanentQuota) }
+    private fun keyResponded(s: OpenAiUsageState, id: String, status: Int, headers: Headers, permanentQuota: Boolean): OpenAiUsageState = run {
         val key = s.keys[id] ?: OpenAiKeyUsage()
         val time = now()
         fun count(name: String) = headers[name]?.toLongOrNull()?.takeIf { it >= 0 }
@@ -207,7 +270,9 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         if (until > s.waitUntil) s.copy(waitUntil = until, waitReason = reason) else s
     }
 
-    suspend fun response(status: Int, headers: Headers, permanentQuota: Boolean) = update { s ->
+    suspend fun response(status: Int, headers: Headers, permanentQuota: Boolean) =
+        update { responded(it, status, headers, permanentQuota) }
+    private fun responded(s: OpenAiUsageState, status: Int, headers: Headers, permanentQuota: Boolean): OpenAiUsageState = run {
         val time = now()
         fun count(name: String) = headers[name]?.toLongOrNull()?.takeIf { it >= 0 }
         fun reset(name: String) = openAiResetMillis(headers[name])?.let { time + it }
@@ -268,3 +333,5 @@ internal fun openAiResetMillis(value: String?): Long? {
     }
     return millis.takeIf { it.isFinite() && it >= 0 && it < Long.MAX_VALUE / 4 }?.let { ceil(it).toLong() }
 }
+
+private val OpenAiUsageJson = Json { ignoreUnknownKeys = true }

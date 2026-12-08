@@ -10,7 +10,7 @@ internal fun planMixImageNgCandidates(
     entries: List<MixEntry>, rules: List<CompatNgRule>, boardOrder: List<String>, limit: Int = 256
 ): List<Pair<String, String>> {
     val queues = linkedMapOf<String, ArrayDeque<Pair<String, String>>>()
-    boardOrder.forEach { queues.getOrPut(storeCanonicalBoardUrlOf(it) ?: it) { ArrayDeque() } }
+    boardOrder.forEach { val _ = queues.getOrPut(storeCanonicalBoardUrlOf(it) ?: it) { ArrayDeque() } }
     entries.forEach { entry ->
         val board = entry.key.boardUrl
         val scope = compatBoardKey(board)

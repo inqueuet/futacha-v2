@@ -59,7 +59,7 @@ internal class AppStateHistoryOperations(
     /** Forgets the deletions of [entries] (as for an open, without writing the rows): としあき(仮) opened them again. */
     suspend fun forgetHistoryTombstones(entries: Collection<ThreadHistoryEntry>) {
         if (entries.isEmpty()) return
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             val removed = entries.mapTo(HashSet(), ::historyEntryIdentity).count { deletedHistoryAtByKey.remove(it) != null }
             if (removed > 0) persistTombstonesLocked()
@@ -106,7 +106,7 @@ internal class AppStateHistoryOperations(
 
     /** Tests only: replaces the whole history (no product path calls it; see the plan's 1-5). */
     suspend fun setHistory(history: List<ThreadHistoryEntry>) {
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             val keys = history.mapTo(mutableSetOf(), ::historyEntryIdentity).filter(String::isNotBlank)
             if (keys.any { deletedHistoryAtByKey.remove(it) != null }) persistTombstonesLocked()
@@ -123,7 +123,7 @@ internal class AppStateHistoryOperations(
 
     suspend fun clearHistory() {
         scrollPersistenceCoordinator.cancelAllPending()
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             // The clear time is kept first (audit F3): a copy read before the clear must not come back after a restart.
             val deletedAt = Clock.System.now().toEpochMilliseconds()
@@ -148,7 +148,7 @@ internal class AppStateHistoryOperations(
 
     /** Checks the archive coverage inside the same history mutation that removes the rows. */
     suspend fun clearHistoryIf(covered: (List<ThreadHistoryEntry>) -> Boolean): List<ThreadHistoryEntry>? {
-        return deletionGate.withLock {
+        return deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             var removed: List<ThreadHistoryEntry>? = null
             runMutation(
@@ -176,7 +176,7 @@ internal class AppStateHistoryOperations(
     suspend fun updateHistory(
         transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>
     ) {
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             var tombstoneLifted = false
             runMutation(
@@ -215,7 +215,7 @@ internal class AppStateHistoryOperations(
     suspend fun restoreHistory(
         transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>
     ) {
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             var tombstoneLifted = false
             val added = mutableListOf<ThreadHistoryEntry>()
@@ -258,7 +258,7 @@ internal class AppStateHistoryOperations(
      * point wins, so a late write cannot bring back a row deleted just after opening (audit F8).
      */
     suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, openedAtTicket: Long? = null) {
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             val key = historyEntryIdentity(entry)
             if (openedAtTicket != null) {
@@ -266,7 +266,7 @@ internal class AppStateHistoryOperations(
                     lastClearSequence > openedAtTicket
                 if (deletedSince) {
                     Logger.i(tag, "Skipping a history open deleted since it started")
-                    return@withLock
+                    return@withLockOnIo
                 }
             }
             if (deletedHistoryAtByKey.remove(key) != null) persistTombstonesLocked()
@@ -287,7 +287,7 @@ internal class AppStateHistoryOperations(
 
     suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>) {
         if (entries.isEmpty()) return
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             val removed = entries.mapTo(mutableSetOf(), ::historyEntryIdentity)
                 .count { deletedHistoryAtByKey.remove(it) != null }
@@ -332,7 +332,7 @@ internal class AppStateHistoryOperations(
             boardId = entry.boardId,
             boardUrl = entry.boardUrl
         )
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             historyEntryIdentity(entry).takeIf(String::isNotBlank)?.let { key ->
                 deletedHistoryAtByKey[key] = HistoryTombstone(
@@ -367,10 +367,10 @@ internal class AppStateHistoryOperations(
                 boardUrl = entry.boardUrl
             )
         }
-        deletionGate.withLock {
+        deletionGate.withLockOnIo {
             ensureTombstonesLoadedLocked()
             val keys = entries.map(::historyEntryIdentity).filterTo(mutableSetOf(), String::isNotBlank)
-            if (keys.isEmpty()) return@withLock
+            if (keys.isEmpty()) return@withLockOnIo
             val deletedAt = Clock.System.now().toEpochMilliseconds()
             entries.forEach { entry ->
                 historyEntryIdentity(entry).takeIf(String::isNotBlank)?.let { key ->
@@ -509,14 +509,14 @@ internal class AppStateHistoryOperations(
      * Marks the start of an archive import. Call before reading the archive:
      * deletions and clears made after this point win over the imported entries.
      */
-    suspend fun beginHistoryImport(): HistoryImportTicket = deletionGate.withLock {
+    suspend fun beginHistoryImport(): HistoryImportTicket = deletionGate.withLockOnIo {
         ensureTombstonesLoadedLocked()
         HistoryImportTicket(deletionSequence).also { activeImports += it }
     }
 
     /** Releases [ticket]; safe to call after [mergeImportedHistory] or on failure. */
     suspend fun endHistoryImport(ticket: HistoryImportTicket) {
-        deletionGate.withLock { activeImports -= ticket }
+        deletionGate.withLockOnIo { activeImports -= ticket }
     }
 
     /**
@@ -530,7 +530,7 @@ internal class AppStateHistoryOperations(
     suspend fun mergeImportedHistory(
         imported: Collection<ThreadHistoryEntry>,
         ticket: HistoryImportTicket
-    ): HistoryArchiveImportMergeResult = deletionGate.withLock {
+    ): HistoryArchiveImportMergeResult = deletionGate.withLockOnIo {
         try {
             val clearedDuringImport = lastClearSequence > ticket.sequence
             val accepted = if (clearedDuringImport) {

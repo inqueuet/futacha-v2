@@ -43,7 +43,7 @@ class ThreadFeedbackOpqrInstrumentedTest {
     private var creates = 0
     private val repo = object : BoardRepository by FakeBoardRepository() {
         override suspend fun createThread(board: String, name: String, email: String, subject: String, comment: String,
-            password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean): String? {
+            password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
             creates++; return "4"
         }
         override suspend fun getCatalogPage(board: String, mode: CatalogMode): CatalogPageContent {
@@ -204,7 +204,9 @@ class ThreadFeedbackOpqrInstrumentedTest {
         runBlocking { state.updateHistory { listOf(entry.copy(lastConfirmedAliveEpochMillis = 1)) } }
         val notices = mutableListOf<String>()
         val own = Post(id = "1", author = null, subject = null, timestamp = "", messageHtml = "本文", imageUrl = null, thumbnailUrl = null)
+        // ふたったー re-links quotes from the post text (ftutterRelinked), so the reply carries its quote line as a real post does.
         val page = ThreadPage("3", null, null, "隔離", listOf(own, own.copy(id = "2"), own.copy(id = "4",
+            messageHtml = "<font color=\"#789922\">&gt;No.1</font><br>本文",
             quoteReferences = listOf(QuoteReference(">No.1", listOf("1"))))))
         val threadRepo = object : BoardRepository by repo {
             override suspend fun getThreadContent(board: String, threadId: String) = ThreadPageContent(page)
@@ -473,6 +475,8 @@ class ThreadFeedbackOpqrInstrumentedTest {
         rule.waitForIdle()
         assertEquals(listOf(false), choices)
         rule.runOnUiThread { open = true }
+        // The NG option is an extra, folded behind "more" by default (foldExtras).
+        rule.onNodeWithTag("futaber-action-more").performScrollTo().performClick()
         rule.onNodeWithTag("futaber-action-del-send-ng").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(listOf(false, true), choices)

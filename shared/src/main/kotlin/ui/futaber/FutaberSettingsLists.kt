@@ -27,7 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -385,8 +385,8 @@ internal fun ColumnScope.FutaberNewThreadNotifyPage(
     onAlert: (FutaberSettingsAlertRequest) -> Unit
 ) {
     LaunchedEffect(Unit) { onShareBoards() }
-    val preferences by store.preferences.collectAsState(emptyMap())
-    val boards by store.boards.collectAsState(emptyList())
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
+    val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val sections = remember(preferences, boards) { futaberWatchSections(compatWatchRules(preferences), boards) }
     val repository = remember(store) { CompatWatcherRepository(store) }
     // Each edit is applied to the rules stored at that moment (two quick edits both count).

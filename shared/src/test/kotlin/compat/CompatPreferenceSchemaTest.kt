@@ -434,7 +434,7 @@ class CompatPreferenceSchemaTest {
         assertEquals("外部SDカード", compatPreferenceDisplayValue("dummyImageCacheLocation", "sdcard"))
 
         assertEquals(
-            if (com.valoser.futacha.shared.util.isAndroid()) "未設定時：保存時にフォルダを選択" else "未設定時：ファイル > このiPhone内 > futacha",
+            "未設定時：保存時にフォルダを選択",
             compatStorageDirectorySummary("dummyDownloadDir", null)
         )
         assertEquals(

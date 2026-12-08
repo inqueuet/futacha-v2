@@ -8,7 +8,6 @@ import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import io.ktor.client.HttpClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -99,7 +98,7 @@ class ThreadScreenEntrySupportTest {
         val explicitRefresh: suspend () -> Unit = {}
         val defaultRepository = FakeBoardRepository()
         val explicitRepository = FakeBoardRepository()
-        val httpClient = HttpClient()
+        val httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val fileSystem = InMemoryFileSystem()
         val stateStore = AppStateStore(FakePlatformStateStorage())
         val savedThreadRepository = SavedThreadRepository(fileSystem)
@@ -136,7 +135,7 @@ class ThreadScreenEntrySupportTest {
         assertSame(fileSystem, args.dependencies.fileSystem)
         assertSame(stateStore, args.dependencies.stateStore)
         assertSame(savedThreadRepository, args.dependencies.autoSavedThreadRepository)
-        httpClient.close()
+        httpClient.client.connectionPool.evictAll()
     }
 
     @Test

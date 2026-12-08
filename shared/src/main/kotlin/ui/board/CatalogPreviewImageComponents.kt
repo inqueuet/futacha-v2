@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -88,7 +88,7 @@ internal fun CatalogPreviewImage(
         model = imageRequest,
         imageLoader = imageLoader
     )
-    val imageState by imagePainter.state.collectAsState()
+    val imageState by imagePainter.state.collectAsStateWithLifecycle()
 
     val failure = (imageState as? AsyncImagePainter.State.Error)?.result?.throwable
     val canAdvance = imageState is AsyncImagePainter.State.Error &&

@@ -10,6 +10,7 @@ import android.content.pm.SigningInfo
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import androidx.annotation.RequiresApi
+import com.valoser.futacha.shared.ai.FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
@@ -24,7 +25,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 @RequiresApi(36)
+// Hilt hands in the profile store and the application scope (10-11); the started-MainActivity
+// count stays on FutachaApplication (its activity callbacks own it).
+@dagger.hilt.android.AndroidEntryPoint
 class FutachaAppFunctionService : AppFunctionService() {
+    @javax.inject.Inject
+    internal lateinit var experienceProfileStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidExperienceProfileStore>
+    @javax.inject.Inject @com.valoser.futacha.di.ApplicationScope
+    internal lateinit var applicationScopeProvider: dagger.Lazy<kotlinx.coroutines.CoroutineScope>
+
     override fun onExecuteFunction(
         request: ExecuteAppFunctionRequest,
         callingPackage: String,
@@ -63,8 +72,8 @@ class FutachaAppFunctionService : AppFunctionService() {
                     "Unsupported Futacha AI action: $requestedAction"
                 )
             )
-        val profileStore = (application as? FutachaApplication)?.experienceProfileStore
-        if (profileStore?.readActiveProfile() != ExperienceProfile.FUTACHA) {
+        val profileStore = experienceProfileStoreProvider.get()
+        if (profileStore.readActiveProfile() != ExperienceProfile.FUTACHA) {
             callback.onResult(
                 ExecuteAppFunctionResponse(
                     buildResultDocument(
@@ -78,10 +87,59 @@ class FutachaAppFunctionService : AppFunctionService() {
             )
             return
         }
+        // 12-S1 (design part 2, 1-4): nothing is queued while the compatibility database is stopped or still opening.
+        // An open database goes straight on; otherwise this waits (off this thread) and answers "unavailable".
+        if (com.valoser.futacha.shared.state.room.compat.CompatDatabases.status(applicationContext).value !is
+            com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open
+        ) {
+            applicationScopeProvider.get().launch {
+                if (BackgroundDatabaseGate.isOpen(applicationContext)) {
+                    onExecuteFunction(request, callingPackage, callingPackageSigningInfo, cancellationSignal, callback)
+                } else {
+                    callback.onResult(
+                        ExecuteAppFunctionResponse(
+                            buildResultDocument(
+                                reception = reception,
+                                commandId = "database-unavailable",
+                                status = APP_FUNCTION_DATABASE_UNAVAILABLE_STATUS,
+                                message = "アプリのデータを開けないため操作しませんでした。アプリを開いて確かめてください。",
+                                duplicate = false
+                            )
+                        )
+                    )
+                }
+            }
+            return
+        }
+        // Audit 79: more parameters than a command keeps is refused, not cut down to whichever came first.
+        val parameterCount = request.parameters.parameterNames().size
+        if (parameterCount > FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) {
+            callback.onError(
+                AppFunctionException(
+                    AppFunctionException.ERROR_INVALID_ARGUMENT,
+                    "Too many parameters ($parameterCount); at most $FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT are accepted"
+                )
+            )
+            return
+        }
         val sanitizedParameters = sanitizeFutachaAiCommandParameters(request.parameters.toStringParameters())
         val commandId = sanitizedParameters.validCommandIdOrNull() ?: UUID.randomUUID().toString()
         val commandParameters = sanitizedParameters.withoutCommandIdAliases() + ("commandId" to commandId)
-        if (!markCommandIdAccepted(commandId)) {
+        // Audit 78: ids are per caller and per action. Two clients counting from 1 do not answer each other's
+        // requests with "already accepted", and one client's id reused for another action is a new request.
+        val idKey = appFunctionCommandIdKey(callingPackage, action.id, commandId)
+        val idState = commandIds.begin(idKey)
+        if (idState == AppFunctionCommandIdState.Pending) {
+            // The first request with this id still waits for the app; it may yet fail (audit 77).
+            callback.onError(
+                AppFunctionException(
+                    AppFunctionException.ERROR_CANCELLED,
+                    "A Futacha AI command with the same commandId is in progress. Try again shortly."
+                )
+            )
+            return
+        }
+        if (idState == AppFunctionCommandIdState.Accepted) {
             callback.onResult(
                 ExecuteAppFunctionResponse(
                     buildResultDocument(
@@ -103,7 +161,8 @@ class FutachaAppFunctionService : AppFunctionService() {
         val app = application as? FutachaApplication
         if (app == null || app.startedMainActivities.value > 0) {
             // The UI is on screen and consumes the bridge immediately.
-            if (!enqueueCommand(command, commandId, callback)) return
+            if (!enqueueCommand(command, idKey, callback)) return
+            commandIds.accept(idKey)
             openMainActivity()
             callback.onResult(acceptedResponse(reception, commandId))
             return
@@ -115,16 +174,16 @@ class FutachaAppFunctionService : AppFunctionService() {
         // once the activity has actually come to the foreground; otherwise
         // report that the app could not be opened.
         if (!openMainActivity()) {
-            forgetAcceptedCommandId(commandId)
+            commandIds.forget(idKey)
             callback.onError(appNotOpenedError())
             return
         }
-        app.applicationScope.launch {
+        applicationScopeProvider.get().launch {
             val opened = withTimeoutOrNull(APP_FUNCTION_ACTIVITY_START_TIMEOUT_MILLIS) {
                 app.startedMainActivities.first { it > 0 }
             } != null
             if (cancellationSignal.isCanceled) {
-                forgetAcceptedCommandId(commandId)
+                commandIds.forget(idKey)
                 callback.onError(
                     AppFunctionException(
                         AppFunctionException.ERROR_CANCELLED,
@@ -135,22 +194,23 @@ class FutachaAppFunctionService : AppFunctionService() {
             }
             if (!opened) {
                 Logger.w(TAG, "MainActivity did not start for AppFunction command; not queuing it")
-                forgetAcceptedCommandId(commandId)
+                commandIds.forget(idKey)
                 callback.onError(appNotOpenedError())
                 return@launch
             }
-            if (!enqueueCommand(command, commandId, callback)) return@launch
+            if (!enqueueCommand(command, idKey, callback)) return@launch
+            commandIds.accept(idKey)
             callback.onResult(acceptedResponse(reception, commandId))
         }
     }
 
     private fun enqueueCommand(
         command: FutachaAiCommand,
-        commandId: String,
+        idKey: String,
         callback: OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException>
     ): Boolean {
         if (FutachaAiCommandBridge.enqueue(command)) return true
-        forgetAcceptedCommandId(commandId)
+        commandIds.forget(idKey)
         callback.onError(
             AppFunctionException(
                 AppFunctionException.ERROR_CANCELLED,
@@ -212,12 +272,15 @@ class FutachaAppFunctionService : AppFunctionService() {
         return result
     }
 
+    /** The property names that are command parameters (not the action itself). */
+    private fun GenericDocument?.parameterNames(): List<String> =
+        this?.propertyNames.orEmpty()
+            .filterNot { it.equals("action", ignoreCase = true) || it.equals("command", ignoreCase = true) }
+
     private fun GenericDocument?.toStringParameters(): Map<String, String> {
         val document = this ?: return emptyMap()
-        return document.propertyNames
+        return document.parameterNames()
             .asSequence()
-            .filterNot { it.equals("action", ignoreCase = true) || it.equals("command", ignoreCase = true) }
-            .take(APP_FUNCTION_MAX_PROPERTY_COUNT)
             .sorted()
             .mapNotNull { key ->
                 document.firstScalarProperty(key)?.takeIf { it.isNotBlank() }?.let { value ->
@@ -266,35 +329,15 @@ class FutachaAppFunctionService : AppFunctionService() {
             trimmed.encodeToByteArray().size <= APP_FUNCTION_COMMAND_ID_MAX_BYTES
     }
 
-    private fun markCommandIdAccepted(commandId: String): Boolean {
-        synchronized(acceptedCommandIdsLock) {
-            if (!acceptedCommandIds.add(commandId)) {
-                return false
-            }
-            while (acceptedCommandIds.size > APP_FUNCTION_ACCEPTED_COMMAND_ID_MAX_COUNT) {
-                val oldestCommandId = acceptedCommandIds.firstOrNull() ?: break
-                acceptedCommandIds.remove(oldestCommandId)
-            }
-            return true
-        }
-    }
-
-    private fun forgetAcceptedCommandId(commandId: String) {
-        synchronized(acceptedCommandIdsLock) {
-            acceptedCommandIds.remove(commandId)
-        }
-    }
-
     private companion object {
         private const val TAG = "FutachaAppFunctionService"
         private const val APP_FUNCTION_COMMAND_ID_MAX_BYTES = 128
-        private const val APP_FUNCTION_MAX_PROPERTY_COUNT = 64
         private const val APP_FUNCTION_MAX_PROPERTY_VALUE_CHARS = 12_001
         private const val APP_FUNCTION_ACCEPTED_COMMAND_ID_MAX_COUNT = 256
         private const val APP_FUNCTION_DUPLICATE_STATUS = "accepted_duplicate"
         private const val APP_FUNCTION_INACTIVE_PROFILE_STATUS = "inactive_profile"
+        private const val APP_FUNCTION_DATABASE_UNAVAILABLE_STATUS = "unavailable"
         private const val APP_FUNCTION_ACTIVITY_START_TIMEOUT_MILLIS = 5_000L
-        private val acceptedCommandIdsLock = Any()
-        private val acceptedCommandIds = LinkedHashSet<String>()
+        private val commandIds = AppFunctionCommandIds(APP_FUNCTION_ACCEPTED_COMMAND_ID_MAX_COUNT)
     }
 }

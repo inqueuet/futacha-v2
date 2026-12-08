@@ -20,8 +20,7 @@ internal data class StableTextInputState(
 @Composable
 internal fun rememberStableTextInputState(
     text: String,
-    onTextChange: (String) -> Unit,
-    analyticsFieldLabel: String = "入力欄"
+    onTextChange: (String) -> Unit
 ): StableTextInputState {
     var fieldValue by remember {
         mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))

@@ -2,17 +2,11 @@ package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.compat.AIMOGE_HOST
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareDelete
-import io.ktor.client.request.header
-import io.ktor.client.request.preparePost
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Url
-import io.ktor.http.contentType
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -56,7 +50,7 @@ data class AimogeCredential(val credential: String, val credentialId: String, va
 private val authJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 /** The three approval requests (`/app-authorizations`, `/app-credentials`, `/app-credentials/current`). */
-class AimogeAuthApi(private val client: HttpClient) {
+class AimogeAuthApi(private val http: FutachaHttp) {
     suspend fun start(boardSlug: String, installationId: String, state: String, codeChallenge: String): AimogeAuthorizationStart {
         val body = buildJsonObject {
             put("redirectUri", AIMOGE_REDIRECT_URI)
@@ -66,7 +60,7 @@ class AimogeAuthApi(private val client: HttpClient) {
             put("codeChallengeMethod", "S256")
         }
         val obj = send(AimogeAuthEndpoint.START, boardSlug) { url ->
-            client.preparePost(url) { common(boardSlug); contentType(ContentType.Application.Json); setBody(body.toString()) }
+            aimogeRequest(HttpMethodName.POST, url, boardSlug, jsonBody = body.toString())
         } ?: throw AimogeAuthException(AimogeAuthEndpoint.START, 201)
         val id = obj.str("id")
         val expires = obj.str("expiresAt")?.let(::parseInstantMillis)
@@ -84,7 +78,7 @@ class AimogeAuthApi(private val client: HttpClient) {
             put("codeVerifier", codeVerifier)
         }
         val obj = send(AimogeAuthEndpoint.EXCHANGE, boardSlug) { url ->
-            client.preparePost(url) { common(boardSlug); contentType(ContentType.Application.Json); setBody(body.toString()) }
+            aimogeRequest(HttpMethodName.POST, url, boardSlug, jsonBody = body.toString())
         } ?: throw AimogeAuthException(AimogeAuthEndpoint.EXCHANGE, 201)
         val credential = obj.str("credential")
         val id = obj.str("credentialId")
@@ -95,20 +89,14 @@ class AimogeAuthApi(private val client: HttpClient) {
 
     suspend fun revoke(boardSlug: String, credential: String) {
         send(AimogeAuthEndpoint.REVOKE, boardSlug) { url ->
-            client.prepareDelete(url) { common(boardSlug); header("x-aimg-token", credential) }
+            aimogeRequest(HttpMethodName.DELETE, url, boardSlug, listOf("x-aimg-token" to credential))
         }
-    }
-
-    private fun io.ktor.client.request.HttpRequestBuilder.common(boardSlug: String) {
-        header("X-Api-Version", AIMOGE_API_VERSION)
-        header(HttpHeaders.Accept, "application/json")
-        header("X-Board-Key", boardSlug)
     }
 
     private suspend fun send(
         endpoint: AimogeAuthEndpoint,
         boardSlug: String,
-        request: suspend (String) -> io.ktor.client.statement.HttpStatement
+        request: (String) -> HttpRequestSpec
     ): JsonObject? {
         require(boardSlug.isNotBlank())
         val path = when (endpoint) {
@@ -117,7 +105,7 @@ class AimogeAuthApi(private val client: HttpClient) {
             AimogeAuthEndpoint.REVOKE -> "/app-credentials/current"
         }
         return try {
-            readResponseBody { request(AIMOGE_API_BASE + path).execute { response -> readAnswer(endpoint, response) } }
+            readResponseBody { http.execute(request(AIMOGE_API_BASE + path)) { response -> readAnswer(endpoint, response) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AimogeAuthException) {
@@ -128,8 +116,8 @@ class AimogeAuthApi(private val client: HttpClient) {
         }
     }
 
-    private suspend fun readAnswer(endpoint: AimogeAuthEndpoint, response: HttpResponse): JsonObject? {
-        val status = response.status.value
+    private suspend fun readAnswer(endpoint: AimogeAuthEndpoint, response: HttpResponseView): JsonObject? {
+        val status = response.status
         val text = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { readAimogeControlBody(response) }.getOrNull()
         if (status !in 200..299) throw AimogeAuthException(endpoint, status, parseAimogeErrorBody(text).code)
         if (status == 204 || text.isNullOrBlank()) return null

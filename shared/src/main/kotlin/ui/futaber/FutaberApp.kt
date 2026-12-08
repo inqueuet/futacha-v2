@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
@@ -116,7 +117,7 @@ import com.valoser.futacha.shared.ui.board.buildThreadActionFailureMessage
 import com.valoser.futacha.shared.ui.board.ThreadReplyDraft
 import com.valoser.futacha.shared.ui.board.ThreadActionRunResult
 import androidx.compose.runtime.rememberUpdatedState
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
@@ -203,7 +204,7 @@ internal fun FutaberApp(
     // The manage panel's history rows outlive the panel (re-audit M9).
     val manageHistoryRowsMemo = remember { com.valoser.futacha.shared.ui.OffMainMemo<List<Any?>, List<ThreadHistoryEntry>?>() }
     val mockRepository = remember { futaberTutorialRepository() }
-    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboardManager = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val themeMode = FutaberThemeMode.fromPersistedValue(preferences[FutaberPreferenceKeys.THEME])
     // Read again only when the settings change (re-audit M22: it was made again on every composition of the app).
     val displaySettings = remember(preferences) { FutaberDisplaySettings.from(preferences) }
@@ -562,8 +563,8 @@ internal fun FutaberApp(
     var postCapabilities by remember { mutableStateOf<com.valoser.futacha.shared.network.BoardPostingCapabilities?>(null) }
     val pickerPreference by stateStore.attachmentPickerPreference.collectAsState(com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA)
     val preferredFileManager by stateStore.getPreferredFileManager().collectAsState(null)
-    var threadRefreshSignal by remember { mutableStateOf(0) }
-    var catalogRefreshSignal by remember { mutableStateOf(0) }
+    var threadRefreshSignal by remember { mutableIntStateOf(0) }
+    var catalogRefreshSignal by remember { mutableIntStateOf(0) }
     val deleteKey by stateStore.observedLastUsedDeleteKey.collectAsState("")
     val postSettings = remember(
         preferences[FutaberPreferenceKeys.POST_NAME], preferences[FutaberPreferenceKeys.POST_EMAIL],
@@ -596,7 +597,7 @@ internal fun FutaberApp(
         val sharedStore = mediaServices?.store
         val sharedBoard = (target as? FutaberPostTarget.Reply)?.let { reply -> boards.firstOrNull { it.id == reply.boardId } }
             ?.takeIf { futaberNgScopeKey(it) != null }
-        if (sharedStore != null && sharedBoard != null && target is FutaberPostTarget.Reply) {
+        if (sharedStore != null && sharedBoard != null) {
             val ownDraft = futaberDraftForTarget(drafts, target, boards)
             val tabKey = futaberCompatTabKey(sharedBoard, target.threadId)
             scope.launch {
@@ -624,7 +625,7 @@ internal fun FutaberApp(
     // nothing is attached on the write screen, so a file being kept right now is never taken.
     LaunchedEffect(mediaServices?.fileSystem, mediaServices?.store) {
         val fileSystem = mediaServices?.fileSystem ?: return@LaunchedEffect
-        val store = mediaServices?.store ?: return@LaunchedEffect
+        val store = mediaServices.store
         try {
             preferenceMutex.withLock {
                 val stored = decodeFutaberDrafts(store.loadPreference(FutaberPreferenceKeys.DRAFTS))
@@ -720,8 +721,7 @@ internal fun FutaberApp(
                 repo.createThread(
                     board = targetBoard.url, name = postSettings.name, email = postSettings.email,
                     subject = input.subject, comment = input.comment, password = password,
-                    imageFile = input.image?.bytes, imageFileName = input.image?.fileName,
-                    textOnly = input.image == null, handwriting = input.image?.isHandwriting == true
+                    attachment = input.image, textOnly = input.image == null
                 )
             }
         }
@@ -853,7 +853,7 @@ internal fun FutaberApp(
     val toggleTab: (FutaberTabKey) -> Unit = { key -> saveTabs { current -> futaberToggleTab(current, key) } }
     // "閉じたタブを元に戻す" (an extension): the shared record of the tabs this mode closed or showed (plan B6), and this
     // run's closes of threads with no shared place.
-    var restorableTabCount by remember { mutableStateOf(0) }
+    var restorableTabCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(tabWriter, sharedTabs, preferences[FutaberPreferenceKeys.TABS]) {
         restorableTabCount = try {
             tabWriter.restorableCount()
@@ -890,7 +890,11 @@ internal fun FutaberApp(
         val before = keptFavoriteKeys
         keptFavoriteKeys = now
         val files = mediaServices?.fileSystem
-        if (before != null && files != null) (before - now).forEach { futaberDeleteFavoriteImages(files, it.boardId, it.threadId) }
+        // The whole loop finishes even when a newer favourites change restarts this effect: keptFavoriteKeys has already
+        // moved on, so nothing would delete the rest later (audit 36).
+        if (before != null && files != null) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            (before - now).forEach { futaberDeleteFavoriteImages(files, it.boardId, it.threadId) }
+        }
     }
     // B4: the thread open here is held from the shared tab trim while it is shown.
     val heldThread = openThread
@@ -965,7 +969,7 @@ internal fun FutaberApp(
         savedFileSystem?.let { createCompatSavedThreadRepository(it, saveLocation) }
     }
     var savedBox by remember { mutableStateOf(FutaberSavedBoxState()) }
-    var savedTick by remember { mutableStateOf(0) }
+    var savedTick by remember { mutableIntStateOf(0) }
     var savedNotice by remember { mutableStateOf<String?>(null) }
     var offlineView by remember { mutableStateOf<FutaberOfflineView?>(null) }
     // A saved [] means that the last board really was deleted; an unloaded / invalid list must keep favourites.
@@ -1160,11 +1164,11 @@ internal fun FutaberApp(
 
     // ---- MHT files: one file per thread, listed in the same box, opened in the app or handed to another app ----
     val mhtLibrary = remember(savedFileSystem, mediaServices?.httpClient) {
-        savedFileSystem?.let { FutaberMhtLibrary(it, mediaServices?.httpClient) }
+        savedFileSystem?.let { FutaberMhtLibrary(it, mediaServices.httpClient) }
     }
     var mhtEntries by remember { mutableStateOf<List<FutaberMhtEntry>>(emptyList()) }
     var mhtBusy by remember { mutableStateOf<String?>(null) }
-    var mhtTick by remember { mutableStateOf(0) }
+    var mhtTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(managePanelOpen, mhtLibrary, mhtTick) {
         val library = mhtLibrary
         if (!managePanelOpen || library == null) return@LaunchedEffect
@@ -1644,7 +1648,7 @@ internal fun FutaberApp(
                                 ngThreadEnabled = mediaServices != null && futaberNgScopeKey(board) != null,
                                 // M13: the thread's address through the registered URL scheme action.
                                 onUrlScheme = { urlSchemeOpener.action(futaberHistoryThreadUrl(board, item.id)) },
-                                onCopyUrl = { clipboardManager.setText(AnnotatedString(futaberHistoryThreadUrl(board, item.id))) },
+                                onCopyUrl = { clipboardManager.setText(futaberHistoryThreadUrl(board, item.id)) },
                                 // Hides this thread from the catalog; the rule is the one ふたちゃ and としあき(仮) use, and
                                 // can be taken back in the settings (NG > NGスレッド).
                                 onNgThread = { registerNgThread(item) },
@@ -1813,7 +1817,7 @@ internal fun FutaberApp(
                             onBackToWriting = { quoteMode = false },
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
-                        PlatformBackHandler(enabled = true) { quoteMode = false }
+                        BackHandler(enabled = true) { quoteMode = false }
                     } else postTarget?.let { target ->
                         val targetBoard = boards.firstOrNull { it.id == target.boardId }
                         // A board that is gone drops the write screen (the effect above); nothing is drawn meanwhile.
@@ -1913,7 +1917,7 @@ internal fun FutaberApp(
         // Registered while the list is open, so it is the newest handler and Back closes the list before the screen under it
         // (a handler composed once at the start would be older than the thread screen's and lose to it). S27: iOS's edge
         // swipe does not close it (futaber's); Android's system Back does (look doc §1.6).
-        if (drawerOpen) PlatformBackHandler(enabled = true, iosEdgeGestureEnabled = false) { drawerOpen = false }
+        if (drawerOpen) BackHandler(enabled = true) { drawerOpen = false }
         // First launch without a board choice: show the board list straight away.
         LaunchedEffect(boards.isEmpty()) {
             if (boards.isNotEmpty() && selectedBoardId == null && preferences[FutaberPreferenceKeys.LAST_BOARD_ID] == null) {

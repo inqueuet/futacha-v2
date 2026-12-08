@@ -3,9 +3,9 @@ package com.valoser.futacha.shared.compat.aimoge
 import com.valoser.futacha.shared.network.extractArchiveSearchScope
 import com.valoser.futacha.shared.ui.compat.registerCompatTsumanne
 import com.valoser.futacha.shared.ui.compat.searchCompatCatalogCacheRemote
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,11 +31,11 @@ class AimogeFutabaServiceIsolationTest {
         com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
         try {
             var requests = 0
-            val client = HttpClient(MockEngine { requests++; respond("") })
+            val client = FakeHttp(HttpStack.OkHttp) { requests++; respond("") }
             val scopes = mutableListOf<com.valoser.futacha.shared.network.ArchiveSearchScope>()
             var legacyCalls = 0
             val result = searchCompatCatalogCacheRemote(
-                httpClient = client,
+                httpClient = client.http,
                 boardUrl = aBoard,
                 query = "テスト",
                 searchArchive = { _, scope ->
@@ -61,7 +61,7 @@ class AimogeFutabaServiceIsolationTest {
     fun cacheSearchRetainsBodyMatchesAndFailureBeyondFourTerms() = runBlocking {
         val before = com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled
         com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
-        val client = HttpClient(MockEngine { error("Unexpected request") })
+        val client = FakeHttp(HttpStack.OkHttp) { error("Unexpected request") }
         try {
             val id = aThread.substringAfterLast('/')
             val row = com.valoser.futacha.shared.network.ArchiveSearchItem(
@@ -70,7 +70,7 @@ class AimogeFutabaServiceIsolationTest {
             val matched = mutableListOf<String>()
             val failure = IllegalStateException("offline")
             var reported: Throwable? = null
-            val results = searchCompatCatalogCacheRemote(client, aBoard, "赤 青 黒 白 紫 緑",
+            val results = searchCompatCatalogCacheRemote(client.http, aBoard, "赤 青 黒 白 紫 緑",
                 searchArchive = { term, _ -> if (term == "緑") throw failure else listOf(row) },
                 onRemoteTermMatch = { _, term -> matched += term },
                 onRemoteFailure = { reported = it })
@@ -89,8 +89,8 @@ class AimogeFutabaServiceIsolationTest {
         com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = false
         try {
             var calls = 0
-            val client = HttpClient(MockEngine { calls++; respond("") })
-            val result = searchCompatCatalogCacheRemote(client, aBoard, "テスト",
+            val client = FakeHttp(HttpStack.OkHttp) { calls++; respond("") }
+            val result = searchCompatCatalogCacheRemote(client.http, aBoard, "テスト",
                 searchArchive = { _, _ -> calls++; emptyList() }, searchLegacy = { calls++; Result.success(emptyList()) })
             assertEquals(emptyList(), result.getOrThrow())
             assertEquals(0, calls)
@@ -103,8 +103,8 @@ class AimogeFutabaServiceIsolationTest {
     @Test
     fun tsumanneRefusesAnAimogeThreadWithoutSending() = runBlocking {
         var requests = 0
-        val client = HttpClient(MockEngine { requests++; respond("") })
-        assertTrue(registerCompatTsumanne(client, aThread, "t").isFailure)
+        val client = FakeHttp(HttpStack.OkHttp) { requests++; respond("") }
+        assertTrue(registerCompatTsumanne(client.http, aThread, "t").isFailure)
         assertEquals(0, requests)
         client.close()
     }

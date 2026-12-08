@@ -16,6 +16,21 @@ internal fun clipboardImageData(bytes: ByteArray): ImageData {
     return ImageData(bytes, "clipboard.$extension")
 }
 
+/**
+ * The order to try the clipboard's items in, by their MIME types (audit 62: only the first item with an address was
+ * tried, so text copied with a picture hid the picture). Pictures first, then items of unknown type, then the rest;
+ * each is still checked by its bytes.
+ */
+internal fun clipboardImageCandidateOrder(types: List<String?>): List<Int> =
+    types.indices.sortedBy { index ->
+        val type = types[index]?.lowercase()
+        when {
+            type == null -> 1
+            type.startsWith("image/") -> 0
+            else -> 2
+        }
+    }
+
 internal class ClipboardImagePasteState {
     var busy by mutableStateOf(false)
         internal set

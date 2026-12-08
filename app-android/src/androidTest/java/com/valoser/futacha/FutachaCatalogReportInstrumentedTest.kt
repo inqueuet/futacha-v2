@@ -16,8 +16,6 @@ import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.IosReviewCompliance
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.theme.*
@@ -67,12 +65,11 @@ class FutachaCatalogReportInstrumentedTest {
         rule.activity.deleteDatabase(database)
     }
 
-    private fun host(review: Boolean = false, direct: Boolean = false) {
+    private fun host(direct: Boolean = false) {
         if (direct) runBlocking { store.savePreference(compatPreferenceStorageKey("control", "controlCatalogLongTap"), "del") }
         rule.setContent {
             FutachaTheme(ThemeMode.Light, ThemePalette.Current) {
-                CompositionLocalProvider(LocalFutachaImageLoader provides loader,
-                    LocalIosReviewCompliance provides IosReviewCompliance(review)) {
+                CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                     ProvideFutachaSharedFeatures(store, null, repository, null, null, "test") {
                         FutachaCatalogFeatureHost(board, CatalogMode.Catalog,
                             CatalogUiState.Success(CatalogPageContent(listOf(item))), repository, {}, {}, {}, {}, {}, {}) {
@@ -120,21 +117,6 @@ class FutachaCatalogReportInstrumentedTest {
         rule.onNodeWithText("削除依頼 No.123456").assertDoesNotExist()
         release.complete(Unit)
         rule.onNodeWithText("DEL依頼を送信しました").assertIsDisplayed()
-    }
-
-    @Test fun reviewPolicyUsesReportWordingInTheMenuConfirmationAndSuccess() {
-        host(review = true)
-        openMenu()
-        rule.onNodeWithText("不適切な投稿を通報").performClick()
-        rule.onNodeWithText("不適切な投稿を通報").assertIsDisplayed()
-        // L137: the body says what the button sends, not "削除依頼".
-        rule.onNodeWithText("No.123456 を不適切な投稿として、ふたば☆ちゃんねるの掲示板管理者へ通報します。").assertIsDisplayed()
-        rule.onNodeWithText("削除依頼します", substring = true).assertDoesNotExist()
-        assertTrue(calls.isEmpty())
-        rule.onNodeWithText("通報する").performClick()
-        awaitCalls(1)
-        release.complete(Unit)
-        rule.onNodeWithText("通報しました").assertIsDisplayed()
     }
 
     @Test fun aFailedRequestDoesNotRetryAutomaticallyAndAllowsAnExplicitRetry() {

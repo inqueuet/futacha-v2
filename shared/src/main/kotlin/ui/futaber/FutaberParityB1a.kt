@@ -52,9 +52,8 @@ import com.valoser.futacha.shared.ui.compat.buildCompatFutapoUrl
 import com.valoser.futacha.shared.ui.compat.compatTouchScrollAction
 import com.valoser.futacha.shared.ui.compat.registerCompatTsumanne
 import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
-import com.valoser.futacha.shared.ui.isIosReviewPlatform
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -268,12 +267,12 @@ internal fun futaberArchiveLinks(threadUrl: String): FutaberArchiveLinks =
 internal fun FutaberArchiveMenuSheet(
     threadUrl: String,
     title: String,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     scope: CoroutineScope,
     openUrl: (String) -> Unit,
     onNotice: (String) -> Unit,
     onDismiss: () -> Unit,
-    register: suspend (HttpClient, String, String) -> Result<String> = ::registerCompatTsumanne
+    register: suspend (FutachaHttp, String, String) -> Result<String> = ::registerCompatTsumanne
 ) {
     val links = remember(threadUrl) { futaberArchiveLinks(threadUrl) }
     FutaberActionSheet(
@@ -299,12 +298,12 @@ internal fun FutaberArchiveMenuSheet(
 
 internal fun futaberRegisterTsumanne(
     scope: CoroutineScope,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     threadUrl: String,
     title: String,
     openUrl: (String) -> Unit,
     onNotice: (String) -> Unit,
-    register: suspend (HttpClient, String, String) -> Result<String> = ::registerCompatTsumanne
+    register: suspend (FutachaHttp, String, String) -> Result<String> = ::registerCompatTsumanne
 ) {
     val client = httpClient ?: run { onNotice("通信機能を初期化できませんでした"); return }
     onNotice("つまんね。に登録しています…")
@@ -470,7 +469,7 @@ internal class FutaberTapScroll(
 @Composable
 internal fun rememberFutaberTapScroll(listState: LazyListState, enabled: Boolean): FutaberTapScroll? {
     val scope = rememberCoroutineScope()
-    val edgePx = with(LocalDensity.current) { if (isIosReviewPlatform()) 20.dp.toPx() else 0f }
+    val edgePx = 0f
     val holder = remember(listState, edgePx) { FutaberTapScroll(scope, listState, edgePx) }
     return if (enabled) holder else null
 }

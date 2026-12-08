@@ -2,6 +2,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,16 +13,13 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayOutputStream
 import org.junit.*
@@ -33,7 +32,7 @@ class FutaberThreadImageTapInstrumentedTest {
     private val db = "audit_m41_image_tap.db"
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private fun post(id: Int, image: Boolean = false) = Post("$id", author = null, subject = null, timestamp = "",
         messageHtml = "body-$id", imageUrl = if (image) "https://may.2chan.net/b/src/$id.jpg" else null,
         thumbnailUrl = if (image) "https://may.2chan.net/b/thumb/${id}s.jpg" else null)
@@ -50,9 +49,9 @@ class FutaberThreadImageTapInstrumentedTest {
         val bytes = ByteArrayOutputStream().also { out -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.BLUE); compress(Bitmap.CompressFormat.JPEG, 90, out); recycle()
         } }.toByteArray()
-        client = HttpClient(MockEngine { respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg")) })
+        client = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/jpeg")) }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
     }
     @After fun cleanup() {
@@ -60,7 +59,7 @@ class FutaberThreadImageTapInstrumentedTest {
         loader.shutdown(); client.close(); runBlocking { store.closeForTest() }; rule.activity.deleteDatabase(db)
     }
     private fun open(withServices: Boolean = true) {
-        val services = if (withServices) FutaberMediaServices(store, client, null, null) else null
+        val services = if (withServices) FutaberMediaServices(store, client?.http, null, null) else null
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FutaberTheme(FutaberThemeMode.Light) {

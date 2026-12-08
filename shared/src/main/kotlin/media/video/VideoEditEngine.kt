@@ -86,7 +86,7 @@ internal fun validateVideoEditDocument(document: MosaicDocument, info: VideoEdit
 
 /** Native exporters write only inside the owned session directory; failure never publishes a file. */
 internal suspend fun VideoEditSource.export(
-    context: Any?, fileSystem: FileSystem, info: VideoEditInfo, document: MosaicDocument, onProgress: (Float) -> Unit
+    context: android.content.Context?, fileSystem: FileSystem, info: VideoEditInfo, document: MosaicDocument, onProgress: (Float) -> Unit
 ): String {
     var output: String? = null
     try {

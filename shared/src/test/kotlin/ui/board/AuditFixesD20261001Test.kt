@@ -33,7 +33,7 @@ class AuditFixesD20261001Test {
             description = ""
         )
         var draft = CreateThreadDraft(name = "name", title = "title", comment = "comment", password = "key")
-        var image: ImageData? = ImageData(byteArrayOf(1), "a.jpg")
+        var image: com.valoser.futacha.shared.util.SanitizedAttachment? = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(1), "a.jpg"))
         var isSubmitting = false
         var refreshCount = 0
         var snackbarShown = false

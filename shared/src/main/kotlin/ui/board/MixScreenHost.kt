@@ -63,7 +63,7 @@ internal fun MixScreenHost(
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = null,
     /** Gives each row its board's watch words; null leaves them empty. */
     stateStore: com.valoser.futacha.shared.state.AppStateStore? = null,
-    httpClient: io.ktor.client.HttpClient? = null,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     projectEntries: suspend (List<MixEntry>) -> List<MixEntry> = { it },
     catalogWordNgEnabled: Boolean = true,
     modePolicy: MixModePolicy = MixModePolicy.FUTACHA,
@@ -89,7 +89,7 @@ internal fun MixScreenHost(
         resolveMixMembers(definition, boards, AimogeAvailability.sitesEnabled, { com.valoser.futacha.shared.service.SiteRefreshPause.sitePausedNow() },
             { url -> com.valoser.futacha.shared.service.SiteRefreshPause.boardPausedNow(com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(url) ?: url) })
     }
-    com.valoser.futacha.shared.ui.util.PlatformBackHandler(iosEdgeGestureEnabled = false, onBack = onExit)
+    androidx.activity.compose.BackHandler(onBack = onExit)
     stateHolder.SaveableStateProvider(mixId) {
         FutachaMixScreen(
             mix = resolved, repository = repository, store = store, onBack = onExit, onOpen = onOpen,

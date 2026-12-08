@@ -52,7 +52,7 @@ import kotlin.test.assertTrue
  * a promise the batches sharing the data keep. Its tabs, favourites, posts seen and drafts are its own settings rows
  * (`compat.futaber.*`); the history is AppState's.
  */
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)open 
 class FutaberOnlyCharacterizationTest {
     private fun ref(board: BoardSummary, threadId: String, replies: Int = 3) =
         FutaberThreadRef(board.id, threadId, "スレ$threadId", "", replies)

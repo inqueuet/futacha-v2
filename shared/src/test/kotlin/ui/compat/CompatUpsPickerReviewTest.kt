@@ -38,14 +38,31 @@ class CompatUpsPickerReviewTest {
         files.forEach { path ->
             val source = File(root, path).readText()
             assertTrue("COMPAT_UPS_PICKER_MAX_BYTES" in source, "$path: あぷ小 picker uses the default read limit")
-            assertTrue("prepareCompatUpsUpload" in source, "$path: an oversized picture is refused instead of shrunk")
+            // S-1 (final audit): a single あぷ小 pick goes through prepareCompatUpsPick, which strips and then calls
+            // prepareCompatUpsUpload (its own test below checks that it shrinks).
+            assertTrue("prepareCompatUpsUpload" in source || "prepareCompatUpsPick" in source, "$path: an oversized picture is refused instead of shrunk")
         }
+    }
+
+    /**
+     * Audit 2026-12-08 G11: ふたったー風's several-picture pick ran applyCompatPickedPictures in a bare launch, so a
+     * temporary file that could not be read closed the app; the other modes catch it into a message. (A source test:
+     * the launch sits in a composable.)
+     */
+    @Test
+    fun ftutterSeveralPicturePickCatchesAFailureIntoAMessage() {
+        val source = File(root, "shared/src/main/kotlin/ui/ftutter/FtutterPost.kt").readText()
+        val start = source.indexOf("applyCompatPickedPictures(")
+        assertTrue(start >= 0)
+        val block = source.substring(start, source.indexOf("upsBusy = false", start))
+        assertTrue("catch (e: kotlinx.coroutines.CancellationException)" in block, "a cancellation still ends it")
+        assertTrue("catch (e: Exception)" in block && "error = " in block, "a failure becomes the error text")
     }
 
     @Test
     fun aSmallPictureIsUploadedAsItIs() = runBlocking {
         val picture = ImageData(jpeg(64, 64), "small.jpg")
-        val prepared = prepareCompatUpsUpload(picture).getOrThrow()
+        val prepared = prepareCompatUpsUpload(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(picture)).getOrThrow()
         assertFalse(prepared.shrunk)
         assertTrue(prepared.image.bytes.contentEquals(picture.bytes))
     }
@@ -54,7 +71,7 @@ class CompatUpsPickerReviewTest {
     fun aPhotoOverThreeMegabytesIsShrunkToFit() = runBlocking {
         val big = jpeg(3000, 2400)
         assertTrue(big.size > 3_000_000, "fixture must exceed the あぷ小 limit (${big.size})")
-        val prepared = prepareCompatUpsUpload(ImageData(big, "photo.jpg")).getOrThrow()
+        val prepared = prepareCompatUpsUpload(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(big, "photo.jpg"))).getOrThrow()
         assertTrue(prepared.shrunk)
         assertTrue(isCompatUpsUploadSizeAllowed(prepared.image.bytes.size))
     }
@@ -62,7 +79,7 @@ class CompatUpsPickerReviewTest {
     @Test
     fun anOversizedGifIsStillRefused() = runBlocking {
         val gif = ByteArray(3_100_000) { 0x47 }
-        assertTrue(prepareCompatUpsUpload(ImageData(gif, "anime.gif")).isFailure)
+        assertTrue(prepareCompatUpsUpload(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(gif, "anime.gif"))).isFailure)
         assertEquals("あぷ小の3000KBに収まるよう画像を縮小しました", COMPAT_UPS_SHRUNK_NOTICE)
     }
 

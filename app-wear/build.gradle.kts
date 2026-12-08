@@ -1,4 +1,3 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 val localProperties = Properties().apply {
@@ -61,17 +60,11 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
-}
-
-configurations.configureEach {
-    exclude(group = "com.google.android.gms", module = "play-services-ads")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-api")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-base")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-identifier")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
-    exclude(group = "com.google.android.ump", module = "user-messaging-platform")
-    exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices")
-    exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices-java")
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.detekt)
+    id("futacha.detekt")
+    id("futacha.android.base")
 }
 
 android {
@@ -79,15 +72,16 @@ android {
     // through SharedResourceFiles; the watch never installs that reader, so keep them out of its reference app.
     androidResources { ignoreAssetsPatterns += "<dir>futacha-shared" }
     namespace = "com.valoser.futacha.wear"
-    compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.valoser.futacha"
-        minSdk = 26
+        minSdk = 30 // Wear OS 3 (Phase 9, 9-1); the phone stays at 26
         targetSdk = 37
-        versionCode = 100_000_036
-        versionName = "14.9"
+        // Gemini 12-07 M-13: above Phase 7's built 100_000_038, as the watch app changed in Phase 13 too;
+        // 100_000_040 with versionName 15.0 (audit 2026-12-08 S16-05).
+        versionCode = 100_000_040
+        versionName = "15.0"
     }
 
     signingConfigs {
@@ -128,48 +122,15 @@ android {
         compose = true
     }
 
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
-    }
-}
-
-// The watch UI has no selectable text today, but Foundation Android is on its classpath through
-// :shared; apply the same verified smart-selection patch as the phone app so it cannot regress.
-com.valoser.futacha.instrumentation.ComposeSelectionGuardFactory.requireVerifiedFoundation(
-    libs.androidx.compose.foundation.guarded.get().versionConstraint.strictVersion
-)
-
-androidComponents {
-    onVariants(selector().all()) { variant ->
-        variant.instrumentation.transformClassesWith(
-            com.valoser.futacha.instrumentation.ComposeSelectionGuardFactory::class.java,
-            com.android.build.api.instrumentation.InstrumentationScope.ALL
-        ) {}
-        variant.instrumentation.setAsmFramesComputationMode(
-            com.android.build.api.instrumentation.FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS
-        )
-    }
 }
 
 dependencies {
-    constraints {
-        implementation(libs.androidx.compose.foundation.guarded) {
-            because("ComposeSelectionGuardFactory patches two verified 1.14.0-alpha01 call sites; review before upgrading")
-        }
-    }
-
     implementation(project(":core-wearable"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.runtime)
@@ -179,16 +140,24 @@ dependencies {
     implementation(libs.androidx.compose.ui.unit)
     implementation(libs.androidx.wear.compose.foundation)
     implementation(libs.androidx.wear.compose.material3)
+    implementation(libs.androidx.wear.compose.navigation)
     implementation(libs.androidx.wear.remote.interactions)
+    implementation(libs.androidx.wear.phone.interactions)
     implementation(libs.androidx.wear.tiles)
+    implementation(libs.androidx.wear.tiles.tooling.preview)
     implementation(libs.androidx.wear.protolayout)
-    implementation(libs.androidx.wear.protolayout.material)
-    implementation(libs.androidx.wear.protolayout.expression)
+    implementation(libs.androidx.wear.protolayout.material3)
     implementation(libs.play.services.wearable)
     implementation(libs.play.services.tasks)
-    implementation(libs.guava)
+    implementation(libs.androidx.concurrent.futures)
+    implementation(libs.androidx.wear.ongoing)
+    implementation(libs.androidx.wear.watchface.complications.data.source.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    ksp(libs.kotlin.metadata.jvm)
+    annotationProcessor(libs.kotlin.metadata.jvm)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
@@ -196,4 +165,41 @@ dependencies {
 
     debugImplementation(libs.androidx.wear.compose.ui.tooling)
     debugImplementation(libs.androidx.wear.tiles.renderer)
+    debugImplementation(libs.androidx.wear.tiles.tooling)
+}
+
+// KSP 2.3.14 does not hook AGP 9's built-in Kotlin (same wiring as app-android): give each
+// KSP task its component's sources, and its processor classpath the usual ksp* configurations.
+val kspAndroidTest = configurations.maybeCreate("kspAndroidTest")
+val kspTest = configurations.maybeCreate("kspTest")
+configurations.matching { it.name.startsWith("ksp") && it.name.endsWith("KotlinProcessorClasspath") }.configureEach {
+    extendsFrom(
+        when {
+            name.contains("AndroidTest") -> kspAndroidTest
+            name.contains("UnitTest") -> kspTest
+            else -> configurations.getByName("ksp")
+        }
+    )
+}
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        (listOf(variant) + variant.nestedComponents).forEach { component ->
+            val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
+            val roots = listOfNotNull(component.sources.java?.all, component.sources.kotlin?.all)
+            tasks.withType<com.google.devtools.ksp.gradle.KspAATask>()
+                .matching { it.name == taskName }
+                .configureEach { roots.forEach { kspConfig.sourceRoots.from(it) } }
+        }
+    }
+}
+
+// Phase 12, 12-11: the field-name test writes the names of every recorded serializer here; verifyIdentifiers compares
+// them with quality/identifiers/fields-wear.txt.
+tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") {
+        val fieldsOut = layout.buildDirectory.file("identifiers/fields-wear.txt")
+        outputs.file(fieldsOut)
+        inputs.file(rootProject.file("quality/identifiers/serializers-wear.txt"))
+        systemProperty("futacha.serialFieldsOut", fieldsOut.get().asFile.absolutePath)
+    }
 }

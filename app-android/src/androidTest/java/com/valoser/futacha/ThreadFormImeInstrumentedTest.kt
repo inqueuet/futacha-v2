@@ -38,7 +38,7 @@ class ThreadFormImeInstrumentedTest {
                 ThreadFormDialog(title = "返信", subtitle = null, attachmentPickerPreference = AttachmentPickerPreference.MEDIA,
                     preferredFileManagerPackage = null, emailPresets = listOf("sage"), comment = comment, onCommentChange = {},
                     name = "", onNameChange = {}, email = "", onEmailChange = {}, subject = "", onSubjectChange = {},
-                    password = "key", onPasswordChange = {}, selectedImage = null, onImageSelected = {},
+                    password = "key", onPasswordChange = {}, selectedImage = null, onImageSelected = {}, pendingInput = null, onPendingInputChange = {},
                     onDismiss = {}, onSubmit = {}, onClear = {}, isSubmitEnabled = true,
                     sendDescription = "送信", boardUrl = "https://may.2chan.net/b/", isReply = true)
             } }

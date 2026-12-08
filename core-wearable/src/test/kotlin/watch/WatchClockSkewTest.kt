@@ -34,6 +34,18 @@ class WatchClockSkewTest {
         assertFalse(shouldAcceptWatchSnapshot(null, 0L, watchNow, tolerateIncomingClockSkew = true))
     }
 
+    // Audit 04: a watch more than five minutes behind found the stored snapshot "from the future" every time and
+    // took an older one that arrived late from the same phone.
+    @Test
+    fun anUncalibratedWatchMinutesBehindStillRefusesAnOlderSnapshot() {
+        val watchNow = phoneNow - tenMinutes
+        assertFalse(shouldAcceptWatchSnapshot(phoneNow, phoneNow - 1L, watchNow, tolerateIncomingClockSkew = true))
+        assertTrue(shouldAcceptWatchSnapshot(phoneNow, phoneNow + 1L, watchNow, tolerateIncomingClockSkew = true))
+        // A stored date more than a day ahead is still taken as broken and replaced.
+        val broken = watchNow + WATCH_SNAPSHOT_UNCALIBRATED_MAX_SKEW_MILLIS + 1L
+        assertTrue(shouldAcceptWatchSnapshot(broken, phoneNow, watchNow, tolerateIncomingClockSkew = true))
+    }
+
     @Test
     fun clockOffsetIsEstimatedFromTheRoundTrip() {
         val watchSent = phoneNow - tenMinutes
@@ -124,7 +136,12 @@ class WatchClockSkewTest {
         assertEquals(0L, decodeWatchClockRequestPayload("abc".encodeToByteArray()))
         assertEquals(0L, decodeWatchClockRequestPayload("-5".encodeToByteArray()))
         assertEquals(0L, decodeWatchClockRequestPayload(ByteArray(64) { '1'.code.toByte() }))
-        assertContentEquals("1800000000000".encodeToByteArray(), encodeWatchClockRequestPayload(phoneNow))
+        assertContentEquals("1800000000000;2".encodeToByteArray(), encodeWatchClockRequestPayload(phoneNow))
+        // An older watch sends only the clock (or nothing): version 1.
+        assertEquals(phoneNow, decodeWatchClockRequestPayload("1800000000000".encodeToByteArray()))
+        assertEquals(1, decodeWatchClockRequestProtocolVersion("1800000000000".encodeToByteArray()))
+        assertEquals(1, decodeWatchClockRequestProtocolVersion(ByteArray(0)))
+        assertEquals(2, decodeWatchClockRequestProtocolVersion(encodeWatchClockRequestPayload(phoneNow)))
     }
 
     @Test

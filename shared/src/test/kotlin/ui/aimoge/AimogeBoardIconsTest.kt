@@ -26,5 +26,8 @@ class AimogeBoardIconsTest {
         assertNull(AimogeBoardIcons.iconOf("https://may.2chan.net/b/", icons), "Futaba boards keep their icon")
         assertFalse(AimogeBoardIcons.isSafeIcon("http://nijiurachan.net/a.png"))
         assertFalse(AimogeBoardIcons.isSafeIcon("https://nijiurachan.net.evil.example/a.png"))
+        assertFalse(AimogeBoardIcons.isSafeIcon("https://evil.example#.nijiurachan.net"))
+        assertFalse(AimogeBoardIcons.isSafeIcon("https://evil.example\\.nijiurachan.net/a.png"))
+        assertFalse(AimogeBoardIcons.isSafeIcon("https://user@nijiurachan.net/a.png"))
     }
 }

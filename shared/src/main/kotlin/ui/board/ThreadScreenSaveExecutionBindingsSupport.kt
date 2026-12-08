@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveProgress
@@ -11,7 +12,7 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.service.runProtectedThreadSave
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.resolveThreadTitle
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -34,7 +35,7 @@ internal data class ThreadScreenAutoSaveStateBindings(
 
 internal data class ThreadScreenAutoSaveDependencies(
     val autoSaveRepository: SavedThreadRepository?,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val threadId: String,
     val threadTitle: String?,
@@ -42,7 +43,7 @@ internal data class ThreadScreenAutoSaveDependencies(
     val effectiveBoardUrl: String,
     val currentTimeMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     val buildPostsFingerprint: (List<Post>) -> String = ::buildThreadAutoSavePostsFingerprint,
-    val buildSaveRuntime: (HttpClient, FileSystem) -> ThreadSaveRuntime = ::buildThreadSaveRuntime,
+    val buildSaveRuntime: (FutachaHttp, FileSystem) -> ThreadSaveRuntime = ::buildThreadSaveRuntime,
     val performAutoSave: suspend (
         ThreadAutoSaveRunnerConfig,
         ThreadAutoSaveRunnerCallbacks,
@@ -78,7 +79,7 @@ internal data class ThreadScreenManualSaveStateBindings(
 
 internal data class ThreadScreenManualSaveDependencies(
     val manualSaveRepository: SavedThreadRepository?,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val threadId: String,
     val threadTitle: String?,
@@ -89,7 +90,7 @@ internal data class ThreadScreenManualSaveDependencies(
     val resolvedManualSaveDirectory: String?,
     val requiresManualLocationSelection: Boolean,
     val shouldRequireManualSaveDirectoryChange: Boolean,
-    val buildSaveRuntime: (HttpClient, FileSystem) -> ThreadSaveRuntime = ::buildThreadSaveRuntime,
+    val buildSaveRuntime: (FutachaHttp, FileSystem) -> ThreadSaveRuntime = ::buildThreadSaveRuntime,
     val launchProgressCollector: CoroutineScope.(ThreadSaveService, (SaveProgress?) -> Unit) -> Job = { saveService, onProgress ->
         launchThreadSaveProgressCollector(saveService, onProgress)
     },
@@ -129,7 +130,7 @@ internal fun buildThreadScreenManualSaveBindings(
                         dependencies.fileSystem?.resolveAbsolutePath(it.path)
                     },
                     manualSaveRepository = dependencies.fileSystem?.let {
-                        SavedThreadRepository(it, baseDirectory = directory, baseSaveLocation = location)
+                        StoreFactory.savedThreadRepository(it, baseDirectory = directory, baseSaveLocation = location)
                     },
                     requiresManualLocationSelection = false,
                     shouldRequireManualSaveDirectoryChange = false

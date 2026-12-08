@@ -319,7 +319,8 @@ internal fun buildThreadScreenHostBindingsBundle(
             onQuoteSelectionDismiss = overlayInputs.actionCallbacks.onQuoteSelectionDismiss,
             onDismissCookieRecoveryGuide = overlayInputs.onDismissCookieRecoveryGuide,
             onOpenCookieManagerFromRecoveryGuide = overlayInputs.onOpenCookieManagerFromRecoveryGuide,
-            onReplySubmit = overlayInputs.onReplySubmit ?: overlayInputs.actionCallbacks.onReplySubmit
+            onReplySubmit = overlayInputs.onReplySubmit ?: overlayInputs.actionCallbacks.onReplySubmit,
+            snackbarHostState = scaffoldInputs.snackbarHostState
         )
     )
 }

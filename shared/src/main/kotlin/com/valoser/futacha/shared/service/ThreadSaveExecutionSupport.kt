@@ -408,7 +408,8 @@ internal fun buildThreadSaveSavedThread(
     isContentTruncated: Boolean = false,
     statusOverride: SaveStatus? = null,
     isHtmlMissing: Boolean = false,
-    goneFailureCount: Int = 0
+    goneFailureCount: Int = 0,
+    mediaSize: Long? = null
 ): SavedThread {
     return SavedThread(
         threadId = threadId,
@@ -422,6 +423,7 @@ internal fun buildThreadSaveSavedThread(
         imageCount = imageCount,
         videoCount = videoCount,
         totalSize = totalSize,
+        mediaSize = mediaSize,
         incompleteMediaCount = downloadFailureCount + skippedMediaCount,
         isHtmlMissing = isHtmlMissing,
         status = statusOverride ?: if (isHtmlMissing) SaveStatus.PARTIAL else resolveThreadSaveStatus(

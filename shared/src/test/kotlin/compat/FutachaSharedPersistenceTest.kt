@@ -184,6 +184,30 @@ class FutachaSharedPersistenceTest {
         } finally { store.close(); root.deleteRecursively() }
     }
 
+    /** Audit 2026-12-08 S04-03: the scroll anchor was set in the screens' lists inside the transaction, before a commit that could fail. */
+    @Test fun aScrollAnchorWhoseCommitFailsIsNotShown() = runBlocking {
+        val root = Files.createTempDirectory("futacha-anchor-commit-fails").toFile()
+        val store = androidCompatibilityStore(JvmFileSystem(root))
+        try {
+            store.initialize()
+            val url = "https://may.2chan.net/b/res/321.htm"
+            val now = System.currentTimeMillis()
+            store.registerTestBoard("b", "板")
+            val tab = CompatTab(compatTabKey(url), url, url, "b", "板", "321", "スレ", insertedAtEpochMillis = now,
+                contentUpdatedAtEpochMillis = now)
+            store.openTab(tab, CompatHistoryEntry(url, url, "b", "板", "321", "スレ", contentUpdatedAtEpochMillis = now,
+                lastVisitedEpochMillis = now))
+            val tabsBefore = store.tabs.first()
+            val historyBefore = store.history.first()
+            store.beforeCommitForTest = { throw IllegalStateException("disk full") }
+            val failure = runCatching { store.updateScrollAnchor(tab.key, ScrollAnchor(postNo = "330", fallbackIndex = 4)) }.exceptionOrNull()
+            store.beforeCommitForTest = null
+            assertEquals("disk full", failure?.message)
+            assertSame(tabsBefore, store.tabs.first(), "the tabs as they were")
+            assertSame(historyBefore, store.history.first(), "the history as it was")
+        } finally { store.close(); root.deleteRecursively() }
+    }
+
     @Test fun updateTabIfPresentNeverCreatesTabsAndKeepsIdentityAndAnchor() = runBlocking {
         val root = Files.createTempDirectory("futacha-tab-if-present").toFile()
         val store = androidCompatibilityStore(JvmFileSystem(root))

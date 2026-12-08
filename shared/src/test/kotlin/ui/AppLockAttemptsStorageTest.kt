@@ -29,15 +29,15 @@ class AppLockAttemptsStorageTest {
     @Test
     fun outOfRangeValuesAreClampedAndBrokenValuesAreEmpty() {
         assertEquals(
-            AppLockAttemptState(APP_LOCK_MAX_FAILURES_BEFORE_WAIT - 1, APP_LOCK_FAILURE_WAIT_MILLIS),
-            decodeAppLockAttemptState("99,86400000")
+            AppLockAttemptState(APP_LOCK_MAX_COUNTED_FAILURES, APP_LOCK_LONGEST_WAIT_MILLIS),
+            decodeAppLockAttemptState("99999,86400000")
         )
         assertEquals(AppLockAttemptState(0, 0L), decodeAppLockAttemptState("-3,-10"))
         for (broken in listOf(null, "", "  ", "abc", "1", "1,2,3", "x,5", "2,y", "1.5,2", ",")) {
             assertTrue(decodeAppLockAttemptState(broken).isEmpty, "broken value: $broken")
         }
         // The encoder never writes more than the decoder accepts.
-        assertEquals("4,15000", encodeAppLockAttemptState(AppLockAttemptState(50, Long.MAX_VALUE)))
+        assertEquals("10000,900000", encodeAppLockAttemptState(AppLockAttemptState(Int.MAX_VALUE, Long.MAX_VALUE)))
     }
 
     @Test
@@ -67,11 +67,12 @@ class AppLockAttemptsStorageTest {
         assertTrue(second.isLockedOut())
         assertEquals(APP_LOCK_FAILURE_WAIT_MILLIS, second.remainingMillis())
 
-        // Waiting it out and persisting that clears the key, so the next launch does not wait again.
+        // Waiting it out and persisting that clears the wait, so the next launch does not wait again;
+        // the counter stays until a correct password (S15-02).
         monotonic += APP_LOCK_FAILURE_WAIT_MILLIS
         assertFalse(second.isLockedOut())
         reloaded.save(second.snapshot())
-        assertNull(pref.value)
+        assertEquals("$APP_LOCK_MAX_FAILURES_BEFORE_WAIT,0", pref.value)
     }
 
     @Test
@@ -130,8 +131,26 @@ class AppLockAttemptsStorageTest {
             read = { error("unreadable") },
             write = { error("unwritable") }
         )
-        assertTrue(storage.load().isEmpty)
+        // Audit 37: an unreadable store is not a first start; a stored cool-down goes on as one whole wait.
+        assertEquals(AppLockAttemptState(0, APP_LOCK_FAILURE_WAIT_MILLIS), storage.load())
         assertFalse(storage.save(AppLockAttemptState(1, 0L)))
+    }
+
+    @Test
+    fun afterAnUnreadableStoreTheNextSaveIsWrittenEvenIfItLooksUnchanged() = runBlocking<Unit> {
+        var readable = false
+        var written: String? = "unset"
+        val storage = AppLockAttemptsStorage(
+            read = { if (readable) null else error("unreadable") },
+            write = { written = it }
+        )
+        storage.load()
+        // The empty state would be skipped as unchanged when nothing was stored; here what is stored is unknown.
+        assertTrue(storage.save(AppLockAttemptState()))
+        assertNull(written)
+        readable = true
+        storage.load()
+        assertFalse(storage.save(AppLockAttemptState()))
     }
 
     @Test

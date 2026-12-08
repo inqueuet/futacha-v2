@@ -1,14 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.PerformanceTracker
-import com.valoser.futacha.shared.analytics.analyticsBoardKind
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsPresentValue
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
-import com.valoser.futacha.shared.analytics.analyticsTextLineCountBucket
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -20,9 +11,8 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.AppDispatchers
-import com.valoser.futacha.shared.util.confirmPostingNotice
 import com.valoser.futacha.shared.util.ImageData
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -229,14 +219,7 @@ internal fun buildCatalogInitialLoadBindings(
                     }
                     try {
                         val catalog = withTimeout(CATALOG_LOAD_TIMEOUT_MS) {
-                            PerformanceTracker.measureSuspend(
-                                traceName = "catalog_initial_load",
-                                attributes = mapOf(
-                                    "feature" to "catalog",
-                                    "board_kind" to analyticsBoardKind(board.url),
-                                    "mode" to currentCatalogMode().name.lowercase()
-                                )
-                            ) {
+                            run {
                                 loadCatalogItems(board, currentCatalogMode()) { applyCatalog(it, partial = true) }
                             }
                         }
@@ -268,11 +251,13 @@ internal fun buildCatalogCreateThreadBindings(
     currentBoard: () -> BoardSummary?,
     stateStore: AppStateStore?,
     currentDraft: () -> CreateThreadDraft,
-    currentImage: () -> ImageData?,
+    currentImage: () -> com.valoser.futacha.shared.util.SanitizedAttachment?,
+    currentPendingImage: () -> ImageData? = { null },
     currentIsSubmitting: () -> Boolean,
     setIsSubmitting: (Boolean) -> Unit,
     setCreateThreadDraft: (CreateThreadDraft) -> Unit,
-    setCreateThreadImage: (ImageData?) -> Unit,
+    setCreateThreadImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
+    setCreateThreadPendingImage: (ImageData?) -> Unit = {},
     setShowCreateThreadDialog: (Boolean) -> Unit,
     updateLastUsedDeleteKey: (String) -> Unit,
     showSnackbar: suspend (String) -> Unit,
@@ -284,6 +269,8 @@ internal fun buildCatalogCreateThreadBindings(
     val resetDraft: () -> Unit = {
         setCreateThreadDraft(emptyCreateThreadDraft())
         setCreateThreadImage(null)
+        // Design 4-2 (e): the restored picture the form has not taken yet goes too.
+        setCreateThreadPendingImage(null)
     }
     return CatalogCreateThreadBindings(
         resetCreateThreadDraft = resetDraft,
@@ -302,66 +289,36 @@ internal fun buildCatalogCreateThreadBindings(
                 }
                 return@submit
             }
+            // Design 4-2: a restored picture the form has not taken yet is not sent (the form takes it while open).
+            if (currentPendingImage() != null) return@submit
             val draft = currentDraft()
             val trimmedPassword = normalizeCreateThreadPasswordForSubmit(draft.password)
             if (trimmedPassword.isNotBlank()) {
                 updateLastUsedDeleteKey(trimmedPassword)
             }
             val imageData = currentImage()
-            AnalyticsTracker.event(
-                "thread_create_submitted",
-                mapOf(
-                    "board_kind" to analyticsBoardKind(board.url),
-                    "board_context" to analyticsSessionContextId("board", board.id, board.url),
-                    "has_image" to analyticsPresentValue(imageData),
-                    "has_subject" to analyticsPresentValue(draft.title.takeIf { it.isNotBlank() }),
-                    "has_comment" to analyticsPresentValue(draft.comment.takeIf { it.isNotBlank() }),
-                    "subject_length_bucket" to analyticsTextLengthBucket(draft.title),
-                    "comment_length_bucket" to analyticsTextLengthBucket(draft.comment),
-                    "comment_line_count" to analyticsTextLineCountBucket(draft.comment),
-                    "comment_has_url" to analyticsTextHasUrl(draft.comment)
-                )
-            )
+            // F-1: the あいもげ 2nd and 3rd pictures are taken now, while the form still shows them; it closes first.
+            val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.url)
             setIsSubmitting(true)
             coroutineScope.launch {
                 try {
                     val needsPostingNotice = stateStore?.hasShownPostingNotice?.first() == false
                     if (needsPostingNotice) {
-                        val accepted = confirmPostingNotice()
-                        if (!accepted) {
-                            return@launch
-                        }
                         stateStore.setHasShownPostingNotice(true)
                     }
                     setShowCreateThreadDialog(false)
-                    val threadId = PerformanceTracker.measureSuspend(
-                        traceName = "thread_create",
-                        attributes = mapOf(
-                            "feature" to "posting",
-                            "board_kind" to analyticsBoardKind(board.url),
-                            "has_image" to analyticsPresentValue(imageData)
-                        )
-                    ) {
-                        activeRepository.createThread(
+                    val threadId = run {
+                        com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) { activeRepository.createThread(
                             board = board.url,
                             name = draft.name,
                             email = draft.email,
                             subject = draft.title,
                             comment = draft.comment,
                             password = trimmedPassword,
-                            imageFile = imageData?.bytes,
-                            imageFileName = imageData?.fileName,
-                            textOnly = imageData == null,
-                            handwriting = imageData?.isHandwriting == true
-                        )
+                            attachment = imageData,
+                            textOnly = imageData == null
+                        ) }
                     }
-                    AnalyticsTracker.event(
-                        "thread_create_result",
-                        mapOf(
-                            "result" to "success",
-                            "board_kind" to analyticsBoardKind(board.url)
-                        )
-                    )
                     // showSnackbar suspends until the snackbar is dismissed;
                     // clear the posted draft and refresh first, otherwise
                     // leaving the screen meanwhile kept the draft (re-post risk).
@@ -373,14 +330,6 @@ internal fun buildCatalogCreateThreadBindings(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AnalyticsTracker.event(
-                        "thread_create_result",
-                        mapOf(
-                            "result" to "failure",
-                            "board_kind" to analyticsBoardKind(board.url),
-                            "error_type" to (e::class.simpleName ?: "unknown")
-                        )
-                    )
                     showCreateThreadFailure(e)
                 } finally {
                     setIsSubmitting(false)
@@ -409,7 +358,7 @@ internal fun buildCatalogExecutionBindings(
     loadCatalogItems: CatalogLoadItems,
     currentPastSearchRuntimeState: () -> CatalogPastSearchRuntimeState,
     setPastSearchRuntimeState: (CatalogPastSearchRuntimeState) -> Unit,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     archiveSearchJson: Json,
     /** What the screen shows now; null when the caller does not say (nothing is changed then). */
     currentCatalogUiState: () -> CatalogUiState? = { null }
@@ -417,34 +366,20 @@ internal fun buildCatalogExecutionBindings(
     return CatalogExecutionBindings(
         handleHistoryRefresh = handleHistoryRefresh@{
             if (currentIsHistoryRefreshing()) return@handleHistoryRefresh
-            AnalyticsTracker.event("history_refresh_started", mapOf("source" to "catalog"))
             setIsHistoryRefreshing(true)
             coroutineScope.launch {
                 // showSnackbar suspends until the snackbar is dismissed, so the
                 // refreshing state is cleared before it is shown.
                 val message = try {
-                    PerformanceTracker.measureSuspend(
-                        traceName = "history_refresh_catalog",
-                        attributes = mapOf("feature" to "history", "source" to "catalog")
-                    ) {
+                    run {
                         onHistoryRefresh()
                     }
-                    AnalyticsTracker.event("history_refresh_result", mapOf("source" to "catalog", "result" to "success"))
                     buildCatalogHistoryRefreshSuccessMessage()
                 } catch (e: HistoryRefresher.RefreshAlreadyRunningException) {
-                    AnalyticsTracker.event("history_refresh_result", mapOf("source" to "catalog", "result" to "busy"))
                     buildCatalogHistoryRefreshBusyMessage()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    AnalyticsTracker.event(
-                        "history_refresh_result",
-                        mapOf(
-                            "source" to "catalog",
-                            "result" to "failure",
-                            "error_type" to (e::class.simpleName ?: "unknown")
-                        )
-                    )
                     buildCatalogHistoryRefreshFailureMessage(e)
                 } finally {
                     setIsHistoryRefreshing(false)
@@ -458,13 +393,6 @@ internal fun buildCatalogExecutionBindings(
                 CatalogRefreshAvailability.Busy -> return@refresh
                 CatalogRefreshAvailability.Ready -> Unit
             }
-            AnalyticsTracker.event(
-                "catalog_refresh_started",
-                mapOf(
-                    "board_kind" to analyticsBoardKind(board.url),
-                    "mode" to currentCatalogMode().name.lowercase()
-                )
-            )
             val requestGeneration = nextCatalogRequestGeneration(currentCatalogLoadGeneration())
             setCatalogLoadGeneration(requestGeneration)
             setIsRefreshing(true)
@@ -487,27 +415,11 @@ internal fun buildCatalogExecutionBindings(
                     try {
                         clearCatalogWatchSourceCache(board.url)
                         val catalog = withTimeout(CATALOG_LOAD_TIMEOUT_MS) {
-                            PerformanceTracker.measureSuspend(
-                                traceName = "catalog_manual_refresh",
-                                attributes = mapOf(
-                                    "feature" to "catalog",
-                                    "board_kind" to analyticsBoardKind(board.url),
-                                    "mode" to currentCatalogMode().name.lowercase()
-                                )
-                            ) {
+                            run {
                                 loadCatalogItems(board, currentCatalogMode()) { applyCatalog(it, partial = true) }
                             }
                         }
                         applyCatalog(catalog)
-                        AnalyticsTracker.event(
-                            "catalog_refresh_result",
-                            mapOf(
-                                "result" to "success",
-                                "board_kind" to analyticsBoardKind(board.url),
-                                "mode" to currentCatalogMode().name.lowercase(),
-                                "item_count_bucket" to analyticsCountBucket(catalog.items.size)
-                            )
-                        )
                         resultMessage = buildCatalogRefreshSuccessMessage()
                     } catch (e: Exception) {
                         rethrowUnlessCatalogLoadTimeout(e)
@@ -515,14 +427,6 @@ internal fun buildCatalogExecutionBindings(
                             !hasAppliedCatalog &&
                             shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)
                         ) {
-                            AnalyticsTracker.event(
-                                "catalog_refresh_result",
-                                mapOf(
-                                    "result" to "failure",
-                                    "board_kind" to analyticsBoardKind(board.url),
-                                    "mode" to currentCatalogMode().name.lowercase()
-                                )
-                            )
                             resultMessage = buildCatalogRefreshFailureMessage()
                             // A refresh pressed during the first load cancelled that load: with nothing shown yet, the
                             // failure is the screen's state, not only a snackbar (re-audit M28: it stayed loading forever).
@@ -548,13 +452,6 @@ internal fun buildCatalogExecutionBindings(
         },
         runPastThreadSearch = runPastThreadSearch@{ query, scope ->
             val normalizedQuery = normalizePastThreadSearchQuery(query)
-            AnalyticsTracker.event(
-                "past_thread_search_started",
-                mapOf(
-                    "query_state" to if (normalizedQuery.isBlank()) "blank" else "present",
-                    "scope" to scope.analyticsScopeKind()
-                )
-            )
             val currentRuntime = currentPastSearchRuntimeState()
             val requestGeneration = nextCatalogRequestGeneration(currentRuntime.generation)
             currentRuntime.job?.cancel()
@@ -569,14 +466,7 @@ internal fun buildCatalogExecutionBindings(
                 coroutineScope.launch {
                     val runningJob = coroutineContext[Job]
                     try {
-                        val items = PerformanceTracker.measureSuspend(
-                            traceName = "past_thread_search",
-                            attributes = mapOf(
-                                "feature" to "archive_search",
-                                "scope" to scope.analyticsScopeKind(),
-                                "query_state" to if (normalizedQuery.isBlank()) "blank" else "present"
-                            )
-                        ) {
+                        val items = run {
                             val directItems = buildDirectArchiveSearchItems(normalizedQuery, scope)
                             when {
                                 normalizedQuery.isBlank() -> emptyList()
@@ -598,27 +488,11 @@ internal fun buildCatalogExecutionBindings(
                         setPastSearchRuntimeState(
                             currentPastSearchRuntimeState().copy(state = ArchiveSearchState.Success(items))
                         )
-                        AnalyticsTracker.event(
-                            "past_thread_search_result",
-                            mapOf(
-                                "result" to "success",
-                                "scope" to scope.analyticsScopeKind(),
-                                "item_count_bucket" to analyticsCountBucket(items.size)
-                            )
-                        )
                     } catch (error: Throwable) {
                         // A timeout inside the search (withTimeout, a client
                         // timeout surfacing as CancellationException) must end
                         // as an error; only a cancellation of this job is rethrown.
                         if (error is CancellationException && !isActive) throw error
-                        AnalyticsTracker.event(
-                            "past_thread_search_result",
-                            mapOf(
-                                "result" to "failure",
-                                "scope" to scope.analyticsScopeKind(),
-                                "error_type" to (error::class.simpleName ?: "unknown")
-                            )
-                        )
                         if (shouldApplyCatalogRequestResult(isActive, currentPastSearchRuntimeState().generation, requestGeneration)) {
                             setPastSearchRuntimeState(
                                 currentPastSearchRuntimeState().copy(
@@ -654,6 +528,3 @@ internal fun buildCatalogExecutionBindings(
     )
 }
 
-private fun ArchiveSearchScope?.analyticsScopeKind(): String {
-    return if (this == null) "default" else "scoped"
-}

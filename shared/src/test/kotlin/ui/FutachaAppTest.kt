@@ -38,7 +38,6 @@ import com.valoser.futacha.shared.util.SaveDirectorySelection
 import com.valoser.futacha.shared.version.UpdateInfo
 import com.valoser.futacha.shared.version.UpdatePromptStyle
 import com.valoser.futacha.shared.version.VersionChecker
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -439,7 +438,7 @@ class FutachaAppTest {
         )
         val explicitSharedHolder = buildFutachaRepositoryHolder(
             FutachaRepositoryHolderInputs(
-                httpClient = io.ktor.client.HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 cookieRepository = null,
                 createSharedRepository = { _, _ -> sharedRepository },
                 createOwnedRepository = { error("should not create owned repository") }
@@ -729,7 +728,7 @@ class FutachaAppTest {
     fun futachaDestinationProps_directComposition_mapsScreenContractsAndRepositories() {
         val manualRepository = SavedThreadRepository(InMemoryFileSystem())
         val sharedRepository = TestBoardRepository()
-        val httpClient = HttpClient()
+        val httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val destinationCoroutineScope = CoroutineScope(Job())
         val board = board(id = "img", name = "img", url = "https://may.2chan.net/img/futaba.php")
         val mockBoard = board(id = "mock", name = "mock", url = "https://example.com/mock/futaba.php")
@@ -923,7 +922,7 @@ class FutachaAppTest {
         )
         assertIs<FutachaResolvedDestinationContent.Thread>(threadContent)
         assertEquals("thread title", threadContent.props.historyContext.title)
-        httpClient.close()
+        httpClient.client.connectionPool.evictAll()
     }
 
     @Test
@@ -2005,6 +2004,37 @@ class FutachaAppTest {
     }
 
     @Test
+    fun dismissHistoryEntry_keepsTheRestWhenTheRowCannotBeRemoved() = runBlocking {
+        // Audit 2026-12-08 S03-02: the failed history write was thrown out of the screen's launch {} and closed the app.
+        // Now it is told through lastStorageError and the row's own-post marks and saved copy stay with the row.
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "saved_threads")
+        val entry = historyEntry(boardId = "img")
+        store.setHistory(listOf(entry))
+        store.addSelfPostIdentifier(threadId = entry.threadId, identifier = "ID:abc", boardId = "img")
+        repository.addThreadToIndex(savedThread(boardId = "img")).getOrThrow()
+        storage.failHistoryUpdate = true
+
+        dismissHistoryEntry(stateStore = store, autoSavedThreadRepository = repository, entry = entry)
+
+        assertEquals("removeHistoryEntry", store.lastStorageError.value?.operation)
+        assertEquals(listOf(entry.threadId), store.history.first().map { it.threadId })
+        assertEquals(listOf("ID:abc"), store.selfPostIdentifiersByThread.first()["img::${entry.threadId}"])
+        assertEquals(listOf(entry.threadId), repository.getAllThreads().map { it.threadId })
+    }
+
+    @Test
+    fun historyMutationLaunch_logsAFailureInsteadOfThrowing() = runBlocking {
+        var ran = false
+        runHistoryMutationLoggingFailure("dismiss") {
+            ran = true
+            error("history write failed")
+        }
+        assertTrue(ran)
+    }
+
+    @Test
     fun clearHistory_clearsStateInvokesSkippedCallbackAndDeletesAutoSavedThreads() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "saved_threads")
@@ -2167,10 +2197,8 @@ private class TestBoardRepository : BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? = null
 
     override suspend fun createThread(
@@ -2180,10 +2208,8 @@ private class TestBoardRepository : BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? = null
 
     override fun close() = Unit

@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,7 +15,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogItem
@@ -29,11 +31,6 @@ import com.valoser.futacha.shared.ui.futaber.FutaberTheme
 import com.valoser.futacha.shared.ui.futaber.FutaberThemeMode
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.headersOf
 import java.io.ByteArrayOutputStream
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,7 +48,7 @@ class FutaberCatalogSearchCancelInstrumentedTest {
     private val board = BoardSummary("search", "検索", "test", "https://may.2chan.net/27/futaba.php", "")
     private val items = (1..60).map { CatalogItem("${2000 + it}", "https://may.2chan.net/27/res/${2000 + it}.htm", "ねこのスレ$it", null, null, replyCount = it) }
     private lateinit var loader: ImageLoader
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private val repository: BoardRepository = object : BoardRepository by FakeBoardRepository() {
         override suspend fun getCatalogPage(board: String, mode: CatalogMode) = CatalogPageContent(items)
         override suspend fun getCatalogPageWithSettings(board: String, mode: CatalogMode, settings: CatalogFetchSettings) = CatalogPageContent(items)
@@ -63,9 +60,9 @@ class FutaberCatalogSearchCancelInstrumentedTest {
         val bytes = ByteArrayOutputStream().also { out -> Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.GRAY); compress(Bitmap.CompressFormat.PNG, 100, out); recycle()
         } }.toByteArray()
-        client = HttpClient(MockEngine { respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/png")) })
+        client = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/png")) }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {

@@ -8,6 +8,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
 import com.valoser.futacha.shared.util.ImageData
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +52,7 @@ internal fun rememberFutaberMhtPickerLauncher(
                     // The size the provider reports is checked before anything is read, so a file that is too big is refused at once.
                     if (declaredSize > FUTABER_MHT_MAX_READ_BYTES) error(FUTABER_MHT_TOO_LARGE_MESSAGE)
                     if (declaredSize == 0L) error("ファイルが空です")
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { input -> readLimited(input, declaredSize) }
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { input -> readMhtLimited(input, declaredSize, context.cacheDir) }
                         ?: error("ファイルを読み込めませんでした")
                     ImageData(bytes, name.orEmpty().ifBlank { "thread.mht" })
                 }
@@ -69,27 +71,54 @@ internal fun rememberFutaberMhtPickerLauncher(
 }
 
 /**
- * All of [input], never more than [FUTABER_MHT_MAX_READ_BYTES]. The buffer is made at the size the provider reported (one
- * allocation, no copy); it grows only when that size was not known or turns out wrong.
+ * All of [input], never more than [limit] bytes, held as one array of the file's size (audit 26). A size the provider
+ * reported is read straight into an array of that size. When the size was not known, or the file turns out longer, it is
+ * copied to a file in [spoolDirectory] first and read back at its exact size, so a growing buffer and its copies (up to
+ * twice the file) are never held.
  */
-private suspend fun readLimited(input: InputStream, declaredSize: Long): ByteArray {
-    val limit = FUTABER_MHT_MAX_READ_BYTES.toInt()
-    var buffer = ByteArray(if (declaredSize in 1..limit.toLong()) declaredSize.toInt() else 1 shl 20)
-    var total = 0
-    while (true) {
-        if (total == buffer.size) {
-            // Full: the file ends here (the size was right), or there is more (the size was not known or wrong).
-            val next = runInterruptible { input.read() }
-            if (next == -1) break
-            if (total >= limit) error(FUTABER_MHT_TOO_LARGE_MESSAGE)
-            buffer = buffer.copyOf(minOf(buffer.size.toLong() * 2L, limit.toLong()).toInt())
-            buffer[total++] = next.toByte()
-            continue
+internal suspend fun readMhtLimited(
+    input: InputStream,
+    declaredSize: Long,
+    spoolDirectory: File,
+    limit: Long = FUTABER_MHT_MAX_READ_BYTES
+): ByteArray {
+    var head: ByteArray? = null
+    var extra = -1
+    if (declaredSize in 1..limit) {
+        val buffer = ByteArray(declaredSize.toInt())
+        var total = 0
+        while (total < buffer.size) {
+            val count = runInterruptible { input.read(buffer, total, buffer.size - total) }
+            if (count < 0) break
+            total += count
         }
-        val count = runInterruptible { input.read(buffer, total, buffer.size - total) }
-        if (count < 0) break
-        total += count
+        if (total == 0) error("ファイルが空です")
+        // Shorter than reported: the trimmed copy is smaller than the size that was allowed.
+        if (total < buffer.size) return buffer.copyOf(total)
+        extra = runInterruptible { input.read() }
+        if (extra == -1) return buffer
+        if (buffer.size.toLong() >= limit) error(FUTABER_MHT_TOO_LARGE_MESSAGE)
+        head = buffer
     }
-    if (total == 0) error("ファイルが空です")
-    return if (total == buffer.size) buffer else buffer.copyOf(total)
+    val spool = File.createTempFile("mht-import", ".part", spoolDirectory)
+    try {
+        var written = 0L
+        FileOutputStream(spool).use { out ->
+            head?.let { runInterruptible { out.write(it) }; written += it.size }
+            head = null
+            if (extra >= 0) { out.write(extra); written++ }
+            val chunk = ByteArray(64 * 1024)
+            while (true) {
+                val count = runInterruptible { input.read(chunk) }
+                if (count < 0) break
+                written += count
+                if (written > limit) error(FUTABER_MHT_TOO_LARGE_MESSAGE)
+                runInterruptible { out.write(chunk, 0, count) }
+            }
+        }
+        if (written == 0L) error("ファイルが空です")
+        return runInterruptible { spool.readBytes() }
+    } finally {
+        spool.delete()
+    }
 }

@@ -71,7 +71,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.Logger
@@ -192,13 +192,13 @@ fun CompatPostDrawingScreen(
     }
 
     if (helpOpen) {
-        PlatformBackHandler { helpOpen = false }
+        BackHandler { helpOpen = false }
         if (helpSectionId == null) CompatHelpScreen(onBack = { helpOpen = false })
         else CompatDrawingHelpScreen(helpSectionId, onBack = { helpOpen = false })
         return
     }
 
-    PlatformBackHandler { requestBack() }
+    BackHandler { requestBack() }
 
     Scaffold(
         topBar = {

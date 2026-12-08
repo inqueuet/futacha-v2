@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.compat
 
+import androidx.core.net.toUri
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -22,7 +23,7 @@ private const val MAX_WATCHER_ROWS = 100
 private class AndroidCompatExternalWatcher(
     private val context: Context
 ) : CompatExternalWatcher {
-    private val providerUri = Uri.parse(WATCHER_PROVIDER)
+    private val providerUri = WATCHER_PROVIDER.toUri()
 
     private fun isInstalled(): Boolean = runCatching {
         @Suppress("DEPRECATION")
@@ -97,12 +98,12 @@ private class AndroidCompatExternalWatcher(
 
     override fun openManager(): Result<Unit> = runCatching {
         val intent = context.packageManager.getLaunchIntentForPackage(WATCHER_PACKAGE)
-            ?: Intent(Intent.ACTION_VIEW, Uri.parse(WATCHER_PLAY_URL))
+            ?: Intent(Intent.ACTION_VIEW, WATCHER_PLAY_URL.toUri())
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(WATCHER_PLAY_URL))
+            val fallback = Intent(Intent.ACTION_VIEW, WATCHER_PLAY_URL.toUri())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(fallback)
         }

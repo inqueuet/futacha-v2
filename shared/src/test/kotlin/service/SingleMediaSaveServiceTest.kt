@@ -2,16 +2,12 @@ package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,7 +18,7 @@ class SingleMediaSaveServiceTest {
     @Test
     fun saveMedia_rejectsUnsupportedSchemes() = runBlocking {
         val service = SingleMediaSaveService(
-            httpClient = createClient { error("network should not be used") },
+            httpClient = (createClient { error("network should not be used") }),
             fileSystem = InMemoryFileSystem()
         )
 
@@ -42,13 +38,13 @@ class SingleMediaSaveServiceTest {
         val fileSystem = InMemoryFileSystem()
         val payload = "jpeg-binary".encodeToByteArray()
         val service = SingleMediaSaveService(
-            httpClient = createClient {
+            httpClient = (createClient {
                 htmlBinaryResponse(
                     body = payload,
                     contentType = "image/jpeg",
                     contentLength = payload.size.toLong()
                 )
-            },
+            }),
             fileSystem = fileSystem
         )
 
@@ -73,13 +69,13 @@ class SingleMediaSaveServiceTest {
         val payload = "video-bytes".encodeToByteArray()
         val base = SaveLocation.TreeUri("content://tree/root")
         val service = SingleMediaSaveService(
-            httpClient = createClient {
+            httpClient = (createClient {
                 htmlBinaryResponse(
                     body = payload,
                     contentType = "video/webm",
                     contentLength = payload.size.toLong()
                 )
-            },
+            }),
             fileSystem = fileSystem
         )
 
@@ -103,9 +99,9 @@ class SingleMediaSaveServiceTest {
         val fileSystem = InMemoryFileSystem()
         val payload = "image".encodeToByteArray()
         val service = SingleMediaSaveService(
-            httpClient = createClient {
+            httpClient = (createClient {
                 htmlBinaryResponse(payload, "image/jpeg", payload.size.toLong())
-            },
+            }),
             fileSystem = fileSystem
         )
 
@@ -143,13 +139,13 @@ class SingleMediaSaveServiceTest {
         val fileSystem = InMemoryFileSystem()
         val payload = "jpeg-binary".encodeToByteArray()
         val service = SingleMediaSaveService(
-            httpClient = createClient {
+            httpClient = (createClient {
                 htmlBinaryResponse(
                     body = payload,
                     contentType = "image/jpeg",
                     contentLength = payload.size.toLong()
                 )
-            },
+            }),
             fileSystem = fileSystem
         )
 
@@ -169,13 +165,13 @@ class SingleMediaSaveServiceTest {
     fun saveMedia_failsWhenContentLengthExceedsLimit() {
         runBlocking {
         val service = SingleMediaSaveService(
-            httpClient = createClient {
+            httpClient = (createClient {
                 htmlBinaryResponse(
                     body = ByteArray(8),
                     contentType = "image/png",
                     contentLength = 8_192_001L
                 )
-            },
+            }),
             fileSystem = InMemoryFileSystem()
         )
 
@@ -191,27 +187,25 @@ class SingleMediaSaveServiceTest {
         }
     }
 
-    private fun createClient(
-        handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData
-    ): HttpClient {
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler(handler)
-            }
-        )
-        return HttpClient(engine)
-    }
+    private val fakes = mutableListOf<FakeHttp>()
 
-    private fun MockRequestHandleScope.htmlBinaryResponse(
+    @kotlin.test.AfterTest
+    fun closeFakes() { fakes.forEach { it.close() } }
+
+    private fun createClient(
+        handler: suspend FakeHttpScope.(FakeRequest) -> FakeResponse
+    ): FutachaHttp = FakeHttp(HttpStack.OkHttp, handler = handler).also { fakes += it }.http
+
+    private fun FakeHttpScope.htmlBinaryResponse(
         body: ByteArray,
         contentType: String,
         contentLength: Long
-    ): HttpResponseData = respond(
-        content = body,
-        status = HttpStatusCode.OK,
-        headers = Headers.build {
-            append(HttpHeaders.ContentType, contentType)
-            append(HttpHeaders.ContentLength, contentLength.toString())
-        }
+    ): FakeResponse = respond(
+        body = body,
+        status = 200,
+        headers = mapOf(
+            "Content-Type" to contentType,
+            "Content-Length" to contentLength.toString()
+        )
     )
 }

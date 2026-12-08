@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ai
 
-import io.ktor.http.fromHttpToGmtDate
+import com.valoser.futacha.shared.network.web.fromHttpToGmtDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,7 +31,8 @@ internal class OpenAiRequestQueue(
     internal suspend fun waitFor(millis: Long) = waitMillis(millis)
 
     suspend fun <T> execute(estimatedTokens: Int = 0, usage: OpenAiUsageTracker? = null,
-        localLimitsOnly: Boolean = false, retryRateLimits: Boolean = true, block: suspend () -> T): T = mutex.withLock {
+        localLimitsOnly: Boolean = false, retryRateLimits: Boolean = true, attemptKeyId: String? = null,
+        block: suspend () -> T): T = mutex.withLock {
         val deadline = clock() + 120_000L
         var retries = 0
         while (true) {
@@ -42,7 +43,8 @@ internal class OpenAiRequestQueue(
             if (wait > 0) waitMillis(wait)
             nextRequestAt = clock() + 334L
             try {
-                usage?.attempt(estimatedTokens)
+                // With a key, its attempt is recorded together with the overall one (audit 95).
+                if (attemptKeyId != null) usage?.attempts(estimatedTokens, attemptKeyId) else usage?.attempt(estimatedTokens)
                 return@withLock block()
             } catch (failure: OpenAiFailure) {
                 if (!retryRateLimits || !failure.retryableRateLimit) throw failure

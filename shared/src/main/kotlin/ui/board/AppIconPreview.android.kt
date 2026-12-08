@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.drawable.toBitmap
 import com.valoser.futacha.shared.model.AppIconVariant
@@ -28,8 +29,10 @@ internal fun AppIconVariantPreview(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val resourceId = remember(context, variant) {
-        context.resources.getIdentifier(
+    // Configuration-aware (lint LocalContextResourcesRead): a density or night change gives new Resources.
+    val resources = LocalResources.current
+    val resourceId = remember(resources, variant) {
+        resources.getIdentifier(
             when (variant) {
                 AppIconVariant.Current -> "ic_launcher_current"
                 AppIconVariant.Classic -> "ic_launcher_classic"
@@ -42,13 +45,14 @@ internal fun AppIconVariantPreview(
     val imageBitmap by produceState<ImageBitmap?>(
         initialValue = null,
         key1 = resourceId,
-        key2 = context.theme
+        key2 = context.theme,
+        key3 = resources
     ) {
         value = withContext(Dispatchers.Default) {
             if (resourceId == 0) {
                 null
             } else {
-                val drawable = ResourcesCompat.getDrawable(context.resources, resourceId, context.theme)
+                val drawable = ResourcesCompat.getDrawable(resources, resourceId, context.theme)
                 if (drawable == null) {
                     Logger.w(
                         "AppIconPreview",

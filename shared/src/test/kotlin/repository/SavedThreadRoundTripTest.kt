@@ -3,16 +3,10 @@ package com.valoser.futacha.shared.repository
 import com.valoser.futacha.shared.model.toThreadPage
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.service.ThreadSaveService
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,7 +22,7 @@ class SavedThreadRoundTripTest {
             baseDirectory = "manual"
         )
         val service = ThreadSaveService(
-            httpClient = createClient(),
+            httpClient = createClient().http,
             fileSystem = fileSystem
         )
 
@@ -66,20 +60,18 @@ class SavedThreadRoundTripTest {
         assertTrue(repository.getAllThreads().isEmpty())
     }
 
-    private fun createClient(): HttpClient {
-        val engine = MockEngine(
-            MockEngineConfig().apply {
-                addHandler { request ->
+    private fun createClient(): FakeHttp =
+        FakeHttp(HttpStack.OkHttp) { request ->
                     when {
-                        request.url.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/thumb/1s.jpg") -> binaryResponse(
                             body = "thumb-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
+                        request.encodedPath.endsWith("/src/1.jpg") -> binaryResponse(
                             body = "image-bytes".encodeToByteArray(),
                             contentType = "image/jpeg"
                         )
-                        request.url.encodedPath.endsWith("/res/123.htm") -> textResponse(
+                        request.encodedPath.endsWith("/res/123.htm") -> textResponse(
                             body = """
                                 <html>
                                   <head><meta charset="Shift_JIS"></head>
@@ -93,34 +85,30 @@ class SavedThreadRoundTripTest {
                         )
                         else -> error("Unexpected request: ${request.url}")
                     }
-                }
-            }
-        )
-        return HttpClient(engine)
-    }
+        }
 
-    private fun MockRequestHandleScope.binaryResponse(
+    private fun FakeHttpScope.binaryResponse(
         body: ByteArray,
         contentType: String
-    ): HttpResponseData = respond(
-        content = body,
-        status = HttpStatusCode.OK,
-        headers = Headers.build {
-            append(HttpHeaders.ContentType, contentType)
-            append(HttpHeaders.ContentLength, body.size.toString())
-        }
+    ): FakeResponse = respond(
+        body = body,
+        status = 200,
+        headers = mapOf(
+            "Content-Type" to contentType,
+            "Content-Length" to body.size.toString(),
+        )
     )
 
-    private fun MockRequestHandleScope.textResponse(
+    private fun FakeHttpScope.textResponse(
         body: String,
         contentType: String
-    ): HttpResponseData = respond(
-        content = body,
-        status = HttpStatusCode.OK,
-        headers = Headers.build {
-            append(HttpHeaders.ContentType, contentType)
-            append(HttpHeaders.ContentLength, body.encodeToByteArray().size.toString())
-        }
+    ): FakeResponse = respond(
+        body = body,
+        status = 200,
+        headers = mapOf(
+            "Content-Type" to contentType,
+            "Content-Length" to body.encodeToByteArray().size.toString(),
+        )
     )
 
     private fun samplePost(): Post {

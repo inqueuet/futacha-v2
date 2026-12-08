@@ -38,10 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsPresentValue
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.CatalogItem
 
 @Composable
@@ -85,11 +81,6 @@ internal fun CatalogCard(
                 ),
                 shape = MaterialTheme.shapes.small
             ).combinedClickable(onLongClick = onLongPress?.let { { it(item) } }, onClick = {
-            AnalyticsTracker.uiControl(
-                "catalog_card",
-                "カタログのグリッドカードを開く",
-                catalogItemAnalyticsParams(item, boardUrl, matchedWatchWords.size)
-            )
             onClick()
         }),
         colors = CardDefaults.elevatedCardColors(containerColor = readLook.container)
@@ -196,11 +187,6 @@ internal fun CatalogListItem(
     val readLook = futachaCatalogReadLook(item.id)
     ElevatedCard(
         modifier = modifier.then(readLook.modifier).fillMaxWidth().heightIn(min = minimumRowHeight).combinedClickable(onLongClick = onLongPress?.let { { it(item) } }, onClick = {
-            AnalyticsTracker.uiControl(
-                "catalog_card",
-                "カタログのリストカードを開く",
-                catalogItemAnalyticsParams(item, boardUrl, matchedWatchWords.size)
-            )
             onClick()
         }),
         colors = CardDefaults.elevatedCardColors(containerColor = readLook.container)
@@ -279,19 +265,6 @@ internal fun CatalogListItem(
     }
 }
 
-private fun catalogItemAnalyticsParams(
-    item: CatalogItem,
-    boardUrl: String?,
-    watchWordMatchCount: Int
-): Map<String, String> = mapOf(
-    "board_context" to analyticsSessionContextId("board", boardUrl),
-    "thread_context" to analyticsSessionContextId("thread", boardUrl, item.id),
-    "reply_count_bucket" to analyticsCountBucket(item.replyCount),
-    "has_media" to analyticsPresentValue(item.fullImageUrl ?: item.thumbnailUrl),
-    "watch_word_match" to if (watchWordMatchCount > 0) "enabled" else "disabled",
-    "watch_word_match_count" to analyticsCountBucket(watchWordMatchCount)
-)
-
 private fun resolveCatalogDisplayTitle(
     item: CatalogItem,
     boardUrl: String?,
@@ -328,7 +301,7 @@ private fun CatalogReplyCountBadge(
 }
 
 @Composable
-internal fun CatalogNewRepliesBadge(count: Int, compact: Boolean = false, modifier: Modifier = Modifier) {
+internal fun CatalogNewRepliesBadge(count: Int, modifier: Modifier = Modifier, compact: Boolean = false) {
     if (count <= 0) return
     Surface(modifier = modifier.semantics { contentDescription = "新着レス${count}件" },
         color = MaterialTheme.colorScheme.inverseSurface,

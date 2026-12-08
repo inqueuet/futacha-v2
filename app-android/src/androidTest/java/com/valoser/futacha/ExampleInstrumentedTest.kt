@@ -52,7 +52,7 @@ class ExampleInstrumentedTest {
     }
 
     @Test
-    fun manifestRoutesBothReferenceFutabaThreadSchemesIntoMainActivityOnly() {
+    fun manifestRoutesBothReferenceFutabaThreadSchemesIntoExternalIntentActivityOnly() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
 
         listOf("http", "https").forEach { scheme ->
@@ -60,9 +60,11 @@ class ExampleInstrumentedTest {
                 Intent.ACTION_VIEW,
                 Uri.parse("$scheme://may.2chan.net/b/res/123456.htm")
             ).setPackage(context.packageName).resolveActivity(context.packageManager)
+            // M66/L153: links from other apps enter through ExternalIntentActivity, which forwards them
+            // to the app's own task; MainActivity is not exported.
             assertEquals(
                 "Reference thread deep link must resolve for $scheme",
-                MainActivity::class.java.name,
+                ExternalIntentActivity::class.java.name,
                 resolved?.className
             )
         }
@@ -124,7 +126,13 @@ class ExampleInstrumentedTest {
             ActivityInfo.CONFIG_UI_MODE
         assertEquals(requiredConfigChanges, mainActivity.configChanges and requiredConfigChanges)
         assertEquals(ActivityInfo.LAUNCH_SINGLE_TOP, mainActivity.launchMode)
-        assertTrue(mainActivity.exported)
+        // M66/L153: not exported, so a share or link sent straight to it cannot make a second MainActivity.
+        assertFalse(mainActivity.exported)
+        val externalIntentActivity = packageManager.getActivityInfo(
+            ComponentName(context, ExternalIntentActivity::class.java),
+            0
+        )
+        assertTrue(externalIntentActivity.exported)
 
         val saveService = packageManager.getServiceInfo(
             ComponentName(context, AndroidThreadSaveForegroundService::class.java),

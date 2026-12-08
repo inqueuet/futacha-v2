@@ -2,13 +2,6 @@ package com.valoser.futacha.shared.ui.board
 
 import kotlinx.coroutines.ensureActive
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.PerformanceTracker
-import com.valoser.futacha.shared.analytics.analyticsBoardKind
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.coroutines.CancellationException
@@ -67,13 +60,6 @@ internal fun buildThreadScreenLoadBindings(
             }
         }
     }
-    val analyticsContext = mapOf(
-        "board_kind" to analyticsBoardKind(board.url),
-        "board_context" to analyticsSessionContextId("board", board.id, board.url),
-        "thread_context" to analyticsSessionContextId("thread", board.url, threadId),
-        "title_length_bucket" to analyticsTextLengthBucket(threadTitle),
-        "title_has_url" to analyticsTextHasUrl(threadTitle)
-    )
     suspend fun supplementVisiblePage(result: ThreadLoadExecutionResult) {
         if (result.usedOffline || result.fromArchive) return
         val supplemented = loadRunnerCallbacks.supplementRemote(result)
@@ -117,10 +103,6 @@ internal fun buildThreadScreenLoadBindings(
         return supplemented to true
     }
     val startManualRefresh: (Int, Int) -> Unit = { savedIndex, savedOffset ->
-        AnalyticsTracker.event(
-            "thread_refresh_started",
-            analyticsContext + mapOf("source" to "manual")
-        )
         val requestGeneration = stateBindings.currentManualRefreshGeneration() + 1L
         stateBindings.setManualRefreshGeneration(requestGeneration)
         stateBindings.setIsRefreshing(true)
@@ -130,14 +112,7 @@ internal fun buildThreadScreenLoadBindings(
             try {
                 // The offline flag keeps auto-save away from a local copy; it
                 // changes only together with the page that replaces it (C2).
-                val loadResult = PerformanceTracker.measureSuspend(
-                    traceName = "thread_manual_refresh",
-                    attributes = mapOf(
-                        "feature" to "thread",
-                        "source" to "manual",
-                        "board_kind" to analyticsBoardKind(board.url)
-                    )
-                ) {
+                val loadResult = run {
                     performThreadLoadWithOfflineFallback(
                         // A refresh failure must retain the page already on
                         // screen, including replies newer than the saved copy.
@@ -147,15 +122,6 @@ internal fun buildThreadScreenLoadBindings(
                         callbacks = loadRunnerCallbacks
                     )
                 }
-                AnalyticsTracker.event(
-                    "thread_refresh_result",
-                    analyticsContext + mapOf(
-                        "source" to "manual",
-                        "result" to "success",
-                        "used_offline" to loadResult.usedOffline.toString(),
-                        "post_count_bucket" to analyticsCountBucket(loadResult.page.posts.size)
-                    )
-                )
                 val (shownResult, alreadySupplemented) = supplementBeforeDisplayIfDropping(loadResult)
                 if (isActive) {
                     stateBindings.setResolvedThreadUrlOverride(shownResult.nextThreadUrlOverride)
@@ -181,14 +147,6 @@ internal fun buildThreadScreenLoadBindings(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                AnalyticsTracker.event(
-                    "thread_refresh_result",
-                    analyticsContext + mapOf(
-                        "source" to "manual",
-                        "result" to "failure",
-                        "error_type" to (e::class.simpleName ?: "unknown")
-                    )
-                )
                 markGoneIfConfirmed(e)
                 uiCallbacks.onManualRefreshFailure(
                     buildThreadManualRefreshFailureUiOutcome(
@@ -210,10 +168,6 @@ internal fun buildThreadScreenLoadBindings(
     }
 
     val refreshThread: () -> Unit = {
-        AnalyticsTracker.event(
-            "thread_load_started",
-            analyticsContext
-        )
         stateBindings.currentRefreshThreadJob()?.cancel()
         val nextJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
             val runningJob = coroutineContext[Job]
@@ -254,15 +208,7 @@ internal fun buildThreadScreenLoadBindings(
                     )
                     if (localStaleResult.page.posts.isNotEmpty() && !loadRunnerCallbacks.reloadOnOpenEnabled()) return@launch
                 }
-                val loadResult = PerformanceTracker.measureSuspend(
-                    traceName = "thread_initial_load",
-                    attributes = mapOf(
-                        "feature" to "thread",
-                        "source" to "initial",
-                        "board_kind" to analyticsBoardKind(board.url),
-                        "had_local_stale" to (localStaleResult != null).toString()
-                    )
-                ) {
+                val loadResult = run {
                     performThreadLoadWithOfflineFallback(
                         config = activeLoadRunnerConfig,
                         callbacks = loadRunnerCallbacks
@@ -272,14 +218,6 @@ internal fun buildThreadScreenLoadBindings(
                 val (shownResult, alreadySupplemented) = supplementBeforeDisplayIfDropping(loadResult)
                 stateBindings.setResolvedThreadUrlOverride(shownResult.nextThreadUrlOverride)
                 stateBindings.setIsShowingOfflineCopy(shownResult.usedOffline)
-                AnalyticsTracker.event(
-                    "thread_load_result",
-                    analyticsContext + mapOf(
-                        "result" to "success",
-                        "used_offline" to loadResult.usedOffline.toString(),
-                        "post_count_bucket" to analyticsCountBucket(loadResult.page.posts.size)
-                    )
-                )
                 if (isActive) {
                     uiCallbacks.onInitialLoadSuccess(
                         buildThreadInitialLoadUiOutcome(
@@ -300,13 +238,6 @@ internal fun buildThreadScreenLoadBindings(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                AnalyticsTracker.event(
-                    "thread_load_result",
-                    analyticsContext + mapOf(
-                        "result" to "failure",
-                        "error_type" to (e::class.simpleName ?: "unknown")
-                    )
-                )
                 if (isActive) {
                     if (stateBindings.currentUiState() is ThreadUiState.Success) {
                         // A reload after a reply, auto-scroll or a local copy keeps

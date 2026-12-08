@@ -2,9 +2,9 @@ package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.web.*
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 import com.valoser.futacha.shared.media.source.bindOriginalMediaSource
@@ -16,17 +16,17 @@ class ThreadSaveGoneThreadTest {
         imageUrl = image, thumbnailUrl = image?.replace("/src/", "/thumb/"))
 
     private fun save(status: HttpStatusCode, mediaStatus: HttpStatusCode, image: String?, rawHtml: Boolean = true) = runBlocking {
-        val client = HttpClient(MockEngine { request ->
-            if (request.url.encodedPath.endsWith(".htm")) {
-                if (status.isSuccess()) respond("<html><body>ok</body></html>", status,
-                    headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
-                else respond("", status)
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath.endsWith(".htm")) {
+                if (status.isSuccess()) respond("<html><body>ok</body></html>", status.value,
+                    mapOf("Content-Type" to "text/html; charset=UTF-8"))
+                else respond("", status.value)
             } else if (mediaStatus.isSuccess()) {
-                respond("img".encodeToByteArray(), mediaStatus, headersOf(HttpHeaders.ContentType, "image/jpeg"))
-            } else respond("", mediaStatus)
-        })
+                respond("img".encodeToByteArray(), mediaStatus.value, mapOf("Content-Type" to "image/jpeg"))
+            } else respond("", mediaStatus.value)
+        }
         try {
-            ThreadSaveService(client, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
+            ThreadSaveService(client.http, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
                 "Test", null, listOf(post(image)), baseDirectory = "manual", writeMetadata = true,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = rawHtml)).getOrThrow()
         } finally { client.close() }
@@ -92,13 +92,13 @@ class ThreadSaveGoneThreadTest {
         }, com.valoser.futacha.shared.media.source.OriginalMediaDownloader { _, _ ->
             throw coil3.network.HttpException(coil3.network.NetworkResponse(code = 404))
         })
-        val client = HttpClient(MockEngine { request ->
-            if (request.url.encodedPath.endsWith(".htm")) respond("", HttpStatusCode.NotFound)
-            else respond("", HttpStatusCode.NotFound)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath.endsWith(".htm")) respond("", 404)
+            else respond("", 404)
+        }
         try {
-            client.bindOriginalMediaSource(store)
-            val saved = ThreadSaveService(client, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
+            client.http.bindOriginalMediaSource(store)
+            val saved = ThreadSaveService(client.http, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
                 "Test", null, listOf(post("https://may.2chan.net/b/src/1.jpg")), baseDirectory = "manual", writeMetadata = true,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = false)).getOrThrow()
             assertEquals(SaveStatus.PARTIAL, saved.status)

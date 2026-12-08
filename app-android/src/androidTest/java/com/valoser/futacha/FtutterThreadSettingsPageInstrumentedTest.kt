@@ -71,15 +71,6 @@ class FtutterThreadSettingsPageInstrumentedTest {
         assertEquals("20", prefs[FtutterKeys.PADDING_TOP])
     }
 
-    @Test fun theLegacySwitchKeepsTheSixRows() {
-        prefs[FTUTTER_LEGACY_DIALOGS_KEY] = "true"
-        page()
-        val list = rule.onNodeWithTag("ftutter-settings-page-thread-list")
-        list.performScrollToNode(hasText("余白（上）")); rule.onNodeWithText("余白（上）").assertExists()
-        list.performScrollToNode(hasText("本文と画像の間")); rule.onNodeWithText("本文と画像の間").assertExists()
-        rule.onNodeWithTag("ftutter-setting-post-layout").assertDoesNotExist()
-    }
-
     @Test fun theTabAndViewerPagesUseTheOriginalsNames() {
         var which by androidx.compose.runtime.mutableStateOf(0)
         rule.setContent {

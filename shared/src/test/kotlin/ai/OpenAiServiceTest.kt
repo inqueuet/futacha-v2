@@ -1,10 +1,8 @@
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
-import io.ktor.http.content.TextContent
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.web.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -70,12 +68,12 @@ class OpenAiServiceTest {
     @Test fun moderationExcludesQuotedLinesButKeepsAuthoredReply() = runBlocking {
         val store = store()
         var calls = 0
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
             calls++
-            val texts = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray
+            val texts = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray
             assertEquals(listOf("通常の返答"), texts.map { it.jsonPrimitive.content })
             respond(moderationResponse(1))
-        }))
+        })
         val results = service.classifyPosts(PostModerationInput("t", listOf(
             post(1, "&#62;引用内容<br>＞引用だけ"),
             post(2, "&gt;引用内容<br>通常の返答")
@@ -89,11 +87,11 @@ class OpenAiServiceTest {
     @Test fun summarySendsAll1000PostsAndFullBodiesWithoutPrivateMetadata() = runBlocking {
         val store = store()
         var calls = 0
-        val client = HttpClient(MockEngine { request ->
+        val client = openAiFake { request ->
             calls++
-            assertEquals("/v1/responses", request.url.encodedPath)
-            assertEquals("Bearer test-only-key", request.headers[HttpHeaders.Authorization])
-            val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
+            assertEquals("/v1/responses", request.encodedPath)
+            assertEquals("Bearer test-only-key", request.header(HttpHeaders.Authorization))
+            val body = Json.parseToJsonElement(request.bodyText).jsonObject
             val text = body["input"]!!.jsonPrimitive.content
             assertContains(text, "No.1000")
             assertContains(text, "末尾" + "長文".repeat(8000))
@@ -102,7 +100,7 @@ class OpenAiServiceTest {
             assertEquals(false, body["store"]!!.jsonPrimitive.boolean)
             assertEquals("gpt-4.1-mini", body["model"]!!.jsonPrimitive.content)
             respond(summaryResponse())
-        })
+        }
         val service = OpenAiService(store, store.state.value, client)
         try {
             val input = ThreadSummaryInput("123", "タイトル", (1..1000).map { post(it, if (it == 1000) "末尾" + "長文".repeat(8000) else "本文$it") })
@@ -115,14 +113,14 @@ class OpenAiServiceTest {
     @Test fun moderationSendsMoreThanEightPostsAndCachesOnlyUnchangedBodies() = runBlocking {
         val store = store()
         val sizes = mutableListOf<Int>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            assertEquals("/v1/moderations", request.url.encodedPath)
-            val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            assertEquals("/v1/moderations", request.encodedPath)
+            val body = Json.parseToJsonElement(request.bodyText).jsonObject
             val input = body["input"]!!.jsonArray
             sizes += input.size
             if (input.size > 1) assertContains(input.last().jsonPrimitive.content, "終端")
             respond(moderationResponse(input.size, harassment = true))
-        }))
+        })
         try {
             val posts = (1..100).map { post(it, "本文$it" + "長".repeat(1000) + "終端") }
             val first = service.classifyPosts(PostModerationInput("t", posts)).getOrThrow()
@@ -141,12 +139,12 @@ class OpenAiServiceTest {
             it.save(AiProvider.DEVICE, AiProvider.OPENAI, "gpt-4.1-mini", "test-only-key")
         }
         val starts = mutableListOf<Long>()
-        fun client() = HttpClient(MockEngine {
+        fun client() = openAiFake {
             starts += now
             if (starts.size == 1) respond("""{"error":{"code":"rate_limit_exceeded"}}""",
                 HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "5"))
             else respond(moderationResponse(2))
-        })
+        }
         val input = PostModerationInput("t", listOf(post(1), post(2)))
         val first = OpenAiService(store, store.state.value, client())
         try { assertEquals(2, first.classifyPosts(input).getOrThrow().size) } finally { first.close() }
@@ -165,15 +163,15 @@ class OpenAiServiceTest {
         val store = store()
         val accepted = mutableListOf<String>()
         val attempted = mutableListOf<Int>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            val values = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            val values = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray
             attempted += values.size
             if (values.size > 7) respond("""{"error":{"code":"too_many_inputs"}}""", HttpStatusCode.BadRequest)
             else {
                 accepted += values.map { it.jsonPrimitive.content }
                 respond(moderationResponse(values.size))
             }
-        }))
+        })
         try {
             val posts = (1..21).map { post(it) }
             assertEquals(21, service.classifyPosts(PostModerationInput("t", posts)).getOrThrow().size)
@@ -185,14 +183,14 @@ class OpenAiServiceTest {
     @Test fun longSinglePostSplitsIntoSeparateCallsAndKeepsFlagFromAnyPart() = runBlocking {
         val store = store()
         val accepted = mutableListOf<String>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            val text = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray.single().jsonPrimitive.content
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            val text = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray.single().jsonPrimitive.content
             if (text.length > 8) respond("{}", HttpStatusCode.PayloadTooLarge)
             else {
                 accepted += text
                 respond(moderationResponse(1, harassment = "攻撃" in text))
             }
-        }))
+        })
         try {
             val text = "あいうえおかきく攻撃さしすせ"
             val result = service.classifyPosts(PostModerationInput("t", listOf(post(1, text)))).getOrThrow()
@@ -204,12 +202,12 @@ class OpenAiServiceTest {
     @Test fun summaryCapacityFailureSummarizesEveryPartThenCombines() = runBlocking {
         val store = store()
         val inputs = mutableListOf<String>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            val text = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonPrimitive.content
+        val service = OpenAiService(store, store.state.value, openAiFake { request ->
+            val text = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonPrimitive.content
             inputs += text
             if (inputs.size == 1) respond("""{"error":{"code":"context_length_exceeded"}}""", HttpStatusCode.BadRequest)
             else respond(summaryResponse())
-        }))
+        })
         try {
             assertTrue(service.summarizeThread(ThreadSummaryInput("t", null, (1..90).map { post(it) })).isSuccess)
             assertEquals(4, inputs.size)
@@ -221,10 +219,10 @@ class OpenAiServiceTest {
     @Test fun quotaErrorNeverRetriesOrLeaksResponseAndApiKey() = runBlocking {
         val store = store()
         var calls = 0
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine {
+        val service = OpenAiService(store, store.state.value, openAiFake {
             calls++
             respond("""{"error":{"message":"test-only-key private body","code":"insufficient_quota"}}""", HttpStatusCode.TooManyRequests)
-        }))
+        })
         try {
             val result = service.summarizeThread(ThreadSummaryInput("t", null, listOf(post(1))))
             assertTrue(result.isFailure)
@@ -238,7 +236,7 @@ class OpenAiServiceTest {
         assertFails { parseOpenAiSummary(Json.parseToJsonElement("""{"status":"incomplete","output":[]}""").jsonObject, "OpenAI") }
         assertFails { parseOpenAiSummary(Json.parseToJsonElement("""{"status":"completed","output":[{"content":[{"type":"refusal"}]}]}""").jsonObject, "OpenAI") }
         val store = store()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { error("Must not send truncated source") }))
+        val service = OpenAiService(store, store.state.value, openAiFake { error("Must not send truncated source") })
         try {
             assertContains(service.summarizeThread(ThreadSummaryInput("t", null, listOf(post(1)), isTruncated = true)).exceptionOrNull()!!.message!!, "途中")
         } finally { service.close() }
@@ -246,10 +244,10 @@ class OpenAiServiceTest {
 
     @Test fun changingProviderWhileRequestRunsDiscardsTheOldResponse() = runBlocking {
         val store = store()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine {
+        val service = OpenAiService(store, store.state.value, openAiFake {
             store.save(AiProvider.DEVICE, AiProvider.DEVICE, "gpt-4.1-mini")
             respond(summaryResponse())
-        }))
+        })
         try {
             assertFailsWith<CancellationException> { service.summarizeThread(ThreadSummaryInput("t", null, listOf(post(1)))) }
             Unit
@@ -261,13 +259,13 @@ class OpenAiServiceTest {
             val storage = MemoryAiStorage()
             val firstStore = store(storage)
             val input = PostModerationInput("t", listOf(post(1, "秘密の入力本文")))
-            val first = OpenAiService(firstStore, firstStore.state.value, HttpClient(MockEngine { respond(moderationResponse(1, harassment = shouldHide)) }))
+            val first = OpenAiService(firstStore, firstStore.state.value, openAiFake { respond(moderationResponse(1, harassment = shouldHide)) })
             try { assertEquals(shouldHide, first.classifyPosts(input).getOrThrow().single().shouldHide) }
             finally { first.close() }
             assertFalse(storage.cache!!.contains("秘密の入力本文"))
             assertFalse(storage.cache!!.contains("test-only-key"))
             val secondStore = AiConnectionStore(storage).also { it.load() }
-            val second = OpenAiService(secondStore, secondStore.state.value, HttpClient(MockEngine { error("Must use persistent cache") }))
+            val second = OpenAiService(secondStore, secondStore.state.value, openAiFake { error("Must use persistent cache") })
             try { assertEquals(shouldHide, second.classifyPosts(input).getOrThrow().single().shouldHide) }
             finally { second.close() }
         }
@@ -313,28 +311,28 @@ class OpenAiServiceTest {
         val storage = MemoryAiStorage()
         val store = store(storage)
         val input = PostModerationInput("t", listOf(post(1)))
-        val first = OpenAiService(store, store.state.value, HttpClient(MockEngine { respond(moderationResponse(1, sexual = true)) }))
+        val first = OpenAiService(store, store.state.value, openAiFake { respond(moderationResponse(1, sexual = true)) })
         try { assertFalse(first.classifyPosts(input).getOrThrow().single().shouldHide) } finally { first.close() }
         store.save(AiProvider.DEVICE, AiProvider.OPENAI, "gpt-4.1-mini", moderationCategories = setOf("sexual"))
         val restored = AiConnectionStore(storage).also { it.load() }
         assertEquals(setOf("sexual"), restored.state.value.moderationCategories)
-        val second = OpenAiService(restored, restored.state.value, HttpClient(MockEngine { error("Category changes must reuse scores") }))
+        val second = OpenAiService(restored, restored.state.value, openAiFake { error("Category changes must reuse scores") })
         try { assertTrue(second.classifyPosts(input).getOrThrow().single().shouldHide) } finally { second.close() }
     }
 
     @Test fun thresholdChangesUseCachedScoresAndAutomaticHidingIsIndependent() = runBlocking {
         val store = store()
         val input = PostModerationInput("t", listOf(post(1)))
-        val first = OpenAiService(store, store.state.value, HttpClient(MockEngine { respond(moderationResponse(1, harassment = true)) }))
+        val first = OpenAiService(store, store.state.value, openAiFake { respond(moderationResponse(1, harassment = true)) })
         try { assertTrue(first.classifyPosts(input).getOrThrow().single().shouldHide) } finally { first.close() }
         store.save(AiProvider.DEVICE, AiProvider.OPENAI, "gpt-4.1-mini", moderationThreshold = 0.9f, moderationAutoHide = false)
-        val second = OpenAiService(store, store.state.value, HttpClient(MockEngine { error("Threshold changes must not resend unchanged posts") }))
+        val second = OpenAiService(store, store.state.value, openAiFake { error("Threshold changes must not resend unchanged posts") })
         try {
             assertFalse(second.classifyPosts(input).getOrThrow().single().shouldHide)
             assertFalse(second.automaticallyHideModeratedPosts)
         } finally { second.close() }
         store.save(AiProvider.DEVICE, AiProvider.OPENAI, "gpt-4.1-mini", moderationThreshold = 0.8f, moderationAutoHide = false)
-        val third = OpenAiService(store, store.state.value, HttpClient(MockEngine { error("Must re-evaluate cached scores") }))
+        val third = OpenAiService(store, store.state.value, openAiFake { error("Must re-evaluate cached scores") })
         try {
             assertTrue(third.classifyPosts(input).getOrThrow().single().shouldHide)
             assertFalse(third.automaticallyHideModeratedPosts)

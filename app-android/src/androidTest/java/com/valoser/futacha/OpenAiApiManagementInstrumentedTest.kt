@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
@@ -15,9 +17,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.valoser.futacha.shared.ai.*
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.board.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -89,14 +88,14 @@ class OpenAiApiManagementInstrumentedTest {
         } }
         var allLimited = false
         val calls = mutableListOf<String>()
-        val service = OpenAiService(store, store.state.value, HttpClient(MockEngine { request ->
-            val key = request.headers[HttpHeaders.Authorization]!!.removePrefix("Bearer ")
+        val service = OpenAiService(store, store.state.value, FakeHttp(HttpStack.OkHttp) { request ->
+            val key = request.header("Authorization")!!.removePrefix("Bearer ")
             calls += key
-            if (key == "test-ui-first" || allLimited) respond("{}", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "600"))
+            if (key == "test-ui-first" || allLimited) respond("{}", status = 429, headers = mapOf("Retry-After" to "600"))
             else respond(buildJsonObject { putJsonArray("results") { add(buildJsonObject {
                 putJsonObject("category_scores") { OPENAI_MODERATION_CATEGORIES.keys.forEach { put(it, 0.01) } }
             }) } }.toString())
-        }))
+        }.http)
         fun input(body: String) = PostModerationInput("t", listOf(Post("1", author = null, subject = null, timestamp = "",
             messageHtml = body, imageUrl = null, thumbnailUrl = null)))
         try {

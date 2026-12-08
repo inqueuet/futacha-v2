@@ -22,14 +22,25 @@ struct FutachaTracker {
     std::array<float, 4> bounds{.5f, .5f, .3f, .3f};
     int width = 0, height = 0;
     bool valid = false;
+    // Audit 80: the feature mask is kept between frames. Only the previous polygon's bounding box is cleared, not
+    // a new frame-sized buffer allocated and zeroed for every tracked frame. The mask content is the same as before.
+    cv::Mat mask;
+    cv::Rect painted;
 
     void refill() {
-        cv::Mat mask = cv::Mat::zeros(height, width, CV_8UC1);
+        if (mask.rows != height || mask.cols != width || mask.type() != CV_8UC1) {
+            mask = cv::Mat::zeros(height, width, CV_8UC1);
+            painted = cv::Rect();
+        } else if (!painted.empty()) {
+            mask(painted).setTo(cv::Scalar(0));
+        }
         std::vector<cv::Point> polygon;
         // Java's MatOfPoint conversion truncates floating coordinates. Corners are bounded
         // (see clamp_corner), so the conversion is always within int range.
         for (auto p : corners) polygon.emplace_back(static_cast<int>(p.x), static_cast<int>(p.y));
         cv::fillConvexPoly(mask, polygon, cv::Scalar(255));
+        // fillConvexPoly paints only inside the polygon's bounding box (plus a pixel for rounding).
+        painted = (cv::boundingRect(polygon) + cv::Size(1, 1)) & cv::Rect(0, 0, width, height);
         cv::goodFeaturesToTrack(before, points, 96, .01, 4., mask);
         valid = points.size() >= 8;
     }

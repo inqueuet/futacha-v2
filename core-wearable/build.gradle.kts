@@ -1,4 +1,3 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // The small part Wear OS shares with the phone (Phase 3, docs/v2-phase3-plan.md): the watch protocol types and the
 // AI deep link. No Compose, no AI runtime, so :app-wear does not have to pull :shared. Package names are unchanged
@@ -6,23 +5,13 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
+    id("futacha.android.base")
 }
 
 android {
     namespace = "com.valoser.futacha.core.wearable"
-    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk = 26
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
     }
 }
 

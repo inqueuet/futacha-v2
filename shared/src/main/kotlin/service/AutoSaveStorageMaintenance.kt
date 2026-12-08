@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -59,7 +60,7 @@ internal fun buildTrimmedHistoryAutoSavePurger(
 ): suspend (List<ThreadHistoryEntry>) -> Unit {
     // A separate instance is safe: purge cutoffs are shared by every instance of the
     // root, so a save running elsewhere is discarded instead of re-indexing the thread.
-    val repository by lazy { SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY) }
+    val repository by lazy { StoreFactory.savedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY) }
     return { entries -> purgeAutoSavesOfTrimmedHistory(repository, entries) }
 }
 

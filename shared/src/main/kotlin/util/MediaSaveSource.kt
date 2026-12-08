@@ -1,16 +1,15 @@
 package com.valoser.futacha.shared.util
 
 import com.valoser.futacha.shared.media.source.*
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.timeout
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.decodeURLPart
-import io.ktor.http.isSuccess
-import io.ktor.utils.io.cancel
-import io.ktor.utils.io.readAvailable
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpTimeouts
+import com.valoser.futacha.shared.network.http.isHttpRequestTimeout
+import com.valoser.futacha.shared.network.http.readBodyChunk
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.decodeURLPart
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -111,7 +110,7 @@ internal suspend fun <T> withOriginalMediaSaveSourceOrElse(
 }
 
 internal suspend fun <T> withMediaSaveSource(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     fileSystem: FileSystem,
     url: String,
     originalMediaSource: OriginalMediaSource? = null,
@@ -143,7 +142,7 @@ internal suspend fun <T> withMediaSaveSource(
 }
 
 private suspend fun <T> withRemoteMediaSaveSource(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     url: String,
     block: suspend (MediaSaveSource) -> T
 ): T {
@@ -151,22 +150,21 @@ private suspend fun <T> withRemoteMediaSaveSource(
     // returning, so a large video also had to finish within the old 30-second
     // wait. Now 30 seconds without data fails, and the file streams to disk.
     return try {
-        httpClient.prepareGet(url) {
-            headers[HttpHeaders.Accept] = "image/*,video/*;q=0.9,*/*;q=0.2"
-            timeout {
-                requestTimeoutMillis = 15 * 60_000L
-                socketTimeoutMillis = 30_000L
-            }
-        }.execute { response ->
-            check(response.status.isSuccess()) { "保存に失敗しました: HTTP ${response.status.value}" }
-            val channel = response.bodyAsChannel()
+        httpClient.execute(HttpRequestSpec(
+            HttpMethodName.GET,
+            url,
+            headers = listOf(HttpHeaders.Accept to "image/*,video/*;q=0.9,*/*;q=0.2"),
+            timeouts = HttpTimeouts(requestMillis = 15 * 60_000L, socketMillis = 30_000L),
+        )) { response ->
+            check(response.status in 200..299) { "保存に失敗しました: HTTP ${response.status}" }
             block(MediaSaveSource(
                 contentType = response.headers[HttpHeaders.ContentType]?.let { runCatching { ContentType.parse(it) }.getOrNull() },
                 declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L,
-                read = { readResponseBody { channel.readAvailable(it, 0, it.size) } }
+                read = { response.readBodyChunk(it, 0, it.size) }
             ))
         }
-    } catch (timeout: io.ktor.client.plugins.HttpRequestTimeoutException) {
+    } catch (timeout: java.io.IOException) {
+        if (!isHttpRequestTimeout(timeout)) throw timeout
         throw IllegalStateException("ダウンロードがタイムアウトしました", timeout)
     }
 }

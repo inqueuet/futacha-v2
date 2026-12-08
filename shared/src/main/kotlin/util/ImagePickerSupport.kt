@@ -50,3 +50,12 @@ internal fun normalizePickedImageData(
     imageData ?: return null
     return imageData.takeIf { isPickedImagePayloadSizeValid(it.bytes.size.toLong(), maxBytes) }
 }
+
+/** [normalizePickedImageData] for an attachment the form processed (SanitizedAttachment step 5). */
+internal fun normalizePickedAttachment(
+    attachment: SanitizedAttachment?,
+    maxBytes: Long = MAX_PICKED_IMAGE_BYTES
+): SanitizedAttachment? {
+    attachment ?: return null
+    return attachment.takeIf { isPickedImagePayloadSizeValid(it.bytes.size.toLong(), maxBytes) }
+}

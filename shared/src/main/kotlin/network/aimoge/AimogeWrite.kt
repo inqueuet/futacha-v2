@@ -4,21 +4,15 @@ import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.compat.AimogeAvailability
 import com.valoser.futacha.shared.compat.aimogeUnverifiedDelEnabled
 import com.valoser.futacha.shared.compat.aimogeUnverifiedPostingEnabled
-import io.ktor.client.HttpClient
-import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.prepareDelete
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.header
-import io.ktor.client.request.preparePost
-import io.ktor.client.request.preparePut
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Url
-import io.ktor.http.contentType
-import io.ktor.http.encodeURLParameter
-import io.ktor.http.encodeURLPathPart
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLPathPart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,7 +87,13 @@ private val TOKEN_ERRORS = setOf("TOKEN_EXPIRED", "TOKEN_NOT_FOUND", "TOKEN_INVA
 enum class AimogeAttachmentSource(val wire: String) { FILE("file"), PASTE("paste"), OEKAKI("oekaki") }
 
 /** One attachment as the post screen holds it. The type is read from the bytes, never taken from the screen. */
-class AimogeAttachmentInput(val bytes: ByteArray, val fileName: String, val source: AimogeAttachmentSource) {
+class AimogeAttachmentInput private constructor(val bytes: ByteArray, val fileName: String, val source: AimogeAttachmentSource) {
+    internal companion object {
+        /** The only way in (SanitizedAttachment design 3, step 6): what goes to あいもげ went through a strip and the check. */
+        internal fun from(attachment: com.valoser.futacha.shared.util.SanitizedAttachment, source: AimogeAttachmentSource): AimogeAttachmentInput =
+            AimogeAttachmentInput(attachment.bytes, attachment.fileName, source)
+    }
+
     override fun toString(): String = "AimogeAttachmentInput(${bytes.size} bytes, $source)"
 }
 
@@ -261,90 +261,70 @@ internal class AimogeNoAnswerException(val timedOut: Boolean) : Exception(if (ti
 
 private val writeJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
-class AimogeWriteApi(private val client: HttpClient) {
+/** [uploadHttp]: the port for the signed PUT only (no 30 s call timeout, audit 2026-12-08 S05-01); [http] by default. */
+class AimogeWriteApi(private val http: FutachaHttp, private val uploadHttp: FutachaHttp = http) {
     internal suspend fun altcha(boardSlug: String, token: String): AimogeWriteAnswer =
-        send { client.prepareGet("$AIMOGE_API_BASE/altcha") { common(boardSlug); header("x-aimg-token", token) } }
+        send(aimogeRequest(HttpMethodName.GET, "$AIMOGE_API_BASE/altcha", boardSlug, token(token)))
 
     internal suspend fun presign(boardSlug: String, token: String, body: JsonObject): AimogeWriteAnswer =
-        send { client.preparePost("$AIMOGE_API_BASE/attachments/presign") { common(boardSlug); header("x-aimg-token", token); json(body) } }
+        send(aimogeRequest(HttpMethodName.POST, "$AIMOGE_API_BASE/attachments/presign", boardSlug, token(token), body.toString()))
 
     /** The signed address carries its own permission: no token, no board key, no API version. */
     internal suspend fun upload(uploadUrl: String, mime: String, bytes: ByteArray): AimogeWriteAnswer =
-        send { client.preparePut(uploadUrl) { header(HttpHeaders.ContentType, mime); setBody(bytes) } }
+        send(aimogeRequest(HttpMethodName.PUT, uploadUrl, null, apiHeaders = false, body = HttpBodySpec.Bytes(bytes, mime)), uploadHttp)
 
     internal suspend fun reply(boardSlug: String, threadId: String, token: String, body: JsonObject): AimogeWriteAnswer =
-        send {
-            client.preparePost("$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/posts") {
-                common(boardSlug); header("x-aimg-token", token); json(body)
-            }
-        }
+        send(aimogeRequest(HttpMethodName.POST, "$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/posts", boardSlug, token(token), body.toString()))
 
     internal suspend fun createThread(boardSlug: String, token: String, body: JsonObject): AimogeWriteAnswer =
-        send {
-            client.preparePost("$AIMOGE_API_BASE/threads/${boardSlug.encodeURLPathPart()}") {
-                common(boardSlug); header("x-aimg-token", token); json(body)
-            }
-        }
+        send(aimogeRequest(HttpMethodName.POST, "$AIMOGE_API_BASE/threads/${boardSlug.encodeURLPathPart()}", boardSlug, token(token), body.toString()))
 
     internal suspend fun react(boardSlug: String, postId: String, type: String, token: String, deleteKey: String): AimogeWriteAnswer =
-        send {
-            client.preparePut("$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}/reactions/${type.encodeURLPathPart()}") {
-                common(boardSlug); header("x-aimg-token", token); header("x-aimg-delete-key", aimogeDeleteKeyHeader(deleteKey))
-            }
-        }
+        send(aimogeRequest(
+            HttpMethodName.PUT, "$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}/reactions/${type.encodeURLPathPart()}",
+            boardSlug, token(token) + deleteKeyHeader(deleteKey)
+        ))
 
     internal suspend fun deleteOwn(boardSlug: String, postId: String, token: String, deleteKey: String): AimogeWriteAnswer =
-        send {
-            client.prepareDelete("$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}") {
-                common(boardSlug); header("x-aimg-token", token); json(buildJsonObject { put("deleteKey", deleteKey) })
-            }
-        }
+        send(aimogeRequest(
+            HttpMethodName.DELETE, "$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}", boardSlug, token(token),
+            buildJsonObject { put("deleteKey", deleteKey) }.toString()
+        ))
 
     internal suspend fun pollVote(boardSlug: String, postId: String, optionId: String, token: String, deleteKey: String): AimogeWriteAnswer =
-        send {
-            client.preparePut("$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}/poll/vote") {
-                common(boardSlug); header("x-aimg-token", token); header("x-aimg-delete-key", aimogeDeleteKeyHeader(deleteKey))
-                json(buildJsonObject { put("optionId", optionId) })
-            }
-        }
+        send(aimogeRequest(
+            HttpMethodName.PUT, "$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}/poll/vote", boardSlug,
+            token(token) + deleteKeyHeader(deleteKey), buildJsonObject { put("optionId", optionId) }.toString()
+        ))
 
     internal suspend fun report(boardSlug: String, threadId: String, body: JsonObject, token: String, deleteKey: String): AimogeWriteAnswer =
-        send {
-            client.preparePost("$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/report") {
-                common(boardSlug); header("x-aimg-token", token); header("x-aimg-delete-key", aimogeDeleteKeyHeader(deleteKey)); json(body)
-            }
-        }
+        send(aimogeRequest(
+            HttpMethodName.POST, "$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/report", boardSlug,
+            token(token) + deleteKeyHeader(deleteKey), body.toString()
+        ))
 
     internal suspend fun closeThread(boardSlug: String, threadId: String, token: String, deleteKey: String): AimogeWriteAnswer =
-        send {
-            client.preparePost("$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/close") {
-                common(boardSlug); header("x-aimg-token", token); json(buildJsonObject { put("deleteKey", deleteKey) })
-            }
-        }
+        send(aimogeRequest(
+            HttpMethodName.POST, "$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/close", boardSlug, token(token),
+            buildJsonObject { put("deleteKey", deleteKey) }.toString()
+        ))
 
-    private fun HttpRequestBuilder.common(boardSlug: String) {
-        header("X-Api-Version", AIMOGE_API_VERSION)
-        header(HttpHeaders.Accept, "application/json")
-        header("X-Board-Key", boardSlug)
-    }
+    private fun token(token: String) = listOf("x-aimg-token" to token)
 
-    private fun HttpRequestBuilder.json(body: JsonObject) {
-        contentType(ContentType.Application.Json)
-        setBody(body.toString())
-    }
+    private fun deleteKeyHeader(deleteKey: String) = listOf("x-aimg-delete-key" to aimogeDeleteKeyHeader(deleteKey))
 
-    private suspend fun send(request: suspend () -> io.ktor.client.statement.HttpStatement): AimogeWriteAnswer {
+    private suspend fun send(request: HttpRequestSpec, via: FutachaHttp = http): AimogeWriteAnswer {
         return try {
-            readResponseBody { request().execute { response -> readAnswer(response) } }
+            readResponseBody { via.execute(request) { response -> readAnswer(response) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Ktor's text holds the address (a thread UUID or a signed upload address): only the kind is kept.
-            throw AimogeNoAnswerException(timedOut = isTimeout(e))
+            // The transport's text holds the address (a thread UUID or a signed upload address): only the kind is kept.
+            throw AimogeNoAnswerException(timedOut = isAimogeTimeout(e))
         }
     }
 
-    private suspend fun readAnswer(response: HttpResponse): AimogeWriteAnswer {
+    private suspend fun readAnswer(response: HttpResponseView): AimogeWriteAnswer {
         val text = try {
             readAimogeControlBody(response)
         } catch (e: CancellationException) {
@@ -352,16 +332,23 @@ class AimogeWriteApi(private val client: HttpClient) {
         } catch (_: Exception) {
             null
         }
-        return AimogeWriteAnswer(response.status.value, text, parseRetryAfterSeconds(response.headers[HttpHeaders.RetryAfter]))
+        return AimogeWriteAnswer(response.status, text, parseRetryAfterSeconds(response.headers[HttpHeaders.RetryAfter]))
     }
 }
 
-private fun isTimeout(e: Throwable): Boolean {
+/**
+ * A request that got no answer in time. Ktor reported it as `HttpRequestTimeoutException` (or a socket/connect
+ * timeout); on OkHttp (10-7) the 30 s call timeout and the read timeout are an [java.io.InterruptedIOException]
+ * ("timeout", `SocketTimeoutException`), and the Futaba hop watchdog's is [com.valoser.futacha.shared.network.http.HopTimeoutException].
+ */
+internal fun isAimogeTimeout(e: Throwable): Boolean {
     var t: Throwable? = e
     repeat(4) {
-        val name = t?.let { it::class.simpleName }.orEmpty()
+        val current = t ?: return false
+        if (current is java.io.InterruptedIOException) return true
+        val name = current::class.simpleName.orEmpty()
         if (name.contains("Timeout", ignoreCase = true)) return true
-        t = t?.cause ?: return false
+        t = current.cause ?: return false
     }
     return false
 }
@@ -396,8 +383,16 @@ internal data class AimogeLedgerState(
     val secret: String? = null,
     val entries: List<AimogeLedgerEntry> = emptyList(),
     /** Targets whose next send must be confirmed first (an earlier post may have been taken). */
-    val confirmTargets: List<String> = emptyList()
+    val confirmTargets: List<String> = emptyList(),
+    /**
+     * Until this time every target not in [confirmTargets] must be confirmed too: a target needed a confirmation while
+     * the list was full, and dropping one silently would let its resend post twice (audit 92).
+     */
+    val confirmAllUntilMillis: Long = 0L
 )
+
+/** The most targets [AimogeLedgerState.confirmTargets] names one by one. */
+internal const val AIMOGE_CONFIRM_TARGETS_MAX = 50
 
 private val ledgerJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
@@ -409,6 +404,8 @@ class AimogeRequestLedger(
     private val storage: AimogeSecretStorage?,
     private val nowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
 ) {
+    /** The record as JSON text; replaceable so a test can count how often it is made (audit 48). */
+    internal var encode: (AimogeLedgerState) -> String = { ledgerJson.encodeToString(AimogeLedgerState.serializer(), it) }
     private val mutex = AimogeStoreLock()
     /** Used when the device has no secret store (Desktop, tests): in memory for the process only. */
     private var memory: AimogeLedgerState? = null
@@ -424,9 +421,14 @@ class AimogeRequestLedger(
     }
 
     private fun save(state: AimogeLedgerState) {
+        if (storage == null) { memory = state; return }
+        save(state, encodeChecked(state))
+    }
+
+    /** Saves [state] as [text], which is [encode] of it already made by the caller. */
+    private fun save(state: AimogeLedgerState, text: String) {
         val store = storage ?: run { memory = state; return }
         try {
-            val text = ledgerJson.encodeToString(AimogeLedgerState.serializer(), state)
             check(text.encodeToByteArray().size <= AIMOGE_LEDGER_MAX_BYTES)
             store.write(text)
         } catch (error: Exception) {
@@ -434,9 +436,23 @@ class AimogeRequestLedger(
         }
     }
 
+    private fun encodeChecked(state: AimogeLedgerState): String = try {
+        encode(state)
+    } catch (error: Exception) {
+        throw com.valoser.futacha.shared.network.NetworkException(AIMOGE_LEDGER_UNAVAILABLE_MESSAGE, cause = error)
+    }
+
+    /**
+     * Drops entries older than 24 hours. An entry saved "in the future" (the clock was moved back) is kept and
+     * re-stamped to now, so an unconfirmed requestId survives the clock change and still ages out (audit 41).
+     */
     private fun pruned(state: AimogeLedgerState): AimogeLedgerState {
         val now = nowMillis()
-        return state.copy(entries = state.entries.filter { now - it.savedAtMillis in 0..AIMOGE_LEDGER_LIFETIME_MILLIS })
+        return state.copy(
+            entries = state.entries
+                .map { if (it.savedAtMillis > now) it.copy(savedAtMillis = now) else it }
+                .filter { now - it.savedAtMillis <= AIMOGE_LEDGER_LIFETIME_MILLIS }
+        )
     }
 
     @OptIn(ExperimentalUuidApi::class)
@@ -468,12 +484,15 @@ class AimogeRequestLedger(
             kept = kept - oldestKnown
         }
         var next = state.copy(entries = kept + entry)
-        while (ledgerJson.encodeToString(AimogeLedgerState.serializer(), next).encodeToByteArray().size > AIMOGE_LEDGER_MAX_BYTES) {
+        // The text measured is the text saved (audit 48): it is made once per candidate, not again to save it.
+        var text = encodeChecked(next)
+        while (text.encodeToByteArray().size > AIMOGE_LEDGER_MAX_BYTES) {
             val oldestKnown = kept.filter { !it.unconfirmed }.minByOrNull { it.savedAtMillis } ?: return@withLock false
             kept = kept - oldestKnown
             next = state.copy(entries = kept + entry)
+            text = encodeChecked(next)
         }
-        save(next)
+        save(next, text)
         true
     }
 
@@ -482,12 +501,35 @@ class AimogeRequestLedger(
         save(state.copy(entries = state.entries.filter { it.key != key }))
     }
 
-    internal suspend fun needsConfirm(target: String): Boolean = mutex.withLock { target in load().confirmTargets }
+    /**
+     * Drops [key] and, when [confirmTarget] is set, asks for a confirmation on that target, in one save: losing the
+     * second of two saves left neither the requestId nor the confirmation, so a resend could post twice (audit 87).
+     */
+    internal suspend fun resolve(key: String, confirmTarget: String?) = mutex.withLock {
+        val state = pruned(load())
+        val dropped = state.copy(entries = state.entries.filter { it.key != key })
+        save(if (confirmTarget == null) dropped else withConfirm(dropped, confirmTarget))
+    }
+
+    internal suspend fun needsConfirm(target: String): Boolean = mutex.withLock {
+        val state = load()
+        target in state.confirmTargets || nowMillis() < state.confirmAllUntilMillis
+    }
 
     internal suspend fun setConfirm(target: String, on: Boolean) = mutex.withLock {
         val state = load()
-        val next = if (on) (state.confirmTargets - target + target).takeLast(50) else state.confirmTargets - target
-        if (next != state.confirmTargets) save(state.copy(confirmTargets = next))
+        val next = if (on) withConfirm(state, target) else state.copy(confirmTargets = state.confirmTargets - target)
+        if (next != state) save(next)
+    }
+
+    /**
+     * Asks for a confirmation on [target]. A full list keeps its older targets (none was confirmed yet) and every other
+     * target asks for a confirmation for a day, the lifetime of the requestIds it protects (audit 92).
+     */
+    private fun withConfirm(state: AimogeLedgerState, target: String): AimogeLedgerState = when {
+        target in state.confirmTargets -> state
+        state.confirmTargets.size < AIMOGE_CONFIRM_TARGETS_MAX -> state.copy(confirmTargets = state.confirmTargets + target)
+        else -> state.copy(confirmAllUntilMillis = nowMillis() + AIMOGE_LEDGER_LIFETIME_MILLIS)
     }
 
     private val keyLocks = mutableMapOf<String, Mutex>()
@@ -649,7 +691,7 @@ class AimogeWriteRepository(
             }
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
-                else -> actionFailure(answer)
+                else -> actionFailure(answer, identity.credential)
             }
         }.await()
     }
@@ -672,7 +714,7 @@ class AimogeWriteRepository(
                     threadDeleted = (answer.json?.get("threadDeleted") as? JsonPrimitive)?.booleanOrNull == true
                 )
                 answer.status == 403 -> AimogeActionOutcome.Failed(AIMOGE_DELETE_KEY_MISMATCH_MESSAGE, parseAimogeErrorBody(answer.body).code, 403)
-                else -> actionFailure(answer)
+                else -> actionFailure(answer, identity.credential)
             }
         }.await()
     }
@@ -697,7 +739,7 @@ class AimogeWriteRepository(
                     val state = parseAimogePollState(json?.get("poll"))
                     AimogePollOutcome.Rejected(if (state?.isClosed == true) AIMOGE_POLL_CLOSED_MESSAGE else AIMOGE_POLL_ALREADY_MESSAGE, state)
                 }
-                else -> AimogePollOutcome.Other(actionFailure(answer))
+                else -> AimogePollOutcome.Other(actionFailure(answer, pre.identity.credential))
             }
         }.await()
     }
@@ -725,7 +767,7 @@ class AimogeWriteRepository(
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
                 answer.status == 409 -> AimogeActionOutcome.Failed(AIMOGE_REPORT_DUPLICATE_MESSAGE, parseAimogeErrorBody(answer.body).code, 409)
-                else -> actionFailure(answer)
+                else -> actionFailure(answer, pre.identity.credential)
             }
         }.await()
     }
@@ -745,7 +787,7 @@ class AimogeWriteRepository(
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
                 answer.status == 403 -> AimogeActionOutcome.Failed(AIMOGE_DELETE_KEY_MISMATCH_MESSAGE, parseAimogeErrorBody(answer.body).code, 403)
-                else -> actionFailure(answer)
+                else -> actionFailure(answer, identity.credential)
             }
         }.await()
     }
@@ -828,7 +870,9 @@ class AimogeWriteRepository(
                     when (val up = upload(boardSlug, identity.credential, prepared.first, prepared.second)) {
                         is UploadResult.Done -> {
                             entry = entry.copy(attachmentId = up.attachmentId)
-                            ledger.put(entry)
+                            // Audit 89: an uploaded id the record cannot keep would be uploaded again on a retry.
+                            // Stop here, before more uploads and a post the pre-send record would refuse anyway.
+                            if (!ledger.put(entry)) return@withSendLock AimogeWriteOutcome.Refused(AIMOGE_LEDGER_FULL_MESSAGE)
                         }
                         is UploadResult.Failed -> return@withSendLock up.outcome
                     }
@@ -839,7 +883,7 @@ class AimogeWriteRepository(
                     when (val up = upload(boardSlug, identity.credential, extra.first, extra.second)) {
                         is UploadResult.Done -> {
                             entry = entry.copy(extraAttachmentIds = entry.extraAttachmentIds + up.attachmentId)
-                            ledger.put(entry)
+                            if (!ledger.put(entry)) return@withSendLock AimogeWriteOutcome.Refused(AIMOGE_LEDGER_FULL_MESSAGE)
                         }
                         is UploadResult.Failed -> return@withSendLock up.outcome
                     }
@@ -860,7 +904,7 @@ class AimogeWriteRepository(
         // presign may be tried once more by itself: no post has gone out yet.
         val answer = retryOnce { api.presign(boardSlug, token, meta) }
             ?: return UploadResult.Failed(AimogeWriteOutcome.Failed(AIMOGE_ATTACHMENT_FAILED_MESSAGE, null, null, kept = true))
-        if (answer.status !in 200..299) return UploadResult.Failed(failureKept(answer))
+        if (answer.status !in 200..299) return UploadResult.Failed(failureKept(answer, token))
         val obj = answer.json ?: return UploadResult.Failed(AimogeWriteOutcome.Failed(AIMOGE_ATTACHMENT_FAILED_MESSAGE, null, answer.status, kept = true))
         val id = (obj["attachmentId"] as? JsonPrimitive)?.contentOrNull
             ?: return UploadResult.Failed(AimogeWriteOutcome.Failed(AIMOGE_ATTACHMENT_FAILED_MESSAGE, null, answer.status, kept = true))
@@ -896,7 +940,7 @@ class AimogeWriteRepository(
         // A fresh Altcha for every send, taken after the attachment is up, right before the post.
         val altchaAnswer = retryOnce { api.altcha(boardSlug, identity.credential) }
             ?: return AimogeWriteOutcome.Failed("あいもげに接続できませんでした", null, null, kept = true)
-        if (altchaAnswer.status !in 200..299) return failureKept(altchaAnswer)
+        if (altchaAnswer.status !in 200..299) return failureKept(altchaAnswer, identity.credential)
         val challenge = altchaAnswer.json?.let(::parseAimogeAltcha)
             ?: return AimogeWriteOutcome.Failed(AIMOGE_ALTCHA_CHANGED_MESSAGE, null, altchaAnswer.status, kept = true)
         if (!isAimogeAltchaSolvable(challenge)) return AimogeWriteOutcome.Refused(AIMOGE_ALTCHA_CHANGED_MESSAGE)
@@ -955,16 +999,17 @@ class AimogeWriteRepository(
         val text = aimogeErrorText(code, answer.status, error.message) ?: aimogeStatusLead(answer.status)
         return when {
             code in AIMOGE_DEFINITE_POST_FAILURES || code == IDEMPOTENCY_CONFLICT -> {
-                ledger.remove(entry.key)
                 val mayHaveBeenTaken = entry.unconfirmed || code == IDEMPOTENCY_CONFLICT
-                if (mayHaveBeenTaken) ledger.setConfirm(entry.target, true)
+                ledger.resolve(entry.key, confirmTarget = entry.target.takeIf { mayHaveBeenTaken })
                 AimogeWriteOutcome.Failed(
                     message = if (mayHaveBeenTaken) "$text。$AIMOGE_CHECK_PREVIOUS_SUFFIX" else text,
                     code = code, status = answer.status, kept = false, retryAfterSeconds = answer.retryAfterSeconds
                 )
             }
-            code in TOKEN_ERRORS && answer.status in setOf(401, 422) ->
+            code in TOKEN_ERRORS && answer.status in setOf(401, 422) -> {
+                forgetRejected(identity.credential)
                 AimogeWriteOutcome.Failed(AIMOGE_APPROVAL_NEEDED_MESSAGE, code, answer.status, kept = true, needsApproval = true)
+            }
             // Another 409 (the same requestId still being processed), and a 5xx without one of the 17: not known.
             answer.status == 409 || (answer.status in 500..599) -> {
                 markUnconfirmed(entry, recordSent ?: fields)
@@ -983,9 +1028,19 @@ class AimogeWriteRepository(
         }.onFailure { com.valoser.futacha.shared.util.Logger.w("AimogeWrite", "Could not update the unconfirmed request record") }
     }
 
-    private fun failureKept(answer: AimogeWriteAnswer): AimogeWriteOutcome {
+    /** The server no longer accepts [credential]: it is dropped, so the settings page shows "not approved". */
+    private suspend fun forgetRejected(credential: String) {
+        val removed = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+            auth()?.forgetCredential(credential)
+        }.getOrNull()
+        // Audit 88: it is unusable in this process either way; the store keeps it until a later use removes it.
+        if (removed == false) com.valoser.futacha.shared.util.Logger.w("AimogeWrite", "Could not remove the refused approval from the store")
+    }
+
+    private suspend fun failureKept(answer: AimogeWriteAnswer, credential: String): AimogeWriteOutcome {
         val error = parseAimogeErrorBody(answer.body)
         if (error.code in TOKEN_ERRORS && answer.status in setOf(401, 422)) {
+            forgetRejected(credential)
             return AimogeWriteOutcome.Failed(AIMOGE_APPROVAL_NEEDED_MESSAGE, error.code, answer.status, kept = true, needsApproval = true)
         }
         return AimogeWriteOutcome.Failed(
@@ -994,9 +1049,12 @@ class AimogeWriteRepository(
         )
     }
 
-    private fun actionFailure(answer: AimogeWriteAnswer): AimogeActionOutcome {
+    private suspend fun actionFailure(answer: AimogeWriteAnswer, credential: String): AimogeActionOutcome {
         val error = parseAimogeErrorBody(answer.body)
-        if (error.code in TOKEN_ERRORS && answer.status in setOf(401, 422)) return AimogeActionOutcome.NeedsApproval
+        if (error.code in TOKEN_ERRORS && answer.status in setOf(401, 422)) {
+            forgetRejected(credential)
+            return AimogeActionOutcome.NeedsApproval
+        }
         if (answer.status == 404) return AimogeActionOutcome.Failed(AIMOGE_POST_NOT_FOUND_MESSAGE, error.code, 404)
         return AimogeActionOutcome.Failed(
             aimogeErrorText(error.code, answer.status, error.message) ?: aimogeStatusLead(answer.status), error.code, answer.status

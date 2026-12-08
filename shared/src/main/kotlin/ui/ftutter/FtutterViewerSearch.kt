@@ -30,7 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 
 /** M60：ビューアの検索で「+ 追加」から足せる検索先（原作で確かめたのは二次元画像詳細検索だけ）。 */
 internal enum class FtutterViewerSearchEngine(val id: String, val label: String) {
@@ -39,12 +39,6 @@ internal enum class FtutterViewerSearchEngine(val id: String, val label: String)
 
 /** 追加した検索先の保存の鍵（カンマ区切りのID）。 */
 internal val FTUTTER_VIEWER_SEARCH_ENGINES_KEY: String get() = FtutterKeys.PREFIX + "viewerSearchEngines"
-
-/** 前の形のビューア（従来の動き）。 */
-internal val FTUTTER_LEGACY_VIEWER_KEY: String get() = FtutterKeys.PREFIX + "legacyViewer"
-internal const val FTUTTER_LEGACY_VIEWER_LABEL = "ビューアの下のバーを前の形にする"
-internal const val FTUTTER_LEGACY_VIEWER_NOTE =
-    "保存先の枠・保存・帯・レス（小さなダイアログ）・画像検索（検索先を選ぶ）の並びに戻します（原作は保存先の選択・全幅のレス・google画像検索と「+ 追加」です）"
 
 /** 原作の google画像検索のアドレス（画像のアドレスはエンコードして渡す）。 */
 internal fun ftutterGoogleImageSearchUrl(imageUrl: String): String =

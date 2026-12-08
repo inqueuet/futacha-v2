@@ -7,14 +7,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlin.time.Clock
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -185,7 +182,7 @@ private fun mapReadAloudAnchorIndex(
 /** The first segment index of each post, so remapping stays O(n) on 2,000+ posts. */
 private fun indexReadAloudSegmentsByPostId(segments: List<ReadAloudSegment>): Map<String, Int> {
     val indexByPostId = HashMap<String, Int>(segments.size * 2)
-    segments.forEachIndexed { index, segment -> indexByPostId.getOrPut(segment.postId) { index } }
+    segments.forEachIndexed { index, segment -> val _ = indexByPostId.getOrPut(segment.postId) { index } }
     return indexByPostId
 }
 
@@ -244,7 +241,7 @@ internal fun rememberThreadAutoSaveEffectState(
     threadId: String,
     isShowingOfflineCopy: Boolean,
     autoSaveRepository: SavedThreadRepository?,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: com.valoser.futacha.shared.util.FileSystem?,
     autoSaveJob: Job?,
     lastAutoSaveTimestampMillis: Long
@@ -267,7 +264,7 @@ internal fun isThreadAutoSaveReadyNow(
     page: ThreadPage?,
     threadId: String,
     isShowingOfflineCopy: Boolean,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     lastAutoSaveTimestampMillis: Long,
     nowMillis: Long
@@ -367,6 +364,8 @@ internal fun shouldCompleteThreadInitialScrollRestore(
 /** The layout a provisional restore already scrolled to (see [ThreadInitialScrollRestoreEffect]). */
 internal class ThreadProvisionalScrollRestoreHolder {
     var restoredLayout: ThreadDisplayedPostsLayout? = null
+    /** The page [restoredLayout] was shown for. */
+    var restoredPage: com.valoser.futacha.shared.model.ThreadPage? = null
 }
 
 @Composable
@@ -378,7 +377,9 @@ internal fun ThreadInitialScrollRestoreEffect(
     onRestoreCompleted: () -> Unit,
     onRestoreFailed: (String, Throwable?) -> Unit,
     /** A local copy is on screen while the network load still runs. */
-    isProvisionalContent: Boolean = false
+    isProvisionalContent: Boolean = false,
+    /** The page on screen; tells a network page from the local copy before its layout is reported. */
+    currentPage: com.valoser.futacha.shared.model.ThreadPage? = null
 ) {
     val provisionalRestore = remember(threadId) { ThreadProvisionalScrollRestoreHolder() }
     LaunchedEffect(threadId, restoreState, displayedPostsLayout, isProvisionalContent) {
@@ -392,9 +393,18 @@ internal fun ThreadInitialScrollRestoreEffect(
             return@LaunchedEffect
         }
         if (!isProvisionalContent && provisionalRestore.restoredLayout == displayedPostsLayout) {
+            val restoredPage = provisionalRestore.restoredPage
+            val samePage = currentPage == null || restoredPage == null || currentPage === restoredPage ||
+                currentPage.posts == restoredPage.posts
+            if (!samePage) {
+                // S08-01: the network brought a different page, but its layout is reported a frame later
+                // (ThreadContentLayout's effect). Keep the provisional restore and run again on that layout.
+                return@LaunchedEffect
+            }
             // The load ended without a different page (e.g. only the local copy
             // exists); the position applied to it stands. Do not scroll again.
             provisionalRestore.restoredLayout = null
+            provisionalRestore.restoredPage = null
             onRestoreCompleted()
             return@LaunchedEffect
         }
@@ -430,9 +440,11 @@ internal fun ThreadInitialScrollRestoreEffect(
                 )
             ) {
                 provisionalRestore.restoredLayout = null
+                provisionalRestore.restoredPage = null
                 onRestoreCompleted()
             } else {
                 provisionalRestore.restoredLayout = displayedPostsLayout
+                provisionalRestore.restoredPage = currentPage
             }
         }
     }
@@ -524,14 +536,6 @@ internal fun ThreadReadProgressObservationEffect(
             .map { index -> (index.coerceAtLeast(0) / THREAD_READ_PROGRESS_STEP) * THREAD_READ_PROGRESS_STEP }
             .distinctUntilChanged()
             .collect { startIndex ->
-                AnalyticsTracker.event(
-                    "thread_read_progress",
-                    mapOf(
-                        "thread_context" to analyticsSessionContextId("thread", boardUrl, threadId),
-                        "visible_post_range" to "${startIndex}_${startIndex + THREAD_READ_PROGRESS_STEP - 1}",
-                        "total_post_count_bucket" to analyticsCountBucket(totalPostCount)
-                    )
-                )
             }
     }
 }
@@ -543,7 +547,7 @@ internal fun ThreadAutoSaveLaunchEffect(
     threadId: String,
     currentPageForAutoSave: ThreadPage?,
     isShowingOfflineCopy: Boolean,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     autoSaveEffectState: ThreadAutoSaveEffectState,
     lastAutoSaveTimestampMillis: Long,

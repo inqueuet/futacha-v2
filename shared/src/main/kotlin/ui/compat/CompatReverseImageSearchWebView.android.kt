@@ -33,7 +33,9 @@ internal fun CompatReverseImageSearchWebView(
     modifier: Modifier,
     onStateChanged: (CompatBrowserState) -> Unit,
     onLinkLongPressed: (String) -> Unit,
-    onCookiesChanged: (url: String, cookieHeader: String?) -> Unit
+    onCookiesChanged: (url: String, cookieHeader: String?) -> Unit,
+    /** Paused by the caller as well, e.g. while the app lock covers the screen (audit2 S13-01). */
+    paused: Boolean = false
 ) {
     val currentCallback by rememberUpdatedState(onStateChanged)
     val currentLinkLongPressCallback by rememberUpdatedState(onLinkLongPressed)
@@ -51,6 +53,9 @@ internal fun CompatReverseImageSearchWebView(
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                // SEC-02: no file:// or content:// page (assets stay readable); the default is true for content on every API.
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
                 settings.userAgentString = COMPAT_REVERSE_SEARCH_USER_AGENT
                 val cookieManager = CookieManager.getInstance().apply { setAcceptCookie(true) }
                 cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -132,6 +137,27 @@ internal fun CompatReverseImageSearchWebView(
             null -> Unit
         }
     }
+    // The page (a player's sound included) pauses while the app is in the background or the caller pauses it: the
+    // WebView kept playing behind other apps and under the app lock (audit2 S13-01).
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var resumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> resumed = true
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> resumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val pausedNow = compatWebViewPaused(resumed, paused)
+    LaunchedEffect(webView, pausedNow) {
+        webView?.let { view -> if (pausedNow) view.onPause() else view.onResume() }
+    }
     DisposableEffect(Unit) {
         onDispose {
             webView?.stopLoading()
@@ -141,6 +167,9 @@ internal fun CompatReverseImageSearchWebView(
         }
     }
 }
+
+/** Whether an embedded page is paused: the app is not in the foreground, or its caller pauses it. */
+internal fun compatWebViewPaused(appResumed: Boolean, pausedByCaller: Boolean): Boolean = !appResumed || pausedByCaller
 
 fun compatReverseSearchLongPressedLink(type: Int, extra: String?): String? =
     extra?.trim()?.takeIf {

@@ -22,9 +22,8 @@ import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.compat.CompatibilityApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.content.TextContent
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -104,17 +103,17 @@ class AiModerationScrollInstrumentedTest {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { delay(80) }
                 return Result.success(input.posts.map { PostModerationResult(it.id, it.id == "1060", if (hybridModel) "明確な妨害" else "端末AI: 明確な妨害") })
             }
-        }.also { service = it } else OpenAiService(connection, connection.state.value, HttpClient(MockEngine { request ->
-            assertEquals("/v1/moderations", request.url.encodedPath)
-            val texts = Json.parseToJsonElement((request.body as TextContent).text).jsonObject["input"]!!.jsonArray
+        }.also { service = it } else OpenAiService(connection, connection.state.value, FakeHttp(HttpStack.OkHttp) { request ->
+            assertEquals("/v1/moderations", request.encodedPath)
+            val texts = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray
             val numbers = texts.map { Regex("POST-(\\d+)").find(it.jsonPrimitive.content)!!.groupValues[1].toInt() }
             requests += numbers
-            if (forceRateLimit) return@MockEngine respond("""{"error":{"type":"invalid_request_error","message":"Too Many Requests"}}""",
-                io.ktor.http.HttpStatusCode.TooManyRequests, io.ktor.http.headersOf("Retry-After", "17419"))
+            if (forceRateLimit) return@FakeHttp respond("""{"error":{"type":"invalid_request_error","message":"Too Many Requests"}}""",
+                status = 429, headers = mapOf("Retry-After" to "17419"))
             if (liveScores) {
                 val recorded = Json.parseToJsonElement(instrumentation.context.assets.open("openai-moderation-2026-09-30.json")
                     .bufferedReader().use { it.readText() }).jsonObject["results"]!!.jsonArray
-                return@MockEngine respond(buildJsonObject { put("results", JsonArray(numbers.map { recorded[if (it == 60) 4 else 0] })) }.toString())
+                return@FakeHttp respond(buildJsonObject { put("results", JsonArray(numbers.map { recorded[if (it == 60) 4 else 0] })) }.toString())
             }
             delay(80)
             respond(buildJsonObject {
@@ -128,13 +127,13 @@ class AiModerationScrollInstrumentedTest {
                     }) }
                 }
             }.toString())
-        })).also { service = it }
+        }.http).also { service = it }
         val selectedAi = if (hybridModel) HybridModerationService(ai, OpenAiService(connection, connection.state.value,
-            HttpClient(MockEngine {
+            FakeHttp(HttpStack.OkHttp) {
                 hybridHttpCalls++
                 respond("""{"error":{"type":"invalid_request_error","message":"Too Many Requests"}}""",
-                    io.ktor.http.HttpStatusCode.TooManyRequests, io.ktor.http.headersOf("Retry-After", "17419"))
-            }))).also { service = it } else ai
+                    status = 429, headers = mapOf("Retry-After" to "17419"))
+            }.http)).also { service = it } else ai
         runBlocking {
             settings.setThreadSummaryModeEnabled(false)
             settings.setAiPostFilterEnabled(true)

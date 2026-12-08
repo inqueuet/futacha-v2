@@ -43,7 +43,7 @@ import kotlin.test.assertTrue
 
 /** The low findings of the audits of 2026-11-09 (rounds 4 and 5): L1, L2, L4, L5, L6, L7, N2 and N3. */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-class SharedTabsRemainingAuditTest {
+open class SharedTabsRemainingAuditTest {
     private val futacha = ExperienceProfile.FUTACHA.persistedValue
     // The fixture store runs on the same fixed clock (SingleMode.FIXTURE_NOW_MILLIS).
     private val now get() = SingleMode.FIXTURE_NOW_MILLIS

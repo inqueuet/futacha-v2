@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -79,7 +80,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -101,7 +101,7 @@ import com.valoser.futacha.shared.ui.board.edgeSwipeRefresh
 import com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshBinding
 import com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshMetrics
 import com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshVisualState
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -221,6 +221,21 @@ internal class FtutterCatalogHolder {
     var ngReasons by mutableStateOf<Map<String, String>>(emptyMap())
     val gridState = LazyGridState()
     val staggeredState = LazyStaggeredGridState()
+
+    /**
+     * Scrolls the grid that is shown ([sameHeight]: the even grid, else the staggered one) to [index]; the other only
+     * gets a request. scrollToItem on the grid not shown waits for a first layout that never comes, so 上へ/下へ, TOP/
+     * BOTTOM and the return to the top after a pull from the bottom stopped there (audit2 S14-01).
+     */
+    suspend fun scrollShownTo(sameHeight: Boolean, index: Int) {
+        if (sameHeight) {
+            staggeredState.requestScrollToItem(index)
+            gridState.scrollToItem(index)
+        } else {
+            gridState.requestScrollToItem(index)
+            staggeredState.scrollToItem(index)
+        }
+    }
     /** スクロール位置が属する板（監査L6：板を変えると先頭から。スレッドから戻った時は同じ板なので位置を保つ）。 */
     var scrolledBoardId: String? = null
     /**
@@ -313,9 +328,9 @@ internal fun FtutterCatalogScreen(
     /** 拡張「共通のNGを使う」がONの時の、共有のカタログNGワード（OFFなら空）。 */
     commonCatalogNgWords: List<String> = emptyList(),
     /** 拡張「過去ログ検索」がONの時の通信（OFFなら null で、ボタンを出さない）。 */
-    archiveClient: io.ktor.client.HttpClient? = null,
+    archiveClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     openTabUrls: Set<String> = emptySet(),
-    serverSearchClient: io.ktor.client.HttpClient? = null
+    serverSearchClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null
 ) {
     var serverSearchOpen by remember(board.id) { mutableStateOf(false) }
     val canServerSearch = serverSearchClient != null && com.valoser.futacha.shared.network.serverPostSearchTitle(board.url) != null
@@ -339,7 +354,7 @@ internal fun FtutterCatalogScreen(
     val openCatalogInBrowser = rememberFtutterUrlLauncher()
     var refreshFromBottom by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     // 履歴（最大2万件）から作る表は解析用のスレッドで作り、カタログより長く持つ（再監査M9）。前の板の表は出さない。
     val historyIndex = com.valoser.futacha.shared.ui.rememberOffMain(
         holder.historyIndexMemo, listOf(com.valoser.futacha.shared.ui.SameInstance(history), board), emptyMap(),
@@ -347,7 +362,7 @@ internal fun FtutterCatalogScreen(
     ) { _, _ -> ftutterHistoryIndex(history, board) }
     val key = "${board.id}|${order.name}"
 
-    PlatformBackHandler(enabled = searching) { searching = false; query = "" }
+    BackHandler(enabled = searching) { searching = false; query = "" }
 
     LaunchedEffect(board.id) {
         val previous = holder.scrolledBoardId
@@ -389,8 +404,7 @@ internal fun FtutterCatalogScreen(
             if (refreshFromBottom) {
                 // 原作：下に引っ張った更新の後は先頭へ戻る。
                 holder.forgetScroll()
-                holder.gridState.scrollToItem(0)
-                holder.staggeredState.scrollToItem(0)
+                holder.scrollShownTo(settings.sameHeight, 0)
                 refreshFromBottom = false
             }
         } catch (cancelled: CancellationException) {
@@ -524,11 +538,10 @@ internal fun FtutterCatalogScreen(
     fun handleGesture(action: FtutterGestureAction, fromMenu: Boolean = false) {
         // カタログでは、ツリー・人気・画像抽出は何もしない（原作）。
         when (action) {
-            FtutterGestureAction.TOP -> scope.launch { holder.forgetScroll(); holder.gridState.scrollToItem(0); holder.staggeredState.scrollToItem(0) }
+            FtutterGestureAction.TOP -> scope.launch { holder.forgetScroll(); holder.scrollShownTo(settings.sameHeight, 0) }
             FtutterGestureAction.BOTTOM -> scope.launch {
                 holder.forgetScroll()
-                val last = (visible.size - 1).coerceAtLeast(0)
-                holder.gridState.scrollToItem(last); holder.staggeredState.scrollToItem(last)
+                holder.scrollShownTo(settings.sameHeight, (visible.size - 1).coerceAtLeast(0))
             }
             FtutterGestureAction.REFRESH -> { refreshFromBottom = false; refresh() }
             FtutterGestureAction.SEARCH -> searching = true
@@ -585,7 +598,7 @@ internal fun FtutterCatalogScreen(
             }
             val archiveSearch = archiveQuery
             if (archiveClient != null && archiveSearch != null) {
-                PlatformBackHandler(enabled = true) { archiveQuery = null }
+                BackHandler(enabled = true) { archiveQuery = null }
                 FtutterArchiveSearchSheet(
                     query = archiveSearch, board = board, httpClient = archiveClient,
                     onOpen = { item -> archiveQuery = null; onOpenThread(item) },
@@ -617,11 +630,9 @@ internal fun FtutterCatalogScreen(
                     onToolbarEdit = onEditToolbar,
                     onHiddenAndNg = onOpenHiddenAndNg,
                     onOpenFromUrl = { openUrlDialog = true },
-                    legacy = ftutterLegacyMenus(preferences),
-                    onOpenBrowser = { openCatalogInBrowser(ftutterBoardBaseUrl(board.url) + "futaba.php?mode=cat") },
+                    onOpenBrowser = { openCatalogInBrowser(ftutterCatalogWebUrl(board.url)) },
                     onCopyUrl = {
-                        clipboard.setText(AnnotatedString(ftutterBoardBaseUrl(board.url) + "futaba.php?mode=cat"))
-                        onNotice("URLをコピーしました")
+                        clipboard.setText(ftutterCatalogWebUrl(board.url)) { onNotice("URLをコピーしました") }
                     }
                 )
                 else -> FtutterToolButton(
@@ -635,12 +646,11 @@ internal fun FtutterCatalogScreen(
                             FtutterCatalogTool.PRIVACY -> savePreference(FtutterKeys.IS_PRIVACY, (!settings.privacy).toString())
                             FtutterCatalogTool.UP -> scope.launch {
                                 holder.forgetScroll()
-                                holder.gridState.scrollToItem(0); holder.staggeredState.scrollToItem(0)
+                                holder.scrollShownTo(settings.sameHeight, 0)
                             }
                             FtutterCatalogTool.DOWN -> scope.launch {
                                 holder.forgetScroll()
-                                val last = (visible.size - 1).coerceAtLeast(0)
-                                holder.gridState.scrollToItem(last); holder.staggeredState.scrollToItem(last)
+                                holder.scrollShownTo(settings.sameHeight, (visible.size - 1).coerceAtLeast(0))
                             }
                             FtutterCatalogTool.CREATE -> onCreateThread()
                             FtutterCatalogTool.SEARCH -> searching = true
@@ -685,9 +695,8 @@ internal fun FtutterCatalogScreen(
             boards = boards,
             existing = ngRules,
             onDismiss = { ngDraft = null },
-            legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false),
             onRejected = onNotice,
-            onSave = { rule -> ngDraft = null; onSaveNgRules({ it + rule }, if (preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)) "登録しました" else null) }
+            onSave = { rule -> ngDraft = null; onSaveNgRules({ it + rule }, null) }
         )
     }
     delTarget?.let { item ->
@@ -785,7 +794,7 @@ internal fun FtutterSearchField(
     closeTag: String
 ) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { val _ = runCatching { focus.requestFocus() } }
     Row(
         Modifier.fillMaxWidth().background(background).height(56.dp).padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -864,7 +873,6 @@ private fun FtutterCatalogMenu(
     onOpenFromUrl: () -> Unit,
     onCopyUrl: () -> Unit,
     onGesture: (FtutterGestureAction) -> Unit,
-    legacy: Boolean = false,
     onOpenBrowser: () -> Unit = {},
     onServerSearch: (() -> Unit)? = null,
     serverSearchLabel: String = "ふたばのレス検索"
@@ -882,8 +890,7 @@ private fun FtutterCatalogMenu(
             modifier = Modifier.testTag("ftutter-catalog-menu-gesture-actions"))
     }
     // 原作のカタログのメニュー（H9・M64）：ツールバー編集／プライバシー／非表示・NG／URLから開く／URLをコピー／ブラウザで開く。
-    val original: @Composable (withViewedFirst: Boolean) -> Unit = { withViewedFirst ->
-        if (withViewedFirst) viewedFirst()
+    val original: @Composable () -> Unit = {
         onServerSearch?.let { action -> DropdownMenuItem(text = { Text(serverSearchLabel) }, onClick = { open = false; action() }) }
         DropdownMenuItem(text = { Text("ツールバー編集") }, onClick = { open = false; onToolbarEdit() })
         DropdownMenuItem(
@@ -905,19 +912,11 @@ private fun FtutterCatalogMenu(
         IconButton(onClick = { open = true }, modifier = Modifier.testTag("ftutter-catalog-tool-menu")) {
             Icon(Icons.Rounded.MoreVert, contentDescription = "メニュー", tint = colors.onToolBar)
         }
-        if (legacy) {
-            // 従来の動き：前の並びのまま。
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                original(true)
-                gesture()
-            }
-        } else {
-            FtutterFoldedMenu(
-                expanded = open, onDismiss = { open = false }, tag = "ftutter-catalog-menu", hasExtras = true,
-                original = { original(false) },
-                extras = { viewedFirst(); gesture() }
-            )
-        }
+        FtutterFoldedMenu(
+            expanded = open, onDismiss = { open = false }, tag = "ftutter-catalog-menu", hasExtras = true,
+            original = { original() },
+            extras = { viewedFirst(); gesture() }
+        )
     }
 }
 
@@ -1064,7 +1063,6 @@ private fun FtutterCatalogCell(
     val currentOnThumbMenu by androidx.compose.runtime.rememberUpdatedState(onThumbMenu)
     // H5：画像の下端（セルの中のy）。題名の部分の長押しはメニュー、画像の部分は押している間だけ拡大。
     val imageBottom = remember { floatArrayOf(-1f) }
-    val legacyPress = settings.legacyPress
     Column(
         Modifier
             .background(colors.background)
@@ -1076,12 +1074,12 @@ private fun FtutterCatalogCell(
                 } ?: Modifier
             )
             .background(if (inTab) colors.inTab else colors.background)
-            .pointerInput(item.threadUrl, settings.useZoom, legacyPress) {
+            .pointerInput(item.threadUrl, settings.useZoom) {
                 var zooming = false
                 detectTapGestures(
                     onTap = { currentOnOpen(currentItem) },
                     onLongPress = { at ->
-                        val press = ftutterCatalogPress(at.y, imageBottom[0].takeIf { it >= 0f }, settings.useZoom, legacyPress)
+                        val press = ftutterCatalogPress(at.y, imageBottom[0].takeIf { it >= 0f }, settings.useZoom)
                         if (press == FtutterCatalogPress.ZOOM) { zooming = true; currentOnZoom(currentItem) } else currentOnThumbMenu(currentItem)
                     },
                     onPress = {
@@ -1249,7 +1247,7 @@ internal fun FtutterHiddenAndNgScreen(
     var hiddenOpen by remember { mutableStateOf(true) }
     Column(Modifier.fillMaxSize().testTag("ftutter-hidden-ng")) {
         FtutterTopBar(title = "非表示・NG", onBack = onBack)
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
             item {
                 Row(
                     Modifier.fillMaxWidth().clickable { hiddenOpen = !hiddenOpen }.padding(16.dp),

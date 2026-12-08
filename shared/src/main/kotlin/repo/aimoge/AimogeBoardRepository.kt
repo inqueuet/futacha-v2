@@ -46,7 +46,7 @@ import com.valoser.futacha.shared.network.aimoge.toCatalogItem
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.SiteThreadState
 import com.valoser.futacha.shared.repo.SiteThreadSummary
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -132,21 +132,23 @@ fun aimogeR18Checked(choices: List<AimogeBoardInfo>, checked: Set<String>): List
  * not join up.
  */
 class AimogeBoardRepository private constructor(
-    private val clientSource: Lazy<HttpClient>,
+    private val clientSource: Lazy<FutachaHttp>,
     private val nowMillis: () -> Long,
-    private val closeClient: Boolean,
+    /** Run by [close] (a repository that made its own port lets it go here); nothing for the shared port. */
+    private val onClose: () -> Unit,
     /** True while the site asked to pause (AM-B7); automatic reads then send nothing. */
     private val pausedNow: () -> Boolean,
     /** Called with every error answer of a read (AM-B7: 429 / 5xx start the site pause). */
-    private val onReadError: (Throwable) -> Unit
+    private val onReadError: (Throwable) -> Unit,
+    /** The port for an attachment's upload (no 30 s call timeout on the shared one, audit 2026-12-08 S05-01). */
+    private val uploadClientSource: Lazy<FutachaHttp> = clientSource
 ) : BoardRepository {
     constructor(
-        client: HttpClient,
+        http: FutachaHttp,
         nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
-        closeClient: Boolean = false,
         pausedNow: () -> Boolean = { false },
         onReadError: (Throwable) -> Unit = {}
-    ) : this(lazyOf(client), nowMillis, closeClient, pausedNow, onReadError)
+    ) : this(lazyOf(http), nowMillis, {}, pausedNow, onReadError)
 
     private val api by lazy { AimogeApi(clientSource.value) }
     private val mutex = Mutex()
@@ -533,7 +535,7 @@ class AimogeBoardRepository private constructor(
     /** Tests set this; the app builds the writer from the read client on the first write. */
     internal var writerOverride: AimogeWriteRepository? = null
     private val writer: AimogeWriteRepository by lazy {
-        writerOverride ?: AimogeWriteRepository(AimogeWriteApi(clientSource.value), { AimogeAuthRegistry.auth }, AimogeWriteRegistry.ledger())
+        writerOverride ?: AimogeWriteRepository(AimogeWriteApi(clientSource.value, uploadClientSource.value), { AimogeAuthRegistry.auth }, AimogeWriteRegistry.ledger())
     }
 
     internal var policyOverride: AimogePolicyApi? = null
@@ -721,21 +723,23 @@ class AimogeBoardRepository private constructor(
      */
     override suspend fun replyToThread(
         board: String, threadId: String, name: String, email: String, subject: String, comment: String, password: String,
-        imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean
     ): String? {
         ensureWritable()
         val slug = slugOf(board)
         val uuid = uuidOf(threadId)
-        val attachment = attachmentOf(imageFile, imageFileName, handwriting, textOnly)
-        val extras = extraPictures(board, attachment)
+        val input = attachmentOf(attachment, textOnly)
+        val taken = takenExtraPictures(board, input)
+        val extras = attachmentsOf(taken)
         val request = AimogeReplyRequest(
             boardSlug = slug, threadId = uuid, body = comment, sage = email.trim().equals("sage", ignoreCase = true),
-            attachment = attachment, extraAttachments = extras, knownPostIds = knownPostIds(uuid)
+            attachment = input, extraAttachments = extras, knownPostIds = knownPostIds(uuid)
         )
-        checkPolicy(board, comment, attachment, thread = false, threadId = uuid)
+        checkPolicy(board, comment, input, thread = false, threadId = uuid)
         extras.forEach { checkPolicy(board, comment, it, thread = false, threadId = uuid) }
         val result = write { confirmed -> writer.reply(request, confirmed) }
-        if (extras.isNotEmpty()) AimogePendingExtras.clear()
+        // C-4: only the list this post took; another form's newer pick stays.
+        if (extras.isNotEmpty()) AimogePendingExtras.clearIfStill(taken)
         mutex.withLock { val now = nowMillis(); lastReplyAt[slug] = now; lastReplyAt["$slug/$uuid"] = now }
         return runCatching { readFull(slug, uuid) }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.let {
             mutex.withLock { threads[uuid]?.postUuids?.entries?.firstOrNull { e -> e.value == result.postId }?.key }
@@ -745,21 +749,22 @@ class AimogeBoardRepository private constructor(
     /** A new あいもげ thread needs an attachment (J5); returns the thread's UUID. */
     override suspend fun createThread(
         board: String, name: String, email: String, subject: String, comment: String, password: String,
-        imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean, handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean
     ): String? {
         ensureWritable()
         val slug = slugOf(board)
         val r18 = aimogeMailRequestsR18(email)
         // Refused before anything is sent: a board that takes no R18 thread would refuse it (or the thread would break the board's rules).
         if (r18 && threadLimits(board)?.allowR18ThreadCreation != true) throw NetworkException(AIMOGE_R18_NOT_ALLOWED_MESSAGE)
-        val attachment = attachmentOf(imageFile, imageFileName, handwriting, textOnly)
-        checkPolicy(board, comment, attachment, thread = true, threadId = null)
-        val extras = extraPictures(board, attachment)
+        val input = attachmentOf(attachment, textOnly)
+        checkPolicy(board, comment, input, thread = true, threadId = null)
+        val taken = takenExtraPictures(board, input)
+        val extras = attachmentsOf(taken)
         extras.forEach { checkPolicy(board, comment, it, thread = true, threadId = null) }
         val duration = askDuration(board)
-        val request = AimogeThreadRequest(boardSlug = slug, body = comment, attachment = attachment, extraAttachments = extras, duration = duration, r18 = r18)
+        val request = AimogeThreadRequest(boardSlug = slug, body = comment, attachment = input, extraAttachments = extras, duration = duration, r18 = r18)
         val threadId = write { confirmed -> writer.createThread(request, confirmed) }.threadId
-        if (extras.isNotEmpty()) AimogePendingExtras.clear()
+        if (extras.isNotEmpty()) AimogePendingExtras.clearIfStill(taken)
         mutex.withLock { lastThreadAt[slug] = nowMillis() }
         return threadId
     }
@@ -780,17 +785,22 @@ class AimogeBoardRepository private constructor(
         return choices[index].wire.ifEmpty { null }
     }
 
-    /** The 2nd and 3rd pictures the post screen put beside this call ([AimogeExtraPictures]); none without a first. */
-    private suspend fun extraPictures(board: String, first: AimogeAttachmentInput?): List<AimogeAttachmentInput> {
+    /**
+     * The 2nd and 3rd pictures the post screen put beside this call ([AimogeExtraPictures]); none without a first. The
+     * held list itself, so the post forgets only that list once it went out (C-4).
+     */
+    private suspend fun takenExtraPictures(board: String, first: AimogeAttachmentInput?): List<com.valoser.futacha.shared.util.SanitizedAttachment> {
         if (first == null) return emptyList()
-        val pictures = kotlin.coroutines.coroutineContext[AimogeExtraPictures]?.pictures ?: AimogePendingExtras.of(board)
-        return pictures.filter { it.first.isNotEmpty() }
-            .map { (bytes, name) -> AimogeAttachmentInput(bytes, name, AimogeAttachmentSource.FILE) }
+        return kotlin.coroutines.coroutineContext[AimogeExtraPictures]?.pictures ?: AimogePendingExtras.forPost(board)
     }
 
-    private fun attachmentOf(bytes: ByteArray?, fileName: String?, handwriting: Boolean, textOnly: Boolean): AimogeAttachmentInput? {
-        if (textOnly || bytes == null || bytes.isEmpty()) return null
-        return AimogeAttachmentInput(bytes, fileName ?: "image", if (handwriting) AimogeAttachmentSource.OEKAKI else AimogeAttachmentSource.FILE)
+    private fun attachmentsOf(pictures: List<com.valoser.futacha.shared.util.SanitizedAttachment>): List<AimogeAttachmentInput> =
+        pictures.filter { it.bytes.isNotEmpty() }
+            .map { AimogeAttachmentInput.from(it, AimogeAttachmentSource.FILE) }
+
+    private fun attachmentOf(attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): AimogeAttachmentInput? {
+        if (textOnly || attachment == null || attachment.bytes.isEmpty()) return null
+        return AimogeAttachmentInput.from(attachment, if (attachment.isHandwriting) AimogeAttachmentSource.OEKAKI else AimogeAttachmentSource.FILE)
     }
 
     /** Answers the poll on post [postId] (a UUID from a poll link) and reads the thread again for the votes. */
@@ -858,7 +868,7 @@ class AimogeBoardRepository private constructor(
     override fun close() {
         // A short-lived repository (the board picker) must not take the poll links away from the app's one.
         AimogePollLinks.unregister(pollHandler)
-        if (closeClient && clientSource.isInitialized()) clientSource.value.close()
+        onClose()
     }
     override fun closeAsync(): Job { close(); return CompletableDeferred(Unit) }
     override suspend fun clearOpImageCache(board: String?, threadId: String?) {
@@ -867,13 +877,28 @@ class AimogeBoardRepository private constructor(
     override suspend fun invalidateCookies(board: String) = Unit
 
     companion object {
-        /** A repository that makes its own cookie-less client on the first request and closes it with [close]. */
+        /** A repository on the app's shared あいもげ port, which [close] leaves as it is. */
+        fun sharedClient(
+            client: () -> FutachaHttp = com.valoser.futacha.shared.network.aimoge.AimogeSharedClient::http,
+            nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+            pausedNow: () -> Boolean = { false },
+            onReadError: (Throwable) -> Unit = {},
+            uploadClient: () -> FutachaHttp = com.valoser.futacha.shared.network.aimoge.AimogeSharedClient::uploadHttp
+        ): AimogeBoardRepository = AimogeBoardRepository(
+            lazy(client), nowMillis, {}, pausedNow = pausedNow, onReadError = onReadError, uploadClientSource = lazy(uploadClient)
+        )
+
+        /**
+         * A repository that makes its own cookie-less port on the first request (off the caller's thread) and runs
+         * [onClose] with [close].
+         */
         fun owningClient(
-            makeClient: () -> HttpClient,
+            makeClient: () -> FutachaHttp,
+            onClose: () -> Unit = {},
             nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
             pausedNow: () -> Boolean = { false },
             onReadError: (Throwable) -> Unit = {}
-        ): AimogeBoardRepository = AimogeBoardRepository(lazy(makeClient), nowMillis, closeClient = true, pausedNow = pausedNow, onReadError = onReadError)
+        ): AimogeBoardRepository = AimogeBoardRepository(lazy(makeClient), nowMillis, onClose, pausedNow = pausedNow, onReadError = onReadError)
 
         /** How long a `summary` answer is reused, so the stages of one background run send it once. */
         const val SUMMARY_REUSE_MILLIS = 90_000L

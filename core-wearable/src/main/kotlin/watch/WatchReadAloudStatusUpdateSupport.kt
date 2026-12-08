@@ -41,6 +41,8 @@ fun WatchReadAloudStatus.matches(key: WatchThreadKey): Boolean {
 }
 
 fun WatchReadAloudStatus.isFreshAt(nowMillis: Long): Boolean {
-    return updatedAtMillis > 0 &&
-        isWithinEpochInterval(nowMillis, updatedAtMillis, WATCH_READ_ALOUD_STATUS_MAX_AGE_MILLIS)
+    if (updatedAtMillis <= 0) return false
+    // A phone clock a little ahead of this one (up to the snapshot's allowance) is still fresh.
+    if (nowMillis < updatedAtMillis) return updatedAtMillis - nowMillis <= WATCH_SNAPSHOT_MAX_FUTURE_SKEW_MILLIS
+    return isWithinEpochInterval(nowMillis, updatedAtMillis, WATCH_READ_ALOUD_STATUS_MAX_AGE_MILLIS)
 }

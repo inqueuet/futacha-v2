@@ -2,10 +2,8 @@ package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.board.openAiKeyStatus
-import io.ktor.client.HttpClient
-import io.ktor.client.request.HttpResponseData
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.web.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -64,15 +62,15 @@ class OpenAiKeyPoolTest {
             if (store.state.value.apiKeys.isEmpty()) repeat(keys) { store.saveApiKey(null, "接続${it + 1}", "test-pool-${it + 1}") }
             store.save(AiProvider.DEVICE, AiProvider.OPENAI, DEFAULT_OPENAI_SUMMARY_MODEL)
         }
-        fun service(handler: MockRequestHandleScope.(String) -> HttpResponseData) = OpenAiService(store, store.state.value,
-            HttpClient(MockEngine { handler(it.headers[HttpHeaders.Authorization]!!.removePrefix("Bearer ")) }))
+        fun service(handler: FakeHttpScope.(String) -> com.valoser.futacha.shared.network.http.testing.FakeResponse) = OpenAiService(store, store.state.value,
+            openAiFake { handler(it.header(HttpHeaders.Authorization)!!.removePrefix("Bearer ")) })
     }
     private fun input(id: Int = 1, body: String = "本文$id") = PostModerationInput("thread", listOf(
         Post("$id", author = null, subject = null, timestamp = "", messageHtml = body, imageUrl = null, thumbnailUrl = null)))
     private fun success() = buildJsonObject { putJsonArray("results") { add(buildJsonObject {
         putJsonObject("category_scores") { OPENAI_MODERATION_CATEGORIES.keys.forEach { put(it, 0.01) } }
     }) } }.toString()
-    private fun MockRequestHandleScope.limited(seconds: String = "600") = respond(
+    private fun FakeHttpScope.limited(seconds: String = "600") = respond(
         """{"error":{"type":"invalid_request_error","message":"Too Many Requests"}}""",
         HttpStatusCode.TooManyRequests, headersOf("Retry-After", seconds))
 

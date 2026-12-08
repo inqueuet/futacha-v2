@@ -154,7 +154,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -339,7 +338,6 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.buildImportedHistoryRepository
 import com.valoser.futacha.shared.ui.clearHistory
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
-import com.valoser.futacha.shared.ui.LocalIosReviewCompliance
 import com.valoser.futacha.shared.compat.compatPostActionCandidates
 import com.valoser.futacha.shared.compat.compatReferencePostContextLabels
 import com.valoser.futacha.shared.compat.compatQuickQuoteText
@@ -441,8 +439,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import io.ktor.client.HttpClient
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.ui.util.ThreadDrawerBackGestureHandler
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.VideoThumbnailRequestPriority
@@ -453,10 +450,9 @@ import com.valoser.futacha.shared.ui.board.buildCatalogItemLazyKeys
 import com.valoser.futacha.shared.ui.util.platformSystemGestureExclusion
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.util.isLegacyCompatImeBackBehavior
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
-import io.ktor.http.encodeURLParameter
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -669,11 +665,11 @@ internal fun CompatTabSelector(
     threadContext: Boolean,
     onSelect: (CompatTab) -> Unit,
     onClose: (CompatTab) -> Unit,
+    modifier: Modifier = Modifier,
     onReply: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onReload: () -> Unit = {},
     longTapAction: String = "選択メニュー",
-    modifier: Modifier = Modifier,
     /** プライバシーモードの画像の見え方（カタログ・スレッドの画像と同じ）。1 = そのまま。 */
     privacyAlpha: Float = 1f
 ) {
@@ -686,7 +682,7 @@ internal fun CompatTabSelector(
     var menuTab by remember { mutableStateOf<CompatTab?>(null) }
     var dragState by remember { mutableStateOf<CompatSelectorDragState?>(null) }
     var closingTabKey by remember { mutableStateOf<String?>(null) }
-    var selectorWidthPx by remember { mutableStateOf(0f) }
+    var selectorWidthPx by remember { mutableFloatStateOf(0f) }
     val closeTab by rememberUpdatedState(onClose)
     val palette = LocalCompatibilityPalette.current
     val windowSize = LocalWindowInfo.current.containerSize

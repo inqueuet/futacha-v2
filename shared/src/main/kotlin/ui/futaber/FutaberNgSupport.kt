@@ -54,9 +54,14 @@ internal class FutaberNgPrepared(
     /** Nothing can be hidden: no post needs to be looked at. */
     val isEmpty: Boolean get() = headers.isEmpty() && words.isEmpty() && ruleIndex == null && shared == null
 
-    /** What looking at one post costs, in word comparisons (a rough weight, to tell a small list from a big one). */
+    /**
+     * What looking at one post costs, in word comparisons (a rough weight, to tell a small list from a big one). A
+     * regular expression (shared, or among the thread rules) is never matched on the main thread: Android cannot stop
+     * a running match, and the first use of each one is probed (audit PST-02).
+     */
     internal val costPerPost: Long
         get() = (if (shared != null) FUTABER_NG_SYNC_BUDGET + 1 else 0L) +
+            (if (ruleIndex?.hasRegex == true) FUTABER_NG_SYNC_BUDGET + 1 else 0L) +
             headers.size.toLong() + words.size +
             (if (ruleIndex == null) 0L else FUTABER_NG_RULE_POST_COST + ruleIndex.bodyWords.size +
                 ruleIndex.headerWords.size + ruleIndex.bodyAndHeaderWords.size)
@@ -72,9 +77,10 @@ private fun futaberNgFold(values: List<String>): List<String> =
     }.distinct()
 
 private fun CompatThreadNgRuleIndex.canHideAnything(): Boolean =
-    // The picture-hash rules are matched by the hashing path, never here.
+    // The picture-hash rules are matched by the hashing path, never here. Regular-expression rules always apply, also
+    // when they are the only rules (owner decision 2026-12-06, audit PST-02).
     postNos.isNotEmpty() || posterIds.isNotEmpty() || imageUrls.isNotEmpty() ||
-        bodyWords.isNotEmpty() || headerWords.isNotEmpty() || bodyAndHeaderWords.isNotEmpty()
+        bodyWords.isNotEmpty() || headerWords.isNotEmpty() || bodyAndHeaderWords.isNotEmpty() || hasRegex
 
 internal fun futaberNgPrepare(
     ngWords: List<String>,

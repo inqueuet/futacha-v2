@@ -7,9 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -364,15 +365,20 @@ internal fun rememberFutaberCatalogExtras(
     val scopeKey = board?.let(::futaberNgScopeKey)
     val needsPreference = display.extReplyPriority && scopeKey != null && store != null
     var preference by remember(scopeKey) { mutableStateOf<CompatCatalogPreference?>(null) }
-    LaunchedEffect(scopeKey, needsPreference) {
-        if (!needsPreference || scopeKey == null || store == null || preference != null) return@LaunchedEffect
-        preference = try {
-            store.loadCatalogPreference(scopeKey)
+    // Audit 97: a failed read is not the defaults (a toggle would save default sort/layout over the stored row).
+    // Nothing is saved until a read succeeds; tapping the action reads again.
+    var loadFailed by remember(scopeKey) { mutableStateOf(false) }
+    var loadAttempt by remember(scopeKey) { mutableIntStateOf(0) }
+    LaunchedEffect(scopeKey, needsPreference, loadAttempt) {
+        if (!needsPreference || preference != null) return@LaunchedEffect
+        try {
+            preference = store.loadCatalogPreference(scopeKey)
+            loadFailed = false
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
             Logger.e(B7A_TAG, "Failed to read the catalog preference", error)
-            CompatCatalogPreference(scopeKey)
+            loadFailed = true
         }
     }
     val loaded = preference
@@ -383,9 +389,10 @@ internal fun rememberFutaberCatalogExtras(
         replyPriorityEnabled = loaded?.replyPriorityEnabled ?: true,
         showNonPriority = loaded?.showNonPriority ?: true,
         threshold = display.replyPriorityThreshold,
-        ready = !needsPreference || loaded != null
+        ready = !needsPreference || loaded != null || loadFailed
     )
     val savePreference: (CompatCatalogPreference) -> Unit = { next ->
+        val previous = preference
         preference = next
         if (store != null) scope.launch {
             try {
@@ -396,6 +403,8 @@ internal fun rememberFutaberCatalogExtras(
                 throw cancelled
             } catch (error: Throwable) {
                 Logger.e(B7A_TAG, "Failed to save the catalog preference", error)
+                // Audit 98: the screen goes back to what is stored (unless a newer change was made meanwhile).
+                if (preference === next) preference = previous
                 notify(FUTABER_STORE_FAILURE_NOTICE)
             }
         }
@@ -404,12 +413,16 @@ internal fun rememberFutaberCatalogExtras(
         if (display.extReplyPriority) {
             val current = loaded
             val usable = needsPreference && current != null
+            val retryRead = needsPreference && current == null && loadFailed
             val on = current?.replyPriorityEnabled ?: false
             add(FutaberPostAction(
                 "reply-priority",
                 if (usable && on) "レス数による優先表示をオフにする" else "レス数による優先表示をオンにする",
-                enabled = usable
-            ) { current?.let { savePreference(it.copy(replyPriorityEnabled = !it.replyPriorityEnabled)) } })
+                enabled = usable || retryRead
+            ) {
+                if (current != null) savePreference(current.copy(replyPriorityEnabled = !current.replyPriorityEnabled))
+                else if (retryRead) loadAttempt++
+            })
             val hiding = current?.showNonPriority == false
             add(FutaberPostAction(
                 "reply-priority-hide",
@@ -462,7 +475,7 @@ internal fun FutaberCatalogExtrasHost(
     val scope = rememberCoroutineScope()
     val colors = LocalFutaberColors.current
     val palette = remember(colors) { futaberMediaPalette(colors) }
-    val history by shared.store.history.collectAsState(emptyList())
+    val history by shared.store.history.collectAsStateWithLifecycle(emptyList())
     val close = { extras.cacheSearchState.value = false }
     FutachaAppLockAwareWindow {
         CompositionLocalProvider(LocalCompatibilityPalette provides palette) {

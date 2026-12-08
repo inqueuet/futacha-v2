@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import com.valoser.futacha.shared.media.source.*
@@ -72,7 +73,7 @@ fun PlatformVideoPlayer(
     val source = LocalOriginalMediaSource.current
     key(videoUrl, source, isActive, fallbackVideoUrls) {
         val candidates = remember { videoPlaybackSources(videoUrl, fallbackVideoUrls) }
-        var candidateIndex by remember { mutableStateOf(0) }
+        var candidateIndex by remember { mutableIntStateOf(0) }
         val currentIndex = candidateIndex
         val currentUrl = candidates[currentIndex]
         LaunchedEffect(currentUrl) { onPlaybackSourceChanged(currentUrl) }
@@ -86,7 +87,6 @@ fun PlatformVideoPlayer(
                     if (state == VideoPlayerState.Error) {
                         terminal = true
                         if (currentIndex < candidates.lastIndex) {
-                            logVideoPlaybackDiagnostic("fallback", "from=$currentUrl to=${candidates[currentIndex + 1]} error=$candidateError")
                             candidateIndex++
                             onMediaInfoKnown(VideoMediaInfo())
                             onStateChanged(VideoPlayerState.Buffering)
@@ -157,7 +157,6 @@ private fun VideoPlayerContent(
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             failed = true
-            logVideoPlaybackDiagnostic("source-error", "url=$videoUrl failure=$failure")
             if (alive) {
                 errorCallback(VideoPlaybackError("original_media", "動画データを読み込めませんでした"))
                 stateCallback(VideoPlayerState.Error)

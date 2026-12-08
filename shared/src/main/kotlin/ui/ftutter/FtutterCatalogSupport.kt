@@ -46,8 +46,6 @@ internal data class FtutterCatalogSettings(
     val maxThumbHeight: Double = 1.2,
     val minThumbHeight: Double = 0.8,
     val useZoom: Boolean = true,
-    /** 従来の動き：セルのどこを長押ししても同じ動き（H5）。 */
-    val legacyPress: Boolean = false,
     val numberPosition: FtutterNumberPosition = FtutterNumberPosition.OVERLAY,
     val kitaShorten: Boolean = true,
     val titleLines: Int = 2,
@@ -76,7 +74,6 @@ internal fun parseFtutterCatalogSettings(p: Map<String, String>) = FtutterCatalo
     maxThumbHeight = p.ftutterDouble(FtutterKeys.MAX_THUMB_HEIGHT, 1.2, 1.0..5.0),
     minThumbHeight = p.ftutterDouble(FtutterKeys.MIN_THUMB_HEIGHT, 0.8, 0.0..1.0),
     useZoom = p.ftutterBool(FtutterKeys.USE_ZOOM, true),
-    legacyPress = ftutterLegacyCatalogPress(p),
     numberPosition = FtutterNumberPosition.entries[p.ftutterInt(FtutterKeys.NUMBER_ON_THUMB, 1, 0..4)],
     kitaShorten = p.ftutterBool(FtutterKeys.KITA_SHORTEN, true),
     titleLines = p.ftutterInt(FtutterKeys.MAX_TITLE_LINES, 2, 0..10),
@@ -174,6 +171,42 @@ internal fun ftutterBoardForUrl(boards: List<BoardSummary>, url: String): BoardS
     val wanted = key(url.trim())
     return boards.firstOrNull { key(it.url) == wanted }
 }
+
+/**
+ * NAV-02：ブラウザで開く・コピーするカタログのURL。ふたばは原作どおり `…/futaba.php?mode=cat`、
+ * あいもげは板のページ（`https://nijiurachan.net/b/{slug}/`。`futaba.php` はあいもげに無い）。
+ */
+internal fun ftutterCatalogWebUrl(boardUrl: String): String =
+    com.valoser.futacha.shared.compat.canonicalizeSiteBoardUrl(boardUrl)
+        ?.takeIf { it.site == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }?.canonicalUrl
+        ?: (ftutterBoardBaseUrl(boardUrl) + "futaba.php?mode=cat")
+
+/** NAV-02：「URLから開く」・本文のリンクのURLが板（カタログ）だけを指すか。あいもげのスレ（`/thread/{uuid}`）はスレ。 */
+internal fun ftutterUrlOpensCatalog(url: String): Boolean =
+    !url.contains("/res/") && ftutterThreadIdFromUrl(url) == null
+
+/** 外から来たスレURL（ディープリンク・通知・ウォッチ）の行き先。 */
+internal sealed interface FtutterThreadLink {
+    data object Unparsed : FtutterThreadLink
+    data object UnknownBoard : FtutterThreadLink
+    data class Open(val board: BoardSummary, val threadId: String) : FtutterThreadLink
+}
+
+/**
+ * NAV-02：外から来たスレURLを、ふたちゃ・としあき(仮)と同じサイト対応の解釈（ふたばはそのまま、あいもげは
+ * `/b/{slug}/thread/{uuid}`）で読み、登録した板から探す。
+ */
+internal fun ftutterResolveThreadLink(raw: String, boards: List<BoardSummary>): FtutterThreadLink {
+    val parsed = com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(raw) ?: return FtutterThreadLink.Unparsed
+    val target = boards.firstOrNull { com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(it.url) == parsed.canonicalBoardUrl }
+        ?: return FtutterThreadLink.UnknownBoard
+    return FtutterThreadLink.Open(target, parsed.threadNo)
+}
+
+/** NAV-02：開いているタブ（[opening]）の共有タブの鍵。あいもげのスレも、共有のタブの間引きから守る。 */
+internal fun ftutterHeldTabKey(opening: String): String? =
+    com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(opening)
+        ?.let { com.valoser.futacha.shared.compat.compatTabKey(it.canonicalUrl) }
 
 /**
  * 画面に出すスレ。原作の順（検索→非表示→NG題名→NG正規表現→ピックアップ→上限）のうち、この段階では検索・非表示・上限。

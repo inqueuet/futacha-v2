@@ -115,6 +115,30 @@ interface FileSystem {
         }
 
     /**
+     * Streams a file of a save location (audit 25: archiving a saved thread no longer holds each media file whole).
+     * Platforms override this; the default reads the file at once, which is what small in-memory test file systems do.
+     */
+    suspend fun <T> readByteStream(
+        base: SaveLocation,
+        relativePath: String,
+        block: suspend (FileReadSource) -> T
+    ): Result<T> = runSuspendCatchingPreservingCancellation {
+        val payload = readBytes(base, relativePath).getOrThrow()
+        var position = 0
+        block(object : FileReadSource {
+            override suspend fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                require(offset >= 0 && length >= 0 && offset <= bytes.size - length)
+                if (length == 0) return 0
+                if (position == payload.size) return -1
+                val count = minOf(length, payload.size - position)
+                payload.copyInto(bytes, offset, position, position + count)
+                position += count
+                return count
+            }
+        })
+    }
+
+    /**
      * ファイルから文字列を読み込み
      * @param path ファイルパス
      */
@@ -142,6 +166,12 @@ interface FileSystem {
      * - ループ内での連続呼び出しは避けてください
      */
     suspend fun exists(path: String): Boolean
+
+    /**
+     * 12-S2: when the file at [path] last changed (epoch millis), or null when there is no such file or the time is not
+     * known. Only spares reads (the auto-save folders' identities, design part 2 4-5); null makes the caller read.
+     */
+    suspend fun lastModifiedMillis(path: String): Long? = null
 
     /**
      * ファイルサイズを取得

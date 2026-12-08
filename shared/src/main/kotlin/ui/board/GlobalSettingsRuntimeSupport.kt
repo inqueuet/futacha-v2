@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.ui.image.clearFutachaImageCaches
 
 import coil3.compose.LocalPlatformContext
@@ -24,7 +25,6 @@ import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.FileSystem
-import com.valoser.futacha.shared.util.isAndroid
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -71,7 +71,6 @@ internal fun rememberGlobalSettingsMutableStateBundle(
 internal data class GlobalSettingsRuntimeBundle(
     val snackbarHostState: SnackbarHostState,
     val coroutineScope: CoroutineScope,
-    val isAndroidPlatform: Boolean,
     val availableSaveDirectorySelections: List<com.valoser.futacha.shared.util.SaveDirectorySelection>
 )
 
@@ -86,14 +85,12 @@ internal data class GlobalSettingsScreenRuntime(
 internal fun rememberGlobalSettingsRuntimeBundle(): GlobalSettingsRuntimeBundle {
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val isAndroidPlatform = remember { isAndroid() }
     val availableSaveDirectorySelections = remember {
         com.valoser.futacha.shared.util.SaveDirectorySelection.entries.toList()
     }
     return GlobalSettingsRuntimeBundle(
         snackbarHostState = snackbarHostState,
         coroutineScope = coroutineScope,
-        isAndroidPlatform = isAndroidPlatform,
         availableSaveDirectorySelections = availableSaveDirectorySelections
     )
 }
@@ -105,7 +102,7 @@ internal fun rememberGlobalSettingsAutoSavedRepository(
 ): SavedThreadRepository? {
     return remember(fileSystem, autoSavedThreadRepository) {
         autoSavedThreadRepository ?: fileSystem?.let {
-            SavedThreadRepository(it, baseDirectory = AUTO_SAVE_DIRECTORY)
+            StoreFactory.savedThreadRepository(it, baseDirectory = AUTO_SAVE_DIRECTORY)
         }
     }
 }
@@ -182,7 +179,6 @@ internal fun rememberGlobalSettingsScreenRuntime(
         manualSaveLocation = preferencesState.manualSaveLocation,
         resolvedManualSaveDirectory = preferencesState.resolvedManualSaveDirectory,
         saveDirectorySelection = effectiveSaveDirectorySelection,
-        isAndroidPlatform = runtimeBundle.isAndroidPlatform,
         hasCookieManager = onOpenCookieManager != null,
         preferredFileManagerLabel = preferencesState.preferredFileManagerLabel,
         hasPickerLauncher = preferencesCallbacks.onOpenSaveDirectoryPicker != null,
@@ -240,7 +236,6 @@ internal fun rememberGlobalSettingsScreenRuntime(
             cacheCallbacks = callbackBundle.cacheCallbacks,
             linkCallbacks = callbackBundle.linkCallbacks,
             snackbarHostState = snackbarHostState,
-            isAndroidPlatform = runtimeBundle.isAndroidPlatform,
             onBack = onBack
         )
     )

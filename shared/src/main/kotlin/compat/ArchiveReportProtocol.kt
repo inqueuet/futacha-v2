@@ -91,8 +91,11 @@ data class ArchiveReportPayload(
 
 data class ArchiveReportEnqueueResult(
     val inserted: Boolean,
+    /** Rows waiting to be sent, due or not: the host is told whenever some wait. */
     val sendableCount: Int,
-    val droppedForCapacity: Boolean = false
+    val droppedForCapacity: Boolean = false,
+    /** Rows a run started now could send (audit 56): what the urgent send at 20 counts. */
+    val dueCount: Int = 0
 )
 
 data class ArchiveReportOutboxBatch(

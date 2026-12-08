@@ -1,6 +1,5 @@
 package com.valoser.futacha.shared.audio
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,14 +10,15 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaMetadata
-import android.media.session.MediaSession
-import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.annotation.VisibleForTesting
+import androidx.core.app.NotificationCompat
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaStyleNotificationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
@@ -31,11 +31,14 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** Holds OS playback protection for a user-started speech session, including gaps between replies. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AndroidSpeechPlaybackService : Service() {
     private var latestStartId = 0
     private var stopping = false
     private val destroyed = CompletableDeferred<Unit>()
+    /** 9-4: a media3 session over [ReadAloudPlayer]; what the notification, Bluetooth and the watch see. */
     private var mediaSession: MediaSession? = null
+    private var player: ReadAloudPlayer? = null
     private var focus: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var pausedForFocusLoss = false
@@ -47,12 +50,26 @@ class AndroidSpeechPlaybackService : Service() {
      * so the reading does not come back through the speaker once the video lets it go.
      */
     private var noisyReceiver: android.content.BroadcastReceiver? = null
+    /**
+     * Phase 9 follow-up: every lease is closed but a reader is still registered (ふたちゃ and 互換 close theirs when
+     * paused). The session and notification stay, so the reading can be resumed from the notification, the lock
+     * screen, Bluetooth or the watch; the wake lock, the audio focus and the noisy receiver are let go. The service
+     * stays in the foreground (as media3's own service does for its default 10 minutes), so a resume that starts a
+     * new lease never has to start a foreground service from the background. Ends after [PAUSED_HOLD_MILLIS], on
+     * stop or a swipe of the notification, or when the reader goes away.
+     */
+    private var holdingPaused = false
+    /** startForeground has run and the service has not begun to stop. */
+    private var inForeground = false
+    private val endPausedHold = Runnable { if (holdingPaused) finishPlayback() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         latestStartId = startId
         if (intent?.action == ACTION_STOP) {
+            // While held paused there is no lease to stop: the paused reader is told directly.
+            if (holdingPaused && sessions.isEmpty()) ReadAloudMediaControl.dispatch(ReadAloudMediaControl.Command.Stop)
             stopSessions()
             finishPlayback()
             return START_NOT_STICKY
@@ -61,93 +78,199 @@ class AndroidSpeechPlaybackService : Service() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "読み上げ", NotificationManager.IMPORTANCE_LOW))
+            val launch = packageManager.getLaunchIntentForPackage(packageName)?.let {
+                PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
             if (mediaSession == null) {
-                mediaSession = MediaSession(this, "FutachaReadAloud").apply {
-                    setCallback(object : MediaSession.Callback() {
-                        override fun onStop() { stopSessions(); finishPlayback() }
-                        override fun onPause() { stopSessions(); finishPlayback() }
+                val readAloudPlayer = ReadAloudPlayer(Looper.getMainLooper()) { stopSessions(); finishPlayback() }
+                player = readAloudPlayer
+                mediaSession = MediaSession.Builder(this, readAloudPlayer)
+                    .setId(SESSION_ID)
+                    .apply { launch?.let(::setSessionActivity) }
+                    .setCallback(object : MediaSession.Callback {
+                        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo) =
+                            if (acceptsController(session, controller, packageName)) super.onConnect(session, controller)
+                            else MediaSession.ConnectionResult.reject()
                     })
-                    setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, "読み上げ").build())
-                    setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_STOP or PlaybackState.ACTION_PAUSE)
-                        .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f).build())
-                    isActive = true
-                }
+                    .build()
+                readAloudPlayer.setActive(true)
             }
-            val stop = PendingIntent.getService(this, 0, Intent(this, AndroidSpeechPlaybackService::class.java).setAction(ACTION_STOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val notification = Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle("ふたちゃ 読み上げ")
-                .setContentText("画面を消しても読み上げを続けます")
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .addAction(Notification.Action.Builder(null, "停止", stop).build())
-                .setStyle(Notification.MediaStyle().setMediaSession(mediaSession!!.sessionToken).setShowActionsInCompactView(0))
-            packageManager.getLaunchIntentForPackage(packageName)?.let {
-                notification.setContentIntent(PendingIntent.getActivity(this, 0, it,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-            }
+            if (sessions.isNotEmpty()) leavePausedHold()
+            val notification = buildNotification(paused = holdingPaused)
             // Fulfil every startForegroundService promise, even if its owner stopped during startup.
-            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            else startForeground(NOTIFICATION_ID, notification.build())
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            else startForeground(NOTIFICATION_ID, notification)
+            inForeground = true
             if (sessions.isEmpty()) {
-                finishPlayback()
+                onNoLease()
                 return START_NOT_STICKY
             }
-            // A reading started while this app's video is heard takes the focus as any reading does; the video pauses
-            // for it, and the readings paused for the video resume when it lets go of its hold.
-            if (focus == null && !requestSpeechFocus()) {
-                throw IOException("他の音声を再生中のため読み上げを開始できません")
-            }
-            if (noisyReceiver == null) {
-                val receiver = object : android.content.BroadcastReceiver() {
-                    override fun onReceive(context: Context, intent: Intent) {
-                        if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) onAudioBecomingNoisy()
-                    }
-                }
-                val filter = android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-                // A protected broadcast: only the system sends it.
-                if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-                else registerReceiver(receiver, filter)
-                noisyReceiver = receiver
-            }
-            if (wakeLock == null) {
-                wakeLock = getSystemService(PowerManager::class.java)
-                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "futacha:read-aloud").apply {
-                        setReferenceCounted(false)
-                        acquire()
-                    }
-            }
-            sessions.values.forEach { it.ready.complete(Unit) }
+            startLeases()
         } catch (failure: Exception) {
-            val pending = sessions.values.toList()
-            sessions.clear()
-            pending.forEach {
-                if (!it.ready.completeExceptionally(failure)) it.onStop()
-            }
-            finishPlayback()
+            failLeases(failure)
         }
         return START_NOT_STICKY
+    }
+
+    /** Takes the focus, the noisy receiver and the wake lock for the current leases and lets their readers start. */
+    private fun startLeases() {
+        // A reading started while this app's video is heard takes the focus as any reading does; the video pauses
+        // for it, and the readings paused for the video resume when it lets go of its hold.
+        if (focus == null && !requestSpeechFocus()) {
+            throw IOException("他の音声を再生中のため読み上げを開始できません")
+        }
+        if (noisyReceiver == null) {
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) onAudioBecomingNoisy()
+                }
+            }
+            val filter = android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            // A protected broadcast: only the system sends it.
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            else registerReceiver(receiver, filter)
+            noisyReceiver = receiver
+        }
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "futacha:read-aloud").apply {
+                    setReferenceCounted(false)
+                }
+        }
+        renewWakeLockNow()
+        sessions.values.forEach { it.ready.complete(Unit) }
+    }
+
+    private fun failLeases(failure: Exception) {
+        val pending = sessions.values.toList()
+        sessions.clear()
+        pending.forEach {
+            if (!it.ready.completeExceptionally(failure)) it.onStop()
+        }
+        finishPlayback()
+    }
+
+    /**
+     * Phase 9 audit 4: a lease taken while this service is already in the foreground (a resume from the paused hold,
+     * often from the watch or the notification with the app in the background) starts here, without
+     * startForegroundService, which Android 12+ refuses from the background.
+     */
+    private fun resumeInForeground() {
+        try {
+            leavePausedHold()
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(paused = false))
+            startLeases()
+        } catch (failure: Exception) {
+            failLeases(failure)
+        }
     }
 
     /**
      * Only a permanent loss (another player took the focus for good) ends the
      * reading. A short interruption (a call, a navigation prompt) pauses it and
      * resumes on GAIN; if the focus does not come back in time the reading stops
-     * like before. A "can duck" loss is left to the system, which lowers our
-     * volume itself, so the speech is not cut for a brief notification sound.
+     * like before. A "can duck" loss (a navigation prompt, a notification sound)
+     * pauses it the same way: the system does not lower speech for us (it only
+     * tells a CONTENT_TYPE_SPEECH player, and the TTS engine plays in its own
+     * process), so it would talk over the prompt (audit 2026-12-08 S16-01).
      */
+    /**
+     * 9-4: the CPU is kept awake for [WAKE_LOCK_TIMEOUT_MILLIS] from the last sign of reading (a start, each utterance,
+     * each move the reader publishes), not without end: a reading that hangs no longer holds the device awake.
+     * Not reference counted, so acquiring again only moves the time limit.
+     */
+    private fun buildNotification(paused: Boolean): android.app.Notification {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        val stop = PendingIntent.getService(this, 0, Intent(this, AndroidSpeechPlaybackService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(com.valoser.futacha.shared.R.drawable.ic_read_aloud_notification)
+            .setContentTitle("ふたちゃ 読み上げ")
+            .setContentText(readAloudNotificationText(paused))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(0, "停止", stop)
+            // A swipe (allowed on API 34+ even for a foreground notification) ends the reading as 停止 does.
+            .setDeleteIntent(stop)
+            .setStyle(MediaStyleNotificationHelper.MediaStyle(mediaSession!!).setShowActionsInCompactView(0))
+        launch?.let(notification::setContentIntent)
+        return notification.build()
+    }
+
+    /**
+     * The last lease is gone. A reader that says it is paused keeps the session (the paused hold); with no reader,
+     * finish. A reader still saying it plays is stopping or moving on (a stop, a skip, the next reply): the
+     * notification is left as it is for [NO_LEASE_GRACE_MILLIS], so a stop does not flash 一時停止中 and a move that
+     * takes a new lease goes on; a pause published a moment after its lease closed still enters the hold.
+     */
+    private fun onNoLease() {
+        if (stopping) return
+        val reader = ReadAloudMediaControl.current()?.takeUnless { it.idle }
+        if (reader == null || mediaSession == null) {
+            finishPlayback()
+            return
+        }
+        if (!holdingPaused && reader.isPlaying) {
+            mainHandler.removeCallbacks(endWithoutPause)
+            mainHandler.postDelayed(endWithoutPause, NO_LEASE_GRACE_MILLIS)
+            return
+        }
+        enterPausedHold()
+    }
+
+    private val endWithoutPause = Runnable { if (sessions.isEmpty() && !holdingPaused) finishPlayback() }
+
+    private fun enterPausedHold() {
+        mainHandler.removeCallbacks(endWithoutPause)
+        if (!holdingPaused) {
+            holdingPaused = true
+            clearFocusPause()
+            pausedForAppVideo = false
+            noisyReceiver?.let { val _ = runCatching { unregisterReceiver(it) } }
+            noisyReceiver = null
+            wakeLock?.let { if (it.isHeld) it.release() }
+            focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+            focus = null
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(paused = true))
+        }
+        mainHandler.removeCallbacks(endPausedHold)
+        mainHandler.postDelayed(endPausedHold, PAUSED_HOLD_MILLIS)
+    }
+
+    private fun leavePausedHold() {
+        holdingPaused = false
+        mainHandler.removeCallbacks(endWithoutPause)
+        mainHandler.removeCallbacks(endPausedHold)
+    }
+
+    /** The reader went away (finished, stopped, left the screen) while held: nothing is left to resume. */
+    private fun onReaderChanged() {
+        if (stopping || sessions.isNotEmpty()) return
+        // A screen that only has a thread open (idle) has nothing to resume.
+        val reader = ReadAloudMediaControl.current()?.takeUnless { it.idle }
+        if (holdingPaused && reader == null) finishPlayback()
+        else if (!holdingPaused && inForeground && reader != null && !reader.isPlaying) enterPausedHold()
+        else if (!holdingPaused && inForeground && reader == null) finishPlayback()
+    }
+
+    private fun renewWakeLockNow() {
+        if (stopping || holdingPaused) return
+        wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MILLIS)
+    }
+
     private fun onAudioFocusChange(change: Int) {
         // Abandoning focus can leave a callback already queued on main after this service stopped.
         if (instance !== this || stopping) return
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
+        when (speechFocusChangeAction(change)) {
+            SpeechFocusAction.STOP -> {
                 clearFocusPause()
                 stopSessions()
                 finishPlayback()
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+            SpeechFocusAction.PAUSE -> {
                 val pausable = sessions.values.toList()
                 if (pausable.isEmpty() || pausable.any { it.onFocusPause == null || it.onFocusResume == null }) {
                     clearFocusPause()
@@ -162,20 +285,19 @@ class AndroidSpeechPlaybackService : Service() {
                 mainHandler.removeCallbacks(giveUpAfterFocusLoss)
                 mainHandler.postDelayed(giveUpAfterFocusLoss, FOCUS_LOSS_GIVE_UP_MILLIS)
             }
-            AudioManager.AUDIOFOCUS_GAIN -> {
+            SpeechFocusAction.RESUME -> {
                 mainHandler.removeCallbacks(giveUpAfterFocusLoss)
                 if (pausedForFocusLoss) {
                     pausedForFocusLoss = false
                     sessions.values.toList().forEach { it.onFocusResume?.invoke() }
                 }
             }
+            SpeechFocusAction.IGNORE -> Unit
         }
     }
 
     private fun requestSpeechFocus(): Boolean {
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(speechAudioAttributes())
-            .setOnAudioFocusChangeListener { change -> onAudioFocusChange(change) }.build()
+        val request = buildSpeechFocusRequest { change -> onAudioFocusChange(change) }
         if (getSystemService(AudioManager::class.java).requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             return false
         }
@@ -240,28 +362,60 @@ class AndroidSpeechPlaybackService : Service() {
 
     private fun finishPlayback() {
         if (stopping || !stopSelfResult(latestStartId)) return
+        leavePausedHold()
         stopping = true
+        inForeground = false
         releaseResources()
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     private fun releaseResources() {
+        mainHandler.removeCallbacks(endPausedHold)
+        mainHandler.removeCallbacks(endWithoutPause)
         clearFocusPause()
         pausedForAppVideo = false
-        noisyReceiver?.let { runCatching { unregisterReceiver(it) } }
+        noisyReceiver?.let { val _ = runCatching { unregisterReceiver(it) } }
         noisyReceiver = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
         focus = null
+        player?.setActive(false)
         mediaSession?.release()
         mediaSession = null
+        player?.release()
+        player = null
     }
 
     companion object {
         internal const val ACTION_STOP = "com.valoser.futacha.STOP_READ_ALOUD"
         private const val CHANNEL = "read_aloud"
         private const val NOTIFICATION_ID = 4204
+        private const val SESSION_ID = "FutachaReadAloud"
+
+        /**
+         * 9-4: who may connect to the read-aloud session. This app itself; controllers the system trusts (System UI,
+         * Bluetooth, the Wear OS companion and other notification listeners, which hold MEDIA_CONTENT_CONTROL or are
+         * enabled listeners); Android Auto. An identified untrusted app is refused. Before API 28 the platform
+         * cannot name a legacy controller (it arrives as LEGACY_CONTROLLER_PACKAGE_NAME), and the platform session
+         * is the only way Bluetooth and the lock screen reach the reading there, so that one is let through, as the
+         * framework session before 9-4 let everyone through. The session is not exported as a service.
+         */
+        @VisibleForTesting
+        internal fun acceptsController(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            ownPackage: String,
+            sdk: Int = Build.VERSION.SDK_INT
+        ): Boolean =
+            controller.packageName == ownPackage ||
+                controller.isTrusted ||
+                session.isMediaNotificationController(controller) ||
+                session.isAutoCompanionController(controller) ||
+                session.isAutomotiveController(controller) ||
+                (sdk < 28 && controller.packageName == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME)
+        /** Twice the longest per-utterance speak timeout, so one long post never outlasts it. */
+        internal const val WAKE_LOCK_TIMEOUT_MILLIS = TEXT_SPEAKER_MAX_TIMEOUT_MS * 2
         /** Shorter than the shortest per-utterance speak timeout, so giving up is a stop, not an error. */
         private const val FOCUS_LOSS_GIVE_UP_MILLIS = 25_000L
         private data class Session(
@@ -296,7 +450,18 @@ class AndroidSpeechPlaybackService : Service() {
                         instance?.takeIf { it.stopping }?.destroyed?.await()
                         ensureActive()
                         sessions[id] = session
-                        context.startForegroundService(Intent(context, AndroidSpeechPlaybackService::class.java))
+                        val running = instance?.takeIf { !it.stopping && it.inForeground }
+                        if (running != null) {
+                            running.resumeInForeground()
+                        } else {
+                            try {
+                                context.startForegroundService(Intent(context, AndroidSpeechPlaybackService::class.java))
+                            } catch (refused: IllegalStateException) {
+                                // ForegroundServiceStartNotAllowedException (API 31+): started from the background.
+                                // The reader fails as any reading that cannot start does, instead of crashing.
+                                throw IOException("バックグラウンドからは読み上げを開始できません", refused)
+                            }
+                        }
                     }
                     session.ready.await()
                 }
@@ -314,6 +479,30 @@ class AndroidSpeechPlaybackService : Service() {
 
         /** Main thread only, like the service's own callbacks. */
         private var appVideoHolds = 0
+
+        /** Called by the speakers before each utterance, and on each reader move: keeps the CPU awake a while longer. */
+        internal fun keepAwake() {
+            val renew = Runnable { instance?.renewWakeLockNow() }
+            if (Looper.myLooper() == Looper.getMainLooper()) renew.run() else mainHandler.post(renew)
+        }
+
+        /** How long a paused reading keeps its notification and media session (the default of media3's own service). */
+        internal const val PAUSED_HOLD_MILLIS = 10 * 60_000L
+
+        /** How long the last lease's close waits for a reader still saying it plays to pause, move on or go away. */
+        internal const val NO_LEASE_GRACE_MILLIS = 2_000L
+
+        init {
+            ReadAloudMediaControl.addListener {
+                keepAwake()
+                val changed = Runnable { instance?.onReaderChanged() }
+                if (Looper.myLooper() == Looper.getMainLooper()) changed.run() else mainHandler.post(changed)
+            }
+        }
+
+        /** Whether the running service listens for headphones being unplugged (for tests; main thread). */
+        @VisibleForTesting
+        internal fun listensForNoisyForTest(): Boolean = instance?.noisyReceiver != null
 
         /** What the headphones-unplugged broadcast does (L161); the broadcast is the system's own, so tests call this. */
         internal fun onAudioBecomingNoisy() {
@@ -347,7 +536,7 @@ class AndroidSpeechPlaybackService : Service() {
                 // All registration, removal, snapshots and callbacks are on main. A concurrent removal could race
                 // Kotlin's size==1 toList fast path and throw NoSuchElementException while processing focus loss.
                 sessions.remove(id)
-                if (sessions.isEmpty()) instance?.finishPlayback()
+                if (sessions.isEmpty()) instance?.onNoLease()
             }
             if (Looper.myLooper() == Looper.getMainLooper()) close.run() else mainHandler.post(close)
         }
@@ -362,6 +551,27 @@ class AndroidSpeechPlaybackService : Service() {
         }
     }
 }
+
+/** The read-aloud notification's line: while reading, or while paused with the session kept for a resume. */
+internal fun readAloudNotificationText(paused: Boolean): String =
+    if (paused) "一時停止中（通知から再開できます）" else "画面を消しても読み上げを続けます"
+
+internal enum class SpeechFocusAction { STOP, PAUSE, RESUME, IGNORE }
+
+/** What the reading does on a focus change: a "can duck" loss pauses like a short loss (S16-01). */
+internal fun speechFocusChangeAction(change: Int): SpeechFocusAction = when (change) {
+    AudioManager.AUDIOFOCUS_LOSS -> SpeechFocusAction.STOP
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> SpeechFocusAction.PAUSE
+    AudioManager.AUDIOFOCUS_GAIN -> SpeechFocusAction.RESUME
+    else -> SpeechFocusAction.IGNORE
+}
+
+/** The reading's focus request; it pauses rather than being ducked, so the system sends "can duck" to us (S16-01). */
+internal fun buildSpeechFocusRequest(listener: (Int) -> Unit): AudioFocusRequest =
+    AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(speechAudioAttributes())
+        .setWillPauseWhenDucked(true)
+        .setOnAudioFocusChangeListener { change -> listener(change) }.build()
 
 internal fun speechAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()

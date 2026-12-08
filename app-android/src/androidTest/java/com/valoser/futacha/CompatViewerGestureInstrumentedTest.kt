@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
@@ -33,13 +35,6 @@ import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.size.Size
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteReadChannel
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.compat.CompatBoard
 import com.valoser.futacha.shared.compat.CompatPostSnapshot
@@ -76,7 +71,7 @@ class CompatViewerGestureInstrumentedTest {
     private val databaseName = "compat_viewer_gesture_${System.currentTimeMillis()}.db"
     private lateinit var store: AndroidCompatibilityStore
     private var testImageLoader: ImageLoader? = null
-    private var testHttpClient: HttpClient? = null
+    private var testHttpClient: FakeHttp? = null
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "https://may.2chan.net/b/res/1234567890.htm"
 
@@ -266,6 +261,43 @@ class CompatViewerGestureInstrumentedTest {
         check(sourceRequests.get() == 0) { "Transport failure triggered an original image download" }
     }
 
+    /** The closed drawer's tab thumbnails wait for the drawer, and load once it is opened. */
+    @Test
+    fun drawerTabThumbnailLoadsOnlyOnceTheDrawerIsOpened() {
+        val tabThumbnailUrl = "test://compat-drawer/tab-thumbnail"
+        val tabUrl = "https://may.2chan.net/b/res/9.htm"
+        val tabKey = compatTabKey(tabUrl)
+        runBlocking {
+            store.openTab(CompatTab(tabKey, tabUrl, tabUrl, compatBoardKey(boardUrl), "may/b", "9", "ドロワーのタブ",
+                thumbnailUrl = tabThumbnailUrl, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
+        }
+        val tabThumbnailRequests = AtomicInteger(0)
+        val interceptor = object : Interceptor {
+            override suspend fun intercept(chain: Interceptor.Chain): ImageResult =
+                if (chain.request.data.toString() == tabThumbnailUrl) {
+                    tabThumbnailRequests.incrementAndGet()
+                    SuccessResult(image = bitmap(android.graphics.Color.GREEN, 24, 24).asImage(),
+                        request = chain.request, dataSource = DataSource.MEMORY)
+                } else chain.proceed()
+        }
+        testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
+        rule.setContent {
+            MaterialTheme {
+                CompatibilityApp(store = store, repository = null, imageLoader = testImageLoader, onExitApplication = {})
+            }
+        }
+        rule.waitForIdle()
+        Thread.sleep(1_000)
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals("The closed drawer must not load its tab thumbnails", 0, tabThumbnailRequests.get())
+
+        rule.onNodeWithContentDescription("ドロワー").performClick()
+        rule.onNodeWithContentDescription("開いているタブ").performClick()
+        rule.waitUntil(10_000) { tabThumbnailRequests.get() >= 1 }
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals(1, tabThumbnailRequests.get())
+    }
+
     @Test
     fun threadMissingThumbnailFallsBackOnce() {
         val sourceUrl = "test://compat-thread/source"
@@ -423,24 +455,20 @@ class CompatViewerGestureInstrumentedTest {
             'I'.code.toByte(), 'D'.code.toByte(), 'A'.code.toByte(), 'T'.code.toByte(),
             0, 0, 0, 0
         )
-        testHttpClient = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    if (request.url.toString() == sourceUrl) {
-                        val count = apngProbeRequests.incrementAndGet()
-                        if (count > 1) unexpectedSecondProbe.complete(Unit)
-                        check(request.headers[HttpHeaders.Range] == "bytes=0-1048575") {
-                            "APNG marker request was not bounded: ${request.headers[HttpHeaders.Range]}"
-                        }
-                        respond(
-                            content = ByteReadChannel(staticPngPrefix),
-                            status = HttpStatusCode.PartialContent,
-                            headers = headersOf(HttpHeaders.ContentType, "image/png")
-                        )
-                    } else {
-                        respond("", HttpStatusCode.NotFound)
-                    }
+        testHttpClient = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.url == sourceUrl) {
+                val count = apngProbeRequests.incrementAndGet()
+                if (count > 1) unexpectedSecondProbe.complete(Unit)
+                check(request.header("Range") == "bytes=0-1048575") {
+                    "APNG marker request was not bounded: ${request.header("Range")}"
                 }
+                respond(
+                    staticPngPrefix,
+                    status = 206,
+                    headers = mapOf("Content-Type" to "image/png")
+                )
+            } else {
+                respond("", status = 404)
             }
         }
         val interceptor = object : Interceptor {
@@ -459,7 +487,7 @@ class CompatViewerGestureInstrumentedTest {
                 CompatibilityApp(
                     store = store,
                     repository = null,
-                    httpClient = testHttpClient,
+                    httpClient = testHttpClient?.http,
                     imageLoader = testImageLoader,
                     initialThreadDeepLink = threadUrl,
                     onExitApplication = {}

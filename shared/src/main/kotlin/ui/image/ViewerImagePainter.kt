@@ -33,7 +33,7 @@ internal fun rememberViewerImagePainter(
         // Keying only the painter would still let collectAsState retain the old
         // request's Error for the first composition after switching flows.
         val state by painter.state.collectAsState()
-        ViewerImagePainter(platformAnimatedViewerPainter(state, painter, animate), state)
+        ViewerImagePainter(painter, state)
     }
 }
 

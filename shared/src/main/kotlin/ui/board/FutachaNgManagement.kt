@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.Column
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.compat.*
@@ -123,7 +124,7 @@ internal fun FutachaNgManagementDialog(
      */
     threadTextRulesGlobalOnly: Boolean = false
 ) {
-    val rules by features.store.ngRules.collectAsState(emptyList())
+    val rules by features.store.ngRules.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var kind by remember { mutableStateOf<CompatNgKind?>(null) }
     var message by remember { mutableStateOf<String?>(null) }

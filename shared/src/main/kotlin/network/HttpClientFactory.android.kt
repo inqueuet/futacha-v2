@@ -1,101 +1,69 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.cookies.HttpCookies
-import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
-import io.ktor.client.plugins.cookies.CookiesStorage
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
+import com.valoser.futacha.shared.network.http.attributeOrNull
+import com.valoser.futacha.shared.network.http.createRootOkHttpClient
+import com.valoser.futacha.shared.network.http.futabaUse
+import com.valoser.futacha.shared.network.http.putAttribute
 import okhttp3.Interceptor
-import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
 import okhttp3.MediaType
 import okhttp3.ResponseBody
 import okio.BufferedSource
 import android.os.Looper
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.Dispatchers
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.EmptyCoroutineContext
 
 // FIX: タイムアウト設定を定数化して管理しやすく
-private const val REQUEST_TIMEOUT_MS = 75_000L
-private const val CONNECT_TIMEOUT_MS = 15_000L
-private const val SOCKET_TIMEOUT_MS = 45_000L
-
-// OkHttp does not probe an idle HTTP/1 connection before reusing it for a GET,
-// and this client never lets OkHttp replay a request. With the 5-minute
-// default, a read after a pause could meet two connections the server had
-// already closed and fail both attempts. Keep idle sockets only briefly; a
-// burst of catalog/thread requests still reuses them.
-private const val IDLE_CONNECTION_KEEP_ALIVE_SECONDS = 30L
+internal const val REQUEST_TIMEOUT_MS = 75_000L
+internal const val CONNECT_TIMEOUT_MS = 15_000L
+internal const val SOCKET_TIMEOUT_MS = 45_000L
 
 /**
- * Creates a properly configured HttpClient with lifecycle management.
- * Note: Callers should manage the lifecycle and call close() when done.
- *
- * FIX: タイムアウト設定について
- * - REQUEST_TIMEOUT_MS: リクエスト全体（接続+読み書き）の最大時間
- * - CONNECT_TIMEOUT_MS: サーバーへの接続確立の最大時間
- * - SOCKET_TIMEOUT_MS: データ読み書きの最大待機時間
- * - 大きなファイルダウンロードでは、個別にタイムアウトを設定することを推奨
+ * The Futaba stack of the app (10-4; 10-9 OkHttp only): the Futaba use of [root] ([FutabaHopInterceptor] doing the
+ * per-hop work: redirects, the URL checks, cookies, browser identity, read retries) seen through the app's port.
  */
-fun createHttpClient(
-    platformContext: Any? = null,
-    cookieStorage: CookiesStorage? = null
-): HttpClient {
-    return HttpClient(OkHttp) {
-        // OkHttp no longer follows redirects; restore its POST 302/303 → GET.
-        // Installed first so the read retry inside it can never resend the POST.
-        installPostRedirectFollowingAndReadRetry()
-        installAmbiguousRequestUrlGuard()
-        installFutabaBrowserIdentity()
+class FutabaHttpClients internal constructor(
+    val http: FutachaHttp,
+    /** The official pre-submit browser registered for this stack (Android with a context), else null. */
+    internal val postingBrowser: PostingBrowser?,
+) {
+    /** The Futaba board API on [http] (10-7b), with the posting browser; the stack is the app's, never closed here. */
+    fun boardApi(): HttpBoardApi = HttpBoardApi(http, postingBrowser) {}
 
-        install(HttpTimeout) {
-            requestTimeoutMillis = REQUEST_TIMEOUT_MS
-            connectTimeoutMillis = CONNECT_TIMEOUT_MS
-            socketTimeoutMillis = SOCKET_TIMEOUT_MS
-        }
-
-        install(HttpCookies) {
-            storage = cookieStorage ?: AcceptAllCookiesStorage()
-        }
-
-        engine {
-            config {
-                connectionPool(ConnectionPool(5, IDLE_CONNECTION_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS))
-
-                // Ktor closes the OkHttp response body from the coroutine completion
-                // handler. Compose can cancel that coroutine on the main thread when a
-                // lazy item leaves the composition. Conscrypt may perform TLS I/O while
-                // closing the socket, which would otherwise throw
-                // NetworkOnMainThreadException from the completion handler.
-                addInterceptor(MainThreadSafeResponseCloseInterceptor)
-
-                // Ktor must observe every redirect to save and select cookies per host.
-                followRedirects(false)
-                followSslRedirects(false)
-
-                // The client is shared by reads and non-idempotent posting
-                // requests. OkHttp can replay a buffered POST after a route or
-                // connection failure, which risks duplicate replies/threads.
-                // Higher layers already expose explicit refresh/retry actions.
-                retryOnConnectionFailure(false)
-            }
-        }
-    }.also { client ->
-        (platformContext as? android.content.Context)?.applicationContext?.let {
-            val browser = AndroidPostingBrowser(it)
-            client.attributes.put(PostingBrowserKey, browser)
-            FutabaBrowserIdentity.register(browser)
-        }
+    init {
+        postingBrowser?.let { http.putAttribute(PostingBrowserAttribute, it) }
     }
 }
 
 /**
- * Works around KTOR-9773 (Ktor 3.5.x OkHttp engine): every OkHttp-backed client in the app,
- * including the ones created outside this factory (OpenAI, model download, archive report),
- * must install this interceptor so a main-thread cancellation never closes a TLS socket there.
+ * 10-7c: the board API over a port a screen holds: the port's posting browser when one is bound. The port is the
+ * app's (or the caller's) and is not closed by [HttpBoardApi.close].
+ */
+fun futabaBoardApiOver(http: FutachaHttp): HttpBoardApi =
+    HttpBoardApi(http, http.attributeOrNull(PostingBrowserAttribute)) {}
+
+fun createFutabaHttpClients(
+    platformContext: android.content.Context?,
+    cookies: PersistentCookieStorage,
+    root: OkHttpClient,
+): FutabaHttpClients {
+    val okHttp = root.newBuilder().futabaUse(cookies).build()
+    val browser = platformContext?.applicationContext?.let { context ->
+        AndroidPostingBrowser(context).also { FutabaBrowserIdentity.register(it) }
+    }
+    return FutabaHttpClients(OkHttpFutachaHttp(okHttp), browser)
+}
+
+/**
+ * Moves a response body's close off Android's main thread. It began as the KTOR-9773 workaround (Ktor's OkHttp engine
+ * closed bodies from a completion handler on the main thread); 10-9 keeps it after Ktor: Coil (coil-network-okhttp)
+ * and the port's cancellation path can still close a body from a coroutine cancelled on the main thread, and
+ * Conscrypt may do TLS I/O in close(), which would throw NetworkOnMainThreadException there. Every OkHttpClient of the
+ * app gets it from the root builder.
  */
 object MainThreadSafeResponseCloseInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): okhttp3.Response {
@@ -107,14 +75,14 @@ object MainThreadSafeResponseCloseInterceptor : Interceptor {
 }
 
 /**
- * Defers only [ResponseBody.close] when Ktor invokes it on Android's main thread.
+ * Defers only [ResponseBody.close] when it is invoked on Android's main thread.
  * Reads continue to use OkHttp's original source and therefore keep their normal
  * cancellation and back-pressure behaviour.
  */
 internal class MainThreadSafeResponseBody(
     private val delegate: ResponseBody,
     private val isMainThread: () -> Boolean = {
-        Looper.getMainLooper().thread === Thread.currentThread()
+        Looper.getMainLooper()?.thread === Thread.currentThread()
     },
     private val dispatchClose: (() -> Unit) -> Unit = { close ->
         Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable(close))
@@ -147,5 +115,34 @@ internal class MainThreadSafeResponseBody(
                     error
                 )
             }
+    }
+}
+
+/**
+ * A board API on its own Futaba client (no posting browser): the old `createRemoteBoardRepository()` default. Its
+ * cookies live in memory only, as the Ktor client's AcceptAllCookiesStorage did (10-9: OkHttp's own jar, which OkHttp
+ * applies at every hop the hop interceptor sends).
+ */
+fun createStandaloneHttpBoardApi(): HttpBoardApi = HttpBoardApi(
+    OkHttpFutachaHttp(createRootOkHttpClient().newBuilder().futabaUse(null).cookieJar(MemoryCookieJar()).build()),
+    null,
+) {}
+
+private class MemoryCookieJar : okhttp3.CookieJar {
+    private val cookies = mutableListOf<okhttp3.Cookie>()
+
+    @Synchronized
+    override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+        for (cookie in cookies) {
+            this.cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+            this.cookies += cookie
+        }
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+        val now = System.currentTimeMillis()
+        cookies.removeAll { it.expiresAt < now }
+        return cookies.filter { it.matches(url) }
     }
 }

@@ -9,12 +9,9 @@ import com.valoser.futacha.shared.network.extractPastSearchScope
 import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
 import com.valoser.futacha.shared.ui.compat.buildCompatArchiveSourceThreadUrl
 import com.valoser.futacha.shared.ui.compat.filterCompatArchiveSearchItems
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.AfterTest
@@ -71,13 +68,13 @@ class AimogeArchiveSearchTest {
     }
 
     @Test fun partialFailureWithNoHitsIsReported() = runTest {
-        val client = HttpClient(MockEngine { request ->
-            if (request.url.encodedPath == "/search") respond("""{"posts":[]}""", HttpStatusCode.OK)
-            else respond("{}", HttpStatusCode.ServiceUnavailable)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath == "/search") respond("""{"posts":[]}""", 200)
+            else respond("{}", 503)
+        }
         try {
             kotlin.test.assertFailsWith<com.valoser.futacha.shared.network.NetworkException> {
-                searchAimogeThreads(AimogeApi(client), "aimg", "検索語")
+                searchAimogeThreads(AimogeApi(client.http), "aimg", "検索語")
             }
         } finally {
             client.close()
@@ -86,11 +83,11 @@ class AimogeArchiveSearchTest {
 
     @Test fun theRequestCarriesTheBoardKeyAndTheEncodedWords() = runTest {
         var url = ""; var key: String? = null
-        val client = HttpClient(MockEngine { request ->
-            url = request.url.toString(); key = request.headers["X-Board-Key"]
-            respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-        })
-        val items = searchAimogeArchiveThreads(AimogeApi(client), "aimg", " ふたちゃ ")
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            url = request.url; key = request.header("X-Board-Key")
+            respond(body, 200, mapOf("Content-Type" to "application/json"))
+        }
+        val items = searchAimogeArchiveThreads(AimogeApi(client.http), "aimg", " ふたちゃ ")
         assertEquals(2, items.size)
         assertTrue(url.startsWith("https://api.nijiurachan.net/archive/aimg?q=%E3%81%B5%E3%81%9F%E3%81%A1%E3%82%83&page=1&limit=20"), url)
         assertEquals("aimg", key)
@@ -104,8 +101,8 @@ class AimogeArchiveSearchTest {
         var asked: Pair<String, String>? = null
         aimogeArchiveSearcher = { slug, query, _, _ -> asked = slug to query; listOf(ArchiveSearchItem("t", "aimoge", slug, htmlUrl = "u")) }
         var futabaRequests = 0
-        val futaba = HttpClient(MockEngine { futabaRequests++; respond("[]", HttpStatusCode.OK) })
-        val items = searchInqueuetArchiveThreads(futaba, Json, "ふたちゃ", scope, includeAllSources = true)
+        val futaba = FakeHttp(HttpStack.OkHttp) { futabaRequests++; respond("[]", 200) }
+        val items = searchInqueuetArchiveThreads(futaba.http, Json, "ふたちゃ", scope, includeAllSources = true)
         assertEquals(1, items.size)
         assertEquals("aimg" to "ふたちゃ", asked)
         assertEquals(0, futabaRequests)
@@ -143,18 +140,18 @@ class AimogeArchiveSearchTest {
 
     @Test fun theBoardSearchListsLiveThreadsBeforeArchivedOnesAndSurvivesOneSideFailing() = runTest {
         var failArchive = false
-        val client = HttpClient(MockEngine { request ->
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
             when {
-                request.url.encodedPath == "/search" -> respond(postsBody, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-                failArchive -> respond("{}", HttpStatusCode.ServiceUnavailable)
-                else -> respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                request.encodedPath == "/search" -> respond(postsBody, 200, mapOf("Content-Type" to "application/json"))
+                failArchive -> respond("{}", 503)
+                else -> respond(body, 200, mapOf("Content-Type" to "application/json"))
             }
-        })
-        val rows = searchAimogeThreads(AimogeApi(client), "aimg", "ふたちゃ")
+        }
+        val rows = searchAimogeThreads(AimogeApi(client.http), "aimg", "ふたちゃ")
         assertEquals(listOf("live", "live", "archived", "archived"), rows.map { it.status })
         failArchive = true
         val failures = mutableListOf<String>()
-        assertEquals(2, searchAimogeThreads(AimogeApi(client), "aimg", "ふたちゃ") { failures += it }.size)
+        assertEquals(2, searchAimogeThreads(AimogeApi(client.http), "aimg", "ふたちゃ") { failures += it }.size)
         assertEquals(listOf("あいもげの過去ログを検索できませんでした"), failures)
         client.close()
     }

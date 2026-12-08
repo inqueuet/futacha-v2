@@ -1,0 +1,420 @@
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
++%2B	++
++%2B	++
++%2B	 +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc	abc
+abc+%2B	abc++
+abc+%2B	abc++
+abc+%2B	abc +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+a b	a%20b
+a b	a+b
+a b	a%20b
+a b	a%20b
+a b	a%20b
+a b	a%20b
+a b	a+b
+a b	a b
+a b	a b
+a b	a b
+a%20b	a b
+a%20b	a b
+a%20b	a b
+a%20b+%2B	a b++
+a%20b+%2B	a b++
+a%20b+%2B	a b +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+a+b	a%2Bb
+a+b	a%2Bb
+a+b	a+b
+a+b	a+b
+a+b	a+b
+a+b	a+b
+a+b	a%2Bb
+a+b	a+b
+a+b	a+b
+a+b	a b
+a%2Bb	a+b
+a%2Bb	a+b
+a%2Bb	a+b
+a%2Bb+%2B	a+b++
+a%2Bb+%2B	a+b++
+a%2Bb+%2B	a+b +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+a%b	a%25b
+a%b	a%25b
+a%b	a%25b
+a%b	a%25b
+a%b	a%25b
+a%b	a%25b
+a%b	a%25b
+a%b	throws URLDecodeException
+a%b	throws URLDecodeException
+a%b	throws URLDecodeException
+a%25b	a%b
+a%25b	a%b
+a%25b	a%b
+a%25b+%2B	a%b++
+a%25b+%2B	a%b++
+a%25b+%2B	a%b +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+%41	%2541
+%41	%2541
+%41	%2541
+%41	%2541
+%41	%41
+%41	%2541
+%41	%2541
+%41	A
+%41	A
+%41	A
+%2541	%41
+%2541	%41
+%2541	%41
+%2541+%2B	%41++
+%2541+%2B	%41++
+%2541+%2B	%41 +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+100%	100%25
+100%	100%25
+100%	100%25
+100%	100%25
+100%	100%25
+100%	100%25
+100%	100%25
+100%	throws URLDecodeException
+100%	throws URLDecodeException
+100%	throws URLDecodeException
+100%25	100%
+100%25	100%
+100%25	100%
+100%25+%2B	100%++
+100%25+%2B	100%++
+100%25+%2B	100% +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B
+ふたば☆ちゃんねる	ふたば☆ちゃんねる
+ふたば☆ちゃんねる	ふたば☆ちゃんねる
+ふたば☆ちゃんねる	ふたば☆ちゃんねる
+%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B	ふたば☆ちゃんねる
+%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B	ふたば☆ちゃんねる
+%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B	ふたば☆ちゃんねる
+%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B+%2B	ふたば☆ちゃんねる++
+%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B+%2B	ふたば☆ちゃんねる++
+%E3%81%B5%E3%81%9F%E3%81%B0%E2%98%86%E3%81%A1%E3%82%83%E3%82%93%E3%81%AD%E3%82%8B+%2B	ふたば☆ちゃんねる +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space
+ｆｕｌｌ－ｗｉｄｔｈ　space	ｆｕｌｌ－ｗｉｄｔｈ　space
+ｆｕｌｌ－ｗｉｄｔｈ　space	ｆｕｌｌ－ｗｉｄｔｈ　space
+ｆｕｌｌ－ｗｉｄｔｈ　space	ｆｕｌｌ－ｗｉｄｔｈ　space
+%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space	ｆｕｌｌ－ｗｉｄｔｈ　space
+%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space	ｆｕｌｌ－ｗｉｄｔｈ　space
+%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space	ｆｕｌｌ－ｗｉｄｔｈ　space
+%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space+%2B	ｆｕｌｌ－ｗｉｄｔｈ　space++
+%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space+%2B	ｆｕｌｌ－ｗｉｄｔｈ　space++
+%EF%BD%86%EF%BD%95%EF%BD%8C%EF%BD%8C%EF%BC%8D%EF%BD%97%EF%BD%89%EF%BD%84%EF%BD%94%EF%BD%88%E3%80%80space+%2B	ｆｕｌｌ－ｗｉｄｔｈ　space +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+😀 emoji	%F0%9F%98%80%20emoji
+😀 emoji	%F0%9F%98%80+emoji
+😀 emoji	%F0%9F%98%80%20emoji
+😀 emoji	%F0%9F%98%80%20emoji
+😀 emoji	%F0%9F%98%80%20emoji
+😀 emoji	%F0%9F%98%80%20emoji
+😀 emoji	%F0%9F%98%80+emoji
+😀 emoji	😀 emoji
+😀 emoji	😀 emoji
+😀 emoji	😀 emoji
+%F0%9F%98%80%20emoji	😀 emoji
+%F0%9F%98%80%20emoji	😀 emoji
+%F0%9F%98%80%20emoji	😀 emoji
+%F0%9F%98%80%20emoji+%2B	😀 emoji++
+%F0%9F%98%80%20emoji+%2B	😀 emoji++
+%F0%9F%98%80%20emoji+%2B	😀 emoji +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+a/b?c=d&e=f#g	a%2Fb%3Fc%3Dd%26e%3Df%23g
+a/b?c=d&e=f#g	a%2Fb%3Fc%3Dd%26e%3Df%23g
+a/b?c=d&e=f#g	a%2Fb%3Fc=d&e=f%23g
+a/b?c=d&e=f#g	a/b%3Fc=d&e=f%23g
+a/b?c=d&e=f#g	a%2Fb%3Fc=d&e=f%23g
+a/b?c=d&e=f#g	a/b?c=d&e=f#g
+a/b?c=d&e=f#g	a%2Fb%3Fc%3Dd%26e%3Df%23g
+a/b?c=d&e=f#g	a/b?c=d&e=f#g
+a/b?c=d&e=f#g	a/b?c=d&e=f#g
+a/b?c=d&e=f#g	a/b?c=d&e=f#g
+a%2Fb%3Fc%3Dd%26e%3Df%23g	a/b?c=d&e=f#g
+a%2Fb%3Fc%3Dd%26e%3Df%23g	a/b?c=d&e=f#g
+a%2Fb%3Fc%3Dd%26e%3Df%23g	a/b?c=d&e=f#g
+a%2Fb%3Fc%3Dd%26e%3Df%23g+%2B	a/b?c=d&e=f#g++
+a%2Fb%3Fc%3Dd%26e%3Df%23g+%2B	a/b?c=d&e=f#g++
+a%2Fb%3Fc%3Dd%26e%3Df%23g+%2B	a/b?c=d&e=f#g +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+~-._!*'();:@&=+$,/?#[]	~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D
+~-._!*'();:@&=+$,/?#[]	~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&=+$,%2F%3F%23%5B%5D
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&=+$,/%3F%23%5B%5D
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&=+$,%2F%3F%23%5B%5D
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&=+$,/?#[]
+~-._!*'();:@&=+$,/?#[]	%7E%2D%2E%5F%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&=+$,/?#[]
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&=+$,/?#[]
+~-._!*'();:@&=+$,/?#[]	~-._!*'();:@&= $,/?#[]
+~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D	~-._!*'();:@&=+$,/?#[]
+~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D	~-._!*'();:@&=+$,/?#[]
+~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D	~-._!*'();:@&=+$,/?#[]
+~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D+%2B	~-._!*'();:@&=+$,/?#[]++
+~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D+%2B	~-._!*'();:@&=+$,/?#[]++
+~-._%21%2A%27%28%29%3B%3A%40%26%3D%2B%24%2C%2F%3F%23%5B%5D+%2B	~-._!*'();:@&=+$,/?#[] +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+\\back\\	%5Cback%5C
+\\back\\	%5Cback%5C
+\\back\\	%5Cback%5C
+\\back\\	%5Cback%5C
+\\back\\	%5Cback%5C
+\\back\\	%5Cback%5C
+\\back\\	%5Cback%5C
+\\back\\	\\back\\
+\\back\\	\\back\\
+\\back\\	\\back\\
+%5Cback%5C	\\back\\
+%5Cback%5C	\\back\\
+%5Cback%5C	\\back\\
+%5Cback%5C+%2B	\\back\\++
+%5Cback%5C+%2B	\\back\\++
+%5Cback%5C+%2B	\\back\\ +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab%09newline%0A
+tab\tnewline\n	tab\tnewline\n
+tab\tnewline\n	tab\tnewline\n
+tab\tnewline\n	tab\tnewline\n
+tab%09newline%0A	tab\tnewline\n
+tab%09newline%0A	tab\tnewline\n
+tab%09newline%0A	tab\tnewline\n
+tab%09newline%0A+%2B	tab\tnewline\n++
+tab%09newline%0A+%2B	tab\tnewline\n++
+tab%09newline%0A+%2B	tab\tnewline\n +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E+%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88+%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88+%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88+%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88+%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	%E6%97%A5%E6%9C%AC%E8%AA%9E+%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25
+日本語 テキスト+記号%	throws URLDecodeException
+日本語 テキスト+記号%	throws URLDecodeException
+日本語 テキスト+記号%	throws URLDecodeException
+%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25	日本語 テキスト+記号%
+%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25	日本語 テキスト+記号%
+%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25	日本語 テキスト+記号%
+%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25+%2B	日本語 テキスト+記号%++
+%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25+%2B	日本語 テキスト+記号%++
+%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88%2B%E8%A8%98%E5%8F%B7%25+%2B	日本語 テキスト+記号% +
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた+ 
+%E3%81%B5%E3%81%9F+%20	ふた  
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%zz	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+%4	throws URLDecodeException
+a+b%20c	a+b c
+a+b%20c	a+b c
+a+b%20c	a b c

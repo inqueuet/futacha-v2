@@ -17,8 +17,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,13 +44,6 @@ import com.valoser.futacha.shared.ai.parseFutachaAiDeepLink
 import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.analytics.CrashReporter
 import com.valoser.futacha.shared.analytics.PerformanceTracker
-import com.valoser.futacha.shared.analytics.analyticsBoardKind
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsEnabledValue
-import com.valoser.futacha.shared.analytics.analyticsPresentValue
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThemeMode
@@ -77,7 +72,6 @@ import com.valoser.futacha.shared.ui.image.CompatibilityCacheLocation
 import com.valoser.futacha.shared.ui.image.splitImageDiskBudget
 import com.valoser.futacha.shared.media.source.OriginalMediaSession
 import com.valoser.futacha.shared.media.MediaFeatureSettings
-import com.valoser.futacha.shared.media.MediaFeatureGate
 import com.valoser.futacha.shared.ui.image.LocalMediaFeatureSettings
 import com.valoser.futacha.shared.ui.image.LocalMediaFeatureUpdater
 import com.valoser.futacha.shared.media.prompt.PromptMediaSource
@@ -112,8 +106,6 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.TimeSource
 
 private const val TAG = "FutachaApp"
-private const val APP_LOCK_HASH_LOADING = "__futacha_app_lock_loading__"
-private const val APP_LOCK_HASH_ERROR = "__futacha_app_lock_error__"
 private const val AI_COMMAND_ID_MAX_BYTES = 128
 private const val AI_HANDLED_COMMAND_ID_MAX_COUNT = 128
 private const val LIGHTWEIGHT_SHARED_IMAGE_CACHE_BYTES = 128L * 1024 * 1024
@@ -130,7 +122,7 @@ fun FutachaApp(
     boardList: List<BoardSummary> = mockBoardSummaries,
     history: List<ThreadHistoryEntry> = mockThreadHistory,
     versionChecker: VersionChecker? = null,
-    httpClient: io.ktor.client.HttpClient? = null,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     imageTransport: com.valoser.futacha.shared.network.FutachaImageTransport? = null,
     originalMediaSession: OriginalMediaSession? = imageTransport?.originalMediaSession,
     sharedRepository: BoardRepository? = null,
@@ -152,9 +144,17 @@ fun FutachaApp(
     consumeAiCommandBridge: Boolean = true,
     platformThreadDeepLink: String? = null,
     platformThreadDeepLinkPreapprovedBoardRegistration: Boolean = false,
+    /**
+     * 12-8: the continue-reading shortcut's post for [platformThreadDeepLink]; only the ふたちゃ mode opens the thread
+     * at it (plan chapter 3, 7 A). The frozen modes open the link as without it.
+     */
+    platformThreadDeepLinkReadAloudPostId: String? = null,
     onPlatformThreadDeepLinkConsumed: (String) -> Unit = {},
     platformBoardDeepLink: String? = null,
     onPlatformBoardDeepLinkConsumed: (String) -> Unit = {},
+    /** A launcher shortcut link (`futacha://shortcut/...`, 10-14); consumed once it is handled or ignored. */
+    platformShortcut: String? = null,
+    onPlatformShortcutConsumed: (String) -> Unit = {},
     onWatchAlertSettingChangeRequested: ((Boolean) -> Unit)? = null,
     onArchiveReportEnqueued: (Int) -> Unit = {},
     onArchiveReportEnabledChanged: (Boolean) -> Unit = {},
@@ -215,57 +215,45 @@ fun FutachaApp(
     // the theme arrived added a frame (and a spinner) to every cold start.
     // A read failure fails closed with a retry button instead of leaving the
     // loading spinner on screen forever.
-    var appLockLoadAttempt by remember { mutableStateOf(0) }
-    val startupAppLockHash by produceState<String?>(
-        initialValue = APP_LOCK_HASH_LOADING,
-        key1 = stateStore,
-        key2 = appLockLoadAttempt
+    // The app lock, the update check and the compatibility AI queue live in the Activity's ViewModel (11-4 (a)).
+    val appViewModel: FutachaAppViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        key = FutachaAppViewModel.key(experienceProfile, stateStore)
     ) {
-        value = APP_LOCK_HASH_LOADING
-        stateStore.appLockPasswordHash
-            .catch { error ->
-                if (error is CancellationException) throw error
-                Logger.e(TAG, "Failed to load app lock password hash", error)
-                value = APP_LOCK_HASH_ERROR
+        // The application context: the runtime lives as long as this ViewModel, past a recreated Activity.
+        val applicationContext = platformContext.applicationContext
+        FutachaAppViewModel(
+            stateStore,
+            compatibilityStore,
+            createSpeechRuntime = { com.valoser.futacha.shared.audio.SpeechRuntime(applicationContext) },
+            createAnalysisModels = { gate ->
+                com.valoser.futacha.shared.media.analysis.ModelStore(gate,
+                    directory = { com.valoser.futacha.shared.media.analysis.modelStoreDirectory(applicationContext) },
+                    downloader = { com.valoser.futacha.shared.media.analysis.HttpModelDownloader() })
             }
-            .collect { storedHash ->
-                value = storedHash
-            }
+        )
     }
-    // The session flag lives outside composition: Android pauses
-    // recomposition after ON_STOP, so command handlers read the holder (C-1).
-    val appLockHolder = remember { FutachaAppLockHolder() }
+    // Handed over as it changes: it is null until the Activity's network services are ready (audit A1).
+    LaunchedEffect(appViewModel, versionChecker) { appViewModel.setVersionChecker(versionChecker) }
+    val appLockLoadAttempt by appViewModel.appLockLoadAttempt.collectAsState()
+    val startupAppLockHash by appViewModel.appLockHash.collectAsState()
+    val appLockHolder = appViewModel.appLockHolder
+    // A new composition starts locked (audit B5). The ViewModel's session is locked in an effect, which runs after
+    // the first frame is composed; until it has run, this composition takes the session for locked, so nothing of
+    // the app is drawn first. (Not done inside remember: composition must not have side effects.)
+    var sessionLockedForThisComposition by remember(appViewModel) { mutableStateOf(false) }
+    LaunchedEffect(appViewModel) {
+        appViewModel.onAppContentEntersComposition()
+        sessionLockedForThisComposition = true
+    }
     // The same explicit retry must restart a failed native policy subscription;
     // restarting only the UI reader would leave protection latched on forever.
     PlatformAppLockSnapshotProtection(stateStore, appLockHolder, retryGeneration = appLockLoadAttempt)
-    val isUnlockedForSession by appLockHolder.sessionUnlocked.collectAsState()
-    // The wrong-password counter / cool-down is kept in the shared compat store (all modes pass the
-    // same one) so a force-stop does not reset it; without a store it lives for the process only.
-    val appLockAttemptsStorage = remember(compatibilityStore) {
-        compatibilityStore?.let(::createAppLockAttemptsStorage)
-    }
-    var appLockAttemptsLoaded by remember(appLockAttemptsStorage) { mutableStateOf(appLockAttemptsStorage == null) }
-    var appLockPersistedAttempts by remember(appLockAttemptsStorage) { mutableStateOf(AppLockAttemptState()) }
-    LaunchedEffect(appLockAttemptsStorage) {
-        val storage = appLockAttemptsStorage ?: return@LaunchedEffect
-        appLockPersistedAttempts = storage.load()
-        appLockAttemptsLoaded = true
-    }
-    val appLockAttemptsScope = rememberCoroutineScope()
-    val onAppLockAttemptsChanged = remember(appLockAttemptsStorage) {
-        { state: AppLockAttemptState ->
-            val storage = appLockAttemptsStorage
-            if (storage != null) {
-                appLockAttemptsScope.launch { storage.save(state) }
-            }
-            Unit
-        }
-    }
-    LaunchedEffect(startupAppLockHash) {
-        if (startupAppLockHash == null) {
-            appLockHolder.openSessionWithoutLock()
-        }
-    }
+    val sessionUnlocked by appLockHolder.sessionUnlocked.collectAsState()
+    val isUnlockedForSession = sessionUnlocked && sessionLockedForThisComposition
+    val appLockAttempts by appViewModel.appLockAttempts.collectAsState()
+    val appLockAttemptsLoaded = appLockAttempts.loaded
+    val appLockPersistedAttempts = appLockAttempts.state
+    val onAppLockAttemptsChanged: (AppLockAttemptState) -> Unit = appViewModel::saveAppLockAttempts
     // Once the app tree has been shown it stays composed while relocked: tearing
     // it down on every ON_STOP (which Android also sends for the app's own image
     // and folder pickers) discarded drafts, attachments, picker results and the
@@ -298,7 +286,7 @@ fun FutachaApp(
                 themeMode = resolvedStartupTheme.mode,
                 themePalette = resolvedStartupTheme.palette
             ) {
-                Surface(modifier = Modifier.fillMaxSize().analyticsGestureSurface()) {
+                Surface(modifier = Modifier.fillMaxSize()) {
                     FutachaStoreLoadErrorScreen(onRetry = { retryScope.launch { compatibilityStore.retryLoading() } })
                 }
             }
@@ -318,15 +306,17 @@ fun FutachaApp(
             themeMode = resolvedStartupTheme.mode,
             themePalette = resolvedStartupTheme.palette
         ) {
-            Surface(modifier = Modifier.fillMaxSize().analyticsGestureSurface()) {
+            Surface(modifier = Modifier.fillMaxSize()) {
                 FutachaAppLockGateContent(
                     gate = appLockGate,
                     passwordHash = startupAppLockHash.orEmpty(),
                     onUnlocked = appLockHolder::unlockSession,
-                    onRetry = { appLockLoadAttempt += 1 },
+                    onRetry = appViewModel::retryAppLockLoad,
                     persistedAttempts = appLockPersistedAttempts,
                     onAttemptsChanged = onAppLockAttemptsChanged,
-                    attemptsLoaded = appLockAttemptsLoaded
+                    attemptsLoaded = appLockAttemptsLoaded,
+                    onMigrateLegacyHash = { password, hash -> stateStore.migrateAppLockPasswordHash(password, hash) },
+                    deviceCredentialStore = stateStore
                 )
             }
         }
@@ -356,6 +346,7 @@ fun FutachaApp(
         CompositionLocalProvider(
             LocalFutachaAppUnlocked provides !isAppHidden,
             LocalFutachaAppLockHolder provides appLockHolder,
+            LocalAppLockStateStore provides stateStore,
             LocalPostingInFlight provides postingInFlight,
             com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState provides
                 remember(experienceProfile) { com.valoser.futacha.shared.ui.board.ThreadSearchJumpState() },
@@ -363,6 +354,7 @@ fun FutachaApp(
                 remember(versionChecker) { versionChecker?.getCurrentVersion().orEmpty() }
         ) {
         FutachaAppContent(
+            appViewModel = appViewModel,
             stateStore = stateStore,
             boardList = boardList,
             history = history,
@@ -383,9 +375,12 @@ fun FutachaApp(
             consumeAiCommandBridge = consumeAiCommandBridge,
             platformThreadDeepLinkFromHost = platformThreadDeepLink,
             platformThreadDeepLinkPreapprovedBoardRegistration = platformThreadDeepLinkPreapprovedBoardRegistration,
+            platformThreadDeepLinkReadAloudPostId = platformThreadDeepLinkReadAloudPostId,
             onPlatformThreadDeepLinkConsumedFromHost = onPlatformThreadDeepLinkConsumed,
             platformBoardDeepLink = platformBoardDeepLink,
             onPlatformBoardDeepLinkConsumed = onPlatformBoardDeepLinkConsumed,
+            platformShortcut = platformShortcut,
+            onPlatformShortcutConsumed = onPlatformShortcutConsumed,
             onWatchAlertSettingChangeRequested = onWatchAlertSettingChangeRequested,
             onArchiveReportEnqueued = onArchiveReportEnqueued,
             onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
@@ -399,7 +394,11 @@ fun FutachaApp(
         )
         // Reclaims ZIP staging files left by a save that was killed (E-5).
         fileSystem?.let { fs ->
-            LaunchedEffect(fs) { com.valoser.futacha.shared.service.sweepStaleZipStagingFiles(fs) }
+            LaunchedEffect(fs) {
+                com.valoser.futacha.shared.service.sweepStaleZipStagingFiles(fs)
+                // And the media kept for a ZIP save that was cut off and never taken up again (audit B2).
+                com.valoser.futacha.shared.service.sweepStaleZipResumeFolders(fs)
+            }
         }
         }
     }
@@ -413,10 +412,12 @@ fun FutachaApp(
                     gate = appLockGate,
                     passwordHash = startupAppLockHash.orEmpty(),
                     onUnlocked = appLockHolder::unlockSession,
-                    onRetry = { appLockLoadAttempt += 1 },
+                    onRetry = appViewModel::retryAppLockLoad,
                     persistedAttempts = appLockPersistedAttempts,
                     onAttemptsChanged = onAppLockAttemptsChanged,
-                    attemptsLoaded = appLockAttemptsLoaded
+                    attemptsLoaded = appLockAttemptsLoaded,
+                    onMigrateLegacyHash = { password, hash -> stateStore.migrateAppLockPasswordHash(password, hash) },
+                    deviceCredentialStore = stateStore
                 )
             }
         }
@@ -427,11 +428,12 @@ fun FutachaApp(
 @OptIn(ExperimentalTime::class)
 @Composable
 private fun FutachaAppContent(
+    appViewModel: FutachaAppViewModel,
     stateStore: AppStateStore,
     boardList: List<BoardSummary>,
     history: List<ThreadHistoryEntry>,
     versionChecker: VersionChecker?,
-    httpClient: io.ktor.client.HttpClient?,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
     imageTransport: com.valoser.futacha.shared.network.FutachaImageTransport?,
     originalMediaSession: OriginalMediaSession?,
     sharedRepository: BoardRepository?,
@@ -447,9 +449,12 @@ private fun FutachaAppContent(
     consumeAiCommandBridge: Boolean,
     platformThreadDeepLinkFromHost: String?,
     platformThreadDeepLinkPreapprovedBoardRegistration: Boolean,
+    platformThreadDeepLinkReadAloudPostId: String?,
     onPlatformThreadDeepLinkConsumedFromHost: (String) -> Unit,
     platformBoardDeepLink: String?,
     onPlatformBoardDeepLinkConsumed: (String) -> Unit,
+    platformShortcut: String?,
+    onPlatformShortcutConsumed: (String) -> Unit,
     onWatchAlertSettingChangeRequested: ((Boolean) -> Unit)?,
     onArchiveReportEnqueued: (Int) -> Unit,
     onArchiveReportEnabledChanged: (Boolean) -> Unit,
@@ -475,42 +480,41 @@ private fun FutachaAppContent(
             setContentVisible(true)
         }
     }
+    // Launcher shortcuts (10-14) are taken here in every mode, after the unlock, so a shortcut left pending is
+    // never replayed by a later mode switch. Only ふたちゃ mode has the screens; the others stay on their first
+    // screen (decision S-2).
+    var futachaShortcutRequest by remember { mutableStateOf<PlatformShortcut?>(null) }
+    LaunchedEffect(platformShortcut) {
+        val raw = platformShortcut?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        appLock.awaitUnlocked()
+        val shortcut = PlatformShortcut.parse(raw)
+        onPlatformShortcutConsumed(raw)
+        if (shortcut != null && experienceProfile == ExperienceProfile.FUTACHA) futachaShortcutRequest = shortcut
+    }
     // Keep the update check above the profile split so compatibility-mode
     // users receive the same notification as modern-mode users.
-    val updateCheckEnabled by produceState<Boolean?>(initialValue = null, stateStore) {
-        stateStore.isUpdateCheckEnabled.collect { value = it }
-    }
-    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
-    LaunchedEffect(versionChecker, updateCheckEnabled) {
-        updateInfo = fetchFutachaUpdateInfoIfEnabled(
-            enabled = updateCheckEnabled == true,
-            versionChecker = versionChecker
-        ) {
-            Logger.e(TAG, "Version check failed", it)
-        }
-    }
+    // The check runs in the Activity's ViewModel: once, and again only when the setting changes (11-4 (a)).
+    LaunchedEffect(appViewModel) { appViewModel.startUpdateCheck() }
+    val updateInfo by appViewModel.updateInfo.collectAsState()
     updateInfo?.takeIf { isAppUnlocked }?.let { info ->
         LaunchedEffect(info, versionChecker) { versionChecker?.onUpdateShown(info) }
         UpdateNotificationDialog(
             updateInfo = info,
-            onDismiss = { updateInfo = null }
+            onDismiss = appViewModel::dismissUpdate
         )
     }
 
     val promptPrivacyEnabled by stateStore.isPrivacyFilterEnabled.collectAsState(true)
     val mediaFeatureSettings by stateStore.mediaFeatureSettings.collectAsState(MediaFeatureSettings.Disabled)
-    val mediaFeatureGate = remember(stateStore) { MediaFeatureGate() }
+    // The gate and the model store are the Activity's ViewModel's (12-6); the gate is per state store as before.
+    val mediaFeatureGate = appViewModel.mediaFeatureGate
     SideEffect { mediaFeatureGate.update(mediaFeatureSettings) }
-    val speechRuntime = remember(platformContext) { com.valoser.futacha.shared.audio.SpeechRuntime(platformContext) }
-    DisposableEffect(speechRuntime) { onDispose { speechRuntime.close() } }
+    // The Activity's ViewModel owns the runtime (12-6); leaving composition stops the reading and the download.
+    val speechRuntime = appViewModel.speechRuntime
+    DisposableEffect(appViewModel) { onDispose { appViewModel.onAppContentLeavesComposition() } }
     LaunchedEffect(isAppUnlocked) { if (!isAppUnlocked) speechRuntime.stop() }
     com.valoser.futacha.shared.audio.SpeechNoticeHost(speechRuntime)
-    val analysisModels = remember(mediaFeatureGate, platformContext) {
-        com.valoser.futacha.shared.media.analysis.ModelStore(mediaFeatureGate,
-            directory = { com.valoser.futacha.shared.media.analysis.modelStoreDirectory(platformContext) },
-            downloader = { com.valoser.futacha.shared.media.analysis.KtorModelDownloader() })
-    }
-    DisposableEffect(analysisModels) { onDispose { analysisModels.close() } }
+    val analysisModels = appViewModel.analysisModels
     val promptMediaSource = remember(originalMediaSession, mediaFeatureGate, platformContext) {
         originalMediaSession?.let { PromptMediaSource(it, mediaFeatureGate,
             readLocalMetadata = { url -> com.valoser.futacha.shared.media.prompt.readLocalGenerationMetadata(url, platformContext) }) }
@@ -620,15 +624,10 @@ private fun FutachaAppContent(
         // branch returns before the modern collector, so only one is active.
         // Received only while unlocked; each keeps its arrival time so one that
         // waited behind a relock is dropped like in the modern branch (C-1).
-        var compatBridgeQueue by remember { mutableStateOf<List<FutachaAiQueuedCommand>>(emptyList()) }
+        // The queue is the Activity's ViewModel's (11-4 (a)).
+        val compatBridgeQueue by appViewModel.compatBridgeQueue.collectAsState()
         if (consumeAiCommandBridge) {
-            LaunchedEffect(Unit) {
-                while (true) {
-                    appLock.awaitUnlocked()
-                    val queued = FutachaAiCommandBridge.receiveQueued()
-                    compatBridgeQueue = enqueuePlatformAiCommand(compatBridgeQueue, queued)
-                }
-            }
+            LaunchedEffect(appViewModel) { appViewModel.startCompatBridge() }
         }
         val compatBridgeHead = compatBridgeQueue.firstOrNull()
         LaunchedEffect(compatBridgeHead, isAppUnlocked) {
@@ -642,7 +641,7 @@ private fun FutachaAppContent(
             )
             if (decision != AiCommandHoldDecision.Run) {
                 Logger.w(TAG, "Dropped held AI command in compatibility mode: ${head.command.action.id}")
-                compatBridgeQueue = consumePlatformAiCommand(compatBridgeQueue, head)
+                appViewModel.consumeCompatBridge(head)
             }
         }
         val compatPlatformAiCommand = platformAiCommand ?: compatBridgeHead
@@ -700,7 +699,7 @@ private fun FutachaAppContent(
                     } else {
                         val head = compatBridgeQueue.firstOrNull()
                         if (head != null && head.command === consumed) {
-                            compatBridgeQueue = consumePlatformAiCommand(compatBridgeQueue, head)
+                            appViewModel.consumeCompatBridge(head)
                         }
                     }
                 },
@@ -713,18 +712,6 @@ private fun FutachaAppContent(
         return
     }
     if (experienceProfile == ExperienceProfile.FUTABER || experienceProfile == ExperienceProfile.FTUTTER) {
-        // Crash diagnostics follow the user's data-collection setting here too.
-        // Only the Futacha screen below sets it from the UI, so a Futaber launch
-        // (iOS has no Application-level hook) stayed at the disabled default.
-        // Analytics and performance stay untouched: this mode sends none.
-        val futaberTelemetryEnabled by produceState<Boolean?>(initialValue = null, stateStore) {
-            stateStore.isTelemetryCollectionEnabled.collect { value = it }
-        }
-        LaunchedEffect(futaberTelemetryEnabled) {
-            val enabled = futaberTelemetryEnabled ?: return@LaunchedEffect
-            CrashReporter.setCollectionEnabled(enabled)
-            CrashReporter.setKey("telemetry_enabled", analyticsEnabledValue(enabled))
-        }
         // The recovery notice (a damaged settings file was restored, the app lock
         // was released, ...) must not be lost in this mode. The host owns the
         // theme and system bars, so a plain Material theme is used only while a
@@ -746,7 +733,7 @@ private fun FutachaAppContent(
         // which runs the ones it supports and answers the others with a notice: left alone they piled up in the Android
         // bridge and replayed after a mode switch, and on iOS an unconsumed head blocked the queue.
         var futaberAiNotice by remember { mutableStateOf<String?>(null) }
-        val futaberAiInbox = com.valoser.futacha.shared.ui.futaber.FutaberAiCommandSink(
+        val futaberAiInbox = com.valoser.futacha.shared.ui.futaber.rememberFutaberAiCommandSink(
             appLock = appLock,
             platformAiDeepLink = platformAiDeepLink,
             onPlatformAiDeepLinkConsumed = onPlatformAiDeepLinkConsumed,
@@ -849,13 +836,6 @@ private fun FutachaAppContent(
         initialThemeMode = resolvedStartupTheme.mode,
         initialThemePalette = resolvedStartupTheme.palette
     )
-    LaunchedEffect(observedRuntimeState.isTelemetryCollectionEnabled) {
-        val enabled = observedRuntimeState.isTelemetryCollectionEnabled
-        AnalyticsTracker.setQualityCollectionEnabled(enabled)
-        PerformanceTracker.setCollectionEnabled(enabled)
-        CrashReporter.setCollectionEnabled(enabled)
-        CrashReporter.setKey("telemetry_enabled", analyticsEnabledValue(enabled))
-    }
     FutachaTheme(
         themeMode = observedRuntimeState.themeMode,
         themePalette = observedRuntimeState.themePalette
@@ -899,10 +879,7 @@ private fun FutachaAppContent(
         )
         val sharedFeaturePreferences = loadedSharedFeaturePreferences
         if (persistedLightweightMode == null || sharedFeaturePreferences == null) {
-            LaunchedEffect(Unit) {
-                AnalyticsTracker.screen("app_loading")
-            }
-            Surface(modifier = Modifier.fillMaxSize().analyticsGestureSurface()) {
+            Surface(modifier = Modifier.fillMaxSize()) {
                 FutachaAppLockLoadingScreen()
             }
             return@FutachaTheme
@@ -980,7 +957,7 @@ private fun FutachaAppContent(
                 onArchiveReportEnqueued = onArchiveReportEnqueued,
                 onArchiveReportEnabledChanged = onArchiveReportEnabledChanged
             ) {
-            Surface(modifier = Modifier.fillMaxSize().analyticsGestureSurface()) {
+            Surface(modifier = Modifier.fillMaxSize()) {
                 val coroutineScope = rememberCoroutineScope()
                 val saveableStateHolder = rememberSaveableStateHolder()
                 val mixStateHolder = rememberSaveableStateHolder()
@@ -1051,6 +1028,7 @@ private fun FutachaAppContent(
                 var unregisteredBoardRequest by remember { mutableStateOf<FutachaUnregisteredBoardRequest?>(null) }
                 var pendingOpenAfterBoardAdd by remember { mutableStateOf<ThreadHistoryEntry?>(null) }
                 val profileController = LocalExperienceProfileUiController.current
+                val searchJumpState = com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState.current
                 // Resolve only against the stored boards: the seed defaults would report a
                 // registered board as unregistered at startup.
                 LaunchedEffect(platformThreadDeepLink, persistedBoards, persistedHistory, arePersistedListsLoaded, isAppUnlocked) {
@@ -1058,10 +1036,17 @@ private fun FutachaAppContent(
                     if (!arePersistedListsLoaded) return@LaunchedEffect
                     if (platformThreadDeepLink.isNullOrBlank()) return@LaunchedEffect
                     postingInFlight?.awaitIdle()
-                    val raw = platformThreadDeepLink?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+                    val raw = platformThreadDeepLink.takeIf(String::isNotBlank) ?: return@LaunchedEffect
                     when (val resolution = resolveFutachaThreadDeepLink(raw, persistedBoards, persistedHistory)) {
                         is FutachaThreadDeepLinkResolution.Open -> {
                             pendingCompatThreadDeepLink = null
+                            // 12-8: opened from the continue-reading shortcut: on to the post being read.
+                            val readAloudPostId = platformThreadDeepLinkReadAloudPostId
+                                ?.takeIf { platformThreadDeepLinkFromHost == raw }
+                            val threadUrl = resolution.selection.threadUrl
+                            if (readAloudPostId != null && threadUrl != null) {
+                                searchJumpState?.select(threadUrl, readAloudPostId, continueReadAloud = true)
+                            }
                             navigationState = applyFutachaThreadSelection(navigationState, resolution.selection)
                             onPlatformThreadDeepLinkConsumed(raw)
                         }
@@ -1079,7 +1064,7 @@ private fun FutachaAppContent(
                     if (!arePersistedListsLoaded) return@LaunchedEffect
                     if (platformBoardDeepLink.isNullOrBlank()) return@LaunchedEffect
                     postingInFlight?.awaitIdle()
-                    val raw = platformBoardDeepLink?.takeIf(String::isNotBlank) ?: return@LaunchedEffect
+                    val raw = platformBoardDeepLink.takeIf(String::isNotBlank) ?: return@LaunchedEffect
                     val board = persistedBoards.firstOrNull { candidate ->
                         candidate.url.trimEnd('/').equals(raw.trimEnd('/'), ignoreCase = true)
                     }
@@ -1174,15 +1159,6 @@ private fun FutachaAppContent(
                 val destination = remember(navigationState, persistedBoards, mixDefinitions, com.valoser.futacha.shared.compat.MixAvailability.enabled) {
                     resolveFutachaDestination(navigationState, persistedBoards, mixDefinitions)
                 }
-                LaunchedEffect(destination, persistedBoards.size, persistedHistory.size, shouldUseLightweightMode, arePersistedListsLoaded) {
-                    if (!arePersistedListsLoaded) return@LaunchedEffect
-                    recordFutachaDestinationScreenView(
-                        destination = destination,
-                        boardCount = persistedBoards.size,
-                        historyCount = persistedHistory.size,
-                        lightweightMode = shouldUseLightweightMode
-                    )
-                }
                 val bindingsRuntimeState = rememberFutachaBindingsRuntimeState(
                     coroutineScope = coroutineScope,
                     stateStore = stateStore,
@@ -1249,7 +1225,24 @@ private fun FutachaAppContent(
                 }
                 var aiResultMessage by remember { mutableStateOf<String?>(null) }
                 var isAiGlobalSettingsVisible by remember { mutableStateOf(false) }
-                var aiFileManagerPickerRequest by remember { mutableStateOf(0) }
+                var aiFileManagerPickerRequest by remember { mutableIntStateOf(0) }
+                LaunchedEffect(futachaShortcutRequest, arePersistedListsLoaded) {
+                    val shortcut = futachaShortcutRequest ?: return@LaunchedEffect
+                    if (!arePersistedListsLoaded) return@LaunchedEffect
+                    // NAV-06: as a link does, after the post being sent and over the AI settings. The request is
+                    // cleared only then: clearing it restarts this effect, which would cancel the wait.
+                    openFutachaShortcut(
+                        shortcut,
+                        postingInFlight,
+                        closeAiSettings = {
+                            isAiGlobalSettingsVisible = false
+                            aiFileManagerPickerRequest = 0
+                        }
+                    ) { target ->
+                        futachaShortcutRequest = null
+                        navigationState = target
+                    }
+                }
                 var isAiHistoryRefreshCommandRunning by remember { mutableStateOf(false) }
                 val handledAiCommandIds = remember { LinkedHashSet<String>() }
                 val onAiScreenCommandConsumed: (FutachaAiCommand) -> Unit = { consumedCommand ->
@@ -1366,13 +1359,6 @@ private fun FutachaAppContent(
                     if (handledAiCommandIds.isDuplicateAiCommand(command)) {
                         return@rememberUpdatedState
                     }
-                    AnalyticsTracker.event(
-                        "ai_command_received",
-                        mapOf(
-                            "action" to command.action.id,
-                            "source" to command.source
-                        )
-                    )
                     val outcome = try {
                         val inputs = currentAiRouterInputs
                         executeFutachaAiCommand(
@@ -1397,15 +1383,6 @@ private fun FutachaAppContent(
                     if (shouldForward) {
                         enqueueAiScreenCommand(command)
                     }
-                    AnalyticsTracker.event(
-                        "ai_command_result",
-                        mapOf(
-                            "action" to command.action.id,
-                            "source" to command.source,
-                            "outcome" to outcome.analyticsName(),
-                            "forwarded_to_screen" to analyticsEnabledValue(shouldForward)
-                        )
-                    )
                     handleAiOutcome(outcome, suppressResultDialog = shouldForward)
                 }
 
@@ -1493,9 +1470,9 @@ private fun FutachaAppContent(
 
                 // Until the store emits, persistedBoards/history are the mock seed lists;
                 // rendering them would flash fixture boards and history for a frame.
-                if (!arePersistedListsLoaded) {
-                    Box(modifier = Modifier.fillMaxSize())
-                } else when (val content = resolvedDestinationContent) {
+                // The screen for the current destination. Built afresh each composition and read by the NavDisplay entry
+                // through rememberUpdatedState: entries are made once per back stack, so a captured lambda would be stale.
+                val futachaDestinationBody: @Composable () -> Unit = { when (val content = resolvedDestinationContent) {
                     is FutachaResolvedDestinationContent.SavedThreads -> {
                         FutachaSavedThreadsDestination(
                             props = content.props,
@@ -1585,11 +1562,19 @@ private fun FutachaAppContent(
                             onAiCommandConsumed = onAiScreenCommandConsumed
                         )
                     }
+                } }
+
+                if (!arePersistedListsLoaded) {
+                    Box(modifier = Modifier.fillMaxSize())
+                } else {
+                    FutachaNavDisplay(
+                        backStack = remember(navigationState, destination) { futachaBackStack(navigationState, destination) },
+                        body = futachaDestinationBody
+                    )
                 }
 
                 pendingAiConfirmation?.takeIf { isAppUnlocked }?.let { request ->
                     fun dismissAiConfirmation() {
-                        AnalyticsTracker.uiControl("ai_confirmation", "AI操作の確認をキャンセル")
                         pendingAiConfirmation = null
                         aiResultMessage = "AI操作をキャンセルしました"
                     }
@@ -1601,7 +1586,6 @@ private fun FutachaAppContent(
                             TextButton(
                                 onClick = {
                                     if (!appLock.isUnlocked) return@TextButton
-                                    AnalyticsTracker.uiControl("ai_confirmation", "AI操作の確認を実行")
                                     val confirmedRequest = request
                                     pendingAiConfirmation = null
                                     coroutineScope.launch {
@@ -1663,14 +1647,12 @@ private fun FutachaAppContent(
                 aiResultMessage?.takeIf { isAppUnlocked }?.let { message ->
                     AlertDialog(
                         onDismissRequest = {
-                            AnalyticsTracker.uiControl("ai_result", "AI操作の結果を閉じる")
                             aiResultMessage = null
                         },
                         title = { Text("AI操作") },
                         text = { Text(message) },
                         confirmButton = {
                             TextButton(onClick = {
-                                AnalyticsTracker.uiControl("ai_result", "AI操作の結果を確認")
                                 aiResultMessage = null
                             }) {
                                 Text("OK")
@@ -1697,67 +1679,6 @@ private fun FutachaAppContent(
             }
         }
     }
-    }
-}
-
-private fun recordFutachaDestinationScreenView(
-    destination: FutachaDestination,
-    boardCount: Int,
-    historyCount: Int,
-    lightweightMode: Boolean
-) {
-    val params = mutableMapOf(
-        "board_count_bucket" to analyticsCountBucket(boardCount),
-        "history_count_bucket" to analyticsCountBucket(historyCount),
-        "lightweight_mode" to analyticsEnabledValue(lightweightMode)
-    )
-    val screenName = when (destination) {
-        FutachaDestination.BoardManagement -> "board_management"
-        FutachaDestination.SavedThreads -> "saved_threads"
-        is FutachaDestination.MissingBoard -> "missing_board"
-        is FutachaDestination.MixCatalog -> {
-            // Only a bucket and a flag: no board, MIX name or thread identity is sent.
-            params["board_count_bucket"] = analyticsCountBucket(destination.mix.boards.size)
-            params["aimoge_included"] = analyticsEnabledValue(destination.mix.boards.any { com.valoser.futacha.shared.compat.aimogeBoardShapeOf(it.url) != null })
-            "mix_catalog"
-        }
-        is FutachaDestination.MissingMix -> "missing_mix"
-        is FutachaDestination.Catalog -> {
-            params["board_kind"] = analyticsBoardKind(destination.board.url)
-            params["board_context"] = analyticsSessionContextId(
-                "board",
-                destination.board.id,
-                destination.board.url
-            )
-            params["board_name_length_bucket"] = analyticsTextLengthBucket(destination.board.name)
-            params["board_name_has_url"] = analyticsTextHasUrl(destination.board.name)
-            "catalog"
-        }
-        is FutachaDestination.Thread -> {
-            params["board_kind"] = analyticsBoardKind(destination.board.url)
-            params["thread_present"] = analyticsPresentValue(destination.threadId)
-            params["board_context"] = analyticsSessionContextId(
-                "board",
-                destination.board.id,
-                destination.board.url
-            )
-            params["thread_context"] = analyticsSessionContextId(
-                "thread",
-                destination.board.url,
-                destination.threadId
-            )
-            "thread"
-        }
-    }
-    AnalyticsTracker.screen(screenName, params)
-}
-
-private fun FutachaAiCommandOutcome.analyticsName(): String {
-    return when (this) {
-        is FutachaAiCommandOutcome.Completed -> "completed"
-        is FutachaAiCommandOutcome.Failed -> "failed"
-        is FutachaAiCommandOutcome.NeedsConfirmation -> "needs_confirmation"
-        is FutachaAiCommandOutcome.NeedsForeground -> "needs_foreground"
     }
 }
 
@@ -1856,4 +1777,40 @@ private fun LinkedHashSet<String>.isDuplicateAiCommand(command: FutachaAiCommand
         remove(oldestCommandId)
     }
     return false
+}
+
+/**
+ * The futacha mode's NavDisplay (11-4 (b)): each destination is a Navigation 3 entry with its own saved state and
+ * ViewModel store, kept while it is under the top of the back stack and cleared when it is popped. Only the top entry
+ * draws [body]; the screens keep their Back handling ([FutachaScreensOwnBackSceneStrategy]) and switch at once, as
+ * before.
+ */
+@Composable
+private fun FutachaNavDisplay(backStack: List<FutachaNavKey>, body: @Composable () -> Unit) {
+    val currentBody by rememberUpdatedState(body)
+    val currentTop by rememberUpdatedState(backStack.last())
+    val noTransition = androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+    // New each time this navigation enters composition: see LocalFutachaNavigationStay.
+    val stay = remember { Any() }
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.valoser.futacha.shared.ui.board.LocalFutachaNavigationStay provides stay
+    ) {
+    androidx.navigation3.ui.NavDisplay(
+        backStack = backStack,
+        onBack = {},
+        entryDecorators = listOf(
+            androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator(),
+            androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator()
+        ),
+        sceneStrategies = remember { listOf(FutachaScreensOwnBackSceneStrategy()) },
+        transitionSpec = { noTransition },
+        popTransitionSpec = { noTransition },
+        predictivePopTransitionSpec = { noTransition },
+        entryProvider = { key ->
+            androidx.navigation3.runtime.NavEntry(key) {
+                if (key == currentTop) currentBody() else Box(modifier = Modifier.fillMaxSize())
+            }
+        }
+    )
+    }
 }

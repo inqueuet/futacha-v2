@@ -2,6 +2,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,14 +16,11 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.espresso.Espresso
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.ui.compat.CompatibilityApp
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayOutputStream
 import org.junit.*
@@ -37,7 +36,7 @@ class CompatMediaChildReturnInstrumentedTest {
     private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "test board", "100", "Media return",
         replyCount = 80, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1)
     private lateinit var store: AndroidCompatibilityStore
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private lateinit var loader: ImageLoader
     @Before fun prepare() {
         rule.activity.deleteDatabase(db)
@@ -54,9 +53,9 @@ class CompatMediaChildReturnInstrumentedTest {
         val bytes = ByteArrayOutputStream().also { output -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.BLUE); compress(Bitmap.CompressFormat.JPEG, 90, output); recycle()
         } }.toByteArray()
-        client = HttpClient(MockEngine { respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg")) })
+        client = FakeHttp(HttpStack.OkHttp) { respond(bytes, headers = mapOf("Content-Type" to "image/jpeg")) }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
     }
     @After fun cleanup() {
@@ -69,7 +68,7 @@ class CompatMediaChildReturnInstrumentedTest {
     private fun openGallery() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                MaterialTheme { CompatibilityApp(store, repository = null, httpClient = client, imageLoader = loader, catalogImageLoader = loader,
+                MaterialTheme { CompatibilityApp(store, repository = null, httpClient = client?.http, imageLoader = loader, catalogImageLoader = loader,
                     initialThreadDeepLink = threadUrl, onExitApplication = {}) }
             }
         }

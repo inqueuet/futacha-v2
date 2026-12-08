@@ -17,8 +17,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class AutoSaveStorageMaintenanceTest {
-    private fun thread(threadId: String, savedAt: Long, totalSize: Long = 10L) = SavedThread(
+/**
+ * 12-S2 (design part 2, 4-6): the auto-save cases of [AutoSaveStorageMaintenanceTest]. They run on the index each
+ * subclass gives: index.json, or the auto-save index tables (AutoSaveStorageMaintenanceRoomTest).
+ */
+abstract class AutoSaveStorageMaintenanceCases {
+    protected fun thread(threadId: String, savedAt: Long, totalSize: Long = 10L) = SavedThread(
         threadId = threadId,
         boardId = "b",
         boardName = "board",
@@ -33,7 +37,7 @@ class AutoSaveStorageMaintenanceTest {
         status = SaveStatus.COMPLETED
     )
 
-    private fun historyEntry(threadId: String, visitedAt: Long) = ThreadHistoryEntry(
+    protected fun historyEntry(threadId: String, visitedAt: Long) = ThreadHistoryEntry(
         threadId = threadId,
         boardId = "b",
         title = "title-$threadId",
@@ -45,7 +49,7 @@ class AutoSaveStorageMaintenanceTest {
         hasAutoSave = true
     )
 
-    private suspend fun SavedThreadRepository.addWithFolder(files: InMemoryFileSystem, base: String, saved: SavedThread) {
+    internal suspend fun SavedThreadRepository.addWithFolder(files: InMemoryFileSystem, base: String, saved: SavedThread) {
         files.writeString("$base/${saved.storageId}/metadata.json", "{}").getOrThrow()
         addThreadToIndex(saved).getOrThrow()
     }
@@ -84,36 +88,6 @@ class AutoSaveStorageMaintenanceTest {
     }
 
     @Test
-    fun manualSavesAreNotEvictedForSize() = runBlocking {
-        val files = InMemoryFileSystem()
-        val repository = SavedThreadRepository(files, baseDirectory = MANUAL_SAVE_DIRECTORY)
-        repository.autoSaveTotalByteLimit = 5L
-        repository.addWithFolder(files, MANUAL_SAVE_DIRECTORY, thread("1", savedAt = 100L))
-        repository.addWithFolder(files, MANUAL_SAVE_DIRECTORY, thread("2", savedAt = 200L))
-
-        assertEquals(2, repository.getThreadCount())
-    }
-
-    @Test
-    fun historyTrimmedByItsLimitReportsTheDroppedEntriesAfterTheWrite() = runBlocking {
-        val files = InMemoryFileSystem()
-        val trimmed = CompletableDeferred<List<ThreadHistoryEntry>>()
-        val json = Json { ignoreUnknownKeys = true }
-        val store = AppStateStore(
-            storage = FakePlatformStateStorage(),
-            historyFileStore = AppStateHistoryFileStore(files, json, "test", maxEntries = 2),
-            json = json,
-            onHistoryEntriesTrimmed = { trimmed.complete(it) }
-        )
-        store.setHistory(listOf(historyEntry("1", 100L), historyEntry("2", 200L)))
-
-        store.prependOrReplaceHistoryEntry(historyEntry("3", 300L))
-
-        assertEquals(listOf("1"), withTimeout(5_000L) { trimmed.await() }.map { it.threadId })
-        store.close()
-    }
-
-    @Test
     fun trimmedHistoryAutoSaveIsDeleted() = runBlocking {
         val files = InMemoryFileSystem()
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
@@ -145,4 +119,37 @@ class AutoSaveStorageMaintenanceTest {
         assertTrue(appRepository.getAllThreads().isEmpty())
         assertFalse(files.exists("$AUTO_SAVE_DIRECTORY/${running.storageId}"))
     }
+}
+
+class AutoSaveStorageMaintenanceTest : AutoSaveStorageMaintenanceCases() {
+    @Test
+    fun manualSavesAreNotEvictedForSize() = runBlocking {
+        val files = InMemoryFileSystem()
+        val repository = SavedThreadRepository(files, baseDirectory = MANUAL_SAVE_DIRECTORY)
+        repository.autoSaveTotalByteLimit = 5L
+        repository.addWithFolder(files, MANUAL_SAVE_DIRECTORY, thread("1", savedAt = 100L))
+        repository.addWithFolder(files, MANUAL_SAVE_DIRECTORY, thread("2", savedAt = 200L))
+
+        assertEquals(2, repository.getThreadCount())
+    }
+
+    @Test
+    fun historyTrimmedByItsLimitReportsTheDroppedEntriesAfterTheWrite() = runBlocking {
+        val files = InMemoryFileSystem()
+        val trimmed = CompletableDeferred<List<ThreadHistoryEntry>>()
+        val json = Json { ignoreUnknownKeys = true }
+        val store = AppStateStore(
+            storage = FakePlatformStateStorage(),
+            historyFileStore = AppStateHistoryFileStore(files, json, "test", maxEntries = 2),
+            json = json,
+            onHistoryEntriesTrimmed = { trimmed.complete(it) }
+        )
+        store.setHistory(listOf(historyEntry("1", 100L), historyEntry("2", 200L)))
+
+        store.prependOrReplaceHistoryEntry(historyEntry("3", 300L))
+
+        assertEquals(listOf("1"), withTimeout(5_000L) { trimmed.await() }.map { it.threadId })
+        store.close()
+    }
+
 }

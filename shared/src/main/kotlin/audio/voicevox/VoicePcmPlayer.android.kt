@@ -23,8 +23,8 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
             paused.value = false
             val caller = currentCoroutineContext()[Job]
             val held = AndroidSpeechPlaybackService.acquire(context,
-                onFocusPause = { paused.value = true; runCatching { track.value?.pause() } },
-                onFocusResume = { paused.value = false; runCatching { track.value?.play() } },
+                onFocusPause = { paused.value = true; val _ = runCatching { track.value?.pause() } },
+                onFocusResume = { paused.value = false; val _ = runCatching { track.value?.play() } },
                 onStop = { caller?.cancel(); onStop() })
             if (closed || !lease.compareAndSet(null, held)) held.close()
             try { currentCoroutineContext().ensureActive() }
@@ -33,6 +33,7 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
     }
     override suspend fun play(wav: ByteArray) = withContext(Dispatchers.IO) {
         ensureActive()
+        AndroidSpeechPlaybackService.keepAwake()
         val pcm = voicePcm(wav)
         val (output, static) = createOutput(pcm)
         try {
@@ -67,7 +68,7 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
             }
         } finally {
             track.compareAndSet(output, null)
-            runCatching { output.stop() }
+            val _ = runCatching { output.stop() }
             output.release()
         }
     }
@@ -90,8 +91,8 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
         return build(AudioTrack.MODE_STATIC, pcm.bytes) to true
     }
     override fun interrupt() {
-        runCatching { track.value?.pause() }
-        runCatching { track.value?.flush() }
+        val _ = runCatching { track.value?.pause() }
+        val _ = runCatching { track.value?.flush() }
     }
     override fun stop() {
         interrupt()

@@ -1,10 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.http.*
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.test.runTest
 import kotlin.test.*
 
@@ -27,15 +25,15 @@ class FutabaServerSearchTest {
     }
 
     @Test fun searchIsAReadOnlyRequestWithTheSitesShiftJisEncoding() = runTest {
-        var request: HttpRequestData? = null
-        val client = HttpClient(MockEngine { request = it; respond(html, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8")) })
+        var request: FakeRequest? = null
+        val fake = FakeHttp(HttpStack.OkHttp) { request = it; respond(html, status = 200, headers = mapOf("Content-Type" to "text/html; charset=UTF-8")) }
         try {
-            assertEquals(2, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { searchFutabaPosts(client, board, "検索") }.size)
-            assertEquals(HttpMethod.Get, request!!.method)
-            assertEquals("/b/futaba.php", request!!.url.encodedPath)
-            assertTrue(request!!.url.encodedQuery.contains("keyword=%8c%9f%8d%f5", ignoreCase = true))
-            assertEquals("search", request!!.url.parameters["mode"])
-        } finally { client.close() }
+            assertEquals(2, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { searchFutabaPosts(fake.http, board, "検索") }.size)
+            assertEquals("GET", request!!.method)
+            assertEquals("/b/futaba.php", request!!.encodedPath)
+            assertTrue(request!!.encodedQuery.orEmpty().contains("keyword=%8c%9f%8d%f5", ignoreCase = true))
+            assertEquals("search", request!!.queryParameter("mode"))
+        } finally { fake.close() }
     }
 
     @Test fun onlyFutabaBoardsAndNonemptyBoundedQueriesAreAccepted() {

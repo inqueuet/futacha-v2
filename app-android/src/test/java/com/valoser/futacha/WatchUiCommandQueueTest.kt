@@ -60,6 +60,60 @@ class WatchUiCommandQueueTest {
     }
 
     @Test
+    fun theWatchIsToldWhenACommandIsDropped() = runBlocking {
+        val told = mutableListOf<Set<String?>>()
+        val queue = WatchUiCommandQueue(this, MutableStateFlow(0), { _, _ -> true }, ::elapsed, maxAgeMillis = 100L, warn = {}, onExpired = { told += it })
+        queue.submit(read)
+        delay(400)
+        assertEquals(listOf(setOf<String?>(null)), told)
+    }
+
+    // Audit 11: every reachable v2 watch was told, also one that sent nothing.
+    @Test
+    fun onlyTheWatchThatSentTheDroppedCommandIsTold() = runBlocking {
+        val told = mutableListOf<Set<String?>>()
+        val queue = WatchUiCommandQueue(this, MutableStateFlow(0), { _, _ -> true }, ::elapsed, maxAgeMillis = 100L, warn = {}, onExpired = { told += it })
+        queue.submit(read, sourceNodeId = "watch-a")
+        delay(400)
+        assertEquals(listOf(setOf<String?>("watch-a")), told)
+        assertEquals(listOf("watch-a"), watchDroppedCommandTargetIds(told.single()) { listOf("watch-a", "watch-b") })
+        // A sender that is not known still reaches every watch, as before.
+        assertEquals(listOf("watch-a", "watch-b"), watchDroppedCommandTargetIds(setOf(null)) { listOf("watch-a", "watch-b") })
+    }
+
+    // Phase 11 audit: the sender was told only if a capability lookup listed it; a lookup that timed out, or a watch
+    // whose capability had not reached the phone yet, left it showing "要求しました" for good.
+    @Test
+    fun aKnownSenderIsToldWithoutLookingUpTheReachableWatches() = runBlocking {
+        var lookups = 0
+        assertEquals(listOf("watch-a"), watchDroppedCommandTargetIds(setOf("watch-a")) { lookups++; emptyList() })
+        assertEquals(0, lookups)
+        assertEquals(listOf("watch-a", "watch-b"), watchDroppedCommandTargetIds(setOf("watch-a", null)) { lookups++; listOf("watch-a", "watch-b") })
+        assertEquals(1, lookups)
+    }
+
+    // Phase 11 audit: these two drops were only logged.
+    @Test
+    fun aCommandPushedOutOfAFullQueueOrRefusedByTheAiQueueIsReported() = runBlocking {
+        val told = mutableListOf<Set<String?>>()
+        val started = MutableStateFlow(0)
+        val full = WatchUiCommandQueue(this, started, { _, _ -> true }, ::elapsed, maxAgeMillis = 60_000L, warn = {}, onExpired = { told += it })
+        full.submit(read, sourceNodeId = "watch-first")
+        repeat(32) { full.submit(read, sourceNodeId = "watch-b") }
+        assertEquals(listOf(setOf<String?>("watch-first")), told)
+        started.value = 1
+        delay(200)
+
+        told.clear()
+        val stopped = MutableStateFlow(0)
+        val refusing = WatchUiCommandQueue(this, stopped, { _, _ -> false }, ::elapsed, maxAgeMillis = 60_000L, warn = {}, onExpired = { told += it })
+        refusing.submit(read, sourceNodeId = "watch-c")
+        stopped.value = 1
+        delay(200)
+        assertEquals(listOf(setOf<String?>("watch-c")), told)
+    }
+
+    @Test
     fun nullActivityCountKeepsTheImmediateHandover() = runBlocking {
         val bridge = mutableListOf<FutachaAiCommand>()
         val queue = WatchUiCommandQueue(this, null, { c, _ -> bridge += c; true }, ::elapsed, warn = {})

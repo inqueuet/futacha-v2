@@ -40,7 +40,7 @@ internal fun transportCauseOf(error: Throwable): Throwable? {
 suspend fun rethrowResponseBodyCancellation(cancelled: CancellationException): Nothing {
     if (!currentCoroutineContext().isActive) throw cancelled
     val transport = transportCauseOf(cancelled) ?: throw cancelled
-    if (transport !== cancelled) runCatching { transport.addSuppressed(cancelled) }
+    if (transport !== cancelled) { val _ = runCatching { transport.addSuppressed(cancelled) } }
     throw transport
 }
 

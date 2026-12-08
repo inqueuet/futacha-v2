@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.compat.CompatHistoryEntry
 import com.valoser.futacha.shared.compat.CompatTab
 import com.valoser.futacha.shared.compat.CompatWatchResult
@@ -8,9 +10,6 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -210,14 +209,14 @@ class FutaberParityB1aTest {
     }
 
     @Test fun theTsumanneRegistrationReportsItsResultFromTheScopeItIsGivenAfterTheSheetIsGone() = runBlocking {
-        val client = HttpClient(MockEngine { respond("unused") })
+        val client = FakeHttp(HttpStack.OkHttp) { respond("unused") }
         val notices = mutableListOf<String>()
         val opened = mutableListOf<String>()
         val answer = CompletableDeferred<Result<String>>()
         coroutineScope {
             // The scope of the thread screen; the sheet (and anything of its own) is gone once the action is picked.
             val screen = this
-            futaberRegisterTsumanne(screen, client, "https://may.2chan.net/b/res/1.htm", "題", { opened += it }, { notices += it }) { _, url, _ ->
+            futaberRegisterTsumanne(screen, client.http, "https://may.2chan.net/b/res/1.htm", "題", { opened += it }, { notices += it }) { _, url, _ ->
                 assertEquals("https://may.2chan.net/b/res/1.htm", url)
                 answer.await()
             }

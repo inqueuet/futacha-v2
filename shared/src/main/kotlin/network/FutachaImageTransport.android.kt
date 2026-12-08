@@ -1,40 +1,25 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.cookies.CookiesStorage
-import io.ktor.client.plugins.cookies.HttpCookies
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.network.sockets.ConnectTimeoutException
-import io.ktor.client.network.sockets.SocketTimeoutException
+import com.valoser.futacha.shared.network.http.ImageRedirectRejectedException
+import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
+import com.valoser.futacha.shared.network.http.imageUse
 import java.io.IOException
 import javax.net.ssl.SSLException
 
-fun createAndroidImageTransport(cookieStorage: CookiesStorage): FutachaImageTransport = FutachaImageTransport(
-    HttpClient(OkHttp) {
-        // Same refusal of userinfo and ambiguous host characters as the
-        // general clients (S4-1): an image URL from a page or a saved thread
-        // must not reach a host other than the one it appears to name.
-        installAmbiguousRequestUrlGuard()
-        installFutabaBrowserIdentity()
-        configureImageRequests()
-        install(HttpCookies) { storage = cookieStorage }
-        engine { config {
-            dispatcher(okhttp3.Dispatcher().apply {
-                maxRequests = 16
-                maxRequestsPerHost = 8
-            })
-            retryOnConnectionFailure(true)
-            // Ktor must process each hop's cookies and image URL policy.
-            followRedirects(false)
-            addInterceptor(MainThreadSafeResponseCloseInterceptor)
-        } }
-    }
-)
+/**
+ * The image transport of the app (10-4; 10-9 OkHttp only): the image use of [root] with the hop interceptor in image
+ * mode (the image request policy on every hop, cookies, identity, 15 s connect and socket, 90 s per hop).
+ */
+fun createAndroidImageTransport(
+    cookies: PersistentCookieStorage,
+    root: okhttp3.OkHttpClient,
+): FutachaImageTransport = root.newBuilder().imageUse(cookies).build().let { okHttp ->
+    FutachaImageTransport(OkHttpFutachaHttp(okHttp), okHttp)
+}
 
+/** A refused image request or a TLS failure is final; other I/O failures (timeouts included) may be retried. */
 internal fun isRetryableImageConnectionFailure(error: Throwable): Boolean =
     when (error) {
-        is SSLException -> false
-        is HttpRequestTimeoutException, is ConnectTimeoutException, is SocketTimeoutException -> true
+        is SSLException, is ImageRedirectRejectedException -> false
         else -> error is IOException
     }

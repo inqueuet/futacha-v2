@@ -8,10 +8,10 @@ import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.describeFailureForLog
 import com.valoser.futacha.shared.util.describeUrlForLog
-import io.ktor.http.URLBuilder
-import io.ktor.http.Url
-import io.ktor.http.encodedPath
-import io.ktor.http.takeFrom
+import com.valoser.futacha.shared.network.web.URLBuilder
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.encodedPath
+import com.valoser.futacha.shared.network.web.takeFrom
 
 internal object BoardUrlResolver {
     private const val TAG = "BoardUrlResolver"

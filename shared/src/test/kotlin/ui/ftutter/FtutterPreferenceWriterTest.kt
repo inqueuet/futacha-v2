@@ -100,4 +100,16 @@ class FtutterPreferenceWriterTest {
         }
         assertEquals(mapOf(a to 3, b to 9), parseFtutterReadCounts(store.values[FtutterKeys.READ_COUNTS]))
     }
+
+    /** External review 12-07: an imported thread read further while the import was confirmed keeps the larger count. */
+    @Test
+    fun anImportedThreadReadFurtherKeepsTheLargerCount() {
+        val a = "https://may.2chan.net/b/res/1.htm"
+        val b = "https://may.2chan.net/b/res/2.htm"
+        val planned = encodeFtutterReadCounts(mapOf(a to 3, b to 8))
+        val stored = encodeFtutterReadCounts(mapOf(a to 12, b to 5))
+        assertEquals(mapOf(a to 12, b to 8), parseFtutterReadCounts(ftutterMergeImportedReadCounts(planned, stored, setOf(a, b))))
+        // Nothing stored: the plan's counts.
+        assertEquals(mapOf(a to 3, b to 8), parseFtutterReadCounts(ftutterMergeImportedReadCounts(planned, null, setOf(a, b))))
+    }
 }

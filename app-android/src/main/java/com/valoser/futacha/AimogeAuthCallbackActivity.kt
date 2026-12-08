@@ -16,6 +16,17 @@ import kotlinx.coroutines.withContext
  * from the recents/history, a return that does not match the waiting approval, and a second delivery of the same
  * return are dropped without a word. No UI; MainActivity is brought forward with a plain intent.
  */
+/**
+ * The process-wide scope (AppScopeModule, 10-11): the return is finished after this activity is gone. An entry
+ * point, because @AndroidEntryPoint needs a ComponentActivity and this one is a plain Activity.
+ */
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface AimogeAuthCallbackEntryPoint {
+    @com.valoser.futacha.di.ApplicationScope
+    fun applicationScope(): kotlinx.coroutines.CoroutineScope
+}
+
 class AimogeAuthCallbackActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,9 +35,11 @@ class AimogeAuthCallbackActivity : Activity() {
         // Forget the address at once (it holds the one-time code).
         intent = Intent()
         if (address != null) {
-            val app = application as FutachaApplication
             val context = applicationContext
-            app.applicationScope.launch {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                applicationContext,
+                AimogeAuthCallbackEntryPoint::class.java
+            ).applicationScope().launch {
                 val result = runCatching { AimogeAuthRegistry.auth?.handleReturn(address) }.getOrElse { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     AimogeReturnResult.Failed(com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE)

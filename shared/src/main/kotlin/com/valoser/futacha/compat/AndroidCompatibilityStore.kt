@@ -4,7 +4,6 @@ import com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
-import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONObject
@@ -19,6 +18,7 @@ import com.valoser.futacha.shared.compat.compatRestoredViews
 import com.valoser.futacha.shared.compat.compatViewsWith
 import com.valoser.futacha.shared.compat.mergeCompatReopenedTab
 import com.valoser.futacha.shared.compat.newCompatClosedTabBatch
+import com.valoser.futacha.shared.compat.noticeDeadlineEpochMillis
 import com.valoser.futacha.shared.compat.isValidCompatImagePhash
 import com.valoser.futacha.shared.compat.isCompatImagePhashCacheKey
 import com.valoser.futacha.shared.compat.pinnedTo
@@ -121,12 +121,59 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.cancellation.CancellationException
+import com.valoser.futacha.shared.state.room.compat.CompatDatabases
+import com.valoser.futacha.shared.state.room.compat.CompatOpenedDatabase
+import com.valoser.futacha.shared.compat.shared.SHARED_BOARDS_RECORD_KEY
+import com.valoser.futacha.shared.compat.shared.SharedBoardSide
+import com.valoser.futacha.shared.compat.shared.decodeSharedBoardsRecord
+import com.valoser.futacha.shared.compat.shared.encodeSharedBoardsRecord
+import com.valoser.futacha.shared.compat.shared.planSharedBoards
+import com.valoser.futacha.shared.compat.shared.sharedBoardKey
+import com.valoser.futacha.shared.compat.shared.sharedBoardsUpsertsNeeded
+import com.valoser.futacha.shared.compat.removeDuplicateBoardSummaries
+import com.valoser.futacha.shared.compat.synchronizeModernBoardsFromCompatibility
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+/** 12-S6 (design §5): what the board import did. [onTable]: the boards are in compat_board's rows now. */
+internal sealed interface AppBoardsImportOutcome {
+    val onTable: Boolean
+    data class Imported(val boards: Int) : AppBoardsImportOutcome { override val onTable = true }
+    data object AlreadyImported : AppBoardsImportOutcome { override val onTable = true }
+    data class Failed(val failures: Int, val reason: String) : AppBoardsImportOutcome { override val onTable = false }
+    data class GaveUp(val failures: Int) : AppBoardsImportOutcome { override val onTable = false }
+    /** The file is at 14 for this start (today's helper): the boards stay as today. */
+    data object OnHelper : AppBoardsImportOutcome { override val onTable = false }
+}
+
+internal const val APP_BOARDS_IMPORT_MAX_FAILURES = 10
+
+/** 12-S7 (docs/v2-phase13-design-12-S7.md 5): the outcome of としあき(仮)'s history import. */
+internal sealed interface CompatHistoryImportOutcome {
+    val onTable: Boolean
+    data class Imported(val rows: Int, val orphans: Int) : CompatHistoryImportOutcome { override val onTable = true }
+    data object AlreadyImported : CompatHistoryImportOutcome { override val onTable = true }
+    data class Failed(val failures: Int, val reason: String) : CompatHistoryImportOutcome { override val onTable = false }
+    data class GaveUp(val failures: Int) : CompatHistoryImportOutcome { override val onTable = false }
+    /** The file is at 14 for this start (today's helper): the history stays on compat_history. */
+    data object OnHelper : CompatHistoryImportOutcome { override val onTable = false }
+    /** futacha's history is not on the table yet (no room_import 'history'): nothing is imported this start. */
+    data object NotReady : CompatHistoryImportOutcome { override val onTable = false }
+}
+
+internal const val COMPAT_HISTORY_IMPORT_MAX_FAILURES = 10
 
 private enum class CompatObservableState { BOARDS, TABS, HISTORY, WORKSPACE, PREFERENCES, NG_RULES, TAB_VIEWS }
 private val ALL_COMPAT_OBSERVABLE_STATES = CompatObservableState.entries.toSet()
 // "Everything" as before plan B6: TAB_VIEWS follows TABS (a view goes with its tab), so a write naming the six
 // states still counts as a whole-store write (the reconciliation and the first load).
 private val CORE_COMPAT_OBSERVABLE_STATES = ALL_COMPAT_OBSERVABLE_STATES - CompatObservableState.TAB_VIEWS
+// 12-S6: what a board pass may change (deleteBoard's states).
+private val BOARD_PASS_REFRESH = setOf(
+    CompatObservableState.BOARDS, CompatObservableState.TABS, CompatObservableState.HISTORY,
+    CompatObservableState.WORKSPACE, CompatObservableState.NG_RULES, CompatObservableState.PREFERENCES,
+)
 private val NO_COMPAT_OBSERVABLE_STATES = emptySet<CompatObservableState>()
 
 // The NG rules read and applied: the newest valid rows, up to MAX_COMPAT_NG_RULES (rowid decides a tie) (L91).
@@ -147,7 +194,16 @@ class AndroidCompatibilityStore(
     private val currentTimeMillis: () -> Long = System::currentTimeMillis,
     private val threadSnapshotQuotaOverrideBytes: (() -> Long?)? = null
 ) : CompatibilityStore {
-    private val helper = CompatibilityDatabaseHelper(context.applicationContext, databaseName)
+    private val appContext: Context = context.applicationContext
+    private val databaseName: String = databaseName
+    /**
+     * This store's share of the file's opened database (design part 2, 1-2 and 1-7: one per file, opened once by the
+     * opening sequence; Room at 15, today's helper at 14 for a start that could not migrate). Taken on the first read
+     * or write, which waits for the opening; given back by [closeForTest].
+     */
+    @Volatile
+    private var lease: CompatDatabases.Lease? = null
+    private val leaseMutex = Mutex()
     private val mutex = Mutex()
     private val lifecycleJob = SupervisorJob()
     private val lifecycleScope = CoroutineScope(lifecycleJob + Dispatchers.IO)
@@ -212,7 +268,11 @@ class AndroidCompatibilityStore(
         }
     }
 
+    /** Tests: how many times [initialize] ran its whole start-up. */
+    @Volatile internal var initializeRunsForTest = 0
+
     suspend fun initialize() {
+        initializeRunsForTest++
         loadFailedState.value = false
         try {
             initializeOnce()
@@ -304,6 +364,9 @@ class AndroidCompatibilityStore(
         // queued behind this point fail as coroutine cancellation instead of
         // reopening the helper while teardown is in progress.
         closed = true
+        // The あいもげ icon cache keeps the last store it loaded from as its save target. A closed store answers with
+        // cancellation, which would silently cancel a later picker's load in the same process.
+        com.valoser.futacha.shared.ui.aimoge.AimogeBoardIcons.detachStore(this)
         synchronized(closedBatchExpiryLock) { closedBatchExpiryJob?.cancel() }
         lifecycleScope.cancel()
         // An expiry job may already be inside mutate(). Waiting only for the
@@ -313,7 +376,32 @@ class AndroidCompatibilityStore(
         // holding the same mutex used by every DB operation.
         lifecycleJob.join()
         mutex.withLock {
-            helper.close()
+            leaseMutex.withLock {
+                lease?.release()
+                lease = null
+            }
+        }
+    }
+
+    /**
+     * 12-S1 (design part 2, 1-5): the daily backup of the user's data into [directory], unless one was made within a
+     * day. On the connection every write goes through (Room's, or today's helper's at 14) and inside this store's
+     * [mutex], so no write of this store or of the new tables' DAOs lands in the middle of it. Not recorded by
+     * [compatSqlWrapperForTest]: it is not one of the store's own statements. Null when nothing was written.
+     */
+    suspend fun backUpUserDataIfDue(
+        directory: java.io.File,
+        nowMillis: Long = currentTimeMillis(),
+    ): com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.Result? = withContext(Dispatchers.IO) {
+        if (closed) throw CancellationException("Compatibility store is closed")
+        if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withContext null
+        val opened = database()
+        mutex.withLock {
+            if (closed) throw CancellationException("Compatibility store is closed")
+            if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withLock null
+            com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopiesLock {
+                com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.copy(opened.writeSql(), directory, nowMillis)
+            }
         }
     }
 
@@ -333,24 +421,29 @@ class AndroidCompatibilityStore(
 
     override suspend fun rememberModernBoardAliases(modernBoards: List<BoardSummary>) = mutate(
         refresh = setOf(CompatObservableState.PREFERENCES)
-    ) { db ->
+    ) { db -> db.rememberModernBoardAliasesLocked(modernBoards) }
+
+    private fun CompatSql.rememberModernBoardAliasesLocked(modernBoards: List<BoardSummary>) {
+        val db = this
         val key = com.valoser.futacha.shared.compat.COMPAT_SHARED_BOARD_ALIASES
         val aliases = com.valoser.futacha.shared.compat.updatedCompatBoardAliases(db.readPreferenceValue(key), modernBoards)
         if (db.readPreferenceValue(key) != aliases) db.insertWithOnConflict("compat_preference", null,
             ContentValues().apply { put("key", key); put("value_json", aliases) }, SQLiteDatabase.CONFLICT_REPLACE)
-        Unit
     }
 
     override suspend fun importModernBoards(modernBoards: List<BoardSummary>): Int = mutate(
         refresh = setOf(CompatObservableState.BOARDS, CompatObservableState.PREFERENCES)
-    ) { db ->
+    ) { db -> db.importModernBoardsLocked(modernBoards) }
+
+    private fun CompatSql.importModernBoardsLocked(modernBoards: List<BoardSummary>): Int {
+        val db = this
         val added = validatedModernBoards(modernBoards).count { board -> db.insertBoardIfMissing(board) }
         db.requireBoardCapacity()
         val aliasKey = com.valoser.futacha.shared.compat.COMPAT_SHARED_BOARD_ALIASES
         val aliases = com.valoser.futacha.shared.compat.updatedCompatBoardAliases(db.readPreferenceValue(aliasKey), modernBoards)
         if (db.readPreferenceValue(aliasKey) != aliases) db.insertWithOnConflict("compat_preference", null,
             ContentValues().apply { put("key", aliasKey); put("value_json", aliases) }, SQLiteDatabase.CONFLICT_REPLACE)
-        added
+        return added
     }
 
     override suspend fun importModernHistory(
@@ -389,14 +482,16 @@ class AndroidCompatibilityStore(
 
     override suspend fun upsertBoards(boards: List<CompatBoard>) = mutate(
         refresh = setOf(CompatObservableState.BOARDS)
-    ) { db ->
+    ) { db -> db.upsertBoardsLocked(boards) }
+
+    private fun CompatSql.upsertBoardsLocked(boards: List<CompatBoard>) {
         boards.forEach { board ->
             require(storeCanonicalBoardUrlOf(board.originalUrl) == board.canonicalUrl) {
                 "Invalid Futaba board URL"
             }
-            db.upsertBoard(board)
+            upsertBoard(board)
         }
-        db.requireBoardCapacity()
+        requireBoardCapacity()
     }
 
     /**
@@ -440,6 +535,20 @@ class AndroidCompatibilityStore(
                 CompatObservableState.PREFERENCES
             )
         ) { db ->
+            val candidates = db.deleteBoardLocked(boardKey)
+            AttachmentCleanupMutation(Unit, candidates, db.readRetainedAttachmentLocators())
+        }
+    }
+
+    /**
+     * [deleteBoard]'s statements, run by the caller already holding [mutex] in its transaction (12-S6 design §3-1 3,
+     * S6R-M2: the board pass holds it, and [deleteBoard] would wait for itself). Returns the attachment locators to
+     * clean once the transaction has committed. Once the boards are on the table, the AppState board tied to the row
+     * moves to a row of its own first (design §2, S6R-C3).
+     */
+    private fun CompatSql.deleteBoardLocked(boardKey: String): Set<String> {
+        val db = this
+        run {
             val candidates = db.readDraftAttachmentLocatorsForBoard(boardKey).toMutableSet()
             // The board's thread scopes (its tabs, closed tabs and history) go with it, like its
             // board scope (L86). Read before the closed batches below are cut down.
@@ -485,6 +594,9 @@ class AndroidCompatibilityStore(
                 "key=?",
                 arrayOf(com.valoser.futacha.shared.compat.compatCatalogExtraModePreferenceKey(boardKey))
             )
+            if (boardsOnTable) CompatAppBoardRows.moveAppBoardOff(db, boardKey)
+            // 12-S7 (design 3-3): the board's history leaves the table as compat_history's cascade took it.
+            if (historyOnTable) CompatHistoryRows.releaseBoard(db, boardKey)
             db.delete("compat_board", "board_key=?", arrayOf(boardKey))
             val workspace = db.readWorkspace()
             val active = workspace.activeTabKey?.takeIf { key -> db.readTab(key) != null }
@@ -494,11 +606,11 @@ class AndroidCompatibilityStore(
             if (active != workspace.activeTabKey || host != workspace.catalogHostBoardKey) {
                 db.updateWorkspace(workspace.copy(activeTabKey = active, catalogHostBoardKey = host))
             }
-            AttachmentCleanupMutation(Unit, candidates, db.readRetainedAttachmentLocators())
+            return candidates
         }
     }
 
-    override suspend fun openTab(tab: CompatTab, historyEntry: CompatHistoryEntry?) {
+    override suspend fun openTab(tab: CompatTab, historyEntry: CompatHistoryEntry?, select: Boolean) {
         mutateThenCleanup(
             refresh = setOf(
                 CompatObservableState.TABS,
@@ -514,7 +626,9 @@ class AndroidCompatibilityStore(
                 val current = db.readHistory().firstOrNull { it.canonicalUrl == entry.canonicalUrl }
                 db.upsertHistory(mergeCompatHistoryEntry(entry, current, recordVisit = true))
             }
-            db.updateWorkspace(db.readWorkspace().copy(activeTabKey = tab.key, generation = db.readWorkspace().generation + 1))
+            if (select) {
+                db.updateWorkspace(db.readWorkspace().copy(activeTabKey = tab.key, generation = db.readWorkspace().generation + 1))
+            }
             val trimmedAttachments = db.trimTabs()
             db.trimHistory()
             AttachmentCleanupMutation(Unit, trimmedAttachments, db.readRetainedAttachmentLocators())
@@ -786,7 +900,7 @@ class AndroidCompatibilityStore(
         refresh = setOf(CompatObservableState.HISTORY)
     ) { db ->
         db.putHistoryTombstone(canonicalUrl)
-        db.delete("compat_history", "canonical_url=?", arrayOf(canonicalUrl))
+        db.deleteHistoryRows(listOf(canonicalUrl))
         db.trimHistoryTombstones()
     }
 
@@ -795,7 +909,7 @@ class AndroidCompatibilityStore(
         mutate(refresh = setOf(CompatObservableState.HISTORY)) { db ->
             canonicalUrls.distinct().forEach { canonicalUrl ->
                 db.putHistoryTombstone(canonicalUrl)
-                db.delete("compat_history", "canonical_url=?", arrayOf(canonicalUrl))
+                db.deleteHistoryRows(listOf(canonicalUrl))
             }
             db.trimHistoryTombstones()
         }
@@ -814,15 +928,21 @@ class AndroidCompatibilityStore(
         }
     }
 
-    override suspend fun clearHistory() = mutate(
-        refresh = setOf(CompatObservableState.HISTORY)
-    ) { db ->
-        (db.readHistory().map { it.canonicalUrl } + db.readTabs().map { it.canonicalUrl })
-            .distinct()
-            .forEach { canonicalUrl -> db.putHistoryTombstone(canonicalUrl) }
-        db.putHistoryTombstone(com.valoser.futacha.shared.compat.COMPAT_HISTORY_CLEARED_MARKER)
-        db.delete("compat_history", null, null)
-        db.trimHistoryTombstones()
+    override suspend fun clearHistory() {
+        mutate(
+            refresh = setOf(CompatObservableState.HISTORY)
+        ) { db ->
+            (db.readHistory().map { it.canonicalUrl } + db.readTabs().map { it.canonicalUrl })
+                .distinct()
+                .forEach { canonicalUrl -> db.putHistoryTombstone(canonicalUrl) }
+            db.putHistoryTombstone(com.valoser.futacha.shared.compat.COMPAT_HISTORY_CLEARED_MARKER)
+            db.deleteAllHistoryRows()
+            db.trimHistoryTombstones()
+        }
+        // P12-15 / R-5 / S-3: the backups and pre-move copies that still hold it go too.
+        if (databaseName == com.valoser.futacha.shared.state.room.compat.CompatDatabases.DEFAULT_NAME) {
+            com.valoser.futacha.shared.state.room.compat.CompatDatabases.eraseCopiesHoldingHistory(appContext)
+        }
     }
 
     override suspend fun saveDraft(draft: CompatReplyDraft) = mutate(
@@ -904,7 +1024,7 @@ class AndroidCompatibilityStore(
         else -> !isMostRecentlyAccessed || now < accessedAt
     }
 
-    private fun SQLiteDatabase.applyThreadSnapshotRead(read: ThreadSnapshotRead, now: Long) {
+    private fun CompatSql.applyThreadSnapshotRead(read: ThreadSnapshotRead, now: Long) {
         read.corruptPositions.forEach { position ->
             // Keep the stored cache size in step with the removed row.
             execSQL(
@@ -921,8 +1041,7 @@ class AndroidCompatibilityStore(
             )
         }
         // The body may have been saved or evicted since the read.
-        val exists = DatabaseUtils.longForQuery(
-            this,
+        val exists = longForQuery(
             "SELECT EXISTS(SELECT 1 FROM compat_thread_snapshot WHERE tab_key=?)",
             arrayOf(read.tabKey)
         ) != 0L
@@ -940,8 +1059,22 @@ class AndroidCompatibilityStore(
         title: String,
         thumbnailUrl: String?,
         snapshot: CompatThreadSnapshot
-    ): Boolean = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
-        val parsed = canonicalizeThreadUrl(canonicalUrl) ?: return@mutate false
+    ): Boolean {
+        // The tabs read inside are published after the commit (audit 2026-12-08 S04-03): set inside the transaction, a
+        // commit that then failed (no space) left the screens on rows that were never written.
+        val (saved, tabsAfter) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+            saveSharedThreadSnapshotLocked(db, canonicalUrl, snapshot)
+        }
+        tabsAfter?.let { tabsState.value = it }
+        return saved
+    }
+
+    private fun saveSharedThreadSnapshotLocked(
+        db: CompatSql,
+        canonicalUrl: String,
+        snapshot: CompatThreadSnapshot
+    ): Pair<Boolean, List<CompatTab>?> {
+        val parsed = canonicalizeThreadUrl(canonicalUrl) ?: return false to null
         val tabKey = compatTabKey(parsed.canonicalUrl)
         validateThreadSnapshot(snapshot)
         // Body cache writes are not visits. Keep compatibility tabs/history
@@ -957,10 +1090,10 @@ class AndroidCompatibilityStore(
             // An already open compatibility tab gets its reply count and
             // snapshot revision updated (and the quota may clear others'
             // revisions). Scroll-anchor writes no longer re-read every tab,
-            // so publish the change here; StateFlow drops an equal list.
-            tabsState.value = db.readTabs()
+            // so publish the change (after the commit); StateFlow drops an equal list.
+            return true to db.readTabs()
         }
-        saved
+        return saved to null
     }
 
     override suspend fun threadSnapshotCacheUsageBytes(): Long = read { db ->
@@ -986,9 +1119,16 @@ class AndroidCompatibilityStore(
     // from SQLite and re-emitting fresh copies replaced the compatibility
     // UI's top-level state and recomposed everything. Patch only the affected
     // tab and history entry in memory; every other element keeps its identity.
-    override suspend fun updateScrollAnchor(tabKey: String, anchor: ScrollAnchor) = mutate(
-        refresh = NO_COMPAT_OBSERVABLE_STATES
-    ) { db ->
+    override suspend fun updateScrollAnchor(tabKey: String, anchor: ScrollAnchor) {
+        // Which in-memory lists to patch is decided inside, the patch made after the commit (audit 2026-12-08 S04-03).
+        val (historyUrl, tabUpdated) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db -> updateScrollAnchorLocked(db, tabKey, anchor) }
+        historyUrl?.let { historyState.value = historyState.value.withCompatHistoryScrollAnchor(it, anchor) }
+        if (tabUpdated) tabsState.value = tabsState.value.withCompatTabScrollAnchor(tabKey, anchor)
+    }
+
+    /** The scroll anchor's writes: the history row's URL when one was updated, and whether the tab was. */
+    private fun updateScrollAnchorLocked(db: CompatSql, tabKey: String, anchor: ScrollAnchor): Pair<String?, Boolean> {
+        var historyUrl: String? = null
         val encodedAnchor = json.encodeToString(anchorSerializer, anchor)
         val updatedTabs = db.update(
             "compat_tab",
@@ -1010,21 +1150,18 @@ class AndroidCompatibilityStore(
         ).use { cursor ->
             if (cursor.moveToFirst()) {
                 val canonicalUrl = cursor.getString(0)
-                val updatedHistory = db.update(
+                val updatedHistory = if (historyOnTable) {
+                    CompatHistoryRows.updatePosition(db, canonicalUrl, encodedAnchor)
+                } else db.update(
                     "compat_history",
                     ContentValues().apply { put("scroll_anchor_json", encodedAnchor) },
                     "canonical_url=?",
                     arrayOf(canonicalUrl)
                 )
-                if (updatedHistory > 0) {
-                    historyState.value = historyState.value.withCompatHistoryScrollAnchor(canonicalUrl, anchor)
-                }
+                if (updatedHistory > 0) historyUrl = canonicalUrl
             }
         }
-        if (updatedTabs > 0) {
-            tabsState.value = tabsState.value.withCompatTabScrollAnchor(tabKey, anchor)
-        }
-        Unit
+        return historyUrl to (updatedTabs > 0)
     }
 
     override suspend fun updateWorkspace(record: CompatWorkspaceRecord) = mutate(
@@ -1035,7 +1172,7 @@ class AndroidCompatibilityStore(
         db.readCatalogPreference(boardKey)
     }
 
-    private fun SQLiteDatabase.readCatalogPreference(boardKey: String): CompatCatalogPreference = query(
+    private fun CompatSql.readCatalogPreference(boardKey: String): CompatCatalogPreference = query(
         "compat_catalog_preference",
         arrayOf("sort_mode", "layout_mode", "reply_priority_enabled", "show_non_priority", "few_replies_delay"),
         "board_key=?",
@@ -1055,7 +1192,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.upsertCatalogPreference(preference: CompatCatalogPreference) {
+    private fun CompatSql.upsertCatalogPreference(preference: CompatCatalogPreference) {
         val values = ContentValues().apply {
             put("board_key", preference.boardKey)
             put("sort_mode", preference.sort.name)
@@ -1067,7 +1204,7 @@ class AndroidCompatibilityStore(
         insertWithOnConflict("compat_catalog_preference", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    private fun SQLiteDatabase.readToolbarItems(surface: CompatToolbarSurface): List<CompatToolbarItem> = query(
+    private fun CompatSql.readToolbarItems(surface: CompatToolbarSurface): List<CompatToolbarItem> = query(
         "compat_toolbar",
         arrayOf("command_key", "position", "active"),
         "surface=?",
@@ -1418,6 +1555,7 @@ class AndroidCompatibilityStore(
     }
 
     override suspend fun loadPreference(key: String): String? = read { db ->
+        watchSlotOnTable(key)?.let { slot -> return@read CompatWatchResultRows.read(db.unrecorded(), slot) }
         db.query(
             "compat_preference",
             arrayOf("value_json"),
@@ -1438,12 +1576,7 @@ class AndroidCompatibilityStore(
         }
     ) { db ->
         requireValidCompatPreference(key, value)
-        db.insertWithOnConflict(
-            "compat_preference",
-            null,
-            ContentValues().apply { put("key", key); put("value_json", value) },
-            SQLiteDatabase.CONFLICT_REPLACE
-        )
+        db.writePreference(key, value)
         if (key == COMPAT_THREAD_CACHE_PREFERENCE_KEY) db.enforceThreadSnapshotQuota()
         if (isTransientPreferenceKey(key)) db.trimTransientPreferences()
         Unit
@@ -1460,18 +1593,7 @@ class AndroidCompatibilityStore(
             }
         ) { db ->
             values.forEach { (key, value) -> if (value != null) requireValidCompatPreference(key, value) }
-            values.forEach { (key, value) ->
-                if (value == null) {
-                    db.delete("compat_preference", "key=?", arrayOf(key))
-                } else {
-                    db.insertWithOnConflict(
-                        "compat_preference",
-                        null,
-                        ContentValues().apply { put("key", key); put("value_json", value) },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                }
-            }
+            values.forEach { (key, value) -> db.writePreference(key, value) }
             if (touchesCacheSize) db.enforceThreadSnapshotQuota()
             if (values.keys.any(::isTransientPreferenceKey)) db.trimTransientPreferences()
         }
@@ -1481,7 +1603,7 @@ class AndroidCompatibilityStore(
         if (keys.isEmpty()) return emptyMap()
         var newestRowId = 0L
         val hits = read { db ->
-            newestRowId = DatabaseUtils.longForQuery(db, "SELECT COALESCE(MAX(rowid),0) FROM compat_metadata", null)
+            newestRowId = db.longForQuery("SELECT COALESCE(MAX(rowid),0) FROM compat_metadata", null)
             db.readImagePhashRows(keys.distinct())
         }
         // Hits are re-inserted to mark them recently used (rowid order is the
@@ -1606,15 +1728,7 @@ class AndroidCompatibilityStore(
                         db.delete("compat_preference", "key = ?", arrayOf(com.valoser.futacha.shared.compat.COMPAT_WATCH_RULES_KEY))
                     }
                     require(key.startsWith("compat.")) { "バックアップの設定キーが不正です" }
-                    db.insertWithOnConflict(
-                        "compat_preference",
-                        null,
-                        ContentValues().apply {
-                            put("key", key)
-                            put("value_json", value)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
+                    db.writePreference(key, value)
                 }
                 backup.catalogPreferences.filter { it.boardKey in validBoardKeys }.forEach { preference ->
                     db.upsertCatalogPreference(preference)
@@ -1721,20 +1835,23 @@ class AndroidCompatibilityStore(
         val normalized = normalizeArchiveReportThreadUrl(rawThreadUrl)
             ?: return ArchiveReportEnqueueResult(inserted = false, sendableCount = 0)
         return mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+            // One delete of the expired finalized rows (audit 59): it already covers this thread's own row, which the
+            // second, per-thread delete removed again for nothing.
             db.delete(
                 "archive_report_outbox",
                 "state IN ('accepted','abandoned') AND expires_at IS NOT NULL AND expires_at<=?",
                 arrayOf(nowEpochMillis.toString())
             )
-            db.delete(
-                "archive_report_outbox",
-                "thread_id=? AND state IN ('accepted','abandoned') AND expires_at IS NOT NULL AND expires_at<=?",
-                arrayOf(normalized.threadId, nowEpochMillis.toString())
-            )
-            val droppedForCapacity = if (db.archiveReportRowCount() >= ARCHIVE_REPORT_MAX_ROWS) {
+            // A thread already queued inserts nothing, so it must not make room first (audit 55: at the cap it
+            // deleted another unsent row and then added nothing).
+            val alreadyQueued = db.query(
+                "archive_report_outbox", arrayOf("thread_id"), "thread_id=?", arrayOf(normalized.threadId),
+                null, null, null, "1"
+            ).use { it.moveToFirst() }
+            val droppedForCapacity = if (!alreadyQueued && db.archiveReportRowCount() >= ARCHIVE_REPORT_MAX_ROWS) {
                 !db.makeArchiveReportCapacity()
             } else false
-            val inserted = if (droppedForCapacity) {
+            val inserted = if (alreadyQueued || droppedForCapacity) {
                 false
             } else {
                 db.insertWithOnConflict(
@@ -1759,8 +1876,9 @@ class AndroidCompatibilityStore(
             }
             ArchiveReportEnqueueResult(
                 inserted = inserted,
-                sendableCount = db.archiveReportSendableCount(nowEpochMillis),
-                droppedForCapacity = droppedForCapacity
+                sendableCount = db.archiveReportSendableCount(),
+                droppedForCapacity = droppedForCapacity,
+                dueCount = db.archiveReportDueCount(nowEpochMillis)
             )
         }
     }
@@ -1783,7 +1901,10 @@ class AndroidCompatibilityStore(
                 putNull("sending_started_at")
                 put("last_error", "stale_sending")
             },
-            "state='sending' AND sending_started_at IS NOT NULL AND sending_started_at<=?",
+            // A sending row without its start time (written by an older build or a restore) counts from when it was
+            // due, as archiveReportNextAttemptAt already does (audit 60): it was never taken back and woke the retry
+            // work again and again.
+            "state='sending' AND COALESCE(sending_started_at,next_attempt_at)<=?",
             arrayOf(staleBefore.toString())
         )
     }
@@ -2065,7 +2186,7 @@ class AndroidCompatibilityStore(
         refresh = setOf(CompatObservableState.NG_RULES)
     ) { db -> writeNgRule(db, rule, previousRuleId) }
 
-    private fun writeNgRule(db: SQLiteDatabase, rule: CompatNgRule, previousRuleId: String? = null): Boolean {
+    private fun writeNgRule(db: CompatSql, rule: CompatNgRule, previousRuleId: String? = null): Boolean {
         if (!isValidCompatNgRule(rule)) return false
         val boardKeys = db.readBoards().mapTo(mutableSetOf()) { it.key }
         val tabKeys = db.readTabs().mapTo(mutableSetOf()) { it.key }
@@ -2079,19 +2200,18 @@ class AndroidCompatibilityStore(
             )
             return false
         }
-        val alreadyExists = DatabaseUtils.longForQuery(
-            db,
+        val alreadyExists = db.longForQuery(
             "SELECT EXISTS(SELECT 1 FROM compat_ng_rule WHERE rule_id=? LIMIT 1)",
             arrayOf(rule.id)
         ) != 0L
         if (previousRuleId != null) {
-            val previousExists = DatabaseUtils.longForQuery(db,
+            val previousExists = db.longForQuery(
                 "SELECT EXISTS(SELECT 1 FROM compat_ng_rule WHERE rule_id=? LIMIT 1)", arrayOf(previousRuleId)) != 0L
             if (!previousExists || (previousRuleId != rule.id && alreadyExists)) return false
         }
         if (
             previousRuleId == null && !alreadyExists &&
-            DatabaseUtils.longForQuery(db, "SELECT COUNT(*) FROM compat_ng_rule", null) >= MAX_COMPAT_NG_RULES
+            db.longForQuery("SELECT COUNT(*) FROM compat_ng_rule", null) >= MAX_COMPAT_NG_RULES
         ) {
             return false
         }
@@ -2138,7 +2258,9 @@ class AndroidCompatibilityStore(
         Unit
     }
 
-    private suspend fun <T> read(block: (SQLiteDatabase) -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> read(block: (CompatSql) -> T): T = withContext(Dispatchers.IO) {
+        if (closed) throw CancellationException("Compatibility store is closed")
+        val database = database()
         mutex.withLock {
             // Do not let a late Flow collector or Compose callback reopen the
             // SQLiteOpenHelper after test/process teardown has begun.  Apart
@@ -2146,14 +2268,15 @@ class AndroidCompatibilityStore(
             // race the closing transaction and leave the caller waiting on the
             // same database mutex indefinitely.
             if (closed) throw CancellationException("Compatibility store is closed")
-            block(helper.readableDatabase)
+            decideWatchResults(database)
+            block(compatSqlWrapperForTest(database.readSql()))
         }
     }
 
     private suspend fun <T> mutate(
         refresh: Set<CompatObservableState> = ALL_COMPAT_OBSERVABLE_STATES,
         reconcileSharedTabs: Boolean = false,
-        block: (SQLiteDatabase) -> T
+        block: (CompatSql) -> T
     ): T = withContext(Dispatchers.IO) { transaction(refresh, block, reconcileSharedTabs) }
 
     /**
@@ -2165,7 +2288,7 @@ class AndroidCompatibilityStore(
         refresh: Set<CompatObservableState> = ALL_COMPAT_OBSERVABLE_STATES,
         afterCommit: (AttachmentCleanupMutation<T>) -> Unit = {},
         reconcileSharedTabs: Boolean = false,
-        block: (SQLiteDatabase) -> AttachmentCleanupMutation<T>
+        block: (CompatSql) -> AttachmentCleanupMutation<T>
     ): AttachmentCleanupMutation<T> = withContext(Dispatchers.IO) {
         val committed = transaction(refresh, block, reconcileSharedTabs)
         withContext(NonCancellable) {
@@ -2175,20 +2298,185 @@ class AndroidCompatibilityStore(
         committed
     }
 
-    /** Test seam: runs inside each write's transaction, after its changes and before the commit. */
-    var beforeCommitForTest: ((SQLiteDatabase) -> Unit)? = null
+    /**
+     * Test seam: wraps the [CompatSql] each read and write runs on (a recorder, for instance). The identity in
+     * production, where every statement goes straight to the opened database.
+     */
+    internal var compatSqlWrapperForTest: (CompatSql) -> CompatSql = { it }
 
-    private suspend fun <T> transaction(refresh: Set<CompatObservableState>, block: (SQLiteDatabase) -> T, reconcileSharedTabs: Boolean = false): T {
+    /**
+     * Test seam (the statement log's (a) side, design part 2, 2-3): this store's file is opened by today's helper at
+     * 14, as before 12-S1, instead of being taken to 15 and opened by Room. Read on the first read or write.
+     */
+    internal var openWithHelperForTest: Boolean = false
+
+    /**
+     * 12-S4 (design part 2, 5-2): whether this store keeps the patrol results in watch_result (true once room_import
+     * has their mark) or as preference rows (at 14, or while their import failed). Decided under [mutex] by the first
+     * read or write ([decideWatchResults]); null before.
+     */
+    @Volatile
+    private var watchResultsOnTable: Boolean? = null
+
+    /**
+     * Tests: called at each point of the patrol results' import with its connection; throwing a CheckpointStop there
+     * stops it as a killed process would.
+     */
+    internal var watchResultImportCheckpointForTest: (CompatWatchResultRows.Point, CompatSql) -> Unit = { _, _ -> }
+
+    /**
+     * 12-S6 (docs/v2-phase13-design-12-S6.md §0-5, §0-8): true once both board lists are in compat_board's rows (the
+     * board import, design §5, on Room). Until then the boards' statements are today's (a file at 14, a store whose
+     * import has not run or failed): no `compat_listed` condition, no AppState columns.
+     */
+    @Volatile
+    internal var boardsOnTable: Boolean = false
+        private set
+
+    /** Tests of the steps before the import (design §9 4): the boards taken as on the table. */
+    internal fun takeBoardsAsOnTableForTest() { boardsOnTable = true }
+
+    /**
+     * 12-S7 (docs/v2-phase13-design-12-S7.md 3-2): true once としあき(仮)'s history is on history_entry's rows (the
+     * import's mark, design 5, on Room). Until then its statements are today's on compat_history. Decided under [mutex]
+     * before anything reads or writes the history ([decideWatchResults], before initializeOnce's work).
+     */
+    @Volatile
+    internal var historyOnTable: Boolean = false
+        private set
+    private var historyDecided = false
+
+    /**
+     * 12-S7 (design 6-1): a store tied to the statement log (CompatSqlLogForTest.attach) imports nothing - the log's two
+     * modes would split (the helper's (a) never imports) - and its choice is today's sync. Production never sets it.
+     */
+    @Volatile
+    internal var historyImportOffForTest: Boolean = false
+
+    /** Whether this store's history is on the rows, as decided under its mutex (the import's mark). */
+    internal suspend fun historyOnTableDecided(): Boolean = locked { _, _ -> historyOnTable }
+
+    /** Tests of the steps before the import (design 9 4): the history taken as on the table. */
+    internal fun takeHistoryAsOnTableForTest() { historyOnTable = true; historyDecided = true }
+
+    /** Tests: [block] on the store's write connection under its mutex (the history rows' invariants, design 2-3). */
+    internal suspend fun <T> withSqlForTest(block: (CompatSql) -> T): T = locked { opened, _ -> block(opened.writeSql()) }
+
+    private fun decideHistoryOnTable(opened: CompatOpenedDatabase) {
+        if (historyDecided) return
+        historyDecided = true
+        if (opened !is CompatOpenedDatabase.OnRoom) return
+        if (compatHistoryImportMark(opened.writeSql())) historyOnTable = true
+    }
+
+    private fun compatHistoryImportMark(sql: CompatSql): Boolean = sql.longForQuery(
+        "SELECT COUNT(*) FROM ${com.valoser.futacha.shared.state.room.MigrationStamp.IMPORT_TABLE} WHERE source = ?",
+        arrayOf(CompatHistoryRows.SOURCE),
+    ) > 0
+
+    /** Under [mutex]: imports the patrol results into watch_result on Room unless done (CompatWatchResultRows). */
+    private fun decideWatchResults(opened: CompatOpenedDatabase) {
+        decideBoardsOnTable(opened)
+        decideHistoryOnTable(opened)
+        if (watchResultsOnTable != null) return
+        if (opened !is CompatOpenedDatabase.OnRoom) {
+            watchResultsOnTable = false
+            return
+        }
+        val raw = opened.writeSql()
+        val onTable = CompatWatchResultRows.importIfDue(
+            sql = raw,
+            readPreferences = { onTable, totalLimit ->
+                if (totalLimit == null) raw.readPreferences(watchOnTable = onTable) else raw.readPreferences(totalLimit, watchOnTable = onTable)
+            },
+            backupLimit = MAX_COMPAT_PREFERENCES,
+            // Not the store's clock: the mark's time is not one of the store's own values (a test's counting clock
+            // would move by one more tick on Room than on today's helper).
+            nowMillis = System.currentTimeMillis(),
+            checkpoint = watchResultImportCheckpointForTest,
+        )
+        if (!onTable) {
+            com.valoser.futacha.shared.state.room.rowset.RowSetImportStatus.setReset(
+                com.valoser.futacha.shared.state.room.rowset.RowSetTables.SOURCE_WATCH_RESULT
+            ) { resetWatchResultFailures() }
+        }
+        watchResultsOnTable = onTable
+    }
+
+    /** The settings' "もう一度試す" for the patrol results: the count back to 0 (the next start tries again). */
+    private suspend fun resetWatchResultFailures(): Boolean = withContext(Dispatchers.IO) {
+        val opened = database() as? CompatOpenedDatabase.OnRoom ?: return@withContext false
+        mutex.withLock { CompatWatchResultRows.resetFailures(opened.writeSql()) }
+        true
+    }
+
+    /** The patrol results' rows when they are on the table: the store's raw connection (see CompatWatchResultRows). */
+    private fun CompatSql.unrecorded(): CompatSql = (this as? RecordingCompatSql)?.unwrapped ?: this
+
+    private fun watchSlotOnTable(key: String): Int? =
+        if (watchResultsOnTable == true) CompatWatchResultRows.slotOf(key) else null
+
+    /** A preference write ([value] null deletes), the patrol results' slots to their rows once on the table. */
+    private fun CompatSql.writePreference(key: String, value: String?) {
+        val slot = watchSlotOnTable(key)
+        when {
+            slot != null && value == null -> CompatWatchResultRows.delete(unrecorded(), slot)
+            slot != null -> CompatWatchResultRows.put(unrecorded(), slot, checkNotNull(value))
+            value == null -> delete("compat_preference", "key=?", arrayOf(key))
+            else -> insertWithOnConflict(
+                "compat_preference",
+                null,
+                ContentValues().apply { put("key", key); put("value_json", value) },
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+        }
+    }
+
+    /** The file's opened database, taken on the first read or write (it waits for the opening sequence). */
+    private suspend fun database(): CompatOpenedDatabase {
+        lease?.let { return it.database }
+        return leaseMutex.withLock {
+            lease?.database ?: run {
+                if (closed) throw CancellationException("Compatibility store is closed")
+                val acquired = CompatDatabases.acquire(appContext, databaseName, openWithHelperForTest)
+                if (closed) {
+                    acquired.release()
+                    throw CancellationException("Compatibility store is closed")
+                }
+                lease = acquired
+                acquired.database
+            }
+        }
+    }
+
+    /** What [beforeCommitForTest] gets: the write's own connection, inside its transaction. */
+    interface CommitHookDatabase {
+        fun execSQL(sql: String)
+    }
+
+    /** Test seam: runs inside each write's transaction, after its changes and before the commit. */
+    var beforeCommitForTest: ((CommitHookDatabase) -> Unit)? = null
+
+    private suspend fun <T> transaction(refresh: Set<CompatObservableState>, block: (CompatSql) -> T, reconcileSharedTabs: Boolean = false): T {
         var pendingCleanup = AttachmentCleanupMutation(Unit)
+        var passCleanup = AttachmentCleanupMutation(Unit)
+        if (closed) throw CancellationException("Compatibility store is closed")
+        val opened = database()
         val committed = mutex.withLock {
             // Compose/test teardown can cancel the lifecycle while a UI
             // callback is still queued on its own scope. Treat a late write
             // as normal coroutine cancellation instead of throwing an
             // uncaught IllegalStateException from the worker thread.
             if (closed) throw CancellationException("Compatibility store is closed")
-            val db = helper.writableDatabase
+            decideWatchResults(opened)
+            val raw = opened.writeSql()
+            val db = compatSqlWrapperForTest(raw)
             val result: T
             val refreshed: RefreshedStates
+            var refreshedAppBoards: List<BoardSummary>? = null
+            var refreshedInitialized = false
+            val boardsBefore = boardsState.value
+            appBoardsWritten = false
             db.beginTransaction()
             try {
                 val reconcileTabs = reconcileSharedTabs || refresh.containsAll(CORE_COMPAT_OBSERVABLE_STATES)
@@ -2207,20 +2495,477 @@ class AndroidCompatibilityStore(
                         effectiveRefresh = refresh + setOf(CompatObservableState.TABS, CompatObservableState.WORKSPACE)
                     }
                 }
-                beforeCommitForTest?.invoke(db)
+                beforeCommitForTest?.invoke(object : CommitHookDatabase { override fun execSQL(sql: String) = raw.execSQL(sql) })
                 // Read inside the transaction (what is about to be committed) but published only once the commit
                 // succeeded: a failed commit (a full disk) rolls the write back, and the screens must not show it
                 // (L92). A failed read here fails the write instead of committing it behind the caller's error.
                 refreshed = readStates(db, effectiveRefresh)
+                if (boardsOnTable && (appBoardsWritten || CompatObservableState.BOARDS in effectiveRefresh)) {
+                    refreshedAppBoards = CompatAppBoardRows.readAppBoards(db)
+                    refreshedInitialized = CompatAppBoardRows.appBoardsInitialized(db)
+                }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
             }
             publishStates(refreshed)
+            refreshedAppBoards?.let { publishAppBoards(it, refreshedInitialized) }
+            // 12-S6 (design §3-1 3, §3-2): the pass of the mode in use, after the person's write has committed, in its
+            // own transaction, the Mutex still held. Only the side's own list starts it, as today's collectors.
+            if (boardsOnTable) {
+                val compatChanged = refreshed.boards != null && refreshed.boards != boardsBefore
+                val side = boardSide
+                val due = (side == SharedBoardSide.APP_STATE && appBoardsWritten) || (side == SharedBoardSide.COMPAT && compatChanged)
+                if (due) runBoardPassLocked(opened, checkNotNull(side), rethrow = false)?.let { passCleanup = it }
+            }
             result
         }
-        withContext(NonCancellable) { cleanupAttachments(pendingCleanup) }
+        withContext(NonCancellable) {
+            cleanupAttachments(pendingCleanup)
+            cleanupAttachments(passCleanup)
+        }
         return committed
+    }
+
+    // ---- 12-S6 (docs/v2-phase13-design-12-S6.md §5): the board import ----
+
+    private var boardsDecided = false
+
+    /**
+     * Under [mutex], on the first use: the boards are on the table when room_import has their mark (design §0-5). Not
+     * left to the import's caller: a store opened in a process that runs no import must not read the AppState-only rows
+     * as boards of としあき(仮).
+     */
+    private fun decideBoardsOnTable(opened: CompatOpenedDatabase) {
+        if (boardsDecided) return
+        boardsDecided = true
+        if (opened !is CompatOpenedDatabase.OnRoom) return
+        val sql = opened.writeSql()
+        if (appBoardsImportMark(sql)) {
+            boardsOnTable = true
+            publishAppBoards(sql)
+        }
+    }
+
+    private fun appBoardsImportMark(sql: CompatSql): Boolean = sql.longForQuery(
+        "SELECT COUNT(*) FROM ${com.valoser.futacha.shared.state.room.MigrationStamp.IMPORT_TABLE} WHERE source = ?",
+        arrayOf(com.valoser.futacha.shared.state.room.compat.AppBoardsSource.SOURCE),
+    ) > 0
+
+    private fun appBoardsImportFailures(sql: CompatSql): Int = sql.rawQuery(
+        "SELECT import_failures FROM row_set_meta WHERE source = ?", arrayOf(com.valoser.futacha.shared.state.room.compat.AppBoardsSource.SOURCE),
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** Whether the board import is done: null on today's helper (a file at 14: the boards stay as today). */
+    internal suspend fun appBoardsImported(): Boolean? = locked { opened, _ ->
+        if (opened is CompatOpenedDatabase.OnRoom) boardsOnTable else null
+    }
+
+    /**
+     * Design §5 1-4 in ONE transaction under [mutex]: [rawBoardsJson] (null: no key) read by today's strict reader
+     * (unreadable or over the limits fails the import), both lists written as rows with no sync computation, the two
+     * lists made again from the table compared with what was read (order and every field), and room_import's mark (and
+     * `app.boards.initialized` unless there was no key). A failure rolls it all back and is counted (row_set_meta);
+     * after [APP_BOARDS_IMPORT_MAX_FAILURES] it is not tried by itself any more. The value itself is moved aside by the
+     * caller after the commit (AppBoardsImporter).
+     */
+    internal suspend fun importAppBoards(
+        rawBoardsJson: String?,
+        nowMillis: Long = currentTimeMillis(),
+        insideImport: () -> Unit = {},
+    ): AppBoardsImportOutcome = locked { opened, _ ->
+        if (opened !is CompatOpenedDatabase.OnRoom) return@locked AppBoardsImportOutcome.OnHelper
+        val sql = opened.writeSql()
+        if (boardsOnTable || appBoardsImportMark(sql)) {
+            boardsOnTable = true
+            return@locked AppBoardsImportOutcome.AlreadyImported
+        }
+        val failures = appBoardsImportFailures(sql)
+        if (failures >= APP_BOARDS_IMPORT_MAX_FAILURES) return@locked AppBoardsImportOutcome.GaveUp(failures)
+        val app: List<BoardSummary>
+        try {
+            sql.beginTransaction()
+            try {
+                app = if (rawBoardsJson == null) emptyList() else {
+                    com.valoser.futacha.shared.state.decodeAppStateBoardsResult(rawBoardsJson, com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON).getOrThrow()
+                }
+                com.valoser.futacha.shared.state.checkedAppStateBoardsJson(app)
+                val compat = sql.readBoards()
+                CompatAppBoardRows.writeAppBoards(sql, app, historyOnTable)
+                sql.execSQL(
+                    "INSERT INTO ${com.valoser.futacha.shared.state.room.MigrationStamp.IMPORT_TABLE}(source, imported_at, rows) VALUES(?, ?, ?)",
+                    arrayOf<Any?>(com.valoser.futacha.shared.state.room.compat.AppBoardsSource.SOURCE, nowMillis, app.size),
+                )
+                if (rawBoardsJson != null) CompatAppBoardRows.markAppBoardsInitialized(sql)
+                sql.delete("row_set_meta", "source = ?", arrayOf(com.valoser.futacha.shared.state.room.compat.AppBoardsSource.SOURCE))
+                insideImport()
+                val appBack = CompatAppBoardRows.readAppBoards(sql)
+                val compatBack = CompatAppBoardRows.readCompatBoards(sql)
+                check(appBack == app) { "the AppState list read back differs (${appBack.size}/${app.size} boards)" }
+                check(compatBack == compat) { "the compatibility list read back differs (${compatBack.size}/${compat.size} boards)" }
+                sql.setTransactionSuccessful()
+            } finally {
+                sql.endTransaction()
+            }
+        } catch (stop: com.valoser.futacha.shared.state.room.history.CheckpointStop) {
+            throw stop
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            Logger.e("AndroidCompatibilityStore", "The boards were not imported this time; they stay as today", failure)
+            val counted = failures + 1
+            runCatching {
+                sql.insertWithOnConflict("row_set_meta", null, ContentValues().apply {
+                    put("source", com.valoser.futacha.shared.state.room.compat.AppBoardsSource.SOURCE); put("import_failures", counted)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }.onFailure { Logger.w("AndroidCompatibilityStore", "Counting the failure failed: ${it.message}") }
+            return@locked AppBoardsImportOutcome.Failed(counted, failure.message ?: failure.javaClass.simpleName)
+        }
+        boardsOnTable = true
+        publishAppBoards(sql)
+        refreshStates(sql, setOf(CompatObservableState.BOARDS))
+        Logger.i("AndroidCompatibilityStore", "Imported ${app.size} AppState boards into compat_board")
+        AppBoardsImportOutcome.Imported(app.size)
+    }
+
+    private fun compatHistoryImportFailures(sql: CompatSql): Int = sql.rawQuery(
+        "SELECT import_failures FROM row_set_meta WHERE source = ?", arrayOf(CompatHistoryRows.SOURCE),
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /**
+     * 12-S7 (docs/v2-phase13-design-12-S7.md 5) in ONE transaction under [mutex]: every compat_history row (the
+     * position's text as it was) onto history_entry's rows by design 2-1's rules with no sync computation, the deletions
+     * to side 'compat', then the comparisons - the list made again from the rows equals today's list (order, every
+     * field, the positions' text), the deletions are the same, futacha's side is unchanged to the character, and the
+     * rows keep design 2-3 (a row whose board was already gone passes as compat_orphan = 1) - then compat_history and its
+     * tombstones emptied and room_import's mark. A failure rolls it all back and is counted (row_set_meta, source
+     * 'compat_history'); after [COMPAT_HISTORY_IMPORT_MAX_FAILURES] it is not tried by itself any more. Only after
+     * futacha's history is on the table (room_import 'history') and the store's start-up repairs ran.
+     */
+    internal suspend fun importCompatHistory(
+        nowMillis: Long = currentTimeMillis(),
+        insideImport: () -> Unit = {},
+    ): CompatHistoryImportOutcome {
+        // Once per store (audit 2026-12-08 S04-01): initialize() ran the repairs and the full re-read again each time.
+        ensureInitialized()
+        return locked { opened, _ ->
+            if (opened !is CompatOpenedDatabase.OnRoom) return@locked CompatHistoryImportOutcome.OnHelper
+            val sql = opened.writeSql()
+            if (historyOnTable || compatHistoryImportMark(sql)) {
+                historyOnTable = true
+                return@locked CompatHistoryImportOutcome.AlreadyImported
+            }
+            val historyMark = sql.longForQuery(
+                "SELECT COUNT(*) FROM ${com.valoser.futacha.shared.state.room.MigrationStamp.IMPORT_TABLE} WHERE source = ?",
+                arrayOf(com.valoser.futacha.shared.state.room.history.HistoryTables.SOURCE),
+            ) > 0
+            if (!historyMark) return@locked CompatHistoryImportOutcome.NotReady
+            val failures = compatHistoryImportFailures(sql)
+            if (failures >= COMPAT_HISTORY_IMPORT_MAX_FAILURES) return@locked CompatHistoryImportOutcome.GaveUp(failures)
+            var rows = 0
+            var orphans = 0
+            try {
+                sql.beginTransaction()
+                try {
+                    val today = sql.readHistory(limit = null)
+                    val rawPositions = sql.rawQuery("SELECT canonical_url, scroll_anchor_json FROM compat_history ORDER BY canonical_url", null)
+                        .use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) } }
+                    val positionByUrl = rawPositions.toMap()
+                    val orphanUrls = sql.rawQuery(
+                        "SELECT h.canonical_url FROM compat_history h LEFT JOIN compat_board b ON b.board_key = h.board_key WHERE b.board_key IS NULL", null,
+                    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+                    val deletions = sql.rawQuery("SELECT canonical_url, deleted_at FROM compat_history_tombstone ORDER BY canonical_url", null)
+                        .use { c -> buildList { while (c.moveToNext()) add(c.getString(0) to c.getLong(1)) } }
+                    val appBefore = CompatHistoryRows.appSide(sql)
+                    today.forEach { entry ->
+                        CompatHistoryRows.importRow(sql, entry, positionByUrl.getValue(entry.canonicalUrl), orphan = entry.canonicalUrl in orphanUrls)
+                    }
+                    deletions.forEach { (url, at) -> CompatHistoryRows.putTombstone(sql, url, at) }
+                    insideImport()
+                    val back = CompatHistoryRows.read(sql, null) { entry, payload ->
+                        entry.copy(scrollAnchor = payload?.let { runCatching { json.decodeFromString(anchorSerializer, it) }.getOrNull() } ?: ScrollAnchor())
+                    }
+                    check(back == today) { "the list read back differs (${back.size}/${today.size} rows)" }
+                    check(CompatHistoryRows.positions(sql) == rawPositions) { "the reading positions read back differ" }
+                    check(CompatHistoryRows.tombstones(sql) == deletions) { "the deletions read back differ (${deletions.size})" }
+                    check(CompatHistoryRows.appSide(sql) == appBefore) { "futacha's history changed" }
+                    val broken = sql.longForQuery(
+                        "SELECT COUNT(*) FROM history_entry h LEFT JOIN compat_board b ON b.board_key = h.compat_board_key " +
+                            "WHERE (h.in_app = 0 AND h.in_compat = 0) OR (h.in_compat = 1 AND b.board_key IS NULL AND h.compat_orphan IS NOT 1)",
+                        null,
+                    )
+                    check(broken == 0L) { "$broken rows break the table's rules" }
+                    sql.delete("compat_history", null, null)
+                    sql.delete("compat_history_tombstone", null, null)
+                    sql.execSQL(
+                        "INSERT INTO ${com.valoser.futacha.shared.state.room.MigrationStamp.IMPORT_TABLE}(source, imported_at, rows) VALUES(?, ?, ?)",
+                        arrayOf<Any?>(CompatHistoryRows.SOURCE, nowMillis, today.size),
+                    )
+                    sql.delete("row_set_meta", "source = ?", arrayOf(CompatHistoryRows.SOURCE))
+                    rows = today.size
+                    orphans = orphanUrls.size
+                    sql.setTransactionSuccessful()
+                } finally {
+                    sql.endTransaction()
+                }
+            } catch (stop: com.valoser.futacha.shared.state.room.history.CheckpointStop) {
+                throw stop
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Logger.e("AndroidCompatibilityStore", "としあき(仮)'s history was not imported this time; it stays as today", failure)
+                val counted = failures + 1
+                runCatching {
+                    sql.insertWithOnConflict("row_set_meta", null, ContentValues().apply {
+                        put("source", CompatHistoryRows.SOURCE); put("import_failures", counted)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                }.onFailure { Logger.w("AndroidCompatibilityStore", "Counting the failure failed: ${it.message}") }
+                return@locked CompatHistoryImportOutcome.Failed(counted, failure.message ?: failure.javaClass.simpleName)
+            }
+            historyOnTable = true
+            refreshStates(sql, setOf(CompatObservableState.HISTORY))
+            if (orphans > 0) Logger.w("AndroidCompatibilityStore", "$orphans history rows whose board was already gone were imported as they were")
+            Logger.i("AndroidCompatibilityStore", "Imported $rows history rows of としあき(仮) into history_entry")
+            CompatHistoryImportOutcome.Imported(rows, orphans)
+        }
+    }
+
+    /** The settings' "もう一度試す" for the history import: its count back to 0. */
+    internal suspend fun resetCompatHistoryImportFailures(): Boolean = locked { opened, _ ->
+        if (opened !is CompatOpenedDatabase.OnRoom) return@locked false
+        opened.writeSql().delete("row_set_meta", "source = ?", arrayOf(CompatHistoryRows.SOURCE))
+        true
+    }
+
+    /** The database's creation number (`pre-room/<number>/`), null on today's helper. */
+    internal suspend fun creationNumber(): String? = locked { opened, _ ->
+        (opened as? CompatOpenedDatabase.OnRoom)?.let { com.valoser.futacha.shared.state.room.MigrationStamp.read(it.database.openHelper.writableDatabase)?.creationNumber }
+    }
+
+    /** The settings' "もう一度試す": the count back to 0. */
+    internal suspend fun resetAppBoardsImportFailures(): Boolean = locked { opened, _ ->
+        if (opened !is CompatOpenedDatabase.OnRoom) return@locked false
+        opened.writeSql().delete("row_set_meta", "source = ?", arrayOf(com.valoser.futacha.shared.state.room.compat.AppBoardsSource.SOURCE))
+        true
+    }
+
+    // ---- 12-S6 (docs/v2-phase13-design-12-S6.md §3): the AppState board list and the board pass in this store ----
+
+    private val appBoardsState = MutableStateFlow<List<BoardSummary>>(emptyList())
+
+    /** The AppState board list on the table (design §2-1); meaningful once [boardsOnTable]. */
+    internal val appBoards: StateFlow<List<BoardSummary>> = appBoardsState.asStateFlow()
+
+    private val appBoardsInitializedState = MutableStateFlow(false)
+
+    /** `app.boards.initialized` (design §4 「最初の板と空」): with an empty [appBoards], today's `boards_json` of `[]`. */
+    internal val appBoardsInitialized: StateFlow<Boolean> = appBoardsInitializedState.asStateFlow()
+
+    private fun publishAppBoards(boards: List<BoardSummary>, initialized: Boolean) {
+        appBoardsInitializedState.value = initialized
+        appBoardsState.value = boards
+    }
+
+    private fun publishAppBoards(sql: CompatSql) =
+        publishAppBoards(CompatAppBoardRows.readAppBoards(sql), CompatAppBoardRows.appBoardsInitialized(sql))
+
+    private val appBoardWriteFailuresFlow = MutableSharedFlow<Throwable>(extraBufferCapacity = 16)
+
+    /**
+     * Design §2-2 (S6R-H3): a pass's AppState write over the limits, skipped while the rest of the pass went on. The
+     * board store shows it as today's `updateBoards` failure (`lastStorageError`).
+     */
+    internal val appBoardWriteFailures: SharedFlow<Throwable> = appBoardWriteFailuresFlow.asSharedFlow()
+
+    private val boardPassFailuresFlow = MutableSharedFlow<Throwable>(extraBufferCapacity = 16)
+
+    /** A pass that failed and was rolled back (today's `onFailure` of the collectors); the next pass goes on from it. */
+    internal val boardPassFailures: SharedFlow<Throwable> = boardPassFailuresFlow.asSharedFlow()
+
+    // Under [mutex].
+    private var appBoardsWritten = false
+    private var boardSide: SharedBoardSide? = null
+    private var boardSideOwner: Any? = null
+    private var restoreHolds = 0
+    private val heldPassSides = mutableSetOf<SharedBoardSide>()
+
+    /** Under [mutex], outside a transaction: [block] with the opened database, attachments cleaned after the lock. */
+    private suspend fun <T> locked(block: (CompatOpenedDatabase, MutableList<AttachmentCleanupMutation<Unit>>) -> T): T =
+        withContext(Dispatchers.IO) {
+            if (closed) throw CancellationException("Compatibility store is closed")
+            val opened = database()
+            val cleanups = mutableListOf<AttachmentCleanupMutation<Unit>>()
+            val result = mutex.withLock {
+                if (closed) throw CancellationException("Compatibility store is closed")
+                decideWatchResults(opened)
+                block(opened, cleanups)
+            }
+            withContext(NonCancellable) { cleanups.forEach { cleanupAttachments(it) } }
+            result
+        }
+
+    /**
+     * Design §3-1 (`updateAppBoards`): [transform] on the AppState list, refused with today's messages over the limits,
+     * written and committed; then, in the AppState modes, the pass in its own transaction. Returns the list written.
+     */
+    internal suspend fun updateAppBoards(
+        /**
+         * Whether an unchanged list still writes the mark: today's `setBoards` always writes `boards_json` (a `[]` set
+         * on a new device is the person's empty list), today's `updateBoards` writes nothing when nothing changed.
+         */
+        markUnchanged: Boolean = true,
+        transform: (List<BoardSummary>) -> List<BoardSummary>,
+    ): List<BoardSummary> = updateAppBoardsWith(markUnchanged) { current, _ -> transform(current) }
+
+    /**
+     * The first screen's `seedIfEmpty` on the table (design §4 「最初の板と空」): [defaults] when the list is empty and
+     * was never written (today: no `boards_json` key), [repair] of the list otherwise (today's fixes of a stored list).
+     */
+    internal suspend fun seedAppBoards(
+        defaults: List<BoardSummary>,
+        repair: (List<BoardSummary>) -> List<BoardSummary>,
+    ): List<BoardSummary> = updateAppBoardsWith(markUnchanged = false) { current, initialized ->
+        if (current.isEmpty() && !initialized) defaults else repair(current)
+    }
+
+    private suspend fun updateAppBoardsWith(
+        markUnchanged: Boolean,
+        transform: (List<BoardSummary>, Boolean) -> List<BoardSummary>,
+    ): List<BoardSummary> =
+        mutate(refresh = emptySet()) { db ->
+            check(boardsOnTable) { "The boards are not on the table" }
+            val current = CompatAppBoardRows.readAppBoards(db)
+            val initialized = CompatAppBoardRows.appBoardsInitialized(db)
+            val next = transform(current, initialized)
+            com.valoser.futacha.shared.state.checkedAppStateBoardsJson(next)
+            if (next != current || (markUnchanged && !initialized)) {
+                CompatAppBoardRows.writeAppBoards(db, next, historyOnTable)
+                CompatAppBoardRows.markAppBoardsInitialized(db)
+                appBoardsWritten = next != current
+            }
+            next
+        }
+
+    /**
+     * Design §3-3: the side of the screen that runs the board passes now ([owner]: a new value per screen effect). A
+     * null clears it only while [owner] still holds it (a new Activity can set its side before the old one is gone).
+     * Setting a side runs its first pass when its list is not empty (today's `hasObservedBoards`).
+     */
+    suspend fun setBoardSide(side: SharedBoardSide?, owner: Any) = locked { opened, cleanups ->
+        if (side == null) {
+            if (boardSideOwner === owner) { boardSide = null; boardSideOwner = null }
+            return@locked
+        }
+        boardSide = side
+        boardSideOwner = owner
+        if (!boardsOnTable) return@locked
+        val sql = opened.writeSql()
+        val listEmpty = if (side == SharedBoardSide.APP_STATE) CompatAppBoardRows.readAppBoards(sql).isEmpty() else sql.readBoards().isEmpty()
+        if (!listEmpty) runBoardPassLocked(opened, side, rethrow = false)?.let(cleanups::add)
+    }
+
+    /** Design §3-3: a mode switch's pass of the side being left (today `MainActivity` runs it). Fails to the caller. */
+    suspend fun runBoardPass(side: SharedBoardSide) = locked { opened, cleanups ->
+        if (boardsOnTable) runBoardPassLocked(opened, side, rethrow = true)?.let(cleanups::add)
+    }
+
+    /** Tests: [runBoardPass] at [nowMillis] (today's pass takes the time it is given too). */
+    internal suspend fun runBoardPassForTest(side: SharedBoardSide, nowMillis: Long) = locked { opened, cleanups ->
+        check(boardsOnTable)
+        runBoardPassLocked(opened, side, rethrow = true, nowMillis = nowMillis)?.let(cleanups::add)
+    }
+
+    /** Design §3-1 (S6R-C2): no pass runs during a restore; the writes still commit. Counted. */
+    internal suspend fun beginRestoreHold() = locked { _, _ -> restoreHolds++ }
+
+    /** The last end lets the held pass of the side in use run once (today's collector after the restore). */
+    internal suspend fun endRestoreHold() = locked { opened, cleanups ->
+        restoreHolds = (restoreHolds - 1).coerceAtLeast(0)
+        if (restoreHolds > 0) return@locked
+        val side = boardSide
+        val held = side != null && side in heldPassSides
+        heldPassSides.clear()
+        if (held && boardsOnTable) runBoardPassLocked(opened, checkNotNull(side), rethrow = false)?.let(cleanups::add)
+    }
+
+    /** Under [mutex]: one pass (held during a restore). A failure rolls it back, then is told or thrown. */
+    private fun runBoardPassLocked(
+        opened: CompatOpenedDatabase,
+        side: SharedBoardSide,
+        rethrow: Boolean,
+        nowMillis: Long = currentTimeMillis(),
+    ): AttachmentCleanupMutation<Unit>? {
+        if (restoreHolds > 0) {
+            heldPassSides += side
+            return null
+        }
+        val db = compatSqlWrapperForTest(opened.writeSql())
+        return try {
+            val cleanup = db.boardPassLocked(side, nowMillis)
+            refreshStates(db, BOARD_PASS_REFRESH)
+            publishAppBoards(db)
+            cleanup
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            Logger.e("AndroidCompatibilityStore", "The board pass ($side) failed", failure)
+            if (rethrow) throw failure
+            boardPassFailuresFlow.tryEmit(failure)
+            null
+        }
+    }
+
+    /**
+     * Design §3-1 3-4 and §3-2: today's `reconcileSharedBoardsLocked` (the same plan, the same writes in the same
+     * order) on the two lists of the table, in one transaction. The AppState write over the limits is skipped and told
+     * ([appBoardWriteFailures]); the AppState list is then tied again (rows a deletion left without a board go).
+     */
+    private fun CompatSql.boardPassLocked(side: SharedBoardSide, nowMillis: Long): AttachmentCleanupMutation<Unit> {
+        val candidates = mutableSetOf<String>()
+        beginTransaction()
+        try {
+            val appState = CompatAppBoardRows.readAppBoards(this)
+            rememberModernBoardAliasesLocked(appState)
+            val compatList = readBoards()
+            val record = decodeSharedBoardsRecord(metadataValue(SHARED_BOARDS_RECORD_KEY))
+            val holds = holdsBundledTutorialBoard
+            val plan = planSharedBoards(side, appState, compatList, record, holds, nowMillis)
+            if (plan.eventsRecord != record) putMetadata(SHARED_BOARDS_RECORD_KEY, encodeSharedBoardsRecord(plan.eventsRecord))
+            fun keyOf(board: BoardSummary) = sharedBoardKey(board.url, holds)
+            val nextAppState: List<BoardSummary>? = when (side) {
+                SharedBoardSide.APP_STATE -> {
+                    val next = if (plan.removeFromAppState.isNotEmpty() || plan.addToAppState.isNotEmpty()) {
+                        removeDuplicateBoardSummaries(
+                            appState.filterNot { board -> keyOf(board) in plan.removeFromAppState } +
+                                plan.addToAppState.filter { added -> appState.none { keyOf(it) == keyOf(added) } }
+                        )
+                    } else null
+                    plan.compatDeletes.forEach { key -> candidates += deleteBoardLocked(key) }
+                    if (plan.compatImports.isNotEmpty()) importModernBoardsLocked(plan.compatImports)
+                    if (plan.compatDeletes.isNotEmpty() || plan.compatImports.isNotEmpty() ||
+                        sharedBoardsUpsertsNeeded(compatList, plan.compatUpserts)) upsertBoardsLocked(plan.compatUpserts)
+                    next
+                }
+                SharedBoardSide.COMPAT -> {
+                    plan.compatDeletes.forEach { key -> candidates += deleteBoardLocked(key) }
+                    if (plan.compatImports.isNotEmpty()) importModernBoardsLocked(plan.compatImports)
+                    synchronizeModernBoardsFromCompatibility(
+                        appState.filterNot { board -> keyOf(board) in plan.removeFromAppState }, plan.compatAfter, holds
+                    )
+                }
+            }
+            val accepted = nextAppState?.takeIf { it != appState }?.takeIf { next ->
+                runCatching { com.valoser.futacha.shared.state.checkedAppStateBoardsJson(next) }
+                    .onFailure { appBoardWriteFailuresFlow.tryEmit(it) }.isSuccess
+            }
+            CompatAppBoardRows.writeAppBoards(this, accepted ?: appState, historyOnTable)
+            if (accepted != null) CompatAppBoardRows.markAppBoardsInitialized(this)
+            if (plan.finalRecord != plan.eventsRecord) putMetadata(SHARED_BOARDS_RECORD_KEY, encodeSharedBoardsRecord(plan.finalRecord))
+            setTransactionSuccessful()
+        } finally {
+            endTransaction()
+        }
+        return AttachmentCleanupMutation(Unit, candidates, readRetainedAttachmentLocators())
     }
 
     private class RefreshedStates(
@@ -2234,7 +2979,7 @@ class AndroidCompatibilityStore(
         val all: Boolean
     )
 
-    private fun readStates(db: SQLiteDatabase, refresh: Set<CompatObservableState>) = RefreshedStates(
+    private fun readStates(db: CompatSql, refresh: Set<CompatObservableState>) = RefreshedStates(
         boards = if (CompatObservableState.BOARDS in refresh) db.readBoards() else null,
         tabs = if (CompatObservableState.TABS in refresh) db.readTabs() else null,
         history = if (CompatObservableState.HISTORY in refresh) db.readHistory() else null,
@@ -2257,7 +3002,7 @@ class AndroidCompatibilityStore(
         if (states.all) loadedState.value = true
     }
 
-    private fun refreshStates(db: SQLiteDatabase, refresh: Set<CompatObservableState>) =
+    private fun refreshStates(db: CompatSql, refresh: Set<CompatObservableState>) =
         publishStates(readStates(db, refresh))
 
     private suspend fun <T> cleanupAttachments(mutation: AttachmentCleanupMutation<T>) {
@@ -2285,7 +3030,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.writeThreadSnapshot(
+    private fun CompatSql.writeThreadSnapshot(
         snapshot: CompatThreadSnapshot,
         rejectStale: Boolean,
         allowMissingTab: Boolean = false
@@ -2342,7 +3087,7 @@ class AndroidCompatibilityStore(
         return true
     }
 
-    private fun SQLiteDatabase.hasHistoryTombstone(canonicalUrl: String): Boolean = query(
+    private fun CompatSql.hasHistoryTombstone(canonicalUrl: String): Boolean = if (historyOnTable) CompatHistoryRows.hasTombstone(this, canonicalUrl) else query(
         "compat_history_tombstone",
         arrayOf("canonical_url"),
         "canonical_url=?",
@@ -2353,7 +3098,7 @@ class AndroidCompatibilityStore(
         "1"
     ).use { it.moveToFirst() }
 
-    private fun SQLiteDatabase.historyTombstoneAt(canonicalUrl: String): Long? = query(
+    private fun CompatSql.historyTombstoneAt(canonicalUrl: String): Long? = if (historyOnTable) CompatHistoryRows.tombstoneAt(this, canonicalUrl) else query(
         "compat_history_tombstone",
         arrayOf("deleted_at"),
         "canonical_url=?",
@@ -2364,8 +3109,9 @@ class AndroidCompatibilityStore(
         "1"
     ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
 
-    private fun SQLiteDatabase.putHistoryTombstone(canonicalUrl: String) {
+    private fun CompatSql.putHistoryTombstone(canonicalUrl: String) {
         if (canonicalUrl.isBlank()) return
+        if (historyOnTable) return CompatHistoryRows.putTombstone(this, canonicalUrl, currentTimeMillis())
         insertWithOnConflict(
             "compat_history_tombstone",
             null,
@@ -2378,7 +3124,8 @@ class AndroidCompatibilityStore(
     }
 
     /** Keeps the newest [MAX_HISTORY_TOMBSTONES] deletions, like the iOS and desktop stores. */
-    private fun SQLiteDatabase.trimHistoryTombstones() {
+    private fun CompatSql.trimHistoryTombstones() {
+        if (historyOnTable) return CompatHistoryRows.trimTombstones(this, MAX_HISTORY_TOMBSTONES)
         execSQL(
             "DELETE FROM compat_history_tombstone WHERE canonical_url IN (" +
                 "SELECT canonical_url FROM compat_history_tombstone " +
@@ -2387,12 +3134,13 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.deleteHistoryTombstone(canonicalUrl: String) {
+    private fun CompatSql.deleteHistoryTombstone(canonicalUrl: String) {
+        if (historyOnTable) return CompatHistoryRows.deleteTombstone(this, canonicalUrl)
         delete("compat_history_tombstone", "canonical_url=?", arrayOf(canonicalUrl))
     }
 
     /** Reads without writing; [finishThreadSnapshotReads] applies the bookkeeping. */
-    private fun SQLiteDatabase.readThreadSnapshot(tabKey: String): ThreadSnapshotRead {
+    private fun CompatSql.readThreadSnapshot(tabKey: String): ThreadSnapshotRead {
         val accessedAt = threadSnapshotAccess(tabKey)
         return query(
             "compat_thread_snapshot",
@@ -2456,16 +3204,15 @@ class AndroidCompatibilityStore(
     }
 
     /** Same effective access time as [readThreadSnapshotCacheRows]. */
-    private fun SQLiteDatabase.hasThreadSnapshotAccessedSince(tabKey: String, accessedAt: Long): Boolean =
-        DatabaseUtils.longForQuery(
-            this,
+    private fun CompatSql.hasThreadSnapshotAccessedSince(tabKey: String, accessedAt: Long): Boolean =
+        longForQuery(
             """SELECT EXISTS(SELECT 1 FROM compat_thread_snapshot s
                 LEFT JOIN compat_metadata m ON m.key = ? || s.tab_key
                 WHERE s.tab_key <> ? AND COALESCE(CAST(m.value AS INTEGER), s.fetched_at) >= CAST(? AS INTEGER))""".trimIndent(),
             arrayOf(THREAD_SNAPSHOT_ACCESS_PREFIX, tabKey, accessedAt.toString())
         ) != 0L
 
-    private fun SQLiteDatabase.enforceThreadSnapshotQuota() {
+    private fun CompatSql.enforceThreadSnapshotQuota() {
         val quota = threadSnapshotQuotaOverrideBytes?.invoke()
             ?: if (threadSnapshotQuotaOverrideBytes == null) {
                 parseCompatThreadCacheQuotaBytes(readPreferenceValue(COMPAT_THREAD_CACHE_PREFERENCE_KEY))
@@ -2490,14 +3237,13 @@ class AndroidCompatibilityStore(
             }
     }
 
-    private fun SQLiteDatabase.threadSnapshotCacheTotalBytes(): Long = DatabaseUtils.longForQuery(
-        this,
+    private fun CompatSql.threadSnapshotCacheTotalBytes(): Long = longForQuery(
         "SELECT COALESCE(SUM(byte_count),0) FROM compat_thread_snapshot",
         null
     )
 
     /** byte_count is written with each snapshot; the access time comes from the same join. */
-    private fun SQLiteDatabase.readThreadSnapshotCacheRows(): List<ThreadSnapshotCacheRow> = rawQuery(
+    private fun CompatSql.readThreadSnapshotCacheRows(): List<ThreadSnapshotCacheRow> = rawQuery(
             """SELECT s.tab_key,s.fetched_at,s.byte_count,m.value
                 FROM compat_thread_snapshot s
                 LEFT JOIN compat_metadata m ON m.key = ? || s.tab_key""".trimIndent(),
@@ -2516,7 +3262,7 @@ class AndroidCompatibilityStore(
             }
         }
 
-    private fun SQLiteDatabase.repairThreadSnapshotCache() {
+    private fun CompatSql.repairThreadSnapshotCache() {
         execSQL(
             """DELETE FROM compat_post
                 WHERE NOT EXISTS (
@@ -2553,7 +3299,7 @@ class AndroidCompatibilityStore(
         orphanAccessKeys.forEach { key -> delete("compat_metadata", "key=?", arrayOf(key)) }
     }
 
-    private fun SQLiteDatabase.deleteThreadSnapshotBody(tabKey: String) {
+    private fun CompatSql.deleteThreadSnapshotBody(tabKey: String) {
         delete("compat_post", "tab_key=?", arrayOf(tabKey))
         delete("compat_thread_snapshot", "tab_key=?", arrayOf(tabKey))
         update(
@@ -2565,32 +3311,35 @@ class AndroidCompatibilityStore(
         removeThreadSnapshotAccess(tabKey)
     }
 
-    private fun SQLiteDatabase.deleteTabAndRetainSnapshot(tabKey: String) {
+    private fun CompatSql.deleteTabAndRetainSnapshot(tabKey: String) {
         removeThreadSnapshotAccess(tabKey)
         delete("compat_tab", "tab_key=?", arrayOf(tabKey))
     }
 
-    private fun SQLiteDatabase.putThreadSnapshotAccess(tabKey: String, timestamp: Long) {
+    private fun CompatSql.putThreadSnapshotAccess(tabKey: String, timestamp: Long) {
         putMetadata(THREAD_SNAPSHOT_ACCESS_PREFIX + tabKey, timestamp.toString())
     }
 
-    private fun SQLiteDatabase.threadSnapshotAccess(tabKey: String): Long? =
+    private fun CompatSql.threadSnapshotAccess(tabKey: String): Long? =
         metadataValue(THREAD_SNAPSHOT_ACCESS_PREFIX + tabKey)?.toLongOrNull()
 
-    private fun SQLiteDatabase.removeThreadSnapshotAccess(tabKey: String) {
+    private fun CompatSql.removeThreadSnapshotAccess(tabKey: String) {
         delete("compat_metadata", "key=?", arrayOf(THREAD_SNAPSHOT_ACCESS_PREFIX + tabKey))
     }
 
-    private fun SQLiteDatabase.readPreferenceValue(key: String): String? = query(
-        "compat_preference",
-        arrayOf("value_json"),
-        "key=? AND length(value_json)<=?",
-        arrayOf(key, MAX_COMPAT_PREFERENCE_VALUE_CHARS.toString()),
-        null,
-        null,
-        null,
-        "1"
-    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    private fun CompatSql.readPreferenceValue(key: String): String? {
+        watchSlotOnTable(key)?.let { slot -> return CompatWatchResultRows.read(unrecorded(), slot, MAX_COMPAT_PREFERENCE_VALUE_CHARS) }
+        return query(
+            "compat_preference",
+            arrayOf("value_json"),
+            "key=? AND length(value_json)<=?",
+            arrayOf(key, MAX_COMPAT_PREFERENCE_VALUE_CHARS.toString()),
+            null,
+            null,
+            null,
+            "1"
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }
 
     /** Must be called inside a [mutate] block so the order matches the DB. */
     private fun nextClosedBatchObservation(): Long = ++closedBatchObservationSequence
@@ -2607,14 +3356,21 @@ class AndroidCompatibilityStore(
             closedBatchExpiryJob = launchClosedBatchExpiry(batch)
         }
 
+    /** Tests: the job waiting for the pending batch's notice to end, if any. */
+    internal val closedBatchExpiryJobForTest: Job? get() = synchronized(closedBatchExpiryLock) { closedBatchExpiryJob }
+
     private fun launchClosedBatchExpiry(batch: ClosedTabBatch): Job =
         lifecycleScope.launch {
+            // Until the notice ends (seconds), not the record's 24 h: the load there finds nothing pending and this
+            // ends, instead of waking every second for a day (audit 2026-12-08 S04-02). A record past its 24 h goes at
+            // the next start's initialize or the next load, as before.
+            val deadline = batch.noticeDeadlineEpochMillis
             while (true) {
                 val nowMillis = currentTimeMillis()
                 val remaining = when {
-                    batch.expiresAtEpochMillis <= nowMillis -> 0L
-                    batch.expiresAtEpochMillis - nowMillis < 0L -> Long.MAX_VALUE
-                    else -> batch.expiresAtEpochMillis - nowMillis
+                    deadline <= nowMillis -> 0L
+                    deadline - nowMillis < 0L -> Long.MAX_VALUE
+                    else -> deadline - nowMillis
                 }
                 if (remaining <= 0L) break
                 delay(remaining.coerceIn(1L, CLOSED_BATCH_DEADLINE_RECHECK_MILLIS))
@@ -2636,7 +3392,7 @@ class AndroidCompatibilityStore(
             }
         }
 
-    private fun SQLiteDatabase.readAllTabViews(): List<CompatSharedTabView> = query(
+    private fun CompatSql.readAllTabViews(): List<CompatSharedTabView> = query(
         "compat_tab_view", arrayOf("tab_key", "profile", "ordinal", "added_at"),
         "EXISTS(SELECT 1 FROM compat_tab WHERE compat_tab.tab_key=compat_tab_view.tab_key)", null,
         null, null, "profile ASC, ordinal ASC"
@@ -2644,7 +3400,7 @@ class AndroidCompatibilityStore(
         buildList { while (cursor.moveToNext()) add(CompatSharedTabView(cursor.getString(0), cursor.getString(1), cursor.getInt(2), cursor.getLong(3))) }
     }
 
-    private fun SQLiteDatabase.replaceAllTabViews(profiles: Set<String>, views: List<CompatSharedTabView>) {
+    private fun CompatSql.replaceAllTabViews(profiles: Set<String>, views: List<CompatSharedTabView>) {
         profiles.forEach { profile -> delete("compat_tab_view", "profile=?", arrayOf(profile)) }
         views.filter { it.profile in profiles }.distinctBy { it.profile to it.tabKey }.forEach { view ->
             execSQL(
@@ -2657,7 +3413,7 @@ class AndroidCompatibilityStore(
 
     /** Brings [batch] back and removes its record (plan B6). A tab open again meanwhile keeps its row. */
     /** Brings [batch] back and removes its record; returns the attachments of the tabs the limit then trimmed. */
-    private fun SQLiteDatabase.restoreClosedBatch(batch: ClosedTabBatch): Set<String> {
+    private fun CompatSql.restoreClosedBatch(batch: ClosedTabBatch): Set<String> {
         val boardKeys = readBoards().mapTo(mutableSetOf()) { it.key }
         val restoredKeys = mutableSetOf<String>()
         batch.tabs.filter { it.tab.boardKey in boardKeys }.forEach { closed ->
@@ -2675,7 +3431,7 @@ class AndroidCompatibilityStore(
         return trimTabs(extraExempt = restoredKeys)
     }
 
-    private fun SQLiteDatabase.readClosedBatches(
+    private fun CompatSql.readClosedBatches(
         predicate: (ClosedTabBatch) -> Boolean = { true }
     ): List<ClosedTabBatch> = query(
         "compat_closed_batch",
@@ -2697,7 +3453,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.insertClosedBatch(batch: ClosedTabBatch) {
+    private fun CompatSql.insertClosedBatch(batch: ClosedTabBatch) {
         insertOrThrow(
             "compat_closed_batch",
             null,
@@ -2709,7 +3465,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.updateClosedBatch(batch: ClosedTabBatch) {
+    private fun CompatSql.updateClosedBatch(batch: ClosedTabBatch) {
         update(
             "compat_closed_batch",
             ContentValues().apply {
@@ -2721,7 +3477,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.readDraftAttachmentLocatorsForBoard(boardKey: String): Set<String> = buildSet {
+    private fun CompatSql.readDraftAttachmentLocatorsForBoard(boardKey: String): Set<String> = buildSet {
         rawQuery(
             "SELECT d.attachment_uri FROM compat_reply_draft d JOIN compat_tab t ON t.tab_key=d.tab_key WHERE t.board_key=? AND d.attachment_uri IS NOT NULL",
             arrayOf(boardKey)
@@ -2741,7 +3497,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.readRetainedAttachmentLocators(): Set<String> {
+    private fun CompatSql.readRetainedAttachmentLocators(): Set<String> {
         val active = query(
             "compat_reply_draft",
             arrayOf("attachment_uri"),
@@ -2789,7 +3545,7 @@ class AndroidCompatibilityStore(
     }
 
     /** 2chan boards saved with an http address (before L100) move to https once, at start. */
-    private fun SQLiteDatabase.upgradeOfficialHttpBoards() {
+    private fun CompatSql.upgradeOfficialHttpBoards() {
         readBoards().forEach { board ->
             val upgraded = board.withOfficialHttps()
             if (upgraded !== board) {
@@ -2799,12 +3555,12 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.insertBoardIfMissing(board: CompatBoard): Boolean {
+    private fun CompatSql.insertBoardIfMissing(board: CompatBoard): Boolean {
         val values = board.toValues()
         return insertWithOnConflict("compat_board", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L
     }
 
-    private fun SQLiteDatabase.replaceToolbar(
+    private fun CompatSql.replaceToolbar(
         surface: CompatToolbarSurface,
         items: List<CompatToolbarItem>
     ) {
@@ -2831,7 +3587,7 @@ class AndroidCompatibilityStore(
      * new-thread draft wins) and the duplicate goes with the old board.
      * Returns the attachment locators of the drafts discarded that way.
      */
-    private fun SQLiteDatabase.repairCanonicalBoards(): Set<String> {
+    private fun CompatSql.repairCanonicalBoards(): Set<String> {
         val repairs = readBoards().mapNotNull { board ->
             val canonical = canonicalizeBoardUrl(board.originalUrl) ?: return@mapNotNull null
             if (canonical == board.canonicalUrl) null else board to canonical
@@ -2886,6 +3642,8 @@ class AndroidCompatibilityStore(
                 arrayOf(board.key)
             )
             moveBoardKeyedPreferences(board.key, repairedKey)
+            if (boardsOnTable) CompatAppBoardRows.carryAppBoard(this, board.key, repairedKey)
+            if (historyOnTable) CompatHistoryRows.moveBoardKey(this, board.key, repairedKey)
             delete("compat_board", "board_key=?", arrayOf(board.key))
         }
         return discardedAttachments
@@ -2896,7 +3654,7 @@ class AndroidCompatibilityStore(
      * the rules JSON (the compat_watch_rule table is unused) and the learned
      * default name/subject. Without this they silently stop applying.
      */
-    private fun SQLiteDatabase.moveBoardKeyedPreferences(fromKey: String, toKey: String) {
+    private fun CompatSql.moveBoardKeyedPreferences(fromKey: String, toKey: String) {
         // Not named "put": inside ContentValues().apply {} a local function named put wins over
         // ContentValues.put, and called itself until StackOverflowError (2026-10-13 全体検証 E).
         fun putPreference(key: String, value: String) {
@@ -2921,7 +3679,7 @@ class AndroidCompatibilityStore(
             }
     }
 
-    private fun SQLiteDatabase.upsertBoard(board: CompatBoard) {
+    private fun CompatSql.upsertBoard(board: CompatBoard) {
         val values = board.toValues()
         if (update("compat_board", values, "board_key=?", arrayOf(board.key)) == 0) {
             insertOrThrow("compat_board", null, values)
@@ -2937,16 +3695,18 @@ class AndroidCompatibilityStore(
         put("sort_order", sortOrder)
     }
 
-    private fun SQLiteDatabase.requireBoardCapacity() {
-        compileStatement("SELECT COUNT(*) FROM compat_board").use { statement ->
-            require(statement.simpleQueryForLong() <= MAX_COMPAT_BOARDS) { "登録できる板は${MAX_COMPAT_BOARDS}件までです" }
-        }
+    /** 12-S6 (design §2-1, §2-2): once the boards are on the table, only the compatibility list's rows are its boards. */
+    private val listedBoardsOnly: String? get() = if (boardsOnTable) "compat_listed = 1" else null
+
+    private fun CompatSql.requireBoardCapacity() {
+        val count = simpleQueryForLong("SELECT COUNT(*) FROM compat_board" + (listedBoardsOnly?.let { " WHERE $it" } ?: ""))
+        require(count <= MAX_COMPAT_BOARDS) { "登録できる板は${MAX_COMPAT_BOARDS}件までです" }
     }
 
-    private fun SQLiteDatabase.readBoards(): List<CompatBoard> = query(
+    private fun CompatSql.readBoards(): List<CompatBoard> = query(
         "compat_board",
         arrayOf("board_key", "name", "canonical_url", "original_url", "sort_order"),
-        null,
+        listedBoardsOnly,
         null,
         null,
         null,
@@ -2968,14 +3728,21 @@ class AndroidCompatibilityStore(
      * accumulated markers push real settings out of the result silently.
      * [totalLimit] keeps a backup within its 4096-entry import limit.
      */
-    private fun SQLiteDatabase.readPreferences(
-        totalLimit: Int = MAX_COMPAT_PREFERENCES + MAX_COMPAT_TRANSIENT_PREFERENCES
+    private fun CompatSql.readPreferences(
+        totalLimit: Int = MAX_COMPAT_PREFERENCES + MAX_COMPAT_TRANSIENT_PREFERENCES,
+        watchOnTable: Boolean = watchResultsOnTable == true
     ): Map<String, String> {
-        val settings = readPreferenceRows(
+        val settingsLimit = minOf(MAX_COMPAT_PREFERENCES, totalLimit)
+        val settingsRows = readPreferenceRows(
             filter = "NOT $TRANSIENT_PREFERENCE_SQL",
             orderBy = "key ASC",
-            limit = minOf(MAX_COMPAT_PREFERENCES, totalLimit)
+            limit = settingsLimit
         )
+        // 12-S4 (design part 2, 5-2): the patrol results on their table count as the rows they were - in the key order
+        // and the limit - so what the screens and the backup read (and the backup's room for the temporary rows) stays.
+        val settings = if (watchOnTable) {
+            CompatWatchResultRows.merge(unrecorded(), settingsRows, settingsLimit, MAX_COMPAT_PREFERENCE_VALUE_CHARS)
+        } else settingsRows
         if (settings.size >= MAX_COMPAT_PREFERENCES) {
             Logger.w("AndroidCompatibilityStore", "More than $MAX_COMPAT_PREFERENCES compatibility settings; the rest are not read")
         }
@@ -2989,7 +3756,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.readPreferenceRows(filter: String, orderBy: String, limit: Int): Map<String, String> = query(
+    private fun CompatSql.readPreferenceRows(filter: String, orderBy: String, limit: Int): Map<String, String> = query(
         "compat_preference",
         arrayOf("key", "value_json"),
         "key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND $filter",
@@ -3009,7 +3776,7 @@ class AndroidCompatibilityStore(
      * board. REPLACE re-inserts a written key, so rowid order is least
      * recently written first; drop the oldest markers beyond the cap.
      */
-    private fun SQLiteDatabase.trimTransientPreferences() {
+    private fun CompatSql.trimTransientPreferences() {
         val count = rawQuery(
             "SELECT COUNT(*) FROM compat_preference WHERE $TRANSIENT_PREFERENCE_SQL",
             null
@@ -3024,7 +3791,7 @@ class AndroidCompatibilityStore(
         Logger.i("AndroidCompatibilityStore", "Trimmed $removed old own-post/catalog-count preference(s)")
     }
 
-    private fun SQLiteDatabase.readNgRuleIdsScopedToRemovedBoard(boardKey: String, boardThreadKeys: Set<String>): List<String> =
+    private fun CompatSql.readNgRuleIdsScopedToRemovedBoard(boardKey: String, boardThreadKeys: Set<String>): List<String> =
         query("compat_ng_rule", arrayOf("rule_id", "kind", "scope_key"), null, null, null, null, null).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
@@ -3041,8 +3808,8 @@ class AndroidCompatibilityStore(
      * never shown or applied, cannot be deleted, and keep the count at the limit so no new NG can be added. Removes
      * them; the rules read stay as they are.
      */
-    private fun SQLiteDatabase.trimNgRules() {
-        if (DatabaseUtils.queryNumEntries(this, "compat_ng_rule") <= MAX_COMPAT_NG_RULES) return
+    private fun CompatSql.trimNgRules() {
+        if (queryNumEntries("compat_ng_rule", null, null) <= MAX_COMPAT_NG_RULES) return
         val removed = delete(
             "compat_ng_rule",
             "rowid NOT IN (SELECT rowid FROM compat_ng_rule WHERE $NG_RULE_READ_SELECTION ORDER BY $NG_RULE_READ_ORDER LIMIT ?)",
@@ -3051,11 +3818,11 @@ class AndroidCompatibilityStore(
         Logger.i("AndroidCompatibilityStore", "Removed $removed NG rule(s) past the $MAX_COMPAT_NG_RULES read")
     }
 
-    private fun SQLiteDatabase.countStoredNgRules(ruleIds: List<String>): Int = ruleIds.count { id ->
-        DatabaseUtils.longForQuery(this, "SELECT EXISTS(SELECT 1 FROM compat_ng_rule WHERE rule_id=? LIMIT 1)", arrayOf(id)) != 0L
+    private fun CompatSql.countStoredNgRules(ruleIds: List<String>): Int = ruleIds.count { id ->
+        longForQuery("SELECT EXISTS(SELECT 1 FROM compat_ng_rule WHERE rule_id=? LIMIT 1)", arrayOf(id)) != 0L
     }
 
-    private fun SQLiteDatabase.readNgRules(): List<CompatNgRule> = query(
+    private fun CompatSql.readNgRules(): List<CompatNgRule> = query(
         "compat_ng_rule",
         arrayOf("rule_id", "kind", "scope_key", "normalized_value", "created_at", "payload_json"),
         NG_RULE_READ_SELECTION,
@@ -3078,7 +3845,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.upsertTab(tab: CompatTab) {
+    private fun CompatSql.upsertTab(tab: CompatTab) {
         val values = ContentValues().apply {
             put("tab_key", tab.key)
             put("canonical_url", tab.canonicalUrl)
@@ -3107,7 +3874,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.readTabs(): List<CompatTab> = query(
+    private fun CompatSql.readTabs(): List<CompatTab> = query(
         "compat_tab",
         TAB_COLUMNS,
         null,
@@ -3125,7 +3892,7 @@ class AndroidCompatibilityStore(
             .distinctBy(CompatTab::key)
     }
 
-    private fun SQLiteDatabase.readTab(tabKey: String): CompatTab? = query(
+    private fun CompatSql.readTab(tabKey: String): CompatTab? = query(
         "compat_tab", TAB_COLUMNS, "tab_key=?", arrayOf(tabKey), null, null, null, "1"
     ).use { cursor -> if (cursor.moveToFirst()) cursor.toTab() else null }
 
@@ -3153,7 +3920,7 @@ class AndroidCompatibilityStore(
         refreshOnActivation = getInt(20) != 0
     )
 
-    private fun SQLiteDatabase.trimTabs(extraExempt: Set<String> = emptySet()): Set<String> {
+    private fun CompatSql.trimTabs(extraExempt: Set<String> = emptySet()): Set<String> {
         val tabs = readTabs()
         // The shared rule of the four modes (plan B4, same as iOS and desktop): stars, the active tab, the modes' own
         // rows and the tabs a screen holds stay, and only the others decide. The trimmed tabs are not a close: no
@@ -3169,7 +3936,8 @@ class AndroidCompatibilityStore(
         return attachmentLocators
     }
 
-    private fun SQLiteDatabase.upsertHistory(entry: CompatHistoryEntry) {
+    private fun CompatSql.upsertHistory(entry: CompatHistoryEntry) {
+        if (historyOnTable) return CompatHistoryRows.upsert(this, entry, json.encodeToString(anchorSerializer, entry.scrollAnchor))
         val values = ContentValues().apply {
             put("canonical_url", entry.canonicalUrl)
             put("original_url", entry.originalUrl)
@@ -3188,7 +3956,11 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.readHistory(limit: Int? = HISTORY_LIMIT_TRIGGER + 1): List<CompatHistoryEntry> = query(
+    private fun CompatSql.readHistory(limit: Int? = HISTORY_LIMIT_TRIGGER + 1): List<CompatHistoryEntry> = if (historyOnTable) {
+        CompatHistoryRows.read(this, limit) { entry, payload ->
+            entry.copy(scrollAnchor = payload?.let { runCatching { json.decodeFromString(anchorSerializer, it) }.getOrNull() } ?: ScrollAnchor())
+        }
+    } else query(
         "compat_history",
         arrayOf("canonical_url", "original_url", "board_key", "board_name", "thread_no", "title", "thumbnail_url", "reply_count", "content_updated_at", "scroll_anchor_json", "last_visited_at"),
         null,
@@ -3225,7 +3997,21 @@ class AndroidCompatibilityStore(
             compareByDescending<CompatHistoryEntry> { it.lastVisitedEpochMillis }.thenByDescending { it.canonicalUrl }
         ).take(HISTORY_LIMIT_AFTER_TRIM)
 
-    private fun SQLiteDatabase.trimHistory() {
+    /** One URL's or several URLs' rows (`delete("compat_history", "canonical_url=?")`); on the table their values come off. */
+    private fun CompatSql.deleteHistoryRows(canonicalUrls: List<String>) {
+        if (historyOnTable) {
+            CompatHistoryRows.release(this, canonicalUrls)
+        } else {
+            canonicalUrls.forEach { delete("compat_history", "canonical_url=?", arrayOf(it)) }
+        }
+    }
+
+    private fun CompatSql.deleteAllHistoryRows() {
+        if (historyOnTable) CompatHistoryRows.releaseAll(this) else delete("compat_history", null, null)
+    }
+
+    private fun CompatSql.trimHistory() {
+        if (historyOnTable) return CompatHistoryRows.trim(this, HISTORY_LIMIT_TRIGGER, HISTORY_LIMIT_AFTER_TRIM)
         val count = longForQuery("SELECT COUNT(*) FROM compat_history").coerceAtLeast(0L)
         if (count <= HISTORY_LIMIT_TRIGGER.toLong()) return
         execSQL(
@@ -3234,7 +4020,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.upsertDraft(draft: CompatReplyDraft) {
+    private fun CompatSql.upsertDraft(draft: CompatReplyDraft) {
         val values = ContentValues().apply {
             put("tab_key", draft.tabKey)
             put("name", draft.name)
@@ -3251,7 +4037,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.readDraft(tabKey: String): CompatReplyDraft? = query(
+    private fun CompatSql.readDraft(tabKey: String): CompatReplyDraft? = query(
         "compat_reply_draft",
         arrayOf("tab_key", "name", "email", "subject", "comment", "attachment_uri", "delete_key", "updated_at", "attachment_handwriting"),
         "tab_key=?",
@@ -3274,7 +4060,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.upsertBuildDraft(draft: CompatBuildDraft) {
+    private fun CompatSql.upsertBuildDraft(draft: CompatBuildDraft) {
         val values = ContentValues().apply {
             put("board_key", draft.boardKey)
             put("name", draft.name)
@@ -3291,7 +4077,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.readBuildDraft(boardKey: String): CompatBuildDraft? = query(
+    private fun CompatSql.readBuildDraft(boardKey: String): CompatBuildDraft? = query(
         "compat_build_draft",
         arrayOf("board_key", "name", "email", "subject", "comment", "attachment_uri", "delete_key", "updated_at", "attachment_handwriting"),
         "board_key=?",
@@ -3314,7 +4100,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.readWorkspace(): CompatWorkspaceRecord = query(
+    private fun CompatSql.readWorkspace(): CompatWorkspaceRecord = query(
         "compat_workspace",
         arrayOf("active_tab_key", "catalog_host_board_key", "main_selector_open", "catalog_selector_open", "thread_selector_open", "selector_presentation", "generation"),
         "singleton_id=1",
@@ -3335,7 +4121,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.updateWorkspace(record: CompatWorkspaceRecord) {
+    private fun CompatSql.updateWorkspace(record: CompatWorkspaceRecord) {
         val values = ContentValues().apply {
             put("singleton_id", 1)
             put("active_tab_key", record.activeTabKey)
@@ -3352,7 +4138,7 @@ class AndroidCompatibilityStore(
     }
 
     /** REPLACE deletes and re-inserts, so rowid order is least recently used first. */
-    private fun SQLiteDatabase.putImagePhash(key: String, value: String) {
+    private fun CompatSql.putImagePhash(key: String, value: String) {
         insertWithOnConflict(
             "compat_metadata",
             null,
@@ -3361,7 +4147,7 @@ class AndroidCompatibilityStore(
         )
     }
 
-    private fun SQLiteDatabase.readImagePhashRows(keys: List<String>): List<ImagePhashRow> = buildList {
+    private fun CompatSql.readImagePhashRows(keys: List<String>): List<ImagePhashRow> = buildList {
         keys.chunked(SQLITE_BIND_CHUNK).forEach { chunk ->
             rawQuery(
                 "SELECT key, value, rowid FROM compat_metadata WHERE key IN (${chunk.joinToString(",") { "?" }})",
@@ -3381,7 +4167,7 @@ class AndroidCompatibilityStore(
     }
 
     /** Re-inserts the current value so the row moves to the recently used end. */
-    private fun SQLiteDatabase.touchImagePhashes(keys: List<String>) {
+    private fun CompatSql.touchImagePhashes(keys: List<String>) {
         keys.chunked(SQLITE_BIND_CHUNK).forEach { chunk ->
             execSQL(
                 "INSERT OR REPLACE INTO compat_metadata(key, value) " +
@@ -3391,7 +4177,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun SQLiteDatabase.trimImagePhashes() {
+    private fun CompatSql.trimImagePhashes() {
         val count = rawQuery(
             "SELECT COUNT(*) FROM compat_metadata WHERE key GLOB ?",
             arrayOf("$IMAGE_PHASH_METADATA_PREFIX*")
@@ -3405,7 +4191,7 @@ class AndroidCompatibilityStore(
     }
 
     /** Moves hashes stored as preferences by older versions into the cache table. */
-    private fun SQLiteDatabase.migrateImagePhashPreferences() {
+    private fun CompatSql.migrateImagePhashPreferences() {
         val legacy = query(
             "compat_preference",
             arrayOf("key", "value_json"),
@@ -3425,16 +4211,16 @@ class AndroidCompatibilityStore(
         trimImagePhashes()
     }
 
-    private fun SQLiteDatabase.metadataValue(key: String): String? = query(
+    private fun CompatSql.metadataValue(key: String): String? = query(
         "compat_metadata", arrayOf("value"), "key=?", arrayOf(key), null, null, null, "1"
     ).use { if (it.moveToFirst()) it.getString(0) else null }
 
-    private fun SQLiteDatabase.putMetadata(key: String, value: String) {
+    private fun CompatSql.putMetadata(key: String, value: String) {
         val values = ContentValues().apply { put("key", key); put("value", value) }
         if (update("compat_metadata", values, "key=?", arrayOf(key)) == 0) insertOrThrow("compat_metadata", null, values)
     }
 
-    private fun SQLiteDatabase.longForQuery(sql: String): Long = rawQuery(sql, null).use {
+    private fun CompatSql.longForQuery(sql: String): Long = rawQuery(sql, null).use {
         if (it.moveToFirst()) it.getLong(0) else 0L
     }
 
@@ -3546,15 +4332,30 @@ private data class ArchiveReportDbRow(
     fun normalized() = com.valoser.futacha.shared.compat.NormalizedArchiveThread(threadId, threadUrl)
 }
 
-private fun SQLiteDatabase.archiveReportRowCount(): Int = query(
+private fun CompatSql.archiveReportRowCount(): Int = query(
     "archive_report_outbox", arrayOf("COUNT(*)"), null, null, null, null, null
 ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
 
-private fun SQLiteDatabase.archiveReportSendableCount(@Suppress("UNUSED_PARAMETER") nowEpochMillis: Long): Int = query(
+/** Rows waiting to be sent, due or not. */
+private fun CompatSql.archiveReportSendableCount(): Int = query(
     "archive_report_outbox",
     arrayOf("COUNT(*)"),
     "state IN ('pending','retry')",
     null,
+    null,
+    null,
+    null
+).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+
+/**
+ * Rows a run started now could send: unsent and due (audit 56). A row still in its first delay, backing off after a
+ * failure or held by the server is not counted toward the urgent send, which could not take it anyway.
+ */
+private fun CompatSql.archiveReportDueCount(nowEpochMillis: Long): Int = query(
+    "archive_report_outbox",
+    arrayOf("COUNT(*)"),
+    "state IN ('pending','retry') AND next_attempt_at<=?",
+    arrayOf(nowEpochMillis.toString()),
     null,
     null,
     null
@@ -3572,7 +4373,7 @@ private fun ArchiveReportPayload.isValidArchiveReportPayload(): Boolean =
             rebuilt.threadIds == threadIds && rebuilt.urls == urls && rebuilt.sha256 == sha256
         } == true
 
-private fun SQLiteDatabase.readArchiveReportRows(
+private fun CompatSql.readArchiveReportRows(
     selection: String,
     selectionArgs: Array<String>,
     limit: String? = null
@@ -3606,7 +4407,7 @@ private fun SQLiteDatabase.readArchiveReportRows(
     }
 }
 
-private fun SQLiteDatabase.updateArchiveReportRows(
+private fun CompatSql.updateArchiveReportRows(
     threadIds: List<String>,
     values: ContentValues,
     additionalWhere: String,
@@ -3622,8 +4423,8 @@ private fun SQLiteDatabase.updateArchiveReportRows(
     )
 }
 
-/** Makes exactly one recoverable slot without ever deleting a sending row. */
-private fun SQLiteDatabase.makeArchiveReportCapacity(): Boolean {
+/** Makes room for at least one row (a retry batch is dropped whole) without ever deleting a sending row. */
+private fun CompatSql.makeArchiveReportCapacity(): Boolean {
     val oldestPending = query(
         "archive_report_outbox", arrayOf("thread_id"),
         "state='pending' AND batch_request_id IS NULL", null, null, null,
@@ -3659,7 +4460,7 @@ private fun SQLiteDatabase.makeArchiveReportCapacity(): Boolean {
  * eligible after their retention expiry; pending/retry rows are removed oldest-first,
  * keeping retry batches intact.
  */
-private fun SQLiteDatabase.maintainArchiveReportOutbox(nowEpochMillis: Long): Int {
+private fun CompatSql.maintainArchiveReportOutbox(nowEpochMillis: Long): Int {
     delete(
         "archive_report_outbox",
         "state IN ('accepted','abandoned') AND expires_at IS NOT NULL AND expires_at<=?",
@@ -3729,35 +4530,29 @@ private fun List<ClosedTabBatch>.attachmentLocators(): Set<String> =
         batch.tabs.mapNotNull { closed -> closed.draft?.attachmentUri }
     }
 
-private class CompatibilityDatabaseHelper(
-    private val appContext: Context,
-    private val databaseName: String
+/**
+ * Today's helper, kept for two jobs only (design part 2, 1-2): taking a file below 14 up to 14 (and making a new
+ * file at 14), and opening a file that stays at 14 (no space, or the 14 -> 15 change failed). [errorHandler] sets a
+ * corrupt file aside instead of deleting it.
+ *
+ * A file newer than 14 is refused (12-S1, design 1-2 and 2-4): versions 15 to 17 are Room's, and 18 and up belong to a later
+ * build. Before 12-S1 onDowngrade accepted an additive newer schema as 14 (acceptCompatibilityDatabaseDowngrade) and
+ * an incompatible one was set aside and replaced by an empty database; neither runs in the product any more
+ * (CompatibilityDatabaseOpenSourceTest), and the opening sequence stops and tells instead.
+ */
+internal class CompatibilityDatabaseHelper(
+    appContext: Context,
+    databaseName: String,
+    errorHandler: android.database.DatabaseErrorHandler?
 ) : SQLiteOpenHelper(
     appContext,
     databaseName,
     null,
-    CompatibilityDatabaseSchema.version
+    CompatibilityDatabaseSchema.version,
+    errorHandler
 ) {
-    override fun getWritableDatabase(): SQLiteDatabase = openSettingAsideIncompatible { super.getWritableDatabase() }
-
-    override fun getReadableDatabase(): SQLiteDatabase = openSettingAsideIncompatible { super.getReadableDatabase() }
-
-    /** A newer build's schema this build cannot use is kept on disk instead of blocking launch. */
-    private inline fun openSettingAsideIncompatible(open: () -> SQLiteDatabase): SQLiteDatabase = try {
-        open()
-    } catch (incompatible: IncompatibleNewerCompatibilityDatabaseException) {
-        close()
-        val backup = setAsideIncompatibleCompatibilityDatabase(
-            appContext.getDatabasePath(databaseName),
-            incompatible.databaseVersion,
-            System.currentTimeMillis()
-        )
-        Logger.e("AndroidCompatibilityStore", "Set aside a newer compatibility DB as ${backup.name}", incompatible)
-        open()
-    }
-
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.acceptCompatibilityDatabaseDowngrade(oldVersion, CompatibilityDatabaseSchema.createStatements)
+        throw IncompatibleNewerCompatibilityDatabaseException(oldVersion, listOf("newer than version $newVersion: refused"))
     }
 
     override fun onConfigure(db: SQLiteDatabase) {

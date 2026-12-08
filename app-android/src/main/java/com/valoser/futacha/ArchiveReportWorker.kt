@@ -10,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_CONFIG_HOLD_MILLIS
 import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
 import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENDPOINT
@@ -29,49 +30,49 @@ import com.valoser.futacha.shared.network.MainThreadSafeResponseCloseInterceptor
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.saturatingEpochAdd
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.accept
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
-import io.ktor.http.contentLength
-import io.ktor.utils.io.cancel
-import io.ktor.utils.io.readAvailable
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpBodySpec
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
+import com.valoser.futacha.shared.network.http.ResponseTooLargeException
+import com.valoser.futacha.shared.network.http.readBytesCapped
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import java.io.ByteArrayOutputStream
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
-class ArchiveReportWorker(
-    appContext: Context,
-    params: WorkerParameters
+@androidx.hilt.work.HiltWorker
+class ArchiveReportWorker @dagger.assisted.AssistedInject constructor(
+    @dagger.assisted.Assisted appContext: Context,
+    @dagger.assisted.Assisted params: WorkerParameters,
+    private val compatibilityStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidCompatibilityStore>
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
-        val app = applicationContext.applicationContext as? FutachaApplication
-            ?: return Result.failure()
-        val store = runCatching { app.compatibilityStore }.getOrNull() ?: return Result.failure()
+    // 12-S1 (design part 2, 1-4): nothing before the compatibility database opened. A stop or a slow open retries
+    // this run, within the retry limit (external review 12-07: it ended as success, and as the next run is scheduled
+    // only by a run that reached the database, the reports waited until something else scheduled one).
+    override suspend fun doWork(): Result = BackgroundDatabaseGate.runWhenOpen(applicationContext, quiet = archiveReportRetryOrGiveUp(runAttemptCount)) {
+        doWorkWhenDatabaseOpen()
+    }
+
+    private suspend fun doWorkWhenDatabaseOpen(): Result {
+        val store = runCatching { compatibilityStoreProvider.get() }.getOrNull() ?: return Result.failure()
         val enabled = runSuspendCatchingPreservingCancellation {
             store.loadPreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY) == "ON"
         }.getOrElse {
             Logger.w(TAG, "Unable to read archive report setting")
-            return Result.retry()
+            return archiveReportRetryOrGiveUp(runAttemptCount)
         }
         if (!enabled) return Result.success()
 
@@ -84,8 +85,8 @@ class ArchiveReportWorker(
         }
             .onFailure { Logger.w(TAG, "Unable to recover stale archive report batches") }
 
-        val client = createArchiveReportHttpClient()
-        val sender = ArchiveReportSender(client)
+        val client = createArchiveReportOkHttpClient()
+        val sender = ArchiveReportSender(OkHttpFutachaHttp(client))
         return try {
             var processedBatches = 0
             while (processedBatches < MAX_BATCHES_PER_RUN) {
@@ -94,8 +95,8 @@ class ArchiveReportWorker(
                 processBatch(store, sender, batch, splitDepth = 0)
                 processedBatches += 1
             }
-            scheduleNextDue(store)
-            Result.success()
+            // Success only once the next run is stored with WorkManager (audit 58); a failed registration retries.
+            archiveReportFinishRun(runAttemptCount) { scheduleNextDue(store) }
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Exception) {
@@ -105,9 +106,10 @@ class ArchiveReportWorker(
             // wait for that backoff on top of its own delay.
             val scheduled = runSuspendCatchingPreservingCancellation { scheduleNextDue(store) }
                 .getOrDefault(false)
-            if (scheduled) Result.success() else Result.retry()
+            if (scheduled) Result.success() else archiveReportRetryOrGiveUp(runAttemptCount)
         } finally {
-            client.close()
+            client.dispatcher.executorService.shutdown()
+            client.connectionPool.evictAll()
         }
     }
 
@@ -146,6 +148,8 @@ class ArchiveReportWorker(
                 jitterFactor = archiveReportJitter()
             )
         }
+        // A wait the server asked for counts from when its answer arrived, not from before the request (audit 57).
+        val waitBase = maxOf(httpResult?.respondedAtMillis ?: System.currentTimeMillis(), now)
         when (disposition) {
             ArchiveReportDisposition.Accepted -> {
                 store.markArchiveReportAccepted(payload.requestId, now)
@@ -166,7 +170,7 @@ class ArchiveReportWorker(
             is ArchiveReportDisposition.Retry -> {
                 store.markArchiveReportRetry(
                     payload.requestId,
-                    safeNextAttemptAt(now, disposition.delayMillis),
+                    safeNextAttemptAt(waitBase, disposition.delayMillis),
                     disposition.errorCode
                 )
                 val nextAttempt = (batch.attemptCount.toLong() + 1L).coerceAtMost(Int.MAX_VALUE.toLong())
@@ -175,7 +179,7 @@ class ArchiveReportWorker(
             is ArchiveReportDisposition.Hold -> {
                 store.markArchiveReportRetry(
                     payload.requestId,
-                    safeNextAttemptAt(now, disposition.delayMillis),
+                    safeNextAttemptAt(waitBase, disposition.delayMillis),
                     disposition.errorCode
                 )
                 Logger.w(TAG, "Archive report held count=${payload.urls.size} status=${httpResult?.status ?: 0}")
@@ -236,6 +240,11 @@ class ArchiveReportWorker(
         private const val RETRY_WORK_NAME = "archive_report_retry"
         private const val RETRY_WORK_TAG = "archive_report_retry_work"
         private const val MAX_BATCHES_PER_RUN = 8
+        /**
+         * Same limit as the history refresh. The outbox is kept; the next app start or thread view enqueues a run
+         * that takes it (this worker has no periodic run).
+         */
+        internal const val MAX_RETRY_ATTEMPTS = 3
         private const val MAX_SPLIT_DEPTH = 5
 
         fun enqueueAfterView(context: Context, sendableCount: Int) {
@@ -260,7 +269,7 @@ class ArchiveReportWorker(
                 WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(RETRY_WORK_NAME).first()
                     .any { it.state == WorkInfo.State.RUNNING }
             }.getOrDefault(false)
-            enqueue(
+            enqueueAwaitingRegistration(
                 context,
                 RETRY_WORK_NAME,
                 (nextAttemptAt - System.currentTimeMillis()).coerceAtLeast(0L),
@@ -284,6 +293,23 @@ class ArchiveReportWorker(
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(uniqueName, policy, request)
         }
+
+        /** As [enqueue], and waits until WorkManager has stored the request; a failure to store it throws. */
+        private suspend fun enqueueAwaitingRegistration(
+            context: Context,
+            uniqueName: String,
+            delayMillis: Long,
+            policy: ExistingWorkPolicy,
+            extraTag: String? = null
+        ) {
+            val request = OneTimeWorkRequestBuilder<ArchiveReportWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+                .addTag(WORK_TAG)
+                .apply { extraTag?.let(::addTag) }
+                .build()
+            awaitArchiveReportWorkRegistered(WorkManager.getInstance(context).enqueueUniqueWork(uniqueName, policy, request))
+        }
     }
 }
 
@@ -302,19 +328,45 @@ internal fun archiveReportRetryWorkPolicy(
     if (!calledFromRetryWork && retryWorkRunning) ExistingWorkPolicy.APPEND_OR_REPLACE
     else ExistingWorkPolicy.REPLACE
 
+/** Waits for WorkManager to store an enqueued request (audit 58); throws when it could not. */
+internal suspend fun awaitArchiveReportWorkRegistered(operation: androidx.work.Operation) {
+    operation.await()
+}
+
+/**
+ * The end of a run whose batches were all finalized: success once the next run is registered (or nothing is due),
+ * otherwise a retry within the run limit, as when the run itself failed (audit 58: a run that ended as success
+ * without its follow-up registered left the outbox waiting for the next app start).
+ */
+internal suspend fun archiveReportFinishRun(
+    runAttemptCount: Int,
+    scheduleNext: suspend () -> Boolean
+): androidx.work.ListenableWorker.Result = try {
+    val _ = scheduleNext()
+    androidx.work.ListenableWorker.Result.success()
+} catch (cancellation: CancellationException) {
+    throw cancellation
+} catch (_: Exception) {
+    archiveReportRetryOrGiveUp(runAttemptCount)
+}
+
 internal data class ArchiveReportHttpResult(
     val status: Int,
     val response: ArchiveReportResponse?,
-    val retryAfterMillis: Long?
+    val retryAfterMillis: Long?,
+    /** When the response arrived: a relative Retry-After counts from here, not from the request (audit 57). */
+    val respondedAtMillis: Long = 0L
 )
 
 internal class ArchiveReportSender(
-    private val client: HttpClient,
+    private val client: FutachaHttp,
     private val endpoint: String = ARCHIVE_REPORT_ENDPOINT,
-    private val allowTestEndpoint: Boolean = false
+    private val allowTestEndpoint: Boolean = false,
+    private val nowMillis: () -> Long = System::currentTimeMillis
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
+    /** [nowEpochMillis] is when the request starts; the response time is read again when it arrives. */
     suspend fun send(payload: ArchiveReportPayload, nowEpochMillis: Long): ArchiveReportHttpResult {
         check(
             allowTestEndpoint ||
@@ -322,53 +374,37 @@ internal class ArchiveReportSender(
         ) {
             "Untrusted archive report endpoint"
         }
-        val response = withTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS) {
-            readResponseBody { client.post(endpoint) {
-                header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                accept(ContentType.Application.Json)
-                header(HttpHeaders.UserAgent, "Futacha/5")
-                setBody(payload.bytes)
-            } }
+        // Streamed: the body is read with a bound inside the call (10-9: on the port, was Ktor's preparePost).
+        return readResponseBody {
+            withTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS) {
+                client.execute(HttpRequestSpec(
+                    method = HttpMethodName.POST,
+                    url = endpoint,
+                    headers = listOf("Accept" to JSON_CONTENT_TYPE, "User-Agent" to "Futacha/5"),
+                    body = HttpBodySpec.Bytes(payload.bytes, JSON_CONTENT_TYPE),
+                )) { response ->
+                    val bytes = response.readArchiveReportResponseBytes()
+                    val decoded = bytes?.let { body ->
+                        runCatching { json.decodeFromString<ArchiveReportResponse>(body.decodeToString()) }.getOrNull()
+                    }
+                    val respondedAt = maxOf(nowMillis(), nowEpochMillis)
+                    val retryAfter = parseRetryAfterMillis(response.headers["Retry-After"], respondedAt)
+                        ?: decoded?.retryAfterSeconds?.coerceIn(0L, MAX_SERVER_RETRY_SECONDS)?.times(1_000L)
+                    ArchiveReportHttpResult(response.status, decoded, retryAfter, respondedAt)
+                }
+            }
         }
-        val bytes = response.readArchiveReportResponseBytes()
-        val decoded = bytes?.let { body ->
-            runCatching { json.decodeFromString<ArchiveReportResponse>(body.decodeToString()) }.getOrNull()
-        }
-        val retryAfter = parseRetryAfterMillis(response.headers[HttpHeaders.RetryAfter], nowEpochMillis)
-            ?: decoded?.retryAfterSeconds?.coerceIn(0L, MAX_SERVER_RETRY_SECONDS)?.times(1_000L)
-        return ArchiveReportHttpResult(response.status.value, decoded, retryAfter)
     }
 
-    private suspend fun HttpResponse.readArchiveReportResponseBytes(): ByteArray? {
-        val declared = contentLength()
-        if (declared != null && declared > ARCHIVE_REPORT_MAX_RESPONSE_BYTES) {
-            bodyAsChannel().cancel()
-            return null
-        }
-        return withTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS) {
-            val channel = bodyAsChannel()
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(8 * 1024)
-            var zeroReadCount = 0
-            while (true) {
-                val read = readResponseBody { channel.readAvailable(buffer, 0, buffer.size) }
-                if (read == -1) break
-                if (read == 0) {
-                    zeroReadCount += 1
-                    if (zeroReadCount >= ARCHIVE_RESPONSE_MAX_ZERO_READS) return@withTimeout null
-                    delay(ARCHIVE_RESPONSE_ZERO_READ_BACKOFF_MILLIS)
-                    continue
-                }
-                zeroReadCount = 0
-                if (read > ARCHIVE_REPORT_MAX_RESPONSE_BYTES - output.size()) {
-                    channel.cancel()
-                    return@withTimeout null
-                }
-                output.write(buffer, 0, read)
+    /** The body, or null when it is larger than [ARCHIVE_REPORT_MAX_RESPONSE_BYTES] (declared or read). */
+    private suspend fun HttpResponseView.readArchiveReportResponseBytes(): ByteArray? =
+        withTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS) {
+            try {
+                readResponseBody { readBytesCapped(ARCHIVE_REPORT_MAX_RESPONSE_BYTES.toLong()) }
+            } catch (_: ResponseTooLargeException) {
+                null
             }
-            output.toByteArray()
         }
-    }
 
     private fun parseRetryAfterMillis(value: String?, nowEpochMillis: Long): Long? {
         val raw = value?.trim().orEmpty()
@@ -384,30 +420,23 @@ internal class ArchiveReportSender(
     }
 
     private companion object {
-        const val ARCHIVE_RESPONSE_MAX_ZERO_READS = 100
-        const val ARCHIVE_RESPONSE_ZERO_READ_BACKOFF_MILLIS = 10L
+        const val JSON_CONTENT_TYPE = "application/json"
         const val MAX_SERVER_RETRY_SECONDS = 7L * 24L * 60L * 60L
     }
 }
 
-internal fun createArchiveReportHttpClient(): HttpClient = HttpClient(OkHttp) {
-    expectSuccess = false
-    followRedirects = false
-    install(HttpTimeout) {
-        requestTimeoutMillis = ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS
-        connectTimeoutMillis = ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS
-        socketTimeoutMillis = ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS
-    }
-    engine {
-        config {
-            // KTOR-9773: keep a main-thread cancellation from closing the TLS socket there.
-            addInterceptor(MainThreadSafeResponseCloseInterceptor)
-            followRedirects(false)
-            followSslRedirects(false)
-            retryOnConnectionFailure(false)
-        }
-    }
-}
+/** No redirects and no connection retry; the report timeout for connect, read, write and the whole call. */
+internal fun createArchiveReportOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    // Keeps a main-thread cancellation from closing the TLS socket there (was KTOR-9773 on the Ktor engine).
+    .addInterceptor(MainThreadSafeResponseCloseInterceptor)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .connectTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+    .readTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+    .writeTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+    .callTimeout(ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+    .build()
 
 private fun newArchiveReportRequestId(): String = UUID.randomUUID().toString()
 
@@ -418,3 +447,12 @@ private fun safeNextAttemptAt(now: Long, delayMillis: Long): Long = when {
     delayMillis <= 0L -> now
     else -> saturatingEpochAdd(now, delayMillis)
 }
+
+/**
+ * Retries a few times, then gives up this run instead of retrying with backoff forever. Giving up ends as success,
+ * not failure: a run appended behind this one (APPEND_OR_REPLACE while a retry runs) would otherwise fail with it
+ * and be dropped. The rows stay in the outbox either way.
+ */
+internal fun archiveReportRetryOrGiveUp(runAttemptCount: Int): androidx.work.ListenableWorker.Result =
+    if (runAttemptCount < ArchiveReportWorker.MAX_RETRY_ATTEMPTS) androidx.work.ListenableWorker.Result.retry()
+    else androidx.work.ListenableWorker.Result.success()

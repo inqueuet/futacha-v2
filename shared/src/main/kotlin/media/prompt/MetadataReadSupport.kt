@@ -5,10 +5,28 @@ internal class MetadataBudgetExceeded : Exception()
 
 internal class MetadataReadBudget(private val maxBytes: Int = MAX_METADATA_BYTES) {
     private var used = 0L
+    private var prepaid = 0L
     val remaining: Int get() = (maxBytes - used).toInt()
     fun consume(bytes: Long) {
-        if (bytes < 0 || bytes > remaining) throw MetadataBudgetExceeded()
-        used += bytes
+        if (bytes < 0) throw MetadataBudgetExceeded()
+        val fromPrepaid = minOf(prepaid, bytes)
+        prepaid -= fromPrepaid
+        val owed = bytes - fromPrepaid
+        if (owed > remaining) throw MetadataBudgetExceeded()
+        used += owed
+    }
+
+    /**
+     * F-6: runs [block] with [bytes] already paid (a slice charged before it was copied): what [block] consumes counts
+     * against them first, so the slice is charged once, not once raw and again as it is parsed.
+     */
+    suspend fun <T> withPrepaid(bytes: Long, block: suspend () -> T): T {
+        prepaid = bytes.coerceAtLeast(0L)
+        try {
+            return block()
+        } finally {
+            prepaid = 0L
+        }
     }
 }
 

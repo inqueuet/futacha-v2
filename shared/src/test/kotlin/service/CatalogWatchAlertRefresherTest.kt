@@ -342,10 +342,8 @@ private class FakeCatalogWatchRepository : BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? = null
     override suspend fun createThread(
         board: String,
@@ -354,10 +352,8 @@ private class FakeCatalogWatchRepository : BoardRepository {
         subject: String,
         comment: String,
         password: String,
-        imageFile: ByteArray?,
-        imageFileName: String?,
-        textOnly: Boolean,
-        handwriting: Boolean
+        attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+        textOnly: Boolean
     ): String? = null
     override fun close() = Unit
     override fun closeAsync(): kotlinx.coroutines.Job = kotlinx.coroutines.Job().also { it.complete() }

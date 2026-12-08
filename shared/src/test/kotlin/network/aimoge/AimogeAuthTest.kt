@@ -1,13 +1,8 @@
 package com.valoser.futacha.shared.network.aimoge
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.content.OutgoingContent
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,38 +28,37 @@ private class FlakySecrets : AimogeSecretStorage {
 
 class AimogeAuthTest {
     private var now = 1_800_000_000_000L
-    private val requests = mutableListOf<HttpRequestData>()
+    private val requests = mutableListOf<FakeRequest>()
     private val bodies = mutableListOf<String>()
-    private var startStatus = HttpStatusCode.Created
+    private var startStatus = 201
     private var errorCode = "RATE"
-    private var exchangeStatus = HttpStatusCode.Created
-    private var revokeStatus = HttpStatusCode.NoContent
+    private var exchangeStatus = 201
+    private var revokeStatus = 204
     private var revokeThrows = false
     private val credentialValue = "C".repeat(52)
 
-    private fun client() = HttpClient(MockEngine { request ->
+    private fun client() = FakeHttp(HttpStack.OkHttp) { request ->
         requests += request
-        bodies += ((request.body as? OutgoingContent.ByteArrayContent)?.bytes()?.decodeToString()
-            ?: (request.body as? io.ktor.http.content.TextContent)?.text).orEmpty()
-        val json = headersOf(HttpHeaders.ContentType, "application/json")
-        when (request.url.encodedPath) {
-            "/app-authorizations" -> if (startStatus == HttpStatusCode.Created) respond(
+        bodies += request.bodyText
+        val json = mapOf("Content-Type" to "application/json")
+        when (request.encodedPath) {
+            "/app-authorizations" -> if (startStatus == 201) respond(
                 """{"id":"0193b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e0f","expiresAt":"2027-01-15T08:10:00Z","authorizationUrl":"https://nijiurachan.net/b/aimg/app-auth?requestId=r1"}""",
                 startStatus, json
             ) else respond("""{"error":{"code":"$errorCode","message":"x"}}""", startStatus, json)
-            "/app-credentials" -> if (exchangeStatus == HttpStatusCode.Created) respond(
+            "/app-credentials" -> if (exchangeStatus == 201) respond(
                 """{"credential":"$credentialValue","credentialId":"0193b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e01","expiresAt":"2027-02-05T08:00:00Z"}""",
                 exchangeStatus, json
             ) else respond("""{"error":{"code":"AUTHORIZATION_CONSUMED"}}""", exchangeStatus, json)
             "/app-credentials/current" -> if (revokeThrows) throw RuntimeException("socket to api.nijiurachan.net failed") else respond("", revokeStatus)
-            else -> respond("", HttpStatusCode.NotFound)
+            else -> respond("", 404)
         }
-    })
+    }
 
     private fun auth(storage: MemorySecrets? = MemorySecrets(), persist: Boolean = true) =
-        AimogeAuth(storage, AimogeAuthApi(client()), persistPending = persist, nowMillis = { now })
+        AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = persist, nowMillis = { now })
 
-    private fun stateOf(url: String) = io.ktor.http.Url(url).parameters["state"]
+    private fun stateOf(url: String) = com.valoser.futacha.shared.network.web.Url(url).parameters["state"]
     private fun returnUrl(state: String, code: String = "A".repeat(43)) = "$AIMOGE_REDIRECT_URI?state=$state&code=$code"
 
     private suspend fun beginAndState(auth: AimogeAuth, storage: MemorySecrets?): String {
@@ -87,9 +81,9 @@ class AimogeAuthTest {
         assertTrue("\"installationId\"" in body)
         assertTrue("\"redirectUri\":\"com.valoser.futacha://auth/callback\"" in body)
         assertTrue("\"codeChallengeMethod\":\"S256\"" in body)
-        assertEquals("aimg", requests.last().headers["X-Board-Key"])
-        assertNull(requests.last().headers["x-aimg-token"])
-        assertNull(requests.last().headers["x-aimg-delete-key"])
+        assertEquals("aimg", requests.last().header("X-Board-Key"))
+        assertNull(requests.last().header("x-aimg-token"))
+        assertNull(requests.last().header("x-aimg-delete-key"))
         assertTrue(a.hasPersistedPending())
     }
 
@@ -99,7 +93,7 @@ class AimogeAuthTest {
         val state = beginAndState(a, storage)
         assertEquals(AimogeReturnResult.Approved, a.handleReturn(returnUrl(state)))
         assertEquals(AimogeReturnResult.Ignored, a.handleReturn(returnUrl(state)))
-        assertEquals(1, requests.count { it.url.encodedPath == "/app-credentials" })
+        assertEquals(1, requests.count { it.encodedPath == "/app-credentials" })
         assertFalse(a.hasPersistedPending())
         assertTrue(a.status.value.approved)
         assertEquals(credentialValue, a.credentialForWrite())
@@ -113,7 +107,7 @@ class AimogeAuthTest {
         assertEquals(AimogeReturnResult.Ignored, a.handleReturn("https://nijiurachan.net/b/aimg/app-auth?requestId=r1"))
         assertEquals(AimogeReturnResult.Ignored, a.handleReturn("com.valoser.futacha://auth/callback?state=short&code=x"))
         assertTrue(a.hasPersistedPending())
-        assertEquals(0, requests.count { it.url.encodedPath == "/app-credentials" })
+        assertEquals(0, requests.count { it.encodedPath == "/app-credentials" })
     }
 
     @Test fun anExpiredWaitIsDroppedWithoutAnExchange() = runTest {
@@ -122,34 +116,34 @@ class AimogeAuthTest {
         val state = beginAndState(a, storage)
         now += AIMOGE_PENDING_LIFETIME_MILLIS + 1
         assertEquals(AimogeReturnResult.Failed(AIMOGE_PENDING_EXPIRED_MESSAGE), a.handleReturn(returnUrl(state)))
-        assertEquals(0, requests.count { it.url.encodedPath == "/app-credentials" })
+        assertEquals(0, requests.count { it.encodedPath == "/app-credentials" })
         assertFalse(a.hasPersistedPending())
     }
 
     @Test fun aRejectedExchangeIsNotResentAndAsksForANewApproval() = runTest {
         for (status in listOf(401, 409, 429, 503)) {
             requests.clear()
-            exchangeStatus = HttpStatusCode.fromValue(status)
+            exchangeStatus = status
             val storage = MemorySecrets()
             val a = auth(storage)
             val state = beginAndState(a, storage)
             assertEquals(AimogeReturnResult.Failed(AIMOGE_RETRY_APPROVAL_MESSAGE), a.handleReturn(returnUrl(state)))
             assertEquals(AimogeReturnResult.Ignored, a.handleReturn(returnUrl(state)))
-            assertEquals(1, requests.count { it.url.encodedPath == "/app-credentials" }, "status $status")
+            assertEquals(1, requests.count { it.encodedPath == "/app-credentials" }, "status $status")
             assertFalse(a.hasPersistedPending())
             assertFalse(a.status.value.approved)
         }
     }
 
     @Test fun aRefusedStartOpensNoBrowserAndLeavesNoWait() = runTest {
-        startStatus = HttpStatusCode.TooManyRequests
+        startStatus = 429
         val storage = MemorySecrets()
         val a = auth(storage)
         assertEquals(AimogeBeginResult.Failed(AIMOGE_START_RATE_LIMITED_MESSAGE), a.begin("aimg"))
         assertFalse(a.hasPersistedPending())
-        startStatus = HttpStatusCode.Conflict
+        startStatus = 409
         assertEquals(AimogeBeginResult.Failed(AIMOGE_START_REFUSED_MESSAGE), a.begin("aimg"))
-        startStatus = HttpStatusCode.Unauthorized
+        startStatus = 401
         assertEquals(AimogeBeginResult.Failed(AIMOGE_START_REFUSED_MESSAGE), a.begin("aimg"))
         assertFalse(a.hasPersistedPending())
     }
@@ -164,34 +158,71 @@ class AimogeAuthTest {
         assertFalse(isAimogeApprovalPage("https://nijiurachan.net.evil.example/b/aimg/app-auth", "aimg"))
     }
 
+    @Test fun anUnreadableStoreCanBeResetAndApprovedAgain() = runTest {
+        var broken = true
+        var text: String? = "old"
+        val storage = object : AimogeSecretStorage {
+            override fun read(): String? = if (broken) throw IllegalStateException("key gone") else text
+            override fun write(value: String) { text = value }
+            override fun reset() { broken = false; text = null }
+        }
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        a.refresh()
+        assertTrue(a.status.value.unreadable)
+        assertTrue(a.resetUnreadable())
+        assertFalse(a.status.value.unreadable)
+        assertFalse(a.status.value.approved)
+        assertTrue(a.begin("aimg") is AimogeBeginResult.Open)
+    }
+
+    @Test fun aStoreThatHasBecomeReadableAgainIsNotWipedByTheReset() = runTest {
+        var broken = true
+        var resets = 0
+        val storage = object : AimogeSecretStorage {
+            var text: String? = null
+            override fun read(): String? = if (broken) throw IllegalStateException("device locked") else text
+            override fun write(value: String) { text = value }
+            override fun reset() { resets++; text = null }
+        }
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        a.refresh()
+        assertTrue(a.status.value.unreadable)
+        broken = false // unlocked while the settings page still shows "unreadable"
+        assertTrue(a.resetUnreadable())
+        assertEquals(0, resets)
+        assertFalse(a.status.value.unreadable)
+    }
+
     @Test fun aDeniedOrCancelledReturnIsToldAndDropsTheWait() = runTest {
         for ((error, message) in listOf("access_denied" to AIMOGE_APPROVAL_DENIED_MESSAGE, "cancelled" to AIMOGE_APPROVAL_CANCELLED_MESSAGE)) {
             val storage = MemorySecrets()
             val a = auth(storage)
             val state = beginAndState(a, storage)
             assertEquals(AimogeReturnResult.Ignored, a.handleReturn("$AIMOGE_REDIRECT_URI?error=$error&state=${"Z".repeat(43)}"))
+            assertEquals(AimogeReturnResult.Ignored, a.handleReturn("$AIMOGE_REDIRECT_URI?error=$error"))
+            assertEquals(AimogeReturnResult.Ignored, a.handleReturn("$AIMOGE_REDIRECT_URI?error=$error&state=bad!state"))
             assertTrue(a.hasPersistedPending())
             assertEquals(AimogeReturnResult.Failed(message), a.handleReturn("$AIMOGE_REDIRECT_URI?error=$error&state=$state"))
             assertFalse(a.hasPersistedPending())
         }
-        assertEquals(0, requests.count { it.url.encodedPath == "/app-credentials" })
+        assertEquals(0, requests.count { it.encodedPath == "/app-credentials" })
     }
 
     @Test fun aDisabledApprovalIsToldApartAndNotRetried() = runTest {
-        startStatus = HttpStatusCode.ServiceUnavailable
+        startStatus = 503
         errorCode = "APP_AUTH_DISABLED"
         val a = auth(MemorySecrets())
         assertEquals(AimogeBeginResult.Failed(AIMOGE_AUTH_DISABLED_MESSAGE), a.begin("aimg"))
-        assertEquals(1, requests.count { it.url.encodedPath == "/app-authorizations" })
+        assertEquals(1, requests.count { it.encodedPath == "/app-authorizations" })
         assertFalse(a.hasPersistedPending())
     }
 
     @Test fun revokingAlwaysRemovesTheLocalCredential() = runTest {
         for (mode in listOf("ok", "429", "throws")) {
             requests.clear()
-            revokeStatus = if (mode == "429") HttpStatusCode.TooManyRequests else HttpStatusCode.NoContent
+            revokeStatus = if (mode == "429") 429 else 204
             revokeThrows = mode == "throws"
-            exchangeStatus = HttpStatusCode.Created
+            exchangeStatus = 201
             val storage = MemorySecrets()
             val a = auth(storage)
             a.handleReturn(returnUrl(beginAndState(a, storage)))
@@ -201,9 +232,9 @@ class AimogeAuthTest {
             assertNull(a.credentialForWrite())
             assertFalse(a.status.value.approved)
             assertFalse(credentialValue in storage.value.orEmpty())
-            val revoke = requests.last { it.url.encodedPath == "/app-credentials/current" }
-            assertEquals(credentialValue, revoke.headers["x-aimg-token"])
-            assertEquals("aimg", revoke.headers["X-Board-Key"])
+            val revoke = requests.last { it.encodedPath == "/app-credentials/current" }
+            assertEquals(credentialValue, revoke.header("x-aimg-token"))
+            assertEquals("aimg", revoke.header("X-Board-Key"))
         }
     }
 
@@ -231,6 +262,26 @@ class AimogeAuthTest {
         a.refresh()
         assertFalse(a.status.value.approved)
         assertNull(a.credentialForWrite())
+    }
+
+    // Audit 90: with the clock moved back, a wait or a held draft stayed valid for as long as the clock was moved.
+    @Test fun aClockMovedBackDoesNotLengthenTheWaitOrTheHeldDraft() = runTest {
+        val storage = MemorySecrets()
+        val a = auth(storage)
+        val state = beginAndState(a, storage)
+        now -= 60 * 60 * 1000L
+        assertEquals(AimogeReturnResult.Failed(AIMOGE_PENDING_EXPIRED_MESSAGE), a.handleReturn(returnUrl(state)))
+        assertEquals(0, requests.count { it.encodedPath == "/app-credentials" })
+        // A clock corrected by a few seconds keeps a fresh wait.
+        assertFalse(aimogePendingExpired(createdAtMillis = now + 30_000, nowMillis = now))
+
+        a.holdDraft(AimogeHeldDraft(boardUrl = "https://nijiurachan.net/b/aimg/", threadId = "t1", body = "本文"))
+        now -= 2 * AIMOGE_HELD_DRAFT_LIFETIME_MILLIS
+        a.discardExpired()
+        assertTrue("本文" in storage.value.orEmpty(), "the text is kept and re-stamped")
+        now += AIMOGE_HELD_DRAFT_LIFETIME_MILLIS + 1
+        a.discardExpired()
+        assertFalse("本文" in storage.value.orEmpty())
     }
 
     @Test fun aHeldDraftComesBackOnceAndIsDroppedAfterADay() = runTest {
@@ -261,14 +312,14 @@ class AimogeAuthTest {
 
     @Test fun noSecretReachesAnExceptionMessageOrToString() = runTest {
         revokeThrows = true
-        val e = runCatching { AimogeAuthApi(client()).revoke("aimg", credentialValue) }.exceptionOrNull()
+        val e = runCatching { AimogeAuthApi(client().http).revoke("aimg", credentialValue) }.exceptionOrNull()
         assertIs<AimogeAuthException>(e)
         assertNull(e.cause)
         val text = e.toString() + e.message
         assertFalse(credentialValue in text)
         assertFalse("nijiurachan" in text)
-        exchangeStatus = HttpStatusCode.Conflict
-        val x = runCatching { AimogeAuthApi(client()).exchange("aimg", "A".repeat(43), "V".repeat(64)) }.exceptionOrNull()!!
+        exchangeStatus = 409
+        val x = runCatching { AimogeAuthApi(client().http).exchange("aimg", "A".repeat(43), "V".repeat(64)) }.exceptionOrNull()!!
         assertFalse("A".repeat(43) in x.toString() + x.message)
         assertFalse("V".repeat(64) in x.toString() + x.message)
         assertFalse(credentialValue in AimogeCredential(credentialValue, "id", 0).toString())
@@ -287,7 +338,7 @@ class AimogeAuthTest {
         val storage = FlakySecrets()
         storage.value = """{"deleteKey":"keep-me","deleteKeyConsentAtMillis":1}"""
         storage.readFails = true
-        val a = AimogeAuth(storage, AimogeAuthApi(client()), persistPending = true, nowMillis = { now })
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
         a.refresh() // the first read runs off the caller's thread; wait for it
         assertTrue(a.status.value.unreadable, "an unreadable store is not 'not approved'")
         assertFalse(a.setDeleteKey("other"), "nothing is written over what could not be read")
@@ -301,23 +352,91 @@ class AimogeAuthTest {
 
     @Test fun aFailedSaveIsAFailureNotAThrow() = runTest {
         val storage = FlakySecrets()
-        val a = AimogeAuth(storage, AimogeAuthApi(client()), persistPending = true, nowMillis = { now })
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
         val open = a.begin("aimg")
         assertIs<AimogeBeginResult.Open>(open)
         val state = Regex("\"state\":\"([^\"]+)\"").find(bodies.last())!!.groupValues[1]
         storage.writeFails = true
         val result = a.handleReturn(returnUrl(state))
         assertEquals(AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE), result)
-        assertTrue(requests.none { it.url.encodedPath == "/app-credentials" }, "the code is not sent while the waiting state stays")
+        assertTrue(requests.none { it.encodedPath == "/app-credentials" }, "the code is not sent while the waiting state stays")
         assertFalse(a.setDeleteKey("k"))
         assertFalse(a.setDeleteKeyConsent(true))
     }
 
+    // Audit 88: a credential the server refused stayed usable (and "approved") when removing it could not be saved.
+    @Test fun aRefusedCredentialIsUnusableEvenWhenItsRemovalFails() = runTest {
+        val storage = FlakySecrets()
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        assertIs<AimogeBeginResult.Open>(a.begin("aimg"))
+        val state = Regex("\"state\":\"([^\"]+)\"").find(bodies.last())!!.groupValues[1]
+        assertEquals(AimogeReturnResult.Approved, a.handleReturn(returnUrl(state)))
+        assertEquals(credentialValue, a.credentialForWrite())
+        storage.writeFails = true
+        assertFalse(a.forgetCredential(credentialValue))
+        assertNull(a.credentialForWrite())
+        assertNull(a.writeIdentity())
+        assertFalse(a.status.value.approved)
+        assertTrue(credentialValue in storage.value.orEmpty(), "the store still holds it")
+        // The next use retries the removal.
+        storage.writeFails = false
+        assertNull(a.credentialForWrite())
+        assertFalse(credentialValue in storage.value.orEmpty())
+    }
+
+    // Audit 45: a refusal or a cancel whose removal of the wait could not be saved ended as if the wait was gone.
+    @Test fun aRefusalOrCancelThatCannotBeSavedKeepsTheWait() = runTest {
+        val storage = FlakySecrets()
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        assertIs<AimogeBeginResult.Open>(a.begin("aimg"))
+        val state = Regex("\"state\":\"([^\"]+)\"").find(bodies.last())!!.groupValues[1]
+        storage.writeFails = true
+        assertEquals(
+            AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE),
+            a.handleReturn("$AIMOGE_REDIRECT_URI?error=access_denied&state=$state")
+        )
+        assertTrue(a.hasPersistedPending())
+        assertFalse(a.cancelPending())
+        assertTrue(a.hasPersistedPending())
+        storage.writeFails = false
+        assertEquals(
+            AimogeReturnResult.Failed(AIMOGE_APPROVAL_DENIED_MESSAGE),
+            a.handleReturn("$AIMOGE_REDIRECT_URI?error=access_denied&state=$state")
+        )
+        assertFalse(a.hasPersistedPending())
+        assertTrue(a.cancelPending())
+    }
+
     @Test fun aValueOverTheKeychainReadLimitIsRefused() = runTest {
         val storage = FlakySecrets()
-        val a = AimogeAuth(storage, AimogeAuthApi(client()), persistPending = true, nowMillis = { now })
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
         assertTrue(a.setDeleteKey("k"))
         assertFalse(a.holdDraft(AimogeHeldDraft(boardUrl = "https://nijiurachan.net/b/ai2/", body = "あ".repeat(30_000))))
         assertTrue(storage.value!!.encodeToByteArray().size <= AIMOGE_SECRETS_MAX_BYTES)
+    }
+
+    /** Audit 43: decrypted text that does not parse is unreadable, not empty (a save would overwrite it). */
+    @Test fun anUnparsableStoreIsUnreadableAndNeverOverwritten() = runTest {
+        val storage = FlakySecrets()
+        storage.value = "not json"
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        a.refresh()
+        assertTrue(a.status.value.unreadable)
+        assertFalse(a.setDeleteKey("x"))
+        assertEquals("not json", storage.value)
+    }
+
+    /** Audit 44: a revoke whose read failed must not report "revoked" (nothing was removed or sent). */
+    @Test fun aRevokeWithAnUnreadableStoreIsNotReportedAsDone() = runTest {
+        val storage = FlakySecrets()
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        val open = a.begin("aimg")
+        assertIs<AimogeBeginResult.Open>(open)
+        val state = Regex("\"state\":\"([^\"]+)\"").find(bodies.last())!!.groupValues[1]
+        assertEquals(AimogeReturnResult.Approved, a.handleReturn(returnUrl(state)))
+        storage.readFails = true
+        val result = a.revoke()
+        assertFalse(result == AimogeRevokeResult.Revoked, "$result")
+        assertEquals(0, requests.count { it.encodedPath == "/app-credentials/current" })
     }
 }

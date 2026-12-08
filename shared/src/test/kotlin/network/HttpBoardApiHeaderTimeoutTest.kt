@@ -1,32 +1,39 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsText
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.HttpResponseView
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.*
 import kotlin.test.*
+
+private val GET = HttpRequestSpec(HttpMethodName.GET, "https://example.com")
+
+private suspend fun HttpResponseView.text(): String =
+    withContext(Dispatchers.IO) { body.readUtf8() }
 
 class HttpBoardApiHeaderTimeoutTest {
     @Test fun stalledHeadersLeaveTimeForAnotherAttempt() = runBlocking {
         var attempts = 0
-        val client = HttpClient(MockEngine { if (++attempts == 1) awaitCancellation() else respond("ok") })
+        // The fake answers on an OkHttp thread: a stalled answer waits for [stall] instead of awaitCancellation().
+        val stall = CompletableDeferred<Unit>()
+        val client = FakeHttp(HttpStack.OkHttp) { if (++attempts == 1) { stall.await(); respond("") } else respond("ok") }
         try {
             val body = withHttpBoardApiRetry("headers-test", 5_000, 2, 0, overallBudgetMillis = 5_000) {
-                client.prepareGet("https://example.com").executeWithHeaderTimeout(50) { it.bodyAsText() }
+                client.http.executeWithHeaderTimeout(GET, 50) { it.text() }
             }
             assertEquals("ok", body)
             assertEquals(2, attempts)
-        } finally { client.close() }
+        } finally { stall.complete(Unit); client.close() }
     }
 
     @Test fun receivedHeadersDisableTheHeaderDeadlineForBodyProcessing() = runBlocking {
-        val client = HttpClient(MockEngine { respond("ok") })
+        val client = FakeHttp(HttpStack.OkHttp) { respond("ok") }
         try {
-            val body = client.prepareGet("https://example.com").executeWithHeaderTimeout(100) {
+            val body = client.http.executeWithHeaderTimeout(GET, 100) {
                 delay(200)
-                it.bodyAsText()
+                it.text()
             }
             assertEquals("ok", body)
         } finally { client.close() }
@@ -36,10 +43,10 @@ class HttpBoardApiHeaderTimeoutTest {
         // Every request needs 300 ms for headers: a 150 ms header deadline failed
         // both attempts, the hedge keeps the first request and succeeds.
         var requests = 0
-        val client = HttpClient(MockEngine { requests += 1; delay(300); respond("ok") })
+        val client = FakeHttp(HttpStack.OkHttp) { requests += 1; delay(300); respond("ok") }
         try {
             val body = withHttpBoardApiRetry("hedge-test", 2_000, 2, 0, overallBudgetMillis = 2_000) {
-                executeWithHeaderHedge(150, { client.prepareGet("https://example.com") }) { it.bodyAsText() }
+                executeWithHeaderHedge(150, client.http, GET) { it.text() }
             }
             assertEquals("ok", body)
             assertEquals(2, requests)
@@ -48,22 +55,23 @@ class HttpBoardApiHeaderTimeoutTest {
 
     @Test fun aStalledFirstRequestIsReplacedByTheHedge() = runBlocking {
         var requests = 0
-        val client = HttpClient(MockEngine { if (++requests == 1) awaitCancellation() else respond("ok") })
+        val stall = CompletableDeferred<Unit>()
+        val client = FakeHttp(HttpStack.OkHttp) { if (++requests == 1) { stall.await(); respond("") } else respond("ok") }
         try {
             val body = withTimeout(5_000) {
-                executeWithHeaderHedge(50, { client.prepareGet("https://example.com") }) { it.bodyAsText() }
+                executeWithHeaderHedge(50, client.http, GET) { it.text() }
             }
             assertEquals("ok", body)
             assertEquals(2, requests)
-        } finally { client.close() }
+        } finally { stall.complete(Unit); client.close() }
     }
 
     @Test fun aFailureBeforeTheHedgeDelayIsReportedWithoutASecondRequest() = runBlocking {
         var requests = 0
-        val client = HttpClient(MockEngine { requests += 1; throw kotlinx.io.IOException("reset") })
+        val client = FakeHttp(HttpStack.OkHttp) { requests += 1; throw java.io.IOException("reset") }
         try {
-            val error = assertFailsWith<kotlinx.io.IOException> {
-                executeWithHeaderHedge(5_000, { client.prepareGet("https://example.com") }) { it.bodyAsText() }
+            val error = assertFailsWith<java.io.IOException> {
+                executeWithHeaderHedge(5_000, client.http, GET) { it.text() }
             }
             assertEquals("reset", error.message)
             assertEquals(1, requests)
@@ -72,15 +80,15 @@ class HttpBoardApiHeaderTimeoutTest {
 
     @Test fun whenBothRequestsFailTheLaterFailureIsThrown() = runBlocking {
         var requests = 0
-        val client = HttpClient(MockEngine {
+        val client = FakeHttp(HttpStack.OkHttp) {
             val index = ++requests
-            if (index == 1) { delay(300); throw kotlinx.io.IOException("first") }
+            if (index == 1) { delay(300); throw java.io.IOException("first") }
             delay(400)
-            throw kotlinx.io.IOException("second")
-        })
+            throw java.io.IOException("second")
+        }
         try {
-            val error = assertFailsWith<kotlinx.io.IOException> {
-                executeWithHeaderHedge(50, { client.prepareGet("https://example.com") }) { it.bodyAsText() }
+            val error = assertFailsWith<java.io.IOException> {
+                executeWithHeaderHedge(50, client.http, GET) { it.text() }
             }
             assertEquals("second", error.message)
             assertEquals(2, requests)

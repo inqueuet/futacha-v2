@@ -134,7 +134,9 @@ internal fun rememberFutachaFilteredThreadPage(
             return@produceState
         }
         val posts = withContext(AppDispatchers.parsing) { source.toCompatThreadSnapshot(context.tabKey, 0).posts }
-        value = compatImagePhashHiddenPostNos(features.httpClient, posts, phashRules, threshold, store = features.store)
+        // As the hashes arrive, the stored and remembered ones first (audit2 S07B-01: one wait for the whole batch left
+        // the NG'd images shown until every unknown picture had been fetched), like the viewer and the gallery.
+        collectCompatImagePhashHiddenPostNos(features.httpClient, features.store, posts, phashRules, threshold) { value = it }
     }
     val settings = FutachaThreadProjectionSettings(
         ngEnabled = features.value("thread", "threadNg", "NG機能") != "OFF",

@@ -88,19 +88,17 @@ class GlobalSettingsSupportTest {
                 showManualInputFallbackButton = false
             ),
             resolveSaveDirectoryPickerState(
-                isAndroidPlatform = true,
                 hasPickerLauncher = true
             )
         )
         assertEquals(
             SaveDirectoryPickerState(
-                descriptionText = "選択したフォルダを保存先に使います。取得できない場合は手入力に切り替えてください。",
-                warningText = "※ 保存先アプリによってはフォルダ指定に制限があります。その場合は Files か手入力を利用してください。",
+                descriptionText = "AndroidではSAFで選ぶ方法を推奨します。手入力も利用できます。",
+                warningText = "※ SAF のフォルダー選択 (OPEN_DOCUMENT_TREE) に非対応のファイラーでは選択できません。その場合は標準ファイラーを使うか手入力を選んでください。",
                 isPickerButtonEnabled = false,
-                showManualInputFallbackButton = true
+                showManualInputFallbackButton = false
             ),
             resolveSaveDirectoryPickerState(
-                isAndroidPlatform = false,
                 hasPickerLauncher = false
             )
         )
@@ -519,16 +517,14 @@ class GlobalSettingsSupportTest {
     @Test
     fun globalSettingsDerivedSupport_buildsExpectedDerivedState() {
         val state = GlobalSettingsDerivedState(
-            behaviorText = resolveGlobalSettingsBehaviorText(isAndroidPlatform = true),
-            saveText = resolveGlobalSettingsSaveText(isAndroidPlatform = true),
+            behaviorText = resolveGlobalSettingsBehaviorText(),
+            saveText = resolveGlobalSettingsSaveText(),
             resolvedManualPath = resolveFallbackManualSavePathValue("Documents"),
             saveDestinationModeLabel = buildSaveDestinationModeLabelValue(
-                SaveDirectorySelection.MANUAL_INPUT,
-                isAndroidPlatform = true
+                SaveDirectorySelection.MANUAL_INPUT
             ),
             saveDestinationHint = buildSaveDestinationHintValue(
-                SaveDirectorySelection.MANUAL_INPUT,
-                isAndroidPlatform = true
+                SaveDirectorySelection.MANUAL_INPUT
             ),
             defaultAndroidSaveWarningText = null,
             settingsEntries = buildList {
@@ -537,7 +533,6 @@ class GlobalSettingsSupportTest {
             },
             preferredFileManagerState = resolvePreferredFileManagerSummaryState("Files"),
             saveDirectoryPickerState = resolveSaveDirectoryPickerState(
-                isAndroidPlatform = true,
                 hasPickerLauncher = true
             ),
             storageSummaryState = resolveGlobalSettingsStorageSummaryState(
@@ -619,8 +614,8 @@ class GlobalSettingsSupportTest {
             onClearPreferredFileManager = {}
         )
         val derivedState = GlobalSettingsDerivedState(
-            behaviorText = resolveGlobalSettingsBehaviorText(isAndroidPlatform = true),
-            saveText = resolveGlobalSettingsSaveText(isAndroidPlatform = true),
+            behaviorText = resolveGlobalSettingsBehaviorText(),
+            saveText = resolveGlobalSettingsSaveText(),
             resolvedManualPath = "/storage/emulated/0/Documents/futacha/saved_threads",
             saveDestinationModeLabel = "ファイラーで選んだ保存先",
             saveDestinationHint = "現在の保存先です。",
@@ -631,7 +626,6 @@ class GlobalSettingsSupportTest {
                 isConfigured = true
             ),
             saveDirectoryPickerState = resolveSaveDirectoryPickerState(
-                isAndroidPlatform = true,
                 hasPickerLauncher = true
             ),
             storageSummaryState = resolveGlobalSettingsStorageSummaryState(
@@ -683,7 +677,6 @@ class GlobalSettingsSupportTest {
         val snackbarHostState = SnackbarHostState()
         val bindings = GlobalSettingsScaffoldBindings(
             appVersion = preferencesState.appVersion,
-            isAndroidPlatform = true,
             behavior = GlobalSettingsBehaviorSectionBindings(
                 text = derivedState.behaviorText,
                 isBackgroundRefreshEnabled = preferencesState.isBackgroundRefreshEnabled,

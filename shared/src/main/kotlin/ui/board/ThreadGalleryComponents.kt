@@ -36,7 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadGalleryThumbnailMode
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -97,7 +96,6 @@ internal fun ThreadImageGallery(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("thread_gallery", "添付一覧を閉じる")
             onDismiss()
         },
         sheetState = sheetState,
@@ -151,17 +149,14 @@ internal fun ThreadImageGallery(
                             item = item,
                             thumbnailMode = thumbnailMode,
                             onClick = {
-                                AnalyticsTracker.uiControl("gallery_media_open", "ギャラリーから添付を開く")
                                 onDismiss()
                                 onImageClick(item.post)
                             },
                             onLongClick = {
-                                AnalyticsTracker.uiControl("gallery_media_long_press", "ギャラリーの添付メニューを開く")
                                 onDismiss()
                                 onImageLongPress(item.post)
                             },
                             onPostClick = {
-                                AnalyticsTracker.uiControl("gallery_jump_to_post", "ギャラリーから投稿へ移動")
                                 onDismiss()
                                 onPostClick(item.post)
                             }
@@ -200,7 +195,7 @@ private fun GalleryAttachmentItem(
         model = previewRequest,
         imageLoader = LocalFutachaImageLoader.current
     )
-    val previewPainterState by previewPainter.state.collectAsState()
+    val previewPainterState by previewPainter.state.collectAsStateWithLifecycle()
     val promptMetadata = rememberGenerationMetadata(item.targetUrl, previewPainterState)
     val hasPreviewImage = item.previewUrl != null &&
         previewPainterState !is AsyncImagePainter.State.Error &&

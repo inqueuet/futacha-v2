@@ -202,7 +202,7 @@ suspend fun refreshCompatTabsInBackground(
             if (pendingChecks.isEmpty()) return
             val batch = pendingChecks.toMap()
             pendingChecks.clear()
-            commitGate { watcher.markCheckedAll(batch, nowEpochMillis) }
+            val _ = commitGate { watcher.markCheckedAll(batch, nowEpochMillis) }
         }
         val completed = try {
             withinBudget(minOf(watchCheckBudgetMillis, watchRemainingMillis().coerceAtLeast(0))) {
@@ -234,7 +234,7 @@ suspend fun refreshCompatTabsInBackground(
             // when it moved (every run wrote it again, and each write made the settings flow emit).
             withContext(NonCancellable) {
                 if (watchCursor != previousWatchCursor) {
-                    runCatching { commitGate { store.savePreference("compat.background.watch_board_cursor", watchCursor.orEmpty()) } }
+                    val _ = runCatching { commitGate { store.savePreference("compat.background.watch_board_cursor", watchCursor.orEmpty()) } }
                 }
             }
             val diagnostics = WatchRunDiagnostics(

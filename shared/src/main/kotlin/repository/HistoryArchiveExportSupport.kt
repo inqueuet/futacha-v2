@@ -38,7 +38,11 @@ data class HistoryArchiveExportResult(
     val omittedEntryCount: Int = 0,
     // Saved files that existed but could not be copied into the archive. The source
     // still holds them, so "export then clear" must not delete it.
-    val failedCopyCount: Int = 0
+    val failedCopyCount: Int = 0,
+    // History entries whose thread is saved in more than one place (the auto-saved and the
+    // imported copies): only one copy goes into the archive, but the clear deletes them all,
+    // so "export then clear" must not delete it either.
+    val otherSavedCopyCount: Int = 0
 )
 
 suspend fun exportHistoryArchive(
@@ -80,9 +84,10 @@ suspend fun exportHistoryArchive(
         var plannedManifestBytes = HISTORY_ARCHIVE_MANIFEST_OVERHEAD_BYTES
         var plannedPayloadBytes = 0L
         var omittedForSizeCount = 0
+        var otherSavedCopyCount = 0
         for ((historyIndex, historyEntry) in request.historyEntries.withIndex()) {
             coroutineContext.ensureActive()
-            val planned = chooseBestHistoryArchivePayloadPlan(
+            val (planned, unreadableSavedThreadCount, otherCopies) = chooseBestHistoryArchivePayloadPlan(
                 sourceRepositories = sourceRepositories,
                 historyEntry = historyEntry,
                 archiveId = archiveId
@@ -106,6 +111,9 @@ suspend fun exportHistoryArchive(
             }
             plannedManifestBytes += entryManifestBytes
             plannedPayloadBytes += entryPayloadBytes
+            // ADD-07: saved threads no plan could read are not in the archive; reported as not copied.
+            totalFailedCopyCount += unreadableSavedThreadCount
+            if (otherCopies > 0) otherSavedCopyCount += 1
             val copiedFiles = mutableListOf<HistoryArchiveFile>()
             var failedCopyCount = 0
             plannedFileCount += sourceFiles.size.toLong()
@@ -183,7 +191,8 @@ suspend fun exportHistoryArchive(
                     it.payloadStatus == HistoryArchivePayloadStatus.PARTIAL
                 },
                 omittedEntryCount = omittedForSizeCount,
-                failedCopyCount = totalFailedCopyCount
+                failedCopyCount = totalFailedCopyCount,
+                otherSavedCopyCount = otherSavedCopyCount
             )
         )
     } catch (e: CancellationException) {
@@ -267,23 +276,39 @@ private data class PlannedHistoryArchivePayload(
     val plan: SavedThreadArchivePayloadPlan
 )
 
+/** The plan copied, saved threads no plan could read, and the other plans that hold saved files (not copied). */
+private data class ChosenHistoryArchivePayload(
+    val best: PlannedHistoryArchivePayload?,
+    val unreadable: Int,
+    val otherCopies: Int
+)
+
 private suspend fun chooseBestHistoryArchivePayloadPlan(
     sourceRepositories: List<SavedThreadRepository>,
     historyEntry: ThreadHistoryEntry,
     archiveId: String
-): PlannedHistoryArchivePayload? {
+): ChosenHistoryArchivePayload {
     val snapshotId = buildHistoryArchiveSnapshotId(historyEntry)
-    return sourceRepositories
+    // Saved threads not readable, over every source repository: the clear purges the thread from all of them.
+    var unreadable = 0
+    val plans = sourceRepositories
         .mapNotNull { repository ->
-            repository.planHistoryArchivePayload(
+            val result = repository.planHistoryArchivePayload(
                 historyEntry = historyEntry,
                 archiveId = archiveId,
                 snapshotId = snapshotId
-            ).getOrNull()?.let { plan ->
+            )
+            // A plan that failed outright tells nothing about what is saved there; counted as unreadable (ADD-07).
+            unreadable += result.getOrNull()?.unreadableSavedThreadCount ?: 1
+            result.getOrNull()?.let { plan ->
                 PlannedHistoryArchivePayload(repository, plan)
             }
         }
-        .maxByOrNull { payloadRank(it.plan.archiveEntry.payloadStatus) }
+    val best = plans.maxByOrNull { payloadRank(it.plan.archiveEntry.payloadStatus) }
+    val otherCopies = plans.count {
+        it !== best && it.plan.archiveEntry.payloadStatus != HistoryArchivePayloadStatus.HISTORY_ONLY
+    }
+    return ChosenHistoryArchivePayload(best, unreadable, otherCopies)
 }
 
 private fun buildCopiedHistoryArchiveEntry(
@@ -331,10 +356,26 @@ private fun buildHistoryArchiveSnapshotId(entry: ThreadHistoryEntry): String {
 }
 
 private fun normalizeHistoryArchivePathSegment(value: String): String {
-    return value
+    val normalized = value
         .trim()
         .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
         .trim('_')
         .ifBlank { "archive" }
-        .take(120)
+    if (normalized.length <= HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH) return normalized
+    // ADD-06: the end (thread, its hash, the visit time) tells entries apart; cutting it made long board IDs collide.
+    // A hash of the whole value takes its place.
+    val hash = historyArchiveSegmentHash(value.trim())
+    return normalized.take(HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH - hash.length - 1).trimEnd('_') + "_" + hash
+}
+
+private const val HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH = 120
+
+/** FNV-1a 64-bit, as 16 hex digits. */
+internal fun historyArchiveSegmentHash(value: String): String {
+    var hash = 1469598103934665603UL
+    value.forEach { ch ->
+        hash = hash xor ch.code.toULong()
+        hash *= 1099511628211UL
+    }
+    return hash.toString(16).padStart(16, '0')
 }

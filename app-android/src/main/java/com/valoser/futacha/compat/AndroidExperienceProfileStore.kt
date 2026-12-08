@@ -1,5 +1,6 @@
 package com.valoser.futacha.compat
 
+import androidx.core.content.edit
 import android.annotation.SuppressLint
 import android.content.Context
 import com.valoser.futacha.shared.compat.ExperienceProfile
@@ -16,7 +17,7 @@ import kotlinx.coroutines.sync.withLock
 // These commits are deliberate: the journal is the crash-recovery barrier for a mode switch.
 // Production callers enter through AndroidModeSwitchCoordinator, which moves the whole
 // persistence phase to Dispatchers.IO before reaching this store.
-@SuppressLint("ApplySharedPref")
+@SuppressLint("ApplySharedPref", "UseKtx") // UseKtx: each journal write checks commit()'s result; the KTX edit {} returns Unit.
 class AndroidExperienceProfileStore(
     context: Context,
     preferencesName: String = PREFERENCES_NAME
@@ -44,7 +45,7 @@ class AndroidExperienceProfileStore(
     }.getOrDefault(AppIconVariant.Current)
 
     fun savePreferredFutachaIcon(variant: AppIconVariant) {
-        preferences.edit().putString(KEY_PREFERRED_FUTACHA_ICON, variant.name).commit()
+        preferences.edit(commit = true) { putString(KEY_PREFERRED_FUTACHA_ICON, variant.name) }
     }
 
     /**

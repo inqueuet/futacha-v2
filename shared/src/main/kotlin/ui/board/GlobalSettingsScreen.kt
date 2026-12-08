@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.runtime.Composable
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 
 internal enum class GlobalSettingsAction {
     Cookies,
@@ -35,7 +35,7 @@ internal fun GlobalSettingsScreen(
         openFileManagerPickerRequest = openFileManagerPickerRequest
     )
 
-    PlatformBackHandler(onBack = onBack)
+    BackHandler(onBack = onBack)
     ProvideThreadTextSizeTypography(preferencesState.threadBodyTextSize) {
         GlobalSettingsScaffold(bindings = runtime.scaffoldBindings)
         GlobalSettingsFileManagerPickerHost(

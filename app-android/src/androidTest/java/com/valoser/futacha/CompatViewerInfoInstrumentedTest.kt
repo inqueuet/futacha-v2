@@ -2,6 +2,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,14 +13,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
+import coil3.network.okhttp.asNetworkClient
 import com.valoser.futacha.compat.AndroidCompatibilityStore
 import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.ui.compat.CompatViewerScreen
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import java.io.ByteArrayOutputStream
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
@@ -39,7 +38,7 @@ class CompatViewerInfoInstrumentedTest {
     private val firstInfo = CompletableDeferred<Unit>()
     private val heads: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private lateinit var store: AndroidCompatibilityStore
-    private lateinit var client: HttpClient
+    private lateinit var client: FakeHttp
     private lateinit var loader: ImageLoader
 
     @Before fun prepare() {
@@ -54,16 +53,16 @@ class CompatViewerInfoInstrumentedTest {
         val bytes = ByteArrayOutputStream().also { output -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply {
             eraseColor(android.graphics.Color.BLUE); compress(Bitmap.CompressFormat.JPEG, 90, output); recycle()
         } }.toByteArray()
-        client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Head) {
-                heads += request.url.toString()
+        client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "HEAD") {
+                heads += request.url
                 // The first image's information is still being read.
-                if (request.url.toString() == first) firstInfo.await()
+                if (request.url == first) firstInfo.await()
             }
-            respond(bytes, headers = headersOf(HttpHeaders.ContentType, "image/jpeg"))
-        })
+            respond(bytes, headers = mapOf("Content-Type" to "image/jpeg"))
+        }
         loader = ImageLoader.Builder(rule.activity).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { client.asNetworkClient() }))
+            add(NetworkFetcher.Factory(networkClient = { client.okHttpClient!!.asNetworkClient() }))
         }.build()
     }
 
@@ -79,7 +78,7 @@ class CompatViewerInfoInstrumentedTest {
     @Test fun theNextImagesInformationIsReadWhileThePreviousIsStillRead() {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             CompatViewerScreen(tab, 0, store = store, preferences = emptyMap(), ngRules = emptyList(),
-                httpClient = client, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
+                httpClient = client?.http, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
                 onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
         } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-viewer-toolbar-icon-info", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }

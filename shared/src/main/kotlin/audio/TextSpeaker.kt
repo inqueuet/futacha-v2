@@ -39,11 +39,11 @@ internal interface SpeechBackend {
 
 /** Existing one-argument construction remains an OS-only compatibility API. */
 class TextSpeaker internal constructor(
-    private val context: Any?,
+    private val context: android.content.Context?,
     private val runtime: SpeechRuntime?,
     systemEngine: () -> SpeechBackend = { createSystemSpeechEngine(context) }
 ) {
-    constructor(platformContext: Any?) : this(platformContext, null)
+    constructor(platformContext: android.content.Context?) : this(platformContext, null)
     private val system = lazy(systemEngine)
     private val voice = lazy { requireNotNull(runtime).createEngine() }
     private val configuration = kotlinx.coroutines.flow.MutableStateFlow(SpeechSettings())
@@ -113,5 +113,5 @@ class TextSpeaker internal constructor(
     }
 }
 
-fun createTextSpeaker(platformContext: Any?): TextSpeaker = TextSpeaker(platformContext)
-internal fun createTextSpeaker(platformContext: Any?, runtime: SpeechRuntime?): TextSpeaker = TextSpeaker(platformContext, runtime)
+fun createTextSpeaker(platformContext: android.content.Context?): TextSpeaker = TextSpeaker(platformContext)
+internal fun createTextSpeaker(platformContext: android.content.Context?, runtime: SpeechRuntime?): TextSpeaker = TextSpeaker(platformContext, runtime)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Referenced only by name (android.resource://…/drawable/compat_fixture_catalog_thumb in CompatMediaSupport),
+     so resource shrinking cannot see the use and removed it from release builds. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/compat_fixture_catalog_thumb" />

@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.aimoge
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,18 +74,22 @@ object AimogeBoardIcons {
     }
 
     internal fun isSafeIcon(url: String): Boolean {
-        val rest = url.removePrefix("https://").takeIf { it != url } ?: return false
-        val host = rest.substringBefore('/').substringBefore('?')
-        return (host == "nijiurachan.net" || host.endsWith(".nijiurachan.net")) && '@' !in host
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        if (uri.scheme != "https" || uri.rawUserInfo != null) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "nijiurachan.net" || host.endsWith(".nijiurachan.net")
     }
+
+    /** Forgets [store] as the save target when it is closed (test teardown), so a later save never goes to a closed store. */
+    fun detachStore(store: CompatibilityStore) { if (savedTo === store) savedTo = null }
 
     internal fun resetForTest() { _icons.value = emptyMap(); loaded = false; savedTo = null }
 }
 
 /** The board's あいもげ icon in a circle; draws nothing (returns false) when the board has none. */
 @Composable
-fun AimogeBoardIcon(boardUrl: String, size: Dp, modifier: Modifier = Modifier): Boolean {
-    val icons by AimogeBoardIcons.icons.collectAsState()
+fun aimogeBoardIcon(boardUrl: String, size: Dp, modifier: Modifier = Modifier): Boolean {
+    val icons by AimogeBoardIcons.icons.collectAsStateWithLifecycle()
     val url = AimogeBoardIcons.iconOf(boardUrl, icons) ?: return false
     AsyncImage(
         model = url,

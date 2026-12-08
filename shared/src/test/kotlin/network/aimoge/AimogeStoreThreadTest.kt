@@ -1,9 +1,8 @@
 package com.valoser.futacha.shared.network.aimoge
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respondError
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -20,7 +19,7 @@ class AimogeStoreThreadTest {
     fun creatingTheAuthAndUsingTheLedgerStayOffTheCallersThread() = runBlocking {
         val caller = Thread.currentThread()
         val store = RecordingStore()
-        val auth = AimogeAuth(store, AimogeAuthApi(HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) })), persistPending = true)
+        val auth = AimogeAuth(store, AimogeAuthApi((FakeHttp(HttpStack.OkHttp) { respondError(404) }).http), persistPending = true)
         auth.refresh()
         auth.deleteKey()
         val ledgerStore = RecordingStore()

@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.compat.isAimogeNewsBoard
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.ui.board.statusCodeOrNull
@@ -26,13 +30,10 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
-import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.request
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.HttpMethod
+import com.valoser.futacha.shared.network.web.isSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -602,7 +603,7 @@ internal fun compatMediaUrlIsNg(url: String?, hiddenImages: Set<String>): Boolea
     hiddenImages.isNotEmpty() && url != null && normalizeCompatApuSmallMediaUrl(url) in hiddenImages
 
 internal suspend fun collectCompatViewerMediaPosts(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     store: com.valoser.futacha.shared.compat.CompatibilityStore?,
     posts: List<CompatPostSnapshot>,
     hiddenImages: Set<String>,
@@ -629,7 +630,7 @@ internal suspend fun collectCompatViewerMediaPosts(
  * the asynchronous image fetch itself because it is a separate host.
  */
 internal suspend fun compatImagePhashHiddenPostNos(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     posts: List<CompatPostSnapshot>,
     rules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
     threshold: Int,
@@ -666,7 +667,7 @@ internal suspend fun compatImagePhashHiddenPostNos(
  * are fetched. Newly computed hashes are persisted best-effort.
  */
 internal suspend fun collectCompatImagePhashHiddenPostNos(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     store: com.valoser.futacha.shared.compat.CompatibilityStore?,
     posts: List<CompatPostSnapshot>,
     rules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
@@ -761,7 +762,7 @@ private suspend fun saveComputedCompatImagePhashes(
  * unchecked images stay visible, as before.
  */
 internal suspend fun collectCompatImagePhashes(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     candidates: List<Pair<String, String>>,
     batchTimeoutMillis: Long = COMPAT_PHASH_BATCH_TIMEOUT_MILLIS,
     requestTimeoutMillis: Long = COMPAT_PHASH_REQUEST_TIMEOUT_MILLIS,
@@ -805,7 +806,7 @@ internal suspend fun collectCompatImagePhashes(
  * still handed to [onComputed] (so callers can persist them), but nothing is published.
  */
 internal suspend fun collectCompatImagePhashesConcurrently(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     candidates: List<Pair<String, String>>,
     batchTimeoutMillis: Long = COMPAT_PHASH_BATCH_TIMEOUT_MILLIS,
     requestTimeoutMillis: Long = COMPAT_PHASH_REQUEST_TIMEOUT_MILLIS,
@@ -1206,17 +1207,15 @@ internal fun isCompatApngHeader(bytes: ByteArray): Boolean {
 }
 
 internal suspend fun fetchCompatApngMarker(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     url: String
 ): Result<Boolean> = runSuspendCatchingPreservingCancellation {
     compatApngScanSemaphore.withPermit {
         val bytes = withTimeout(COMPAT_MEDIA_INFO_TIMEOUT_MILLIS) {
             withContext(AppDispatchers.io) {
                 // Streamed: a server that ignores Range must not make us buffer the whole image.
-                httpClient.prepareGet(url) {
-                    headers.append(HttpHeaders.Range, "bytes=0-${COMPAT_APNG_SCAN_LIMIT_BYTES - 1}")
-                }.execute { response ->
-                    check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+                httpClient.get(url, listOf(HttpHeaders.Range to "bytes=0-${COMPAT_APNG_SCAN_LIMIT_BYTES - 1}")) { response ->
+                    check(response.isSuccess) { "HTTP ${response.status}" }
                     readBoundedHttpResponseBytes(
                         response = response,
                         maxBytes = COMPAT_APNG_SCAN_LIMIT_BYTES,
@@ -1235,15 +1234,13 @@ internal suspend fun fetchCompatApngMarker(
  * ignore it are still bounded before the body is parsed.
  */
 internal suspend fun fetchCompatExifSummary(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     url: String
 ): Result<String> = runSuspendCatchingPreservingCancellation {
     val responseBytes = withTimeout(COMPAT_MEDIA_INFO_TIMEOUT_MILLIS) {
         withContext(AppDispatchers.io) {
-            httpClient.prepareGet(url) {
-                headers.append(HttpHeaders.Range, "bytes=0-${COMPAT_EXIF_HEADER_LIMIT_BYTES - 1}")
-            }.execute { response ->
-                check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+            httpClient.get(url, listOf(HttpHeaders.Range to "bytes=0-${COMPAT_EXIF_HEADER_LIMIT_BYTES - 1}")) { response ->
+                check(response.isSuccess) { "HTTP ${response.status}" }
                 val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 require(contentLength == null || contentLength <= COMPAT_EXIF_HEADER_LIMIT_BYTES) {
                     "画像ヘッダーが大きすぎます"
@@ -1445,15 +1442,16 @@ private fun readInt(bytes: ByteArray, offset: Int, littleEndian: Boolean): Int {
 }
 
 internal suspend fun fetchCompatRemoteMediaInfo(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     url: String
 ): Result<CompatRemoteMediaInfo> = runSuspendCatchingPreservingCancellation {
-    val response = readResponseBody { httpClient.request(url) { method = HttpMethod.Head } }
-    check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
-    CompatRemoteMediaInfo(
-        contentType = response.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim(),
-        contentLengthBytes = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0L }
-    )
+    httpClient.execute(HttpRequestSpec(HttpMethodName.HEAD, url)) { response ->
+        check(response.isSuccess) { "HTTP ${response.status}" }
+        CompatRemoteMediaInfo(
+            contentType = response.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim(),
+            contentLengthBytes = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()?.takeIf { it >= 0L }
+        )
+    }
 }
 
 private const val COMPAT_PHASH_MAX_IMAGE_BYTES = 16L * 1024L * 1024L
@@ -1491,7 +1489,7 @@ internal suspend fun resolveCompatCatalogPhashUrl(thumbnail: String?, fetchOrigi
 }
 
 internal suspend fun fetchCompatImagePhash(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     url: String,
     fallbackImageUrl: String? = null,
     cachedImageLoader: coil3.ImageLoader? = null,
@@ -1517,8 +1515,8 @@ internal suspend fun fetchCompatImagePhash(
                     val bytes = withTimeout(COMPAT_MEDIA_INFO_TIMEOUT_MILLIS) {
                         withContext(AppDispatchers.io) {
                             // Streamed so the 16 MB limit applies while receiving.
-                            httpClient.prepareGet(url).execute { response ->
-                                if (!response.status.isSuccess()) throw CompatPhashHttpException(response.status.value)
+                            httpClient.get(url) { response ->
+                                if (!response.isSuccess) throw CompatPhashHttpException(response.status)
                                 val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                                 require(contentLength == null || contentLength <= COMPAT_PHASH_MAX_IMAGE_BYTES) {
                                     "画像が大きすぎます"
@@ -1589,7 +1587,7 @@ private suspend fun rememberCompatPhash(url: String, phash: String) {
         while (compatPhashCache.size > COMPAT_PHASH_CACHE_MAX_ENTRIES) {
             val iterator = compatPhashCache.entries.iterator()
             if (iterator.hasNext()) {
-                iterator.next()
+                val _ = iterator.next()
                 iterator.remove()
             }
         }

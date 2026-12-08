@@ -53,8 +53,10 @@ class FtutterM33DrawerEdgeInstrumentedTest {
                                 LazyColumn(Modifier.fillMaxSize(), state = list) {
                                     items(200) { Text("ROW $it", Modifier.fillMaxWidth().height(48.dp)) }
                                 }
-                                CompatFastScrollbar(true, 200, list.firstVisibleItemIndex,
-                                    list.layoutInfo.visibleItemsInfo.size, list.isScrollInProgress, list::scrollToItem,
+                                // Read through derivedStateOf, as the app's scrollbars do (lint FrequentlyChangingValue).
+                                val metrics by remember { derivedStateOf { list.firstVisibleItemIndex to list.layoutInfo.visibleItemsInfo.size } }
+                                CompatFastScrollbar(true, 200, metrics.first,
+                                    metrics.second, list.isScrollInProgress, list::scrollToItem,
                                     alwaysVisible = true, onLeft = side == FtutterDrawerSide.LEFT)
                             } else {
                                 Box(Modifier.fillMaxSize().clickable { cells++ }.testTag("m33-cell"))

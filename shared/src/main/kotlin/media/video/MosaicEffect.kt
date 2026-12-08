@@ -47,7 +47,7 @@ internal class MosaicShaderProgram(private val document: AtomicReference<MosaicD
         GlUtil.checkGlError()
         program = next
         } catch (error: GlUtil.GlException) {
-            runCatching { created?.delete() }
+            val _ = runCatching { created?.delete() }
             if (maskTexture[0] != 0) GLES20.glDeleteTextures(1, maskTexture, 0)
             throw VideoFrameProcessingException(error)
         }

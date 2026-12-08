@@ -316,8 +316,7 @@ internal fun FtutterPostMenuEditorBottom(entries: List<FtutterToolbarEntry<Ftutt
 }
 
 /**
- * 3つの編集画面をまとめて開く。「従来の動き」の「設定のダイアログを前の形にする」の時は、前のダイアログ（チェックと↑↓）。
- * レス長押しメニュー編集は原作どおり並べ替えだけで、隠した項目（その他の機能で選ぶ）はそのまま残す。
+ * 3つの編集画面をまとめて開く。レス長押しメニュー編集は原作どおり並べ替えだけで、隠した項目（その他の機能で選ぶ）はそのまま残す。
  */
 @Composable
 internal fun FtutterOrderEditorHost(
@@ -326,19 +325,12 @@ internal fun FtutterOrderEditorHost(
     save: (String, String) -> Unit,
     onClose: () -> Unit
 ) {
-    val legacy = preferences.ftutterBool(FTUTTER_LEGACY_DIALOGS_KEY, false)
     fun <T> saveOrder(orderKey: String, enabledKey: String, entries: List<FtutterToolbarEntry<T>>, name: (T) -> String) {
         val (names, flags) = encodeFtutterToolbar(entries, name)
         save(orderKey, names); save(enabledKey, flags)
     }
     when (kind) {
-        FtutterOrderEditorKind.POST_MENU -> if (legacy) {
-            FtutterOrderEditorDialog(
-                title = "レス長押しメニューの並び", entries = parseFtutterPostMenu(preferences), label = { it.label }, onDismiss = onClose,
-                onReset = { onClose(); save(FtutterKeys.POST_MENU_ORDER, ""); save(FtutterKeys.POST_MENU_ENABLED, "") },
-                onSave = { onClose(); saveOrder(FtutterKeys.POST_MENU_ORDER, FtutterKeys.POST_MENU_ENABLED, it) { tool -> tool.stored } }
-            )
-        } else {
+        FtutterOrderEditorKind.POST_MENU -> {
             val entries = parseFtutterPostMenu(preferences)
             // リセットは並びだけを既定に戻す（隠した項目は保つ）。
             val hidden = entries.filterNot { it.enabled }.map { it.tool }.toSet()
@@ -349,13 +341,7 @@ internal fun FtutterOrderEditorHost(
                 onOk = { onClose(); saveOrder(FtutterKeys.POST_MENU_ORDER, FtutterKeys.POST_MENU_ENABLED, it) { tool -> tool.stored } }
             ) { FtutterPostMenuEditorBottom(it) }
         }
-        FtutterOrderEditorKind.CATALOG -> if (legacy) {
-            FtutterOrderEditorDialog(
-                title = "ツールバー編集（カタログ）", entries = parseFtutterCatalogToolbar(preferences), label = { it.label }, onDismiss = onClose,
-                onReset = { onClose(); save(FtutterKeys.CATALOG_TOOLBAR_ORDER, ""); save(FtutterKeys.CATALOG_TOOLBAR_ENABLED, "") },
-                onSave = { onClose(); saveOrder(FtutterKeys.CATALOG_TOOLBAR_ORDER, FtutterKeys.CATALOG_TOOLBAR_ENABLED, it) { tool -> tool.stored } }
-            )
-        } else {
+        FtutterOrderEditorKind.CATALOG -> {
             var metrics by remember { mutableStateOf(parseFtutterCatalogToolbarMetrics(preferences)) }
             FtutterOrderEditorScreen(
                 title = "ツールバー編集（カタログ）", tag = "ftutter-toolbar-editor", entries = parseFtutterCatalogToolbar(preferences),
@@ -371,13 +357,7 @@ internal fun FtutterOrderEditorHost(
                     { tool -> ftutterCatalogToolIcon(tool) })
             }
         }
-        FtutterOrderEditorKind.THREAD -> if (legacy) {
-            FtutterOrderEditorDialog(
-                title = "ツールバー編集（スレッド）", entries = parseFtutterThreadToolbar(preferences), label = { it.label }, onDismiss = onClose,
-                onReset = { onClose(); save(FtutterKeys.THREAD_TOOLBAR_ORDER, ""); save(FtutterKeys.THREAD_TOOLBAR_ENABLED, "") },
-                onSave = { onClose(); saveOrder(FtutterKeys.THREAD_TOOLBAR_ORDER, FtutterKeys.THREAD_TOOLBAR_ENABLED, it) { tool -> tool.stored } }
-            )
-        } else {
+        FtutterOrderEditorKind.THREAD -> {
             var metrics by remember { mutableStateOf(parseFtutterThreadToolbarMetrics(preferences)) }
             FtutterOrderEditorScreen(
                 title = "ツールバー編集（スレッド）", tag = "ftutter-toolbar-editor", entries = parseFtutterThreadToolbar(preferences),

@@ -9,7 +9,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,7 +70,7 @@ internal fun rememberCompatBoardPins(
     launch: (suspend () -> Unit) -> Unit
 ): CompatBoardPins? {
     if (stateStore == null) return null
-    val boards by stateStore.boards.collectAsState(emptyList())
+    val boards by stateStore.boards.collectAsStateWithLifecycle(emptyList())
     val latestLaunch by rememberUpdatedState(launch)
     val keys = remember(boards) { compatPinnedBoardKeys(boards) }
     return remember(stateStore, keys) {

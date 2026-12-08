@@ -733,6 +733,30 @@ class ThreadHtmlParserCoreTest {
     }
 
     @Test
+    fun extractOpImageUrl_ignoresACanonicalWhoseHostOnlyLooksTrusted() {
+        // SEC-05: the host ends at '?', '#' and '\', and a user-info part is not the host.
+        listOf(
+            "https://evil.example?.2chan.net/res/777.htm",
+            "https://evil.example#.2chan.net/res/777.htm",
+            "https://evil.example\\.2chan.net/res/777.htm",
+            "https://may.2chan.net:1@evil.example/res/777.htm",
+        ).forEach { canonical ->
+            val snippet = """
+                <html>
+                <head><link rel="canonical" href="$canonical"></head>
+                <body>
+                <div class="thre">
+                <a href="/img/src/777.jpg">777.jpg</a>
+                <img src="/img/thumb/777s.jpg">
+                </div>
+                </body>
+                </html>
+            """.trimIndent()
+            assertEquals("https://www.example.com/img/src/777.jpg", ThreadHtmlParserCore.extractOpImageUrl(snippet, "https://www.example.com/img"), canonical)
+        }
+    }
+
+    @Test
     fun parseThread_resolvesProtocolRelativeVideoUrlsWithoutCanonical() {
         val html = """
             <html>

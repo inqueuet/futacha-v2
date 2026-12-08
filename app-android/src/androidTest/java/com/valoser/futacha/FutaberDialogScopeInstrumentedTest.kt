@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,10 +25,6 @@ import com.valoser.futacha.shared.ui.futaber.FutaberApp
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
@@ -54,7 +52,7 @@ class FutaberDialogScopeInstrumentedTest {
     private val database = "futaber_dialog_scope_ui_test.db"
     private val may = BoardSummary("may", "may/b", "", "https://may.2chan.net/b/futaba.php", "")
     private val repository = FakeBoardRepository()
-    private var client: HttpClient? = null
+    private var client: FakeHttp? = null
 
     @Before fun prepare() {
         rule.activity.deleteDatabase(database)
@@ -79,9 +77,9 @@ class FutaberDialogScopeInstrumentedTest {
         rule.activity.deleteDatabase(database)
     }
 
-    private fun host(preferences: Map<String, String>, httpClient: HttpClient? = null) {
+    private fun host(preferences: Map<String, String>, httpClient: FakeHttp? = null) {
         runBlocking { store.savePreferences(preferences + ("compat.futaber.lastBoardId" to "may")) }
-        val services = FutaberMediaServices(store, httpClient, createFileSystem(rule.activity), null)
+        val services = FutaberMediaServices(store, httpClient?.http, createFileSystem(rule.activity), null)
         rule.setContent {
             val boards by appState.boards.collectAsState(emptyList())
             val history by appState.history.collectAsState(emptyList())
@@ -123,16 +121,16 @@ class FutaberDialogScopeInstrumentedTest {
 
     @Test fun theTsumanneRegistrationReportsItsResultAfterTheSheetCloses() {
         val tsumanneRequests = AtomicInteger()
-        client = HttpClient(MockEngine { request ->
-            if (request.url.host.contains("tsumanne")) {
+        client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.host.contains("tsumanne")) {
                 tsumanneRequests.incrementAndGet()
                 // Long enough for the sheet to be gone before the answer comes.
                 delay(1_500)
-                respond("busy", HttpStatusCode.ServiceUnavailable)
+                respond("busy", status = 503)
             } else {
-                respond("", HttpStatusCode.NotFound)
+                respond("", status = 404)
             }
-        })
+        }
         host(mapOf("compat.futaber.ext.archiveMenu" to "ON", "compat.futaber.foldExtras" to "OFF"), client)
         waitForTag("futaber-catalog-item")
         rule.onAllNodesWithTag("futaber-catalog-item")[0].performClick()
@@ -153,15 +151,15 @@ class FutaberDialogScopeInstrumentedTest {
     /** L107: leaving the thread while 「つまんね。に登録」 runs does not cancel it; the result comes as the app's notice. */
     @Test fun theTsumanneRegistrationGoesOnAfterLeavingTheThread() {
         val tsumanneRequests = AtomicInteger()
-        client = HttpClient(MockEngine { request ->
-            if (request.url.host.contains("tsumanne")) {
+        client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.host.contains("tsumanne")) {
                 tsumanneRequests.incrementAndGet()
                 delay(2_000)
-                respond("busy", HttpStatusCode.ServiceUnavailable)
+                respond("busy", status = 503)
             } else {
-                respond("", HttpStatusCode.NotFound)
+                respond("", status = 404)
             }
-        })
+        }
         host(mapOf("compat.futaber.ext.archiveMenu" to "ON", "compat.futaber.foldExtras" to "OFF"), client)
         waitForTag("futaber-catalog-item")
         rule.onAllNodesWithTag("futaber-catalog-item")[0].performClick()

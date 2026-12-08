@@ -292,7 +292,7 @@ internal fun ftutterBackupPlan(
         }
         ita["kakikomiData"]?.let(::importedDraft)?.let { draft ->
             ftutterBoardForUrl(nextBoards, url)?.let { board ->
-                importedDrafts.getOrPut(ftutterDraftKey(FtutterPostTarget.Create(board.id), board.url)) { draft }
+                val _ = importedDrafts.getOrPut(ftutterDraftKey(FtutterPostTarget.Create(board.id), board.url)) { draft }
             }
         }
     }
@@ -331,7 +331,7 @@ internal fun ftutterBackupPlan(
         if (data.bool("protected") == true) protected += url
         posts.filter { it.int("marked") == 1 }.mapNotNull { it.int("no")?.toString() }.forEach { marks += url to it }
         data["kakikomiData"]?.let(::importedDraft)?.let { draft ->
-            importedDrafts.getOrPut(ftutterDraftKey(FtutterPostTarget.Reply(board.id, threadId), board.url)) { draft }
+            val _ = importedDrafts.getOrPut(ftutterDraftKey(FtutterPostTarget.Reply(board.id, threadId), board.url)) { draft }
         }
     }
     if (history.isNotEmpty()) {
@@ -431,11 +431,16 @@ private fun draftOf(element: JsonElement): FtutterDraft? {
 
 /**
  * The read counts an import writes, against the value stored at that moment: the imported threads' counts from the plan,
- * then every other count as stored now (re-audit L28), within the import's limit.
+ * then every other count as stored now (re-audit L28), within the import's limit. An imported thread keeps the larger of
+ * the two (external review 12-07: a thread read further while the import was being confirmed went back to the plan's
+ * count, as the plan takes the larger only against what was stored when it was made).
  */
 internal fun ftutterMergeImportedReadCounts(planValue: String, stored: String?, importedUrls: Set<String>): String {
     val merged = LinkedHashMap<String, Int>()
     parseFtutterReadCounts(planValue).forEach { (url, count) -> if (url in importedUrls) merged[url] = count }
-    parseFtutterReadCounts(stored).forEach { (url, count) -> if (url !in merged) merged[url] = count }
+    parseFtutterReadCounts(stored).forEach { (url, count) ->
+        val planned = merged[url]
+        if (planned == null || count > planned) merged[url] = count
+    }
     return encodeFtutterReadCounts(ftutterTrimReadCounts(merged, importedUrls))
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.image
 
+import androidx.core.graphics.scale
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.media.MediaDataSource
@@ -81,8 +82,8 @@ private fun readFirstFrame(url: String, options: Options, job: Job?): Bitmap? {
         val image = decoded ?: return null
         if (image.width <= width && image.height <= height) return image.also { frame = null }
         val scale = minOf(width.toFloat() / image.width, height.toFloat() / image.height)
-        val scaled = Bitmap.createScaledBitmap(
-            image, (image.width * scale).toInt().coerceAtLeast(1), (image.height * scale).toInt().coerceAtLeast(1), true
+        val scaled = image.scale(
+            (image.width * scale).toInt().coerceAtLeast(1), (image.height * scale).toInt().coerceAtLeast(1), filter = true
         )
         if (scaled !== image) image.recycle()
         frame = null
@@ -91,7 +92,7 @@ private fun readFirstFrame(url: String, options: Options, job: Job?): Bitmap? {
         return null
     } finally {
         frame?.recycle()
-        runCatching { retriever.release() }
+        val _ = runCatching { retriever.release() }
         source.close()
     }
 }

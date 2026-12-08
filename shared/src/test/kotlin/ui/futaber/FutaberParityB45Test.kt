@@ -63,11 +63,10 @@ class FutaberParityB45Test {
     // ---- W07: when a viewed thread is noted ----
 
     @Test fun aViewedThreadIsNotedOnlyForALiveReadWithTheSwitchOnAndNotOnTheDesktop() {
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = true, desktop = false))
-        assertTrue(viewedThreadArchiveReportDue(enabledPreference = "ON", liveFetch = true, desktop = false))
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = "OFF", liveFetch = true, desktop = false))
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = false, desktop = false))
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = true, desktop = true))
+        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = true))
+        assertTrue(viewedThreadArchiveReportDue(enabledPreference = "ON", liveFetch = true))
+        assertFalse(viewedThreadArchiveReportDue(enabledPreference = "OFF", liveFetch = true))
+        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = false))
     }
 
     @Test fun futachaCountsOnlyAPageReadFromTheBoardNowAsLive() {

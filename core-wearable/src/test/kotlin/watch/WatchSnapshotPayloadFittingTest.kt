@@ -62,4 +62,16 @@ class WatchSnapshotPayloadFittingTest {
         assertTrue(decoded.threads.size in 1 until 50)
         assertEquals(decoded.threads.size * 2, decoded.unreadTotal)
     }
+
+    // Audit 22: the phone decoded the encoded payload to rebuild the snapshot it sent. The fitted snapshot is that
+    // snapshot: its encoding is the payload and it equals what decoding gave.
+    @Test
+    fun theFittedSnapshotIsTheOneTheEncodingCarries() {
+        val source = snapshot(threadCount = 10, previewChars = 200)
+        val limit = encode(source).encodeToByteArray().size / 2
+        val fitted = assertNotNull(fitWatchSnapshotWithinPayload(source, limit, ::encode))
+        assertEquals(encode(fitted.snapshot), fitted.encoded)
+        assertEquals(json.decodeFromString(WatchSnapshot.serializer(), fitted.encoded), fitted.snapshot)
+        assertEquals(encodeWatchSnapshotWithinPayload(source, limit, ::encode), fitted.encoded)
+    }
 }

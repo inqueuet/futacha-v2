@@ -1,8 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsEnabledValue
 
 /**
  * A string-list persistence callback that can also re-apply an edit to the
@@ -60,21 +57,10 @@ internal fun buildThreadNgMutationCallbacks(
     persistHeaders: (List<String>) -> Unit,
     persistWords: (List<String>) -> Unit,
     showMessage: (String) -> Unit,
-    analyticsContext: Map<String, String> = emptyMap()
 ): ThreadNgMutationCallbacks {
     return ThreadNgMutationCallbacks(
         onAddHeader = { value ->
             val mutation = addThreadNgHeader(currentHeaders(), value)
-            AnalyticsTracker.event(
-                "ng_header_changed",
-                analyticsContext + mapOf(
-                    "scope" to "thread",
-                    "scope_label" to "スレッドNGヘッダー",
-                    "action" to "add",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedEntries.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistHeaders.persistListEdit(mutation.updatedEntries) { latest ->
                     addThreadNgHeader(latest, value).updatedEntries
@@ -84,16 +70,6 @@ internal fun buildThreadNgMutationCallbacks(
         },
         onAddWord = { value ->
             val mutation = addThreadNgWord(currentWords(), value)
-            AnalyticsTracker.event(
-                "ng_word_changed",
-                analyticsContext + mapOf(
-                    "scope" to "thread",
-                    "scope_label" to "スレッドNGワード",
-                    "action" to "add",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedEntries.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistWords.persistListEdit(mutation.updatedEntries) { latest ->
                     addThreadNgWord(latest, value).updatedEntries
@@ -103,16 +79,6 @@ internal fun buildThreadNgMutationCallbacks(
         },
         onRemoveHeader = { entry ->
             val mutation = removeThreadNgHeader(currentHeaders(), entry)
-            AnalyticsTracker.event(
-                "ng_header_changed",
-                analyticsContext + mapOf(
-                    "scope" to "thread",
-                    "scope_label" to "スレッドNGヘッダー",
-                    "action" to "remove",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedEntries.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistHeaders.persistListEdit(mutation.updatedEntries) { latest ->
                     removeThreadNgHeader(latest, entry).updatedEntries
@@ -122,16 +88,6 @@ internal fun buildThreadNgMutationCallbacks(
         },
         onRemoveWord = { entry ->
             val mutation = removeThreadNgWord(currentWords(), entry)
-            AnalyticsTracker.event(
-                "ng_word_changed",
-                analyticsContext + mapOf(
-                    "scope" to "thread",
-                    "scope_label" to "スレッドNGワード",
-                    "action" to "remove",
-                    "result" to if (mutation.shouldPersist) "accepted" else "rejected",
-                    "entry_count_bucket" to analyticsCountBucket(mutation.updatedEntries.size)
-                )
-            )
             if (mutation.shouldPersist) {
                 persistWords.persistListEdit(mutation.updatedEntries) { latest ->
                     removeThreadNgWord(latest, entry).updatedEntries
@@ -141,14 +97,6 @@ internal fun buildThreadNgMutationCallbacks(
         },
         onToggleFiltering = {
             val toggleState = toggleThreadNgFiltering(isFilteringEnabled())
-            AnalyticsTracker.event(
-                "ng_filter_toggled",
-                analyticsContext + mapOf(
-                    "scope" to "thread",
-                    "scope_label" to "スレッドNGフィルター",
-                    "state" to analyticsEnabledValue(toggleState.isEnabled)
-                )
-            )
             setFilteringEnabled(toggleState.isEnabled)
             showMessage(toggleState.message)
         }

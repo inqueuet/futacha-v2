@@ -56,12 +56,18 @@ internal fun compatPostLosslessSanitizedImage(
     bytes: ByteArray,
     format: CompatPostImageFormat,
     orientation: CompatImageOrientation,
-    maxBytes: Int
+    maxBytes: Int,
+    /**
+     * 「位置情報・EXIFを削除」 is on: also drop the GIF's comment, XMP and other application blocks (MED-09). Off: the GIF
+     * goes as it is, as before, for every other caller.
+     */
+    stripGifMetadata: Boolean = false
 ): ByteArray? {
     if (!orientation.isIdentity) return null
     val sanitized = when (format) {
-        // GIF has no EXIF block; keeping the bytes preserves animation and transparency.
-        CompatPostImageFormat.GIF -> bytes
+        // GIF has no EXIF block; keeping its frames preserves animation and transparency. A GIF this
+        // parser cannot follow goes as it is, as before, rather than through the one-frame bitmap encoder.
+        CompatPostImageFormat.GIF -> if (stripGifMetadata) stripCompatGifMetadataBlocks(bytes) ?: bytes else bytes
         CompatPostImageFormat.PNG -> stripCompatPngMetadataChunks(bytes)
         CompatPostImageFormat.WEBP -> stripCompatWebpMetadataChunks(bytes)
         else -> null
@@ -132,6 +138,102 @@ internal fun stripCompatWebpMetadataChunks(bytes: ByteArray): ByteArray? {
     val result = concatenate(output)
     writeLittleEndianInt(result, 4, result.size - 8)
     return result
+}
+
+/** Application extensions that change how the GIF plays or looks: looping (two spellings) and the ICC profile. */
+private val GIF_KEPT_APPLICATION_BLOCKS = setOf("NETSCAPE2.0", "ANIMEXTS1.0", "ICCRGBG1012")
+private const val GIF_EXTENSION = 0x21
+private const val GIF_IMAGE = 0x2C
+private const val GIF_TRAILER = 0x3B
+
+/**
+ * Drops GIF comment extensions and every application extension other than looping and the ICC profile (XMP,
+ * Photoshop IRB, IPTC and the like), plus any bytes after the trailer. Frames, graphic control and plain-text
+ * blocks are copied byte for byte.
+ *
+ * C-3: a GIF that ends early (no trailer, a cut last frame or block) or meets a byte that starts no block is read as
+ * far as it goes, as viewers show it: the complete blocks are kept, a cut frame keeps its complete data sub-blocks and
+ * is closed, the broken rest is dropped, and a trailer is added. Before, such a GIF went as it was, comment and XMP
+ * included. Null only when no frame at all could be read (or it is not a GIF).
+ */
+internal fun stripCompatGifMetadataBlocks(bytes: ByteArray): ByteArray? {
+    if (detectCompatPostImageFormat(bytes) != CompatPostImageFormat.GIF || bytes.size < 13) return null
+    fun u8(index: Int): Int = bytes[index].toInt() and 0xFF
+    fun colorTableSize(packed: Int): Int = if (packed and 0x80 != 0) 3 * (2 shl (packed and 0x07)) else 0
+    // The offset just past the sub-block chain starting at [start], or -1 when it runs past the end.
+    fun skipSubBlocks(start: Int): Int {
+        var offset = start
+        while (offset < bytes.size) {
+            val size = u8(offset)
+            offset += 1 + size
+            if (size == 0) return if (offset <= bytes.size) offset else -1
+        }
+        return -1
+    }
+    // The offset just past the last complete data sub-block from [start] (the chain was cut).
+    fun completeSubBlocksEnd(start: Int): Int {
+        var offset = start
+        while (offset < bytes.size) {
+            val next = offset + 1 + u8(offset)
+            if (u8(offset) == 0 || next > bytes.size) break
+            offset = next
+        }
+        return offset
+    }
+    val output = ArrayList<ByteArray>()
+    var frames = 0
+    fun endedEarly(): ByteArray? {
+        if (frames == 0) return null
+        output += byteArrayOf(GIF_TRAILER.toByte())
+        return concatenate(output)
+    }
+    var offset = 13 + colorTableSize(u8(10))
+    if (offset > bytes.size) return null
+    output += bytes.copyOfRange(0, offset)
+    while (true) {
+        if (offset >= bytes.size) return endedEarly()
+        val start = offset
+        when (u8(offset)) {
+            GIF_TRAILER -> {
+                output += byteArrayOf(GIF_TRAILER.toByte())
+                return concatenate(output)
+            }
+            GIF_IMAGE -> {
+                if (offset + 10 > bytes.size) return endedEarly()
+                val dataStart = offset + 10 + colorTableSize(u8(offset + 9))
+                // LZW minimum code size, then the image data sub-blocks.
+                if (dataStart + 1 >= bytes.size) return endedEarly()
+                offset = skipSubBlocks(dataStart + 1)
+                if (offset < 0) {
+                    // The last frame was cut: its complete sub-blocks, closed by a terminator.
+                    output += bytes.copyOfRange(start, completeSubBlocksEnd(dataStart + 1))
+                    output += byteArrayOf(0)
+                    frames++
+                    return endedEarly()
+                }
+                output += bytes.copyOfRange(start, offset)
+                frames++
+            }
+            GIF_EXTENSION -> {
+                if (offset + 2 > bytes.size) return endedEarly()
+                val label = u8(offset + 1)
+                offset = skipSubBlocks(offset + 2)
+                // A cut extension (a comment, XMP, a graphic control without its frame) is dropped.
+                if (offset < 0) return endedEarly()
+                val keep = when (label) {
+                    0xFE -> false
+                    0xFF -> start + 14 <= offset && u8(start + 2) == 11 &&
+                        bytes.decodeToString(start + 3, start + 14) in GIF_KEPT_APPLICATION_BLOCKS
+                    else -> true
+                }
+                if (keep) output += bytes.copyOfRange(start, offset)
+            }
+            // A stray zero between blocks (some encoders pad): skipped, so the frames after it are kept.
+            0x00 -> offset++
+            // Not a block: what follows cannot be read (viewers stop here too).
+            else -> return endedEarly()
+        }
+    }
 }
 
 private fun readBigEndianInt(bytes: ByteArray, offset: Int): Int =

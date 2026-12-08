@@ -18,34 +18,55 @@ import java.util.concurrent.TimeUnit
  * Cleans temporary files in app-scoped external storage only while the device is idle and charging.
  * Startup cleanup intentionally excludes these roots because Context.getExternalFilesDirs may block.
  */
-class StorageMaintenanceWorker(
-    appContext: Context,
-    params: WorkerParameters
+@androidx.hilt.work.HiltWorker
+class StorageMaintenanceWorker @dagger.assisted.AssistedInject constructor(
+    @dagger.assisted.Assisted appContext: Context,
+    @dagger.assisted.Assisted params: WorkerParameters,
+    private val fileSystemProvider: dagger.Lazy<com.valoser.futacha.shared.util.FileSystem>
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
-        val app = applicationContext.applicationContext as? FutachaApplication
-            ?: return Result.failure()
-        val fileSystem = runCatching { app.fileSystem }.getOrNull() as? AndroidFileSystem
-            ?: return Result.success()
+    // 12-S1 (design part 2, 1-4): the storage housekeeping waits for the compatibility database's opening like the
+    // other background work; a stop or a slow open leaves this run to the next one.
+    override suspend fun doWork(): Result = BackgroundDatabaseGate.runWhenOpen(applicationContext, quiet = Result.success()) {
+        runMaintenance(runAttemptCount) {
+            fileSystemProvider.get()
+        }
+    }
 
-        return try {
-            val deletedCount = withContext(Dispatchers.IO) {
-                fileSystem.cleanupTempFiles(includeExternalStorage = true).getOrThrow()
-            }
-            if (deletedCount > 0) {
-                Logger.i(TAG, "Cleaned up $deletedCount stale temporary files")
+    companion object {
+        /**
+         * One maintenance pass. A failure to obtain the file system (audit 13) takes the same log-and-retry path as a
+         * failed cleanup, instead of counting as success and postponing the cleanup to the next period.
+         */
+        internal suspend fun runMaintenance(
+            runAttemptCount: Int,
+            cleanup: suspend (AndroidFileSystem) -> Int = { fileSystem ->
+                withContext(Dispatchers.IO) {
+                    fileSystem.cleanupTempFiles(includeExternalStorage = true).getOrThrow()
+                }
+            },
+            warn: (String) -> Unit = { message -> Logger.w(TAG, message) },
+            fileSystem: () -> com.valoser.futacha.shared.util.FileSystem
+        ): Result = try {
+            // Only the Android file system has app-scoped external temp roots; any other implementation has
+            // nothing to clean here.
+            when (val resolved = fileSystem()) {
+                is AndroidFileSystem -> {
+                    val deletedCount = cleanup(resolved)
+                    if (deletedCount > 0) {
+                        Logger.i(TAG, "Cleaned up $deletedCount stale temporary files")
+                    }
+                }
+                else -> Unit
             }
             Result.success()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
-            Logger.w(TAG, "Storage maintenance failed: ${error.message}")
+            warn("Storage maintenance failed: ${error.message}")
             if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
         }
-    }
 
-    companion object {
         private const val TAG = "StorageMaintenanceWorker"
         internal const val UNIQUE_WORK_NAME = "storage_temp_cleanup_periodic"
         private const val REPEAT_INTERVAL_HOURS = 24L
@@ -55,7 +76,7 @@ class StorageMaintenanceWorker(
             .setRequiresCharging(true)
             .setRequiresDeviceIdle(true)
             .setRequiresBatteryNotLow(true)
-            .setRequiresStorageNotLow(true)
+            // No storage-not-low: this cleanup frees space, so a full device is when it is needed most.
             .build()
 
         fun enqueuePeriodic(workManager: WorkManager) {

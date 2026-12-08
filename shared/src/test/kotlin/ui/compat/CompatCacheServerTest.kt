@@ -1,10 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
@@ -12,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
@@ -98,18 +96,14 @@ class CompatCacheServerTest {
 
     @Test
     fun probeReadsOnlyHealthAndUsesTheReferenceStatusLabel() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    when (request.url.encodedPath) {
-                        "/health/search" -> respond("{\"ok\":true}", HttpStatusCode.OK, headersOf())
-                        "/stats" -> respond("{\"thread_count\":1}", HttpStatusCode.OK, headersOf())
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+                    when (request.encodedPath) {
+                        "/health/search" -> respond("{\"ok\":true}", 200, emptyMap())
+                        "/stats" -> respond("{\"thread_count\":1}", 200, emptyMap())
                         else -> error("unexpected \${request.url}")
                     }
-                }
-            }
         }
-        val status = probeCompatCacheServer(client, "https://cache.example", 10L)
+        val status = probeCompatCacheServer(client.http, "https://cache.example", 10L)
         assertEquals(true, status.available)
         assertEquals(10L, status.checkedAtEpochMillis)
         assertEquals("稼働中", status.message)
@@ -117,17 +111,13 @@ class CompatCacheServerTest {
 
     @Test
     fun probeTurnsItsOwnDeadlineIntoReferenceTimeoutStatus() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler {
+        val client = FakeHttp(HttpStack.OkHttp) {
                     delay(100)
-                    respond("{\"ok\":true}", HttpStatusCode.OK, headersOf())
-                }
-            }
+                    respond("{\"ok\":true}", 200, emptyMap())
         }
 
         val status = probeCompatCacheServer(
-            client,
+            client.http,
             "https://cache.example",
             nowEpochMillis = 20L,
             timeoutMillis = 10L
@@ -138,15 +128,17 @@ class CompatCacheServerTest {
 
     @Test
     fun probePreservesCancellation() = runBlocking {
-        val client = HttpClient(MockEngine) {
-            engine {
-                addHandler { throw CancellationException("screen closed") }
-            }
-        }
-
-        assertFailsWith<CancellationException> {
-            probeCompatCacheServer(client, "https://cache.example", 10L)
-        }
+        // On OkHttp a CancellationException thrown by the server side reaches the caller as an IOException, so the
+        // screen closing is the caller's cancellation while the probe waits for the server.
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val client = FakeHttp(HttpStack.OkHttp) { entered.complete(Unit); release.await(); respond("{\"ok\":true}") }
+        try {
+            val probe = async { probeCompatCacheServer(client.http, "https://cache.example", 10L) }
+            entered.await()
+            probe.cancel(CancellationException("screen closed"))
+            assertFailsWith<CancellationException> { probe.await() }
+        } finally { release.complete(Unit); client.close() }
         Unit
     }
 }

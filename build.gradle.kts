@@ -3,11 +3,24 @@ plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.android.test) apply false
+    alias(libs.plugins.android.dynamic.feature) apply false
     alias(libs.plugins.androidx.baselineprofile) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.google.services) apply false
     alias(libs.plugins.firebase.crashlytics) apply false
+    alias(libs.plugins.ksp) apply false
+    alias(libs.plugins.hilt) apply false
+    alias(libs.plugins.detekt) apply false
+}
+
+// 2-3 #4: settings.gradle.kts pins R8 9.5.34 over the R8 AGP 9.5.1 bundles (9.5.29, the compat VerifyError of 12-4).
+// A newer AGP bundles a newer R8, which the pin would silently replace with an older one; so any AGP but 9.5.1 stops
+// here until the pin is checked again (raised, or removed when the bundled R8 is past 9.5.34). Gemini 12-07 Low: an
+// AGP 9.5.2 (a newer R8 too) passed the earlier "9.5." check.
+check(com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION == "9.5.1") {
+    "AGP ${com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION}: check the R8 9.5.34 pin in settings.gradle.kts against " +
+        "the R8 this AGP bundles, then change this guard"
 }
 
 
@@ -42,6 +55,8 @@ val validateQualityContracts by tasks.registering {
         releaseDeviceMatrix
     )
     if (deviceRunbook.asFile.isFile) inputs.file(deviceRunbook)
+    // Captured at configuration time: the configuration cache cannot serialize `rootProject`.
+    val repositoryRoot = layout.projectDirectory.asFile
 
     doLast {
         fun readRows(file: File, expectedColumns: Int): List<List<String>> {
@@ -64,7 +79,7 @@ val validateQualityContracts by tasks.registering {
         fun requireEvidenceExists(evidence: String, owner: String) {
             evidence.split(';').forEach { relativePath ->
                 if (relativePath == privateDeviceEvidence) return@forEach
-                val evidenceFile = rootProject.file(relativePath)
+                val evidenceFile = repositoryRoot.resolve(relativePath)
                 require(evidenceFile.isFile) {
                     "$owner references missing evidence: $relativePath"
                 }
@@ -90,7 +105,7 @@ val validateQualityContracts by tasks.registering {
                     }
                     return@forEach
                 }
-                val evidenceFile = rootProject.file(relativePath)
+                val evidenceFile = repositoryRoot.resolve(relativePath)
                 require(evidenceFile.isFile) {
                     "$owner references missing evidence: $relativePath"
                 }
@@ -561,12 +576,14 @@ tasks.register("verifyReleaseReadiness") {
     val resultsPath = providers.gradleProperty("releaseEvidenceFile")
     inputs.file(matrixFile)
     inputs.property("releaseEvidenceFile", resultsPath.orElse(""))
+    // Captured at configuration time: the configuration cache cannot serialize `rootProject`.
+    val repositoryRoot = layout.projectDirectory.asFile
 
     doLast {
         require(resultsPath.isPresent) {
             "Missing -PreleaseEvidenceFile=<results.tsv>; release readiness cannot be inferred from unit tests"
         }
-        val resultsFile = rootProject.file(resultsPath.get())
+        val resultsFile = repositoryRoot.resolve(resultsPath.get())
         require(resultsFile.isFile) { "Release evidence file does not exist: ${resultsFile.path}" }
         val requiredIds = matrixFile.asFile.readLines().drop(1).filter { it.isNotBlank() }
             .map { it.substringBefore('\t') }.toSet()
@@ -591,7 +608,7 @@ tasks.register("verifyReleaseReadiness") {
         fun git(vararg args: String): String {
             val process = try {
                 ProcessBuilder(listOf("git") + args)
-                    .directory(rootProject.projectDir)
+                    .directory(repositoryRoot)
                     .start()
             } catch (error: java.io.IOException) {
                 throw GradleException("git ${args.joinToString(" ")} could not be started: ${error.message}", error)
@@ -623,7 +640,7 @@ tasks.register("verifyReleaseReadiness") {
             require(columns[1] == currentSha) { "$matrixId evidence is for ${columns[1]}, expected $currentSha" }
             require(columns[2] == "PASS") { "$matrixId is not PASS: ${columns[2]}" }
             val evidence = columns[3]
-            require(evidence.startsWith("https://") || rootProject.file(evidence).exists()) {
+            require(evidence.startsWith("https://") || repositoryRoot.resolve(evidence).exists()) {
                 "$matrixId evidence must be an existing path or HTTPS artifact URL: $evidence"
             }
         }
@@ -636,9 +653,20 @@ val verifyIdentifiers by tasks.registering(Exec::class) {
     group = "verification"
     dependsOn(
         ":app-android:processReleaseMainManifest", ":app-wear:processReleaseMainManifest",
-        ":app-android:assembleDebug", ":app-wear:assembleDebug"
+        ":app-android:assembleDebug", ":app-wear:assembleDebug",
+        // 12-11: the unit tests write the field names of every recorded serializer (build/identifiers/fields*.txt).
+        ":app-android:testDebugUnitTest", ":app-wear:testDebugUnitTest"
     )
     commandLine("python3", rootProject.file("tools/verify-identifiers.py"))
+}
+
+// The Foundation bytecode rewriter's own tests (audit D07): compiling buildSrc does not show the rewrite still works on
+// the guarded Foundation. buildSrc is not an included build the root can depend on, so it runs as a nested build.
+val buildSrcTest by tasks.registering(GradleBuild::class) {
+    group = "verification"
+    dir = rootProject.file("buildSrc")
+    buildName = "buildSrcTests" // "buildSrc" is reserved for a nested build's name.
+    tasks = listOf("test")
 }
 
 tasks.register("qualityGate") {
@@ -650,7 +678,15 @@ tasks.register("qualityGate") {
         ":shared:check",
         ":app-android:testDebugUnitTest",
         ":app-android:lintDebug",
-        ":app-android:assembleDebug"
+        // Phase 13: detekt on the apps' main sources (:shared's runs through :shared:check).
+        ":app-android:detekt",
+        ":app-wear:detekt",
+        ":app-android:assembleDebug",
+        // The watch and the shared watch protocol were outside the gate (P0-8).
+        ":app-wear:testDebugUnitTest",
+        ":app-wear:lintDebug",
+        ":core-wearable:check",
+        buildSrcTest
     )
 }
 // Keep audited transitive runtime/test libraries current across Android and
@@ -660,6 +696,20 @@ val auditedRuntimeVersions = file("gradle/audited-runtime-versions.tsv")
     .readLines().drop(1).filter { it.isNotBlank() }
     .associate { line -> line.split('\t').let { it[0] to it[1] } }
 subprojects {
+    // The app shows no ads and sends no advertising ID: Firebase Analytics reads the ID only when this client library
+    // is on the classpath. Every module, not only the two apps: since 11-8 the ONNX Runtime's module (:ai-ort, packaged
+    // by :feature_ai) resolved its own graph without these excludes and put AdvertisingIdClient back into the release
+    // (Phase 11 audit, A2). verify-android-release.py checks the built artifact.
+    configurations.configureEach {
+        exclude(group = "com.google.android.gms", module = "play-services-ads")
+        exclude(group = "com.google.android.gms", module = "play-services-ads-api")
+        exclude(group = "com.google.android.gms", module = "play-services-ads-base")
+        exclude(group = "com.google.android.gms", module = "play-services-ads-identifier")
+        exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+        exclude(group = "com.google.android.ump", module = "user-messaging-platform")
+        exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices")
+        exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices-java")
+    }
     configurations.configureEach {
         // Lint and compiler configurations carry tool-private Kotlin/ASM APIs.
         // Apply application pins only to source compile/runtime/test graphs.
@@ -676,4 +726,32 @@ subprojects {
             }
         }
     }
+}
+
+// Phase 10-0: bundletool (the copy AGP already resolves) for measuring per-device
+// download sizes of an AAB. Takes everything as arguments and has no defaults
+// for keys: it signs only with a keystore named in its arguments (tools/build-github-apks.sh
+// passes the release one, since 11-8, to make the GitHub reference app):
+//   ./gradlew measureBundleSizes -PbundletoolArgs="get-size total --apks=... --dimensions=ABI"
+// Arguments are split on spaces; pass paths without spaces.
+val bundletoolMeasure: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+dependencies {
+    bundletoolMeasure("com.android.tools.build:bundletool:1.18.3")
+    // install-apks (11-8 --local-testing) uses Kotlin, which bundletool's POM does not bring in (Phase 10:
+    // NoClassDefFoundError kotlin/jvm/internal/Intrinsics).
+    bundletoolMeasure("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}")
+}
+tasks.register<JavaExec>("measureBundleSizes") {
+    group = "verification"
+    description = "Runs bundletool with -PbundletoolArgs (size baselines; the GitHub reference app via tools/build-github-apks.sh)."
+    classpath = bundletoolMeasure
+    mainClass.set("com.android.tools.build.bundletool.BundleToolMain")
+    val raw = providers.gradleProperty("bundletoolArgs")
+    argumentProviders.add(CommandLineArgumentProvider {
+        raw.orNull?.trim()?.split(Regex("\\s+"))?.filter { it.isNotEmpty() }
+            ?: throw GradleException("Pass -PbundletoolArgs=\"<bundletool command and flags>\"")
+    })
 }

@@ -20,7 +20,7 @@ internal fun CompatMixHost(
     boards: List<CompatBoard>,
     onExit: () -> Unit,
     onOpen: (com.valoser.futacha.shared.mix.MixEntry) -> Unit,
-    httpClient: io.ktor.client.HttpClient? = null,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     onSwitch: (String) -> Unit,
     stateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = null,

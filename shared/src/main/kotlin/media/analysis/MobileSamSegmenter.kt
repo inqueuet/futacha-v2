@@ -74,26 +74,28 @@ internal class MobileSamSegmenter private constructor(
     }
 
     companion object {
-        suspend fun open(store: ModelStore, gate: MediaFeatureGate, permit: MediaFeaturePermit): MobileSamSegmenter {
+        suspend fun open(store: ModelStore, gate: MediaFeatureGate, permit: MediaFeaturePermit,
+            backend: () -> CpuInferenceBackend? = CpuInferenceBackends::current): MobileSamSegmenter {
             var undelivered: MobileSamSegmenter? = null
             try {
                 return withContext(AppDispatchers.io) {
                     require(permit.feature == MediaFeature.IMAGE_EDITOR || permit.feature == MediaFeature.VIDEO_EDITOR)
                     if (!gate.isCurrent(permit)) throw CancellationException("編集機能は無効になりました")
+                    val runtimes = requireCpuInferenceBackend(backend())
                     val encoderFile = checkNotNull(store.verified(AnalysisModel.MOBILE_SAM_ENCODER, permit)) { "モデル画面で輪郭用の2モデルを導入してください" }
                     val decoderFile = checkNotNull(store.verified(AnalysisModel.MOBILE_SAM_DECODER, permit)) { "モデル画面で輪郭用の2モデルを導入してください" }
                     currentCoroutineContext().ensureActive()
                     if (!gate.isCurrent(permit)) throw CancellationException("編集機能は無効になりました")
-                    val encoder = openCpuInferenceSession(encoderFile.path.toString())
-                    val decoder = try { openCpuInferenceSession(decoderFile.path.toString()) }
+                    val encoder = runtimes.openSession(encoderFile.path.toString())
+                    val decoder = try { runtimes.openSession(decoderFile.path.toString()) }
                     catch (failure: Throwable) { encoder.close(); throw failure }
-                    create(gate, permit, encoder, decoder).also { undelivered = it }
+                    create(gate, permit, encoder, decoder, runtimes::createTensor).also { undelivered = it }
                 }.also { currentCoroutineContext().ensureActive(); it.checkAllowed(); undelivered = null }
             } finally { undelivered?.close() }
         }
 
         internal fun create(gate: MediaFeatureGate, permit: MediaFeaturePermit, encoder: CpuInferenceSession,
-            decoder: CpuInferenceSession, factory: (List<Long>) -> InferenceTensor = ::createInferenceTensor): MobileSamSegmenter {
+            decoder: CpuInferenceSession, factory: (List<Long>) -> InferenceTensor): MobileSamSegmenter {
             val allocated = mutableListOf<InferenceTensor>()
             fun tensor(vararg shape: Long) = factory(shape.toList()).also { allocated += it }
             try {

@@ -105,7 +105,7 @@ internal fun FutaberPostCopyPanel(
     var menuHidden by remember(post.id) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     // The selection is drawn and its handles answer while the field has the focus (read-only: no keyboard comes up).
-    LaunchedEffect(post.id) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(post.id) { val _ = runCatching { focus.requestFocus() } }
     FutaberBackHandler(onDismiss)
     val selection = value.selection
     val selected = if (selection.collapsed) "" else value.text.substring(selection.min, selection.max)

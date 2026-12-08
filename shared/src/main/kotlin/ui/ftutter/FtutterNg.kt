@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.ftutter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +45,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 /**
  * NGの登録・編集。M56：原作の形は種類ごとの題（ピックアップは「ピックアップ」）、下線の欄、「正規表現」（NGID・IPには無い）、
  * 板の選択（「全ての板」）と「キャンセル／OK」。検査で断った時はダイアログを閉じて理由を知らせる（[onRejected]、原作のトースト）。
- * [legacy]（従来のダイアログ）の時は前の「NG・ピックアップの追加」（種類・有効を選べ、理由はダイアログの中）。
+ * [onRejected]の無い呼び出し（共有のNGの一覧）は前の「NG・ピックアップの追加」（種類・有効を選べ、理由はダイアログの中）。
  */
 @Composable
 internal fun FtutterNgDialog(
@@ -53,11 +54,10 @@ internal fun FtutterNgDialog(
     existing: List<FtutterNgRule>,
     title: String = "NG・ピックアップの追加",
     onDismiss: () -> Unit,
-    legacy: Boolean = false,
     onRejected: ((String) -> Unit)? = null,
     onSave: (FtutterNgRule) -> Unit
 ) {
-    if (legacy || onRejected == null) FtutterNgLegacyDialog(initial, boards, existing, title, onDismiss, onSave)
+    if (onRejected == null) FtutterNgLegacyDialog(initial, boards, existing, title, onDismiss, onSave)
     else FtutterNgOriginalDialog(initial, boards, existing, onDismiss, onRejected, onSave)
 }
 
@@ -290,7 +290,7 @@ internal fun FtutterNgTypeScreen(
             ftutterNgTypeDescription(type), color = colors.text, fontSize = 13.sp,
             modifier = Modifier.fillMaxWidth().background(colors.outline).padding(horizontal = 8.dp, vertical = 2.dp).testTag("ftutter-ng-type-description")
         )
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
             itemsIndexed(ofType, key = { i, _ -> "r$i" }) { _, rule ->
                 Row(
                     Modifier.fillMaxWidth().clickable { editing = rule }.padding(horizontal = 12.dp, vertical = 6.dp).testTag("ftutter-ng-row"),
@@ -376,7 +376,7 @@ internal fun FtutterNgListScreen(
         if (rules.isEmpty()) {
             Text("登録はありません", color = colors.text, modifier = Modifier.padding(24.dp))
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().navigationBarsPadding()) {
             FtutterNgType.entries.forEach { type ->
                 val ofType = rules.withIndex().filter { it.value.type == type.stored }
                 if (ofType.isEmpty()) return@forEach

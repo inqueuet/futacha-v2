@@ -1,16 +1,10 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteChannel
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import kotlinx.io.IOException
+import java.io.IOException
 import kotlin.test.*
 
 /** Headers alone cannot establish whether a post was accepted. No real server is used. */
@@ -28,58 +22,65 @@ class PostingResponseFailureTest {
     private suspend fun unreadableBody(create: Boolean) {
         for (oversized in listOf(false, true)) {
             var posts = 0
-            val client = HttpClient(MockEngine { request ->
-                if (request.method == HttpMethod.Get) {
-                    respond(form, headers = headersOf(HttpHeaders.ContentType, "text/html; charset=UTF-8"))
+            val fake = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.method == "GET") {
+                    respond(form, headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
                 } else {
                     posts++
                     // Both a transport error and the bounded reader's own rejection
                     // happen after the HTTP 200 headers reach execute { response -> }.
-                    val channel = ByteChannel().apply { cancel(IOException("response connection lost")) }
-                    if (oversized) respond("", HttpStatusCode.OK,
-                        headersOf(HttpHeaders.ContentLength, "20971521"))
-                    else respond(channel, HttpStatusCode.OK)
+                    val source = failingSource(IOException("response connection lost"))
+                    if (oversized) respond("", status = 200,
+                        headers = mapOf("Content-Length" to "20971521"))
+                    else respondStream(source, status = 200)
                 }
-            })
+            }
             try {
-                val error = assertFailsWith<NetworkException> { post(HttpBoardApi(client), create) }
+                val error = assertFailsWith<NetworkException> { post(HttpBoardApi(fake.http), create) }
                 assertTrue(error.message.orEmpty().contains("送信結果を確認できませんでした"), "$create/$oversized: ${error.message}")
                 assertTrue(error.message.orEmpty().contains("スレッドを確認してから再送"), error.message)
                 assertNotNull(error.cause)
                 assertEquals(1, posts, "A post must never be retried")
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 
     @Test fun explicitServerRefusalKeepsItsOwnMessage(): Unit = runBlocking {
         for (create in listOf(false, true)) {
             var posts = 0
-            val client = HttpClient(MockEngine { request ->
-                if (request.method == HttpMethod.Get) respond(form)
+            val fake = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.method == "GET") respond(form)
                 else { posts++; respond("""{"status":"error","message":"書き込み規制中です"}""",
-                    headers = headersOf(HttpHeaders.ContentType, "application/json; charset=UTF-8")) }
-            })
+                    headers = mapOf("Content-Type" to "application/json; charset=UTF-8")) }
+            }
             try {
-                val error = assertFailsWith<NetworkException> { post(HttpBoardApi(client), create) }
+                val error = assertFailsWith<NetworkException> { post(HttpBoardApi(fake.http), create) }
                 assertTrue(error.message.orEmpty().contains("書き込み規制中"), error.message)
                 assertFalse(error.message.orEmpty().contains("送信結果を確認できませんでした"), error.message)
                 assertEquals(1, posts)
-            } finally { client.close() }
+            } finally { fake.close() }
         }
     }
 
     @Test fun cancellationWhileReadingTheBodyIsPropagated(): Unit = runBlocking {
         val cancelled = CancellationException("caller cancelled")
-        val client = HttpClient(MockEngine { request ->
-            if (request.method == HttpMethod.Get) respond(form)
-            else respond(ByteChannel().apply { cancel(cancelled) }, HttpStatusCode.OK)
-        })
+        val fake = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.method == "GET") respond(form)
+            else respondStream(failingSource(cancelled), status = 200)
+        }
         try {
-            assertFailsWith<CancellationException> { post(HttpBoardApi(client), false) }
-        } finally { client.close() }
+            assertFailsWith<CancellationException> { post(HttpBoardApi(fake.http), false) }
+        } finally { fake.close() }
+    }
+
+    /** A body that fails on the first read (Ktor: a cancelled ByteChannel). */
+    private fun failingSource(error: Throwable) = object : okio.Source {
+        override fun read(sink: okio.Buffer, byteCount: Long): Long = throw error
+        override fun timeout() = okio.Timeout.NONE
+        override fun close() {}
     }
 
     private suspend fun post(api: HttpBoardApi, create: Boolean): String? =
-        if (create) api.createThread("https://may.2chan.net/b/", "", "", "", "draft", "key", null, null, true)
-        else api.replyToThread("https://may.2chan.net/b/", "123", "", "", "", "draft", "key", null, null, true)
+        if (create) api.createThread("https://may.2chan.net/b/", "", "", "", "draft", "key", null, true)
+        else api.replyToThread("https://may.2chan.net/b/", "123", "", "", "", "draft", "key", null, true)
 }

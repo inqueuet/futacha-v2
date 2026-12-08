@@ -1,29 +1,21 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.media.FutabaMediaKind
 import com.valoser.futacha.shared.media.classifyFutabaMedia
 import com.valoser.futacha.shared.media.mediaFileExtension
 import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
 import com.valoser.futacha.shared.network.readBoundedHttpResponseText
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.header
-import io.ktor.client.request.preparePost
-import io.ktor.client.request.setBody
-import io.ktor.client.request.forms.prepareForm
-import io.ktor.client.request.forms.formData
-import io.ktor.client.request.forms.prepareFormWithBinaryData
-import io.ktor.http.ContentType
-import io.ktor.http.Headers
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Parameters
-import io.ktor.http.Url
-import io.ktor.http.URLBuilder
-import io.ktor.http.takeFrom
-import io.ktor.http.contentType
-import io.ktor.http.encodeURLParameter
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.web.Headers
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.URLBuilder
+import com.valoser.futacha.shared.network.web.takeFrom
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -262,7 +254,7 @@ private const val COMPAT_FILE_SEARCH_USER_AGENT =
  * trusted base URL; Yandex returns JSON containing a result identifier.
  */
 internal suspend fun searchCompatImageFileTarget(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     target: CompatImageSearchTarget,
     imageUrl: String,
     nowEpochMillis: Long = Clock.System.now().toEpochMilliseconds()
@@ -330,13 +322,13 @@ private class CompatStreamedSearchImage(val bytes: ByteArray, val contentType: S
  * the body streams in; a plain get() buffered the whole body first.
  */
 private suspend fun fetchCompatSearchImageBytes(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     imageUrl: String,
     maxBytes: Int,
     timeoutMillis: Long,
     tooLargeMessage: String
-): CompatStreamedSearchImage = httpClient.prepareGet(imageUrl).execute { response ->
-    require(response.status.isSuccess()) { "画像取得 HTTP ${response.status.value}" }
+): CompatStreamedSearchImage = httpClient.get(imageUrl) { response ->
+    require(response.isSuccess) { "画像取得 HTTP ${response.status}" }
     val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
     require(declaredSize == null || declaredSize in 1L..maxBytes.toLong()) { tooLargeMessage }
     CompatStreamedSearchImage(
@@ -346,7 +338,7 @@ private suspend fun fetchCompatSearchImageBytes(
 }
 
 private suspend fun downloadCompatSearchImage(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     imageUrl: String
 ): CompatSearchUploadImage {
     require(isCompatImageSearchableMediaUrl(imageUrl)) { "検索する画像URLが不正です" }
@@ -370,42 +362,39 @@ private suspend fun downloadCompatSearchImage(
 }
 
 private suspend fun searchCompatMultipartHtmlProvider(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     endpoint: String,
     baseUrl: String,
     title: String,
     image: CompatSearchUploadImage,
     acceptRedirectedResultUrl: Boolean = false
 ): CompatImageSearchResult {
-    var statement = httpClient.prepareFormWithBinaryData(
-        url = endpoint,
-        formData = formData {
-            append(
-                "file",
-                image.bytes,
-                Headers.build {
-                    append(
-                        HttpHeaders.ContentDisposition,
-                        "form-data; name=\"file\"; filename=\"${image.fileName}\""
-                    )
-                    append(HttpHeaders.ContentType, image.mime.toString())
-                }
-            )
-        }
-    ) {
-        header(HttpHeaders.UserAgent, COMPAT_FILE_SEARCH_USER_AGENT)
-        header(HttpHeaders.AcceptLanguage, "ja,en-US;q=0.9,en;q=0.8")
-        header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8")
-    }
+    var statement = HttpRequestSpec(
+        HttpMethodName.POST,
+        endpoint,
+        headers = listOf(
+            HttpHeaders.UserAgent to COMPAT_FILE_SEARCH_USER_AGENT,
+            HttpHeaders.AcceptLanguage to "ja,en-US;q=0.9,en;q=0.8",
+            HttpHeaders.Accept to "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
+        ),
+        body = HttpBodySpec.Multipart(listOf(MultipartPart.Binary(
+            "file",
+            image.bytes,
+            listOf(
+                HttpHeaders.ContentDisposition to "filename=\"${image.fileName}\"",
+                HttpHeaders.ContentType to image.mime.toString(),
+            ),
+        ))),
+    )
     val providerHost = Url(baseUrl).host
     repeat(COMPAT_SEARCH_MAX_REDIRECTS + 1) { redirects ->
         var location: String? = null
         val result = readResponseBody {
-            statement.execute { response ->
-                val finalUrl = response.call.request.url.toString()
-                location = compatSearchRedirectTarget(response.status.value, response.headers[HttpHeaders.Location], finalUrl)
+            httpClient.execute(statement) { response ->
+                val finalUrl = response.finalUrl
+                location = compatSearchRedirectTarget(response.status, response.headers[HttpHeaders.Location], finalUrl)
                 if (location != null) return@execute null
-                require(response.status.isSuccess()) { "${title}検索に失敗しました (${response.status.value})" }
+                require(response.isSuccess) { "${title}検索に失敗しました (${response.status})" }
                 require(isTrustedCompatSearchResultUrl(finalUrl, providerHost)) { "${title}検索の応答先が不正です" }
                 if (acceptRedirectedResultUrl && finalUrl.contains('?') && isTrustedCompatSearchResultUrl(finalUrl, "saucenao.com")) {
                     return@execute CompatImageSearchResult.RemoteUrl(title, finalUrl)
@@ -422,11 +411,11 @@ private suspend fun searchCompatMultipartHtmlProvider(
         require(redirects < COMPAT_SEARCH_MAX_REDIRECTS && isTrustedCompatSearchResultUrl(target, providerHost)) {
             "${title}検索の応答先が不正です"
         }
-        statement = httpClient.prepareGet(target) {
-            header(HttpHeaders.UserAgent, COMPAT_FILE_SEARCH_USER_AGENT)
-            header(HttpHeaders.AcceptLanguage, "ja,en-US;q=0.9,en;q=0.8")
-            header(HttpHeaders.Accept, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-        }
+        statement = HttpRequestSpec(HttpMethodName.GET, target, headers = listOf(
+            HttpHeaders.UserAgent to COMPAT_FILE_SEARCH_USER_AGENT,
+            HttpHeaders.AcceptLanguage to "ja,en-US;q=0.9,en;q=0.8",
+            HttpHeaders.Accept to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        ))
     }
     error("${title}検索に失敗しました")
 }
@@ -441,22 +430,23 @@ internal fun compatSearchRedirectTarget(status: Int, location: String?, requestU
 }
 
 private suspend fun searchCompatYandexFile(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     image: CompatSearchUploadImage
 ): CompatImageSearchResult {
-    val body = readResponseBody { httpClient.preparePost(
+    val body = readResponseBody { httpClient.execute(HttpRequestSpec(
+        HttpMethodName.POST,
         "https://yandex.com/images-apphost/image-download" +
-            "?cbird=111&images_avatars_size=preview&images_avatars_namespace=images-cbir"
-    ) {
-        header(HttpHeaders.UserAgent, COMPAT_FILE_SEARCH_USER_AGENT)
-        header(HttpHeaders.AcceptLanguage, "ja,en-US;q=0.9,en;q=0.8")
-        header(HttpHeaders.Accept, "application/json, text/plain, */*")
-        header(HttpHeaders.Origin, "https://yandex.com")
-        header(HttpHeaders.Referrer, "https://yandex.com/images/")
-        contentType(image.mime)
-        setBody(image.bytes)
-    }.execute { response ->
-        require(response.status.isSuccess()) { "Yandex画像検索に失敗しました (${response.status.value})" }
+            "?cbird=111&images_avatars_size=preview&images_avatars_namespace=images-cbir",
+        headers = listOf(
+            HttpHeaders.UserAgent to COMPAT_FILE_SEARCH_USER_AGENT,
+            HttpHeaders.AcceptLanguage to "ja,en-US;q=0.9,en;q=0.8",
+            HttpHeaders.Accept to "application/json, text/plain, */*",
+            HttpHeaders.Origin to "https://yandex.com",
+            HttpHeaders.Referrer to "https://yandex.com/images/",
+        ),
+        body = HttpBodySpec.Bytes(image.bytes, image.mime.toString()),
+    )) { response ->
+        require(response.isSuccess) { "Yandex画像検索に失敗しました (${response.status})" }
         readBoundedHttpResponseText(
             response, COMPAT_FILE_SEARCH_MAX_RESPONSE_BYTES, COMPAT_FILE_SEARCH_TIMEOUT_MILLIS
         )
@@ -503,7 +493,7 @@ internal fun isValidCompatAscii2dEndpoint(raw: String?): Boolean =
     } == true
 
 internal suspend fun searchCompatAscii2d(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     endpoint: String,
     imageUrl: String
 ): Result<String> {
@@ -513,17 +503,16 @@ internal suspend fun searchCompatAscii2d(
             require(isValidCompatAscii2dEndpoint(endpointUrl)) { "ascii2dの検索先が不正です" }
             require(isRemoteCompatImageUrl(imageUrl)) { "検索する画像URLが不正です" }
 
-            readResponseBody { httpClient.prepareForm(
-                url = endpointUrl,
-                formParameters = Parameters.build {
-                    // ascii2d's URI form accepts the already-public Futaba media URL;
-                    // no second download or multipart copy is needed on the client.
-                    append("uri", imageUrl)
-                }
-            ).execute { response ->
+            readResponseBody { httpClient.execute(HttpRequestSpec(
+                HttpMethodName.POST,
+                endpointUrl,
+                // ascii2d's URI form accepts the already-public Futaba media URL;
+                // no second download or multipart copy is needed on the client.
+                body = HttpBodySpec.Form(listOf("uri" to imageUrl)),
+            )) { response ->
                 val location = response.headers[HttpHeaders.Location]
-                if (!response.status.isSuccess() && location == null) {
-                    error("HTTP ${response.status.value}")
+                if (!response.isSuccess && location == null) {
+                    error("HTTP ${response.status}")
                 }
                 location?.let(::normalizeCompatAscii2dResultUrl)?.let { return@execute it }
 
@@ -589,7 +578,7 @@ private const val GOOGLE_LENS_UPLOAD_ENDPOINT = "https://lens.google.com/v3/uplo
  * upload endpoint as a browser URL.
  */
 internal suspend fun searchCompatGoogleLensFile(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     imageUrl: String,
     nowEpochMillis: Long = Clock.System.now().toEpochMilliseconds()
 ): Result<String> {
@@ -606,28 +595,17 @@ internal suspend fun searchCompatGoogleLensFile(
 
             val extension = mediaFileExtension(imageUrl).ifBlank { "jpg" }
             val uploadUrl = "$GOOGLE_LENS_UPLOAD_ENDPOINT?ep=cntpubb&hl=ja&re=df&s=4&st=$nowEpochMillis"
-            readResponseBody { httpClient.prepareFormWithBinaryData(
-                url = uploadUrl,
-                formData = formData {
-                    append(
-                        "encoded_image",
-                        imageBytes,
-                        Headers.build {
-                            append(
-                                HttpHeaders.ContentDisposition,
-                                "form-data; name=\"encoded_image\"; filename=\"futacha.$extension\""
-                            )
-                            append(HttpHeaders.ContentType, compatGoogleLensContentType(extension).toString())
-                        }
-                    )
-                }
-            ).execute { response ->
+            readResponseBody { httpClient.execute(HttpRequestSpec(
+                HttpMethodName.POST,
+                uploadUrl,
+                body = HttpBodySpec.Multipart(listOf(compatGoogleImagePart(imageBytes, extension))),
+            )) { response ->
                 val location = response.headers[HttpHeaders.Location]
-                if (!response.status.isSuccess() && location == null) {
-                    error("Lens HTTP ${response.status.value}")
+                if (!response.isSuccess && location == null) {
+                    error("Lens HTTP ${response.status}")
                 }
                 normalizeCompatGoogleResultUrl(location)?.let { return@execute it }
-                normalizeCompatGoogleResultUrl(response.call.request.url.toString())?.let { return@execute it }
+                normalizeCompatGoogleResultUrl(response.finalUrl)?.let { return@execute it }
 
                 val responseLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 require(responseLength == null || responseLength <= GOOGLE_LENS_RESPONSE_MAX_BYTES) {
@@ -650,7 +628,7 @@ internal suspend fun searchCompatGoogleLensFile(
 }
 
 internal suspend fun searchCompatGoogleClassicFile(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     imageUrl: String
 ): Result<String> = searchCompatGoogleFileUpload(
     httpClient = httpClient,
@@ -660,7 +638,7 @@ internal suspend fun searchCompatGoogleClassicFile(
 )
 
 private suspend fun searchCompatGoogleFileUpload(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     imageUrl: String,
     endpoint: String,
     extraFieldName: String
@@ -673,25 +651,16 @@ private suspend fun searchCompatGoogleFileUpload(
             ).bytes
             require(imageBytes.isNotEmpty()) { "画像が空です" }
             val extension = mediaFileExtension(imageUrl).ifBlank { "jpg" }
-            readResponseBody { httpClient.prepareFormWithBinaryData(
-                url = endpoint,
-                formData = formData {
-                    append(
-                        "encoded_image",
-                        imageBytes,
-                        Headers.build {
-                            append(
-                                HttpHeaders.ContentDisposition,
-                                "form-data; name=\"encoded_image\"; filename=\"futacha.$extension\""
-                            )
-                            append(HttpHeaders.ContentType, compatGoogleLensContentType(extension).toString())
-                        }
-                    )
-                    append(extraFieldName, "")
-                }
-            ).execute { response ->
+            readResponseBody { httpClient.execute(HttpRequestSpec(
+                HttpMethodName.POST,
+                endpoint,
+                body = HttpBodySpec.Multipart(listOf(
+                    compatGoogleImagePart(imageBytes, extension),
+                    MultipartPart.Text(extraFieldName, ""),
+                )),
+            )) { response ->
                 normalizeCompatGoogleResultUrl(response.headers[HttpHeaders.Location])
-                    ?: normalizeCompatGoogleResultUrl(response.call.request.url.toString())
+                    ?: normalizeCompatGoogleResultUrl(response.finalUrl)
                     ?: error("Google画像検索の結果URLを取得できませんでした")
             } }
         })
@@ -703,6 +672,16 @@ private suspend fun searchCompatGoogleFileUpload(
         Result.failure(failure)
     }
 }
+
+/** The image part of the Google uploads; the port writes `form-data; name="encoded_image"`. */
+private fun compatGoogleImagePart(bytes: ByteArray, extension: String) = MultipartPart.Binary(
+    "encoded_image",
+    bytes,
+    listOf(
+        HttpHeaders.ContentDisposition to "filename=\"futacha.$extension\"",
+        HttpHeaders.ContentType to compatGoogleLensContentType(extension).toString(),
+    ),
+)
 
 private fun compatGoogleLensContentType(extension: String): ContentType = when (extension.lowercase()) {
     "jpg", "jpeg", "jpe" -> ContentType.Image.JPEG

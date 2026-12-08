@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.*
 import androidx.compose.runtime.Composable
 import com.valoser.futacha.shared.compat.stableCompatHash
 import com.valoser.futacha.shared.media.FUTABA_IMAGE_EXTENSIONS
@@ -12,10 +13,8 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.shiftJisSanitizedByteCount
-import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.request.headers
-import io.ktor.http.HttpHeaders
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -38,15 +37,12 @@ private const val COMPAT_NETWORK_INFO_RESPONSE_MAX_BYTES = 1024
  * is unavailable, retain the platform-specific fallback text.
  */
 internal suspend fun fetchCompatPostNetworkInfo(
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     userAgent: String
 ): String {
     val hostname = COMPAT_NETWORK_INFO_ENDPOINTS.firstNotNullOfOrNull { endpoint ->
         runSuspendCatchingPreservingCancellation {
-            val response = httpClient?.get(endpoint) {
-                headers { append(HttpHeaders.UserAgent, userAgent) }
-            }
-            response?.let {
+            httpClient?.get(endpoint, listOf(HttpHeaders.UserAgent to userAgent)) {
                 readBoundedHttpResponseText(it, COMPAT_NETWORK_INFO_RESPONSE_MAX_BYTES)
             }?.trim()
                 ?.takeIf { it.length <= 255 && COMPAT_NETWORK_IDENTIFIER_REGEX.matches(it) }
@@ -446,6 +442,17 @@ internal suspend fun persistCompatDrawingCopy(
     if (location == null) return null
     val fileName = compatDrawingFileName(timestampEpochMillis)
     return fileSystem.writeBytes(location, fileName, drawing.bytes).map { fileName }
+}
+
+/**
+ * A draft's kept attachment, read back for the post screen, or null. Gemini 12-07 M-06: it loses its place as a newly
+ * picked one does - a draft kept by a version before S-1 still holds it, and the restored attachment is sent as read.
+ */
+internal suspend fun restoreCompatDraftAttachment(fileSystem: FileSystem, locator: String, isHandwriting: Boolean): com.valoser.futacha.shared.util.SanitizedAttachment? {
+    val kept = loadCompatPostAttachment(fileSystem, locator).getOrNull()?.copy(isHandwriting = isHandwriting) ?: return null
+    // SanitizedAttachment step 2: one whose place cannot be removed (not even by redrawing) is not restored, as one that
+    // cannot be read.
+    return com.valoser.futacha.shared.util.SanitizedAttachment.locationOnly(kept).getOrNull()
 }
 
 internal suspend fun loadCompatPostAttachment(

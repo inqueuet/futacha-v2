@@ -12,7 +12,6 @@ internal data class ThreadScreenMessageNgBindings(
 
 internal data class ThreadScreenMessageNgInputs(
     val coroutineScope: CoroutineScope,
-    val analyticsContext: Map<String, String> = emptyMap(),
     val showSnackbar: suspend (String) -> Unit,
     val screenPreferencesCallbacks: ScreenPreferencesCallbacks,
     val stateStore: AppStateStore?,
@@ -50,7 +49,6 @@ internal fun buildThreadScreenMessageNgBindings(
             persistHeaders = ngPersistenceBindings.persistHeaders,
             persistWords = ngPersistenceBindings.persistWords,
             showMessage = messageRuntime.showMessage,
-            analyticsContext = inputs.analyticsContext
         )
     )
 }
@@ -67,13 +65,15 @@ internal data class ThreadScreenFormInputs(
     val currentReplySubject: () -> String,
     val currentReplyComment: () -> String,
     val currentReplyPassword: () -> String,
-    val currentReplyImageData: () -> ImageData?,
+    val currentReplyImageData: () -> com.valoser.futacha.shared.util.SanitizedAttachment?,
+    val currentReplyPendingInput: () -> ImageData?,
     val setReplyName: (String) -> Unit,
     val setReplyEmail: (String) -> Unit,
     val setReplySubject: (String) -> Unit,
     val setReplyComment: (String) -> Unit,
     val setReplyPassword: (String) -> Unit,
-    val setReplyImageData: (ImageData?) -> Unit,
+    val setReplyImageData: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
+    val setReplyPendingInput: (ImageData?) -> Unit,
     val isReplyDialogVisible: () -> Boolean,
     val setReplyDialogVisible: (Boolean) -> Unit
 )
@@ -102,12 +102,14 @@ internal fun buildThreadScreenFormBindings(
         currentComment = inputs.currentReplyComment,
         currentPassword = inputs.currentReplyPassword,
         currentImageData = inputs.currentReplyImageData,
+        currentPendingInput = inputs.currentReplyPendingInput,
         setName = inputs.setReplyName,
         setEmail = inputs.setReplyEmail,
         setSubject = inputs.setReplySubject,
         setComment = inputs.setReplyComment,
         setPassword = inputs.setReplyPassword,
-        setImageData = inputs.setReplyImageData
+        setImageData = inputs.setReplyImageData,
+        setPendingInput = inputs.setReplyPendingInput
     )
     return ThreadScreenFormBindings(
         threadFilterBinding = threadFilterBinding,

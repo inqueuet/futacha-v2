@@ -15,7 +15,12 @@ import kotlin.time.TimeSource
 internal class ThreadSearchJump(
     val threadUrl: String,
     val site: BoardSite,
-    val postNumber: String
+    val postNumber: String,
+    /**
+     * 12-8: the continue-reading shortcut's post (ふたちゃ mode only): [postNumber] is the post's id on both sites,
+     * the read-aloud continues from it, and a post not on screen is passed over without a message.
+     */
+    val continueReadAloud: Boolean = false
 ) {
     private val created = TimeSource.Monotonic.markNow()
 
@@ -23,7 +28,7 @@ internal class ThreadSearchJump(
         created.elapsedNow().inWholeSeconds < 90 && canonicalizeSiteThreadUrl(url)?.canonicalUrl == threadUrl
 
     fun matchesPost(id: String, sequence: Int?): Boolean =
-        postNumber == if (site == BoardSite.AIMOGE) sequence?.toString() else id
+        postNumber == if (site == BoardSite.AIMOGE && !continueReadAloud) sequence?.toString() else id
 
     fun matchesPost(post: Post): Boolean = matchesPost(post.id, post.displayNumber)
 }
@@ -32,10 +37,10 @@ internal class ThreadSearchJumpState {
     var pending by mutableStateOf<ThreadSearchJump?>(null)
         private set
 
-    fun select(threadUrl: String, postNumber: String) {
+    fun select(threadUrl: String, postNumber: String, continueReadAloud: Boolean = false) {
         val thread = canonicalizeSiteThreadUrl(threadUrl)
         pending = if (thread != null && postNumber.isNotBlank()) {
-            ThreadSearchJump(thread.canonicalUrl, thread.site, postNumber)
+            ThreadSearchJump(thread.canonicalUrl, thread.site, postNumber, continueReadAloud)
         } else null
     }
 
@@ -57,7 +62,9 @@ internal fun <T> ThreadSearchJumpEffect(
     ready: () -> Boolean,
     onUnavailable: () -> Unit,
     matchesPost: (ThreadSearchJump, T) -> Boolean,
-    onJump: (Int) -> Unit
+    onJump: (Int) -> Unit,
+    /** 12-8: where a continue-reading request goes instead of [onJump]; only the ふたちゃ mode passes one. */
+    onContinueReadAloud: ((Int) -> Unit)? = null
 ) {
     val state = LocalThreadSearchJumpState.current ?: return
     val request = state.pending ?: return
@@ -68,7 +75,12 @@ internal fun <T> ThreadSearchJumpEffect(
     }
     LaunchedEffect(request, isReady, index) {
         if (isReady && state.consume(request)) {
-            if (index >= 0) onJump(index) else onUnavailable()
+            val continueReadAloud = onContinueReadAloud?.takeIf { request.continueReadAloud }
+            when {
+                index >= 0 && continueReadAloud != null -> continueReadAloud(index)
+                index >= 0 -> onJump(index)
+                !request.continueReadAloud -> onUnavailable()
+            }
         }
     }
 }

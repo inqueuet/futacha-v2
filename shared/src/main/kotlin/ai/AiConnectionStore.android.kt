@@ -14,8 +14,8 @@ import javax.crypto.spec.GCMParameterSpec
 private var connectionStore: AiConnectionStore? = null
 
 @Synchronized
-fun getAiConnectionStore(platformContext: Any? = null): AiConnectionStore = connectionStore
-    ?: AiConnectionStore(AndroidAiConnectionStorage((platformContext as Context).applicationContext)).also { connectionStore = it }
+fun getAiConnectionStore(platformContext: Context? = null): AiConnectionStore = connectionStore
+    ?: AiConnectionStore(AndroidAiConnectionStorage(platformContext!!.applicationContext)).also { connectionStore = it }
 
 internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorage {
     private val file = AtomicFile(File(context.noBackupFilesDir, "openai-connection.enc"))
@@ -42,8 +42,13 @@ internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorag
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         writeAtomic(file, cipher.iv + cipher.doFinal(value.encodeToByteArray()))
     }
-    override fun readUsage(): String? = if (usageFile.baseFile.exists() && usageFile.baseFile.length() <= 100_000) usageFile.readFully().decodeToString() else null
-    override fun writeUsage(value: String) = writeAtomic(usageFile, value.encodeToByteArray())
+    override fun readUsage(): String? = if (usageFile.baseFile.exists() && usageFile.baseFile.length() <= OPENAI_USAGE_MAX_BYTES) usageFile.readFully().decodeToString() else null
+    override fun writeUsage(value: String) {
+        val bytes = value.encodeToByteArray()
+        // Audit 94: never a file the read above would refuse.
+        check(bytes.size <= OPENAI_USAGE_MAX_BYTES) { "usage record too large" }
+        writeAtomic(usageFile, bytes)
+    }
     override fun readCache(): String? = if (cacheFile.baseFile.exists() && cacheFile.baseFile.length() <= 4_000_000) cacheFile.readFully().decodeToString() else null
     override fun writeCache(value: String) = writeAtomic(cacheFile, value.encodeToByteArray())
     private fun writeAtomic(target: AtomicFile, value: ByteArray) {

@@ -113,6 +113,21 @@ fun compatWatchWordsForBoard(preferences: Map<String, String>, boardKey: String)
 fun compatWatchEnabled(preferences: Map<String, String>): Boolean =
     preferences[COMPAT_WATCH_ENABLED_KEY] != "OFF" && compatWatchRules(preferences).any { it.enabled && it.word.isNotBlank() }
 
+/**
+ * True when the としあき background work has something to do and every enabled part of it is Wi-Fi only:
+ * the work then waits for an unmetered network instead of waking on mobile data only to skip.
+ */
+fun compatBackgroundNeedsOnlyUnmetered(preferences: Map<String, String>): Boolean {
+    val policies = listOf(
+        parseCompatForegroundNetworkPolicy(preferences["compat.background.backgroundThreadUpdateCheck"]),
+        parseCompatForegroundNetworkPolicy(preferences["compat.background.backgroundThreadExistCheck"])
+    ).filter { it != CompatForegroundNetworkPolicy.NONE }
+    val watch = compatWatchEnabled(preferences)
+    if (policies.isEmpty() && !watch) return false
+    val watchWifiOnly = !watch || preferences[COMPAT_WATCH_WIFI_KEY] == "ON"
+    return policies.all { it == CompatForegroundNetworkPolicy.WIFI_ONLY } && watchWifiOnly
+}
+
 fun compatWatchAllowed(preferences: Map<String, String>, wifi: Boolean): Boolean =
     compatWatchEnabled(preferences) && (preferences[COMPAT_WATCH_WIFI_KEY] != "ON" || wifi)
 

@@ -18,7 +18,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -28,6 +33,9 @@ class AndroidThreadSaveForegroundService : Service() {
     private var sessionWatchJob: Job? = null
     private var activeSessionId: String? = null
     private var lastStartId = 0
+
+    /** Gemini 12-07 §3-1: replaceable so a test can refuse it as Android 15 does (P12-21). */
+    internal var enterForeground: (Int, Notification) -> Unit = { id, notification -> startForeground(id, notification) }
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastNotificationAt = 0L
@@ -61,7 +69,7 @@ class AndroidThreadSaveForegroundService : Service() {
         val currentId = activeSessionId
         val current = currentId?.let(AndroidProtectedThreadSaveRegistry::get)
         try {
-            startForeground(
+            enterForeground(
                 NOTIFICATION_ID,
                 when {
                     save != null -> buildProgressNotification(sessionId, save.title, save.progress.value)
@@ -74,7 +82,13 @@ class AndroidThreadSaveForegroundService : Service() {
             // daily time limit is used up (ForegroundServiceStartNotAllowedException).
             // The save keeps running unprotected; do not crash the app over it.
             Logger.w(TAG, "Thread save foreground protection unavailable: ${e::class.simpleName}")
-            stopIfIdle()
+            // P12-21: stopIfIdle() picked up this very save (still registered) and took the locks and the
+            // notification without being in the foreground, and never stopped. Not in the foreground already for an
+            // earlier save, the service just stops.
+            if (activeSessionId == null) {
+                releaseLocks()
+                stopSelfResult(lastStartId)
+            }
             return START_NOT_STICKY
         }
         when {
@@ -103,7 +117,7 @@ class AndroidThreadSaveForegroundService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (interrupted > 0) {
-            runCatching { notifySaveInterrupted(this) }
+            val _ = runCatching { notifySaveInterrupted(this) }
         }
     }
 
@@ -120,13 +134,16 @@ class AndroidThreadSaveForegroundService : Service() {
         acquireLocks()
         progressJob?.cancel()
         progressJob = scope.launch {
-            save.progress.collectLatest { progress ->
-                val now = SystemClock.elapsedRealtime()
-                if (progress == null || now - lastNotificationAt < NOTIFICATION_INTERVAL_MS) return@collectLatest
-                lastNotificationAt = now
+            collectSaveProgressNotifications(
+                progress = save.progress,
+                hidden = detailsHiddenState,
+                nowMillis = SystemClock::elapsedRealtime,
+                lastPostedAt = { lastNotificationAt },
+                markPosted = { lastNotificationAt = it }
+            ) { progress, hidden ->
                 notificationManager().notify(
                     NOTIFICATION_ID,
-                    buildProgressNotification(sessionId, save.title, progress)
+                    buildProgressNotification(sessionId, save.title, progress, hidden)
                 )
             }
         }
@@ -174,7 +191,8 @@ class AndroidThreadSaveForegroundService : Service() {
     private fun buildProgressNotification(
         sessionId: String,
         title: String,
-        progress: SaveProgress?
+        progress: SaveProgress?,
+        detailsHidden: Boolean = AndroidThreadSaveForegroundService.detailsHidden
     ): Notification {
         val percent = progress?.getOverallProgressPercentage()?.coerceIn(0, 100) ?: 0
         val cancelIntent = PendingIntent.getService(
@@ -189,7 +207,15 @@ class AndroidThreadSaveForegroundService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("スレを保存中")
-            .setContentText(title.ifBlank { progress?.currentItem.orEmpty() })
+            // P12-14: with the app lock on, the thread's title is not posted (as the continue-reading shortcut).
+            .setContentText(if (detailsHidden) null else title.ifBlank { progress?.currentItem.orEmpty() })
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle("スレを保存中")
+                    .build()
+            )
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setProgress(100, percent, progress == null)
@@ -205,7 +231,7 @@ class AndroidThreadSaveForegroundService : Service() {
             .build()
 
     private fun acquireLocks() {
-        runCatching {
+        val _ = runCatching {
             if (wakeLock?.isHeld != true) wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
                 .apply {
@@ -213,7 +239,7 @@ class AndroidThreadSaveForegroundService : Service() {
                     acquire(WAKE_LOCK_TIMEOUT_MS)
                 }
         }
-        runCatching {
+        val _ = runCatching {
             @Suppress("DEPRECATION")
             if (wifiLock?.isHeld != true) wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
                 ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WAKE_LOCK_TAG)
@@ -225,8 +251,8 @@ class AndroidThreadSaveForegroundService : Service() {
     }
 
     private fun releaseLocks() {
-        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
-        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        val _ = runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        val _ = runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         wifiLock = null
         wakeLock = null
     }
@@ -240,10 +266,24 @@ class AndroidThreadSaveForegroundService : Service() {
         const val ACTION_FINISH = "com.valoser.futacha.action.THREAD_SAVE_FINISH"
         const val ACTION_STOP = "com.valoser.futacha.action.THREAD_SAVE_STOP"
         const val EXTRA_SESSION_ID = "thread_save_session_id"
+
+        /**
+         * P12-14: set by the app while its lock is set; the progress notification then leaves out the title. Gemini
+         * 12-07 M-10: hidden until the app has read whether the lock is set (a save started first showed the title).
+         */
+        var detailsHidden: Boolean
+            get() = detailsHiddenState.value
+            set(value) { detailsHiddenState.value = value }
+
+        /**
+         * [detailsHidden] as a flow: the shown progress notification is posted again when it changes (audit 2026-12-08
+         * G27: setting the lock mid-save left the title there while the progress stood still).
+         */
+        private val detailsHiddenState = MutableStateFlow(true)
+        internal val detailsHiddenFlow: StateFlow<Boolean> = detailsHiddenState.asStateFlow()
         private const val CHANNEL_ID = "thread_save"
         private const val NOTIFICATION_ID = 4101
         private const val NOTIFICATION_ID_DONE = 4102
-        private const val NOTIFICATION_INTERVAL_MS = 700L
         private const val WAKE_LOCK_TIMEOUT_MS = 10_800_000L
         private const val WAKE_LOCK_TAG = "futacha:threadsave"
         private const val TAG = "ThreadSaveService"
@@ -284,3 +324,31 @@ class AndroidThreadSaveForegroundService : Service() {
 
 const val THREAD_SAVE_NOTIFICATION_CHANNEL_DESCRIPTION =
     "スレッドをzipに保存している間だけ表示されます"
+
+/**
+ * Posts the save's progress notification from [progress] and [hidden] (the app lock's "leave the title out"): progress
+ * at most once per [intervalMillis] as before, and at once when [hidden] changes, so a lock set mid-save takes the
+ * title off even while the progress stands still (audit 2026-12-08 G27).
+ */
+internal suspend fun <P : Any> collectSaveProgressNotifications(
+    progress: Flow<P?>,
+    hidden: Flow<Boolean>,
+    nowMillis: () -> Long,
+    lastPostedAt: () -> Long,
+    markPosted: (Long) -> Unit,
+    intervalMillis: Long = SAVE_PROGRESS_NOTIFICATION_INTERVAL_MS,
+    post: (P?, Boolean) -> Unit
+) {
+    var postedHidden: Boolean? = null
+    combine(progress, hidden) { p, h -> p to h }.collectLatest { (current, hiddenNow) ->
+        val now = nowMillis()
+        val hiddenChanged = postedHidden != null && hiddenNow != postedHidden
+        if (postedHidden == null) postedHidden = hiddenNow
+        if (!hiddenChanged && (current == null || now - lastPostedAt() < intervalMillis)) return@collectLatest
+        markPosted(now)
+        postedHidden = hiddenNow
+        post(current, hiddenNow)
+    }
+}
+
+internal const val SAVE_PROGRESS_NOTIFICATION_INTERVAL_MS = 700L

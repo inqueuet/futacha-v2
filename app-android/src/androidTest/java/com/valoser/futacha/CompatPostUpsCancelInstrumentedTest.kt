@@ -1,6 +1,12 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
+
+import androidx.compose.runtime.CompositionLocalProvider
+
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,8 +22,6 @@ import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -27,6 +31,11 @@ import org.junit.Test
 
 /** L49: a cancelled あぷ小 pick leaves no あぷ小 mode behind, so a shared image is then attached as it is. */
 class CompatPostUpsCancelInstrumentedTest {
+    // The screen draws thumbnails through the app's image loader, which every host of it provides.
+    private val testImageLoader by lazy {
+        coil3.ImageLoader.Builder(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext).build()
+    }
+    @After fun shutDownTestImageLoader() = testImageLoader.shutdown()
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val db = "l49-${System.nanoTime()}.db"
     private val boardUrl = "https://may.2chan.net/b/"
@@ -35,7 +44,7 @@ class CompatPostUpsCancelInstrumentedTest {
     private val board = CompatBoard(boardKey, "L49", boardUrl, boardUrl, 0)
     private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L49", "849", "L49",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
-    private val client = HttpClient(MockEngine { respondOk() })
+    private val client = FakeHttp(HttpStack.OkHttp) { respond("") }
     private lateinit var storage: AndroidCompatibilityStore
     private lateinit var fs: FileSystem
 
@@ -59,10 +68,10 @@ class CompatPostUpsCancelInstrumentedTest {
     }
 
     @Test fun aSharedImageAfterACancelledUpsPickIsAttached() {
-        rule.setContent { CompatibilityProfileTheme("mono") {
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { CompatibilityProfileTheme("mono") {
             CompatPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
-                fileSystem = fs, httpClient = client, onToolbarEdit = {}, onPostSent = {}, onBack = {})
-        } }
+                fileSystem = fs, httpClient = client?.http, onToolbarEdit = {}, onPostSent = {}, onBack = {})
+        } } }
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag("compat-post-toolbar-icon-sio", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -70,8 +79,21 @@ class CompatPostUpsCancelInstrumentedTest {
         rule.onNodeWithTag("compat-post-toolbar-icon-sio", useUnmergedTree = true).performClick()
         // The system picker comes in front; it is left without choosing anything.
         rule.waitUntil(10_000) { !rule.activity.hasWindowFocus() }
-        Thread.sleep(1_000)
-        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        // Leave the picker with Back once it is in front. A fixed pause was not enough on a loaded emulator: a Back
+        // sent while the picker was still starting was lost and focus never came back. Back is sent again (at most
+        // a few times) only while the picker still holds the focus.
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val ownPackage = rule.activity.packageName
+        val pickerDeadline = android.os.SystemClock.uptimeMillis() + 10_000
+        while (device.currentPackageName == ownPackage && android.os.SystemClock.uptimeMillis() < pickerDeadline) Thread.sleep(100)
+        device.waitForIdle(2_000)
+        val backDeadline = android.os.SystemClock.uptimeMillis() + 20_000
+        var backs = 0
+        while (!rule.activity.hasWindowFocus() && backs < 4 && android.os.SystemClock.uptimeMillis() < backDeadline) {
+            device.pressBack(); backs++
+            val until = android.os.SystemClock.uptimeMillis() + 4_000
+            while (!rule.activity.hasWindowFocus() && android.os.SystemClock.uptimeMillis() < until) Thread.sleep(100)
+        }
         rule.waitUntil(10_000) { rule.activity.hasWindowFocus() }
         rule.waitForIdle()
 

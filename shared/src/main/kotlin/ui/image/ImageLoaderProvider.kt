@@ -24,7 +24,6 @@ import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.network.NetworkFetcher
-import coil3.network.ktor3.asNetworkClient
 import coil3.network.DeDupeConcurrentRequestStrategy
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
@@ -47,9 +46,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import com.valoser.futacha.shared.network.FutachaImageTransport
-import com.valoser.futacha.shared.network.configureImageRequests
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -296,7 +292,7 @@ val LocalFutachaCatalogImageLoader = staticCompositionLocalOf<ImageLoader> {
 fun rememberFutachaImageLoader(
     lightweightMode: Boolean = false,
     performanceProfile: DevicePerformanceProfile,
-    httpClient: HttpClient? = null,
+    httpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     diskCacheBytesOverride: Long? = null,
     cacheLocation: CompatibilityCacheLocation = CompatibilityCacheLocation.INTERNAL,
     parallelismOverride: Int? = null,
@@ -306,11 +302,11 @@ fun rememberFutachaImageLoader(
 ): ImageLoader {
     val platformContext = LocalPlatformContext.current
     val imageHttpClient = remember(httpClient, imageTransport) {
-        imageTransport?.client ?: httpClient?.config { configureImageRequests() }
+        com.valoser.futacha.shared.network.coilImageNetwork(imageTransport, httpClient)
     }
     DisposableEffect(imageHttpClient, httpClient, imageTransport) {
         onDispose {
-            if (imageTransport == null && imageHttpClient != null && imageHttpClient !== httpClient) {
+            if (imageHttpClient != null) {
                 imageHttpClient.close()
             }
         }
@@ -499,7 +495,7 @@ internal fun buildFutachaImageLoader(
     memoryCache: MemoryCache,
     diskCache: DiskCache?,
     pressureGate: AdaptiveImageRequestGate,
-    imageHttpClient: HttpClient?,
+    imageHttpClient: com.valoser.futacha.shared.network.CoilImageNetwork?,
     refreshInterceptor: ImageRefreshInterceptor = ImageRefreshInterceptor(),
     originalMediaStore: OriginalMediaSource? = null
 ): ImageLoader = ImageLoader.Builder(platformContext)
@@ -529,7 +525,7 @@ internal fun buildFutachaImageLoader(
                 NetworkFetcher.Factory(
                     // Cache-only requests must not reach the HTTP engine: see
                     // CacheOnlyAwareNetworkClient (Darwin ignores only-if-cached).
-                    networkClient = { CacheOnlyAwareNetworkClient(it.asNetworkClient()) },
+                    networkClient = { CacheOnlyAwareNetworkClient(it.networkClient) },
                     // Android's connectivity snapshot can lag a Wi-Fi/mobile
                     // handover. Let permitted requests reach the retrying
                     // transport; only explicit cache policy may disable it.
@@ -577,14 +573,14 @@ private class FutabaExtensionFallbackInterceptor : Interceptor {
             // Archive attachments have explicit saved names and have already tried
             // their mirrors. Retain extension recovery for live-board URLs only.
             if (archiveImageFallbackCandidates(url).isNotEmpty() &&
-                runCatching { io.ktor.http.Url(url).host }.getOrNull() !in setOf("may.2chan.net", "img.2chan.net")) {
+                runCatching { com.valoser.futacha.shared.network.web.Url(url).host }.getOrNull() !in setOf("may.2chan.net", "img.2chan.net")) {
                 return initialResult
             }
             // あぷ小 already gives the application the real source URL.  A
             // failed derived thumbnail must not fan out into every supported
             // extension (and the old builder also produced /up2//src/ URLs).
             if (suppressFutabaExtensionFallbackForUrl(url)) return initialResult
-            val host = runCatching { io.ktor.http.Url(url).host.lowercase() }.getOrNull()
+            val host = runCatching { com.valoser.futacha.shared.network.web.Url(url).host.lowercase() }.getOrNull()
             if (host?.endsWith(".2chan.net") == true && url.contains("/src/") && policy.maxAttempts > 0) {
                 if (isExhausted(url, policy)) {
                     return initialResult
@@ -821,7 +817,7 @@ private fun FutabaExtensionFallbackPolicy.cacheSignature(): String {
 }
 
 fun resolveImageCacheDirectory(
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     location: CompatibilityCacheLocation = CompatibilityCacheLocation.INTERNAL,
     directoryName: String = IMAGE_DISK_CACHE_DIR
 ): Path? = attemptImageDiskCacheInitialization(
@@ -834,7 +830,7 @@ fun resolveImageCacheDirectory(
 }
 
 private suspend fun createImageDiskCache(
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     maxBytes: Long,
     location: CompatibilityCacheLocation,
     directoryName: String
@@ -869,7 +865,7 @@ private fun releaseImageLoaderDiskCache(cache: DiskCache) {
 }
 
 private fun ensureCacheDirectory(
-    platformContext: Any?,
+    platformContext: android.content.Context?,
     location: CompatibilityCacheLocation,
     directoryName: String
 ): Path {
@@ -922,7 +918,7 @@ internal fun resolveCacheConfig(
 
 /** Copies the pictures of [from] into [to] (bounded by [to]'s own size); a failure leaves [to] as it is. */
 internal fun copyImageMemoryCache(from: MemoryCache, to: MemoryCache) {
-    runCatching {
+    val _ = runCatching {
         from.keys.forEach { key -> from[key]?.let { value -> to[key] = value } }
     }
 }

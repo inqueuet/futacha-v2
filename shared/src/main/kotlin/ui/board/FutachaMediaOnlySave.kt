@@ -17,7 +17,9 @@ import com.valoser.futacha.shared.ui.compat.uniqueCompatMediaOutputName
 import com.valoser.futacha.shared.ui.compat.manualSaveDestinationLabel
 import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.util.MEDIA_BATCH_CONCURRENCY
+import com.valoser.futacha.shared.util.mapFolderSaveBounded
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
@@ -29,6 +31,9 @@ internal enum class FutachaMediaOnlySaveKind(val label: String) {
 /** Same media list as としあき(仮): the original file (or the thumbnail) of every post, de-duplicated. */
 internal fun futachaMediaOnlyUrls(page: ThreadPage, includeNewsImages: Boolean = false): List<String> =
     compatBatchMediaUrls(page.posts.mapIndexed { index, post -> post.toCompatPostSnapshot(index) }, includeNewsImages)
+
+/** What a media-only save says, and the media that failed (R-1c: listed, and offered to 「失敗分を再試行」). */
+internal data class FutachaMediaOnlySaveOutcome(val message: String, val failedUrls: List<String> = emptyList())
 
 /**
  * Saves only the media of [page]. The calls and the output names are the ones
@@ -42,14 +47,19 @@ internal suspend fun runFutachaMediaOnlySave(
     boardName: String,
     title: String,
     location: SaveLocation?,
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     fileSystem: FileSystem,
     progress: MutableStateFlow<SaveProgress?>,
     /** The media saved so far, for the cancellation message (L74). */
     onSaved: (Int) -> Unit = {},
-    includeNewsImages: Boolean = false
-): String = runProtectedThreadSave(title, progress) {
-    val urls = futachaMediaOnlyUrls(page, includeNewsImages)
+    includeNewsImages: Boolean = false,
+    /** R-1c: a retry saves only these (the failed media of an earlier save); null saves all media. */
+    onlyUrls: List<String>? = null,
+    /** R-1c: the retry number; a ZIP retry gets its own file so it never replaces the first archive. */
+    retryAttempt: Int? = null
+): FutachaMediaOnlySaveOutcome = runProtectedThreadSave(title, progress) {
+    val allUrls = futachaMediaOnlyUrls(page, includeNewsImages)
+    val urls = onlyUrls?.filter { it in allUrls } ?: allUrls
     progress.value = SaveProgress(phase = SavePhase.DOWNLOADING, current = 0, total = urls.size,
         currentItem = "しばらくお待ち下さい")
     when (kind) {
@@ -60,17 +70,24 @@ internal suspend fun runFutachaMediaOnlySave(
             baseSaveLocation = location,
             baseDirectory = MANUAL_SAVE_DIRECTORY,
             useResponseMediaType = includeNewsImages,
+            fileNameSuffix = retryAttempt?.let { "retry$it" },
             onProgress = { current, total, item, itemBytes, itemTotalBytes ->
                 progress.value = SaveProgress(phase = SavePhase.DOWNLOADING, current = current, total = total,
                     currentItem = item, currentItemBytes = itemBytes, currentItemTotalBytes = itemTotalBytes)
             }
         ).fold(
             onSuccess = { saved ->
-                "${saved.fileName} を保存しました 成功${saved.savedItems}件 / 失敗${saved.failedItems}件\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}"
+                FutachaMediaOnlySaveOutcome(
+                    "${saved.fileName} を保存しました 成功${saved.savedItems}件 / 失敗${saved.failedItems}件" +
+                        compatFailedMediaListNote(saved.failedUrls) +
+                        "\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}",
+                    saved.failedUrls
+                )
             },
-            onFailure = { it.toCompatUserMessage("ZIPを保存できませんでした") }
+            // Nothing was saved (every download failed, or the archive could not be written): all may be retried.
+            onFailure = { FutachaMediaOnlySaveOutcome(it.toCompatUserMessage("ZIPを保存できませんでした"), urls) }
         )
-        FutachaMediaOnlySaveKind.FOLDER -> saveCompatMediaFolder(
+        FutachaMediaOnlySaveKind.FOLDER -> saveCompatMediaFolderDetailed(
             urls = urls,
             saver = SingleMediaSaveService(httpClient, fileSystem),
             boardKey = boardKey,
@@ -81,14 +98,15 @@ internal suspend fun runFutachaMediaOnlySave(
             fileSystem = fileSystem,
             onProgress = { progress.value = it },
             onSaved = onSaved,
-            useResponseMediaType = includeNewsImages
+            useResponseMediaType = includeNewsImages,
+            nameSource = allUrls
         )
     }
 }
 
 /**
  * The media-only folder save of every mode (ふたちゃ, ふたばー風 and としあき(仮)): each file into one folder named
- * after the thread, sequentially, inside one SAF save index. Returns the completion message; a save with no media
+ * after the thread, up to MEDIA_BATCH_CONCURRENCY at once, inside one SAF save index. Returns the completion message; a save with no media
  * says so instead of 「成功0件 / 失敗0件」 (L74). [onSaved] reports the files saved so far, which a cancellation
  * tells.
  */
@@ -104,19 +122,37 @@ internal suspend fun saveCompatMediaFolder(
     onProgress: (SaveProgress) -> Unit,
     onSaved: (Int) -> Unit = {},
     useResponseMediaType: Boolean = false
-): String {
-    if (urls.isEmpty()) return COMPAT_NO_MEDIA_TO_SAVE_MESSAGE
-    val outputNames = compatBatchOutputFileNames(urls)
+): String = saveCompatMediaFolderDetailed(urls, saver, boardKey, threadId, boardName, title, location, fileSystem,
+    onProgress, onSaved, useResponseMediaType).message
+
+/** [saveCompatMediaFolder] with the failed media kept (R-1c). [nameSource] fixes the file names, so a retry of a few
+ * media lands on the same names as the first save did. */
+internal suspend fun saveCompatMediaFolderDetailed(
+    urls: List<String>,
+    saver: SingleMediaSaveService,
+    boardKey: String,
+    threadId: String,
+    boardName: String,
+    title: String,
+    location: SaveLocation?,
+    fileSystem: FileSystem,
+    onProgress: (SaveProgress) -> Unit,
+    onSaved: (Int) -> Unit = {},
+    useResponseMediaType: Boolean = false,
+    nameSource: List<String> = urls
+): FutachaMediaOnlySaveOutcome {
+    if (urls.isEmpty()) return FutachaMediaOnlySaveOutcome(COMPAT_NO_MEDIA_TO_SAVE_MESSAGE)
+    val outputNames = compatBatchOutputFileNames(nameSource)
     val responseNames = mutableSetOf<String>()
     val imageFolder = buildCompatManualImageFolderName(boardName = boardName, title = title, threadId = threadId)
-    var success = 0
-    var failure = 0
+    val success = java.util.concurrent.atomic.AtomicInteger(0)
+    val done = java.util.concurrent.atomic.AtomicInteger(0)
     onProgress(SaveProgress(phase = SavePhase.DOWNLOADING, current = 0, total = urls.size, currentItem = "しばらくお待ち下さい"))
-    // Keep Android SAF folder lookups shared for the entire save.
-    withContext(fileSystem.saveBatchContext()) {
-        urls.forEachIndexed { index, url ->
+    // Keep Android SAF folder lookups shared for the entire save; up to MEDIA_BATCH_CONCURRENCY files at once (R-1a).
+    val results = withContext(fileSystem.saveBatchContext()) {
+        urls.mapFolderSaveBounded(MEDIA_BATCH_CONCURRENCY, succeeded = { it.isSuccess }) { index, url ->
             val item = url.substringBefore('?').substringAfterLast('/')
-            onProgress(SaveProgress(phase = SavePhase.DOWNLOADING, current = index, total = urls.size, currentItem = item))
+            onProgress(SaveProgress(phase = SavePhase.DOWNLOADING, current = done.get(), total = urls.size, currentItem = item))
             saver.saveMedia(
                 url, boardKey, threadId,
                 baseSaveLocation = location,
@@ -126,16 +162,47 @@ internal suspend fun saveCompatMediaFolder(
                 outputFileNameOverride = outputNames[url],
                 responseMediaFileName = if (useResponseMediaType) ({ extension ->
                     val stem = item.substringBefore('#').substringBeforeLast('.', item).ifBlank { "media_${index + 1}" }
-                    uniqueCompatMediaOutputName("$stem.$extension", responseNames)
+                    synchronized(responseNames) { uniqueCompatMediaOutputName("$stem.$extension", responseNames) }
                 }) else null,
+                lockPerFile = true,
+                skipIfAlreadySaved = true,
                 onProgress = { itemBytes, itemTotalBytes ->
-                    onProgress(SaveProgress(phase = SavePhase.DOWNLOADING, current = index, total = urls.size,
+                    onProgress(SaveProgress(phase = SavePhase.DOWNLOADING, current = done.get(), total = urls.size,
                         currentItem = item, currentItemBytes = itemBytes, currentItemTotalBytes = itemTotalBytes))
                 }
-            ).fold({ success += 1; onSaved(success) }, { if (it is MediaSaveDestinationException) throw it; failure += 1 })
+            ).also { result ->
+                done.incrementAndGet()
+                result.fold({ onSaved(success.incrementAndGet()) }, { if (it is MediaSaveDestinationException) throw it })
+            }
         }
     }
-    return "メディアを保存しました 成功${success}件 / 失敗${failure}件\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}/$imageFolder"
+    val failure = results.count { it.isFailure }
+    val skipped = results.count { it.getOrNull()?.alreadySaved == true }
+    val failedUrls = urls.filterIndexed { index, _ -> results[index].isFailure }
+    return FutachaMediaOnlySaveOutcome(
+        "メディアを保存しました 成功${success.get()}件 / 失敗${failure}件" + compatAlreadySavedNote(skipped) +
+            compatFailedMediaListNote(failedUrls) +
+            "\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}/$imageFolder",
+        failedUrls
+    )
 }
+
+/** R-1b: how many files of a folder save were already there and not downloaded again; empty when none. */
+internal fun compatAlreadySavedNote(skipped: Int): String = if (skipped > 0) "（保存済み${skipped}件は飛ばしました）" else ""
+
+/** R-1c: the file names of the media that failed, a few at most, for the result message; empty when none failed. */
+internal fun compatFailedMediaListNote(failedUrls: List<String>, limit: Int = COMPAT_FAILED_MEDIA_LIST_LIMIT): String {
+    if (failedUrls.isEmpty()) return ""
+    val names = failedUrls.map { url ->
+        url.substringBefore('#').substringBefore('?').trimEnd('/').substringAfterLast('/').ifBlank { url }
+    }
+    return buildString {
+        append("\n保存できなかったメディア:")
+        names.take(limit).forEach { append("\n・").append(it) }
+        if (names.size > limit) append("\nほか").append(names.size - limit).append("件")
+    }
+}
+
+internal const val COMPAT_FAILED_MEDIA_LIST_LIMIT = 10
 
 internal const val COMPAT_NO_MEDIA_TO_SAVE_MESSAGE = "保存するメディアがありません"

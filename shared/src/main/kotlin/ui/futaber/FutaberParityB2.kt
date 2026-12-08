@@ -56,9 +56,10 @@ import com.valoser.futacha.shared.ui.compat.uploadCompatUps
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
@@ -80,7 +81,7 @@ private const val PARITY_B2_TAG = "FutaberParityB2"
 internal data class FutaberPostTools(
     /** The extension "書き込みツール" (long press on the attach button, the Cookie guidance). */
     val enabled: Boolean = false,
-    val httpClient: HttpClient? = null,
+    val httpClient: FutachaHttp? = null,
     val fileSystem: FileSystem? = null,
     /** "手書きファイルの保存先" of the shared settings: a copy of each drawing goes there when it is set. */
     val drawingCopyLocation: SaveLocation? = null,
@@ -122,7 +123,7 @@ internal class FutaberPostToolsState {
     /** Where the camera button is now (it moves with the keyboard's slide): the open menu follows it. */
     var cameraAnchor by mutableStateOf<FutaberAnchor?>(null)
     var drawing by mutableStateOf(false)
-    var upsImage by mutableStateOf<ImageData?>(null)
+    var upsImage by mutableStateOf<SanitizedAttachment?>(null)
     var upsComment by mutableStateOf("")
     var upsDeleteKey by mutableStateOf("")
     var busy by mutableStateOf(false)
@@ -162,13 +163,16 @@ internal fun FutaberPostToolsHost(
     onCommentChange: (String) -> Unit,
     deleteKey: String,
     onPickFile: () -> Unit,
-    onAttach: (ImageData) -> Unit,
+    /** True when the form took the picture (G13). */
+    onAttach: (ImageData) -> Boolean,
     /** The board's address, for the Cookie guidance (whether this board's posting Cookies are kept). */
     boardUrl: String = "",
     /** The camera menu's 最近の画像・ライブラリ (the OS photo picker, L-B8 M37). */
     onPickPhoto: () -> Unit = onPickFile,
     /** The writing's attachment now, for a multiple pick. */
-    currentAttachment: ImageData? = null
+    currentAttachment: SanitizedAttachment? = null,
+    /** P12-12: what the attachment does to its first picture, for the あいもげ 2nd and 3rd pictures. */
+    prepareExtra: suspend (ImageData) -> Result<SanitizedAttachment> = { SanitizedAttachment.picked(it) }
 ) {
     val colors = LocalFutaberColors.current
     val scope = rememberCoroutineScope()
@@ -201,32 +205,44 @@ internal fun FutaberPostToolsHost(
         onSelectionError = { state.message = it },
         onImageSelected = { picked ->
             scope.launch {
-                val prepared = com.valoser.futacha.shared.ui.compat.prepareCompatUpsUpload(picked).getOrNull()
-                if (prepared == null) state.message = "あぷ小は3000KBまでです"
-                else {
-                    if (prepared.shrunk) state.message = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_SHRUNK_NOTICE
-                    state.upsComment = ""
-                    state.upsDeleteKey = deleteKey
-                    state.upsImage = prepared.image
+                // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
+                when (val pick = com.valoser.futacha.shared.ui.compat.prepareCompatUpsPick(picked, FUTABER_UPS_STRIP)) {
+                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.StripFailed -> state.message = "画像の位置情報を削除できませんでした"
+                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.TooLarge -> state.message = "あぷ小は3000KBまでです"
+                    is com.valoser.futacha.shared.ui.compat.CompatUpsPick.Ready -> {
+                        val prepared = pick.prepared
+                        if (prepared.shrunk) state.message = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_SHRUNK_NOTICE
+                        state.upsComment = ""
+                        state.upsDeleteKey = deleteKey
+                        state.upsImage = prepared.image
+                    }
                 }
             }
         }
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }
     val latestAttachment by rememberUpdatedState(currentAttachment)
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.compat.rememberAimogeExtrasOwner(currentAttachment, boardUrl)
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.compat.compatMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
         onSelectionError = { state.message = it },
-        onImagesSelected = { picked ->
+        onImagesSelected = { picked, notice ->
+            // A pick that arrives while another tool runs is dropped, as before; its temp files go with it.
+            if (state.busy) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
             perform {
                 val client = tools.httpClient
                 state.message = com.valoser.futacha.shared.ui.compat.applyCompatPickedPictures(
                     picked, latestAttachment, !handwritingOnly, isAimogeBoard, boardUrl,
                     setAttachment = onAttach,
                     upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey, tools.appVersion).getOrThrow() } },
-                    appendName = { latestOnCommentChange(appendCompatPostText(latestComment, it)) }
-                )
+                    appendName = { latestOnCommentChange(appendCompatPostText(latestComment, it)) },
+                    owner = aimogeExtrasOwner,
+                    prepareExtra = prepareExtra,
+                    // S-1: the pictures going to あぷ小 lose their location as the attachment does.
+                    prepareUpload = FUTABER_UPS_STRIP,
+                    notice = notice
+                ).ifEmpty { null }
             }
         }
     )
@@ -271,7 +287,7 @@ internal fun FutaberPostToolsHost(
                     Surface(Modifier.fillMaxSize().testTag("futaber-post-drawing"), color = colors.background) {
                         CompatPostDrawingScreen(
                             onSaved = { image ->
-                                onAttach(image)
+                                val _ = onAttach(image)
                                 state.drawing = false
                                 // A copy for the person, only when "手書きファイルの保存先" is set; a failure keeps the attachment.
                                 // Written afterwards on the app's scope (L39: the drawing screen waited for it).
@@ -410,3 +426,10 @@ private fun FutaberCookieGuidanceDialog(
 
 /** The posting Cookies ふたちゃ's guidance looks for. */
 private val FUTABER_POSTING_COOKIE_NAMES = setOf("posttime", "ptmt")
+
+/**
+ * S-1: what ふたばー風 and ふたったー風 do to a picture for あぷ小: the location/EXIF removal their attachment always gets
+ * (no JPEG redraw: the uploaded file keeps its kind). Handwriting passes as it is.
+ */
+internal val FUTABER_UPS_STRIP: suspend (ImageData) -> Result<SanitizedAttachment> =
+    { image -> SanitizedAttachment.picked(image) }

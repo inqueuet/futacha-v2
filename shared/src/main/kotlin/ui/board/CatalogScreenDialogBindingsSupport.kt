@@ -5,7 +5,8 @@ import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.ImageData
-import com.valoser.futacha.shared.util.normalizePickedImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
+import com.valoser.futacha.shared.util.normalizePickedAttachment
 
 internal data class CatalogCreateThreadDialogCallbacks(
     val onNameChange: (String) -> Unit,
@@ -13,7 +14,8 @@ internal data class CatalogCreateThreadDialogCallbacks(
     val onTitleChange: (String) -> Unit,
     val onCommentChange: (String) -> Unit,
     val onPasswordChange: (String) -> Unit,
-    val onImageSelected: (ImageData?) -> Unit,
+    val onImageSelected: (SanitizedAttachment?) -> Unit,
+    val onPendingInputChange: (ImageData?) -> Unit,
     val onDismiss: () -> Unit,
     val onSubmit: () -> Unit,
     val onClear: () -> Unit
@@ -22,7 +24,8 @@ internal data class CatalogCreateThreadDialogCallbacks(
 internal fun buildCatalogCreateThreadDialogCallbacks(
     currentDraft: () -> CreateThreadDraft,
     setDraft: (CreateThreadDraft) -> Unit,
-    setImage: (ImageData?) -> Unit,
+    setImage: (SanitizedAttachment?) -> Unit,
+    setPendingImage: (ImageData?) -> Unit,
     setShowCreateThreadDialog: (Boolean) -> Unit,
     onSubmit: () -> Unit,
     onClear: () -> Unit
@@ -43,7 +46,8 @@ internal fun buildCatalogCreateThreadDialogCallbacks(
         onPasswordChange = { value ->
             setDraft(updateCreateThreadDraftPassword(currentDraft(), value))
         },
-        onImageSelected = { value -> setImage(normalizePickedImageData(value)) },
+        onImageSelected = { value -> setImage(normalizePickedAttachment(value)) },
+        onPendingInputChange = setPendingImage,
         onDismiss = { setShowCreateThreadDialog(false) },
         onSubmit = onSubmit,
         onClear = onClear

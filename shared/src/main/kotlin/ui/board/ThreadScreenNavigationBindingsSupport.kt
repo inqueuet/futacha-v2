@@ -1,10 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -43,62 +38,36 @@ internal fun buildThreadScreenHistoryDrawerCallbacks(
     return ThreadHistoryDrawerCallbacks(
         onHistoryEntryDismissed = onHistoryEntryDismissed,
         onHistoryEntrySelected = { entry ->
-            AnalyticsTracker.event(
-                "history_entry_selected",
-                mapOf(
-                    "source" to "thread",
-                    "board_context" to analyticsSessionContextId("board", entry.boardId, entry.boardUrl),
-                    "thread_context" to analyticsSessionContextId("thread", entry.boardUrl, entry.threadId),
-                    "title_length_bucket" to analyticsTextLengthBucket(entry.title),
-                    "reply_count_bucket" to analyticsCountBucket(entry.replyCount)
-                )
-            )
             onHistoryEntrySelected(entry)
         },
         onBoardClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "back_to_boards"))
             onBoardClick()
         },
         onRefreshClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "refresh"))
             onRefreshClick()
         },
         onBatchDeleteClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "clear"))
             onBatchDeleteClick()
         },
         onExportClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "export"))
             onExportClick()
         },
         onExportThenClearClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "export_then_clear"))
             onExportThenClearClick()
         },
         onExportSelectedClick = { entries ->
-            AnalyticsTracker.event(
-                "history_drawer_action",
-                mapOf("action" to "export_selected", "selection_count_bucket" to analyticsCountBucket(entries.size))
-            )
             onExportSelectedClick(entries)
         },
         onLoadImportPreview = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "import_preview"))
             onLoadImportPreview()
         },
         onImportClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "import"))
             onImportClick()
         },
         onImportSelectedClick = { snapshotIds ->
-            AnalyticsTracker.event(
-                "history_drawer_action",
-                mapOf("action" to "import_selected", "selection_count_bucket" to analyticsCountBucket(snapshotIds.size))
-            )
             onImportSelectedClick(snapshotIds)
         },
         onSettingsClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "settings"))
             onSettingsClick()
         }
     )
@@ -149,7 +118,6 @@ internal data class ThreadSearchNavigationCallbacks(
 internal fun buildThreadScreenSearchNavigationCallbacks(
     currentIndex: () -> Int,
     currentSearchQuery: () -> String = { "" },
-    analyticsContext: Map<String, String> = emptyMap(),
     setCurrentIndex: (Int) -> Unit,
     matches: () -> List<ThreadSearchMatch>,
     onScrollToPostIndex: (Int?) -> Unit
@@ -162,14 +130,6 @@ internal fun buildThreadScreenSearchNavigationCallbacks(
     }
     return ThreadSearchNavigationCallbacks(
         onSearchSubmit = {
-            AnalyticsTracker.event(
-                "thread_search_submitted",
-                analyticsContext + mapOf(
-                    "query_length_bucket" to analyticsTextLengthBucket(currentSearchQuery()),
-                    "query_has_url" to analyticsTextHasUrl(currentSearchQuery()),
-                    "match_count_bucket" to analyticsCountBucket(matches().size)
-                )
-            )
             applyNavigation(
                 focusThreadSearchMatch(
                     currentIndex = currentIndex(),
@@ -178,13 +138,6 @@ internal fun buildThreadScreenSearchNavigationCallbacks(
             )
         },
         onSearchPrev = {
-            AnalyticsTracker.event(
-                "thread_search_navigation",
-                analyticsContext + mapOf(
-                    "direction" to "previous",
-                    "match_count_bucket" to analyticsCountBucket(matches().size)
-                )
-            )
             applyNavigation(
                 moveToPreviousThreadSearchMatch(
                     currentIndex = currentIndex(),
@@ -193,13 +146,6 @@ internal fun buildThreadScreenSearchNavigationCallbacks(
             )
         },
         onSearchNext = {
-            AnalyticsTracker.event(
-                "thread_search_navigation",
-                analyticsContext + mapOf(
-                    "direction" to "next",
-                    "match_count_bucket" to analyticsCountBucket(matches().size)
-                )
-            )
             applyNavigation(
                 moveToNextThreadSearchMatch(
                     currentIndex = currentIndex(),
@@ -254,7 +200,6 @@ internal fun buildThreadScreenRefreshHandler(
 
 internal fun buildThreadScreenMenuEntryHandler(
     isRefreshing: () -> Boolean,
-    analyticsContext: Map<String, String> = emptyMap(),
     onOpenReplyDialog: () -> Unit,
     onScrollTop: () -> Unit,
     onScrollBottom: () -> Unit,
@@ -271,10 +216,6 @@ internal fun buildThreadScreenMenuEntryHandler(
     onTogglePrivacy: () -> Unit
 ): (ThreadMenuEntryId) -> Unit {
     return { entryId ->
-        AnalyticsTracker.event(
-            "thread_menu_action",
-            analyticsContext + mapOf("action" to entryId.name.lowercase())
-        )
         val actionState = resolveThreadMenuActionState(
             entryId = entryId,
             isRefreshing = isRefreshing()

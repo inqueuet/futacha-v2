@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.compat
 
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -12,7 +15,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.content.pm.ActivityInfo
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -27,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.FileProvider
 import com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
 import com.valoser.futacha.shared.compat.CompatImagePhash
 import com.valoser.futacha.shared.util.ImageData
@@ -105,13 +107,13 @@ internal fun rememberCompatSpeechRecognizer(
             currentOnError("音声入力を利用できません。Googleアプリをインストールしてください")
             val market = Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("market://details?id=com.google.android.googlequicksearchbox")
+                "market://details?id=com.google.android.googlequicksearchbox".toUri()
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(market) }.recoverCatching {
+            val _ = runCatching { context.startActivity(market) }.recoverCatching {
                 context.startActivity(
                     Intent(
                         Intent.ACTION_VIEW,
-                        Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox")
+                        "https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox".toUri()
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
@@ -122,8 +124,8 @@ internal fun rememberCompatSpeechRecognizer(
 private var compatPostApplicationContext: Context? = null
 
 /** Supplies Android-only carrier context without exposing platform APIs to common code. */
-fun initializeCompatPostPlatformContext(context: Any) {
-    compatPostApplicationContext = (context as? Context)?.applicationContext
+fun initializeCompatPostPlatformContext(context: Context) {
+    compatPostApplicationContext = context.applicationContext
 }
 
 internal fun compatPostNetworkInfo(): String = runCatching {
@@ -165,7 +167,9 @@ internal suspend fun compressCompatPostImage(
      * Draw the picture as JPEG even where its own format could be kept (a GIF, PNG or WebP that fits) and flatten its
      * transparency onto white: ふたばー風's 「画像の品質」→「JPG圧縮」 (L-B8 C43). Off: as before, for every other caller.
      */
-    forceJpeg: Boolean = false
+    forceJpeg: Boolean = false,
+    /** 「位置情報・EXIFを削除」: a GIF that is kept also loses its comment/XMP blocks (MED-09). Off: as before. */
+    stripGifMetadata: Boolean = false
 ): Result<ImageData> = withContext(Dispatchers.Default) {
     runSuspendCatchingPreservingCancellation {
         coroutineContext.ensureActive()
@@ -178,7 +182,7 @@ internal suspend fun compressCompatPostImage(
         )
         // GIF/PNG/WebP keep animation and transparency when only metadata
         // has to go and the original pixels already fit the limit.
-        if (!forceJpeg) compatPostLosslessSanitizedImage(attachment.bytes, format, orientation, maxBytes)?.let { sanitized ->
+        if (!forceJpeg) compatPostLosslessSanitizedImage(attachment.bytes, format, orientation, maxBytes, stripGifMetadata)?.let { sanitized ->
             val extension = requireNotNull(format.extension)
             return@runSuspendCatchingPreservingCancellation ImageData(
                 bytes = sanitized,
@@ -232,7 +236,7 @@ internal suspend fun compressCompatPostImage(
                 } else {
                     val nextWidth = (bitmap.width * 0.82f).toInt().coerceAtLeast(1)
                     val nextHeight = (bitmap.height * 0.82f).toInt().coerceAtLeast(1)
-                    val scaled = Bitmap.createScaledBitmap(bitmap, nextWidth, nextHeight, true)
+                    val scaled = bitmap.scale(nextWidth, nextHeight, filter = true)
                     if (scaled !== bitmap) bitmap.recycle()
                     bitmap = scaled
                     quality = 86
@@ -247,7 +251,7 @@ internal suspend fun compressCompatPostImage(
     }
 }
 
-private fun readCompatExifOrientation(bytes: ByteArray): Int = try {
+internal fun readCompatExifOrientation(bytes: ByteArray): Int = try {
     ExifInterface(ByteArrayInputStream(bytes))
         .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
 } catch (_: Exception) {
@@ -268,7 +272,7 @@ private fun Bitmap.applyCompatOrientation(orientation: CompatImageOrientation): 
 
 /** Composites transparent pixels onto white before JPEG encoding, recycling the receiver. */
 private fun Bitmap.flattenCompatOnWhite(): Bitmap {
-    val flattened = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val flattened = createBitmap(width, height, Bitmap.Config.ARGB_8888)
     AndroidCanvas(flattened).apply {
         drawColor(AndroidColor.WHITE)
         drawBitmap(this@flattenCompatOnWhite, 0f, 0f, null)
@@ -314,7 +318,7 @@ internal suspend fun computeCompatImagePhashFromBytes(bytes: ByteArray): String?
             }
         ) ?: return@withContext null
         try {
-            val scaled = Bitmap.createScaledBitmap(bitmap, CompatImagePhash.SIZE, CompatImagePhash.SIZE, true)
+            val scaled = bitmap.scale(CompatImagePhash.SIZE, CompatImagePhash.SIZE, filter = true)
             try {
                 val pixels = IntArray(CompatImagePhash.SIZE * CompatImagePhash.SIZE)
                 scaled.getPixels(
@@ -345,7 +349,7 @@ internal suspend fun renderCompatDrawingPng(
 ): Result<ImageData> = withContext(Dispatchers.Default) {
     runCatching {
         validateCompatDrawingRender(strokes, widthPx, heightPx)
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         try {
             val canvas = AndroidCanvas(bitmap)
             canvas.drawColor(backgroundArgb)
@@ -418,7 +422,7 @@ internal fun rememberCompatVideoAttachmentPreviewLauncher(
                             pruneCompatAndroidPreviewFiles(previewDirectory, it)
                         }
                 }
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
+                val uri = futachaShareUri(context, target)
                 val mime = when (target.extension.lowercase()) {
                     "webm" -> "video/webm"
                     "mp4" -> "video/mp4"

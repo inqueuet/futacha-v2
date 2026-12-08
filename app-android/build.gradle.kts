@@ -1,4 +1,3 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.api.tasks.Sync
 import java.util.Properties
 import groovy.json.JsonOutput
@@ -15,7 +14,8 @@ fun signingProperty(name: String): String? =
         ?: providers.gradleProperty(name).orNull
         ?: providers.environmentVariable(name).orNull
 
-val releaseSigningStoreFile = signingProperty("FUTACHA_RELEASE_STORE_FILE")?.let { rootProject.file(it) }
+// Gemini 12-07 r2 Low: an empty FUTACHA_RELEASE_STORE_FILE= is no keystore (it named the project folder).
+val releaseSigningStoreFile = signingProperty("FUTACHA_RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
 val releaseSigningStorePassword = signingProperty("FUTACHA_RELEASE_STORE_PASSWORD")
 val releaseSigningKeyAlias = signingProperty("FUTACHA_RELEASE_KEY_ALIAS")
 val releaseSigningKeyPassword = signingProperty("FUTACHA_RELEASE_KEY_PASSWORD")
@@ -63,15 +63,22 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.detekt)
+    id("futacha.detekt")
     alias(libs.plugins.google.services) apply false
     alias(libs.plugins.firebase.crashlytics) apply false
+    id("futacha.android.base")
 }
 
 baselineProfile {
     mergeIntoMain = true
-    // Keep local debug builds fast while ensuring every shipping reference app refreshes
-    // the profile from the checked critical journeys before it is packaged.
-    automaticGenerationDuringBuild = true
+    // The generated profiles are committed (src/main/generated/baselineProfiles).
+    // Release builds package the committed files; regenerate them explicitly with
+    // :app-android:generateBaselineProfile before a release (see
+    // docs/v2-phase9-result.md, 9-8).
+    automaticGenerationDuringBuild = false
 }
 
 val hasGoogleServicesConfig = file("google-services.json").exists() ||
@@ -83,15 +90,21 @@ if (hasGoogleServicesConfig) {
     apply(plugin = "com.google.firebase.crashlytics")
 }
 
-configurations.configureEach {
-    exclude(group = "com.google.android.gms", module = "play-services-ads")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-api")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-base")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-identifier")
-    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
-    exclude(group = "com.google.android.ump", module = "user-messaging-platform")
-    exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices")
-    exclude(group = "androidx.privacysandbox.ads", module = "ads-adservices-java")
+// A shipping AAB without google-services.json silently loses Analytics,
+// Crashlytics and Performance (14.9/268 went out that way). Debug builds and
+// builds from the public source (-Pfutacha.allowReleaseWithoutFirebase=true) are not affected.
+gradle.taskGraph.whenReady {
+    if (hasGoogleServicesConfig) return@whenReady
+    if (providers.gradleProperty("futacha.allowReleaseWithoutFirebase").orNull == "true") return@whenReady
+    val releaseTasks = allTasks.filter { it.project == project }.map { it.name }
+        .filter { it == "bundleRelease" || it == "assembleRelease" }
+    if (releaseTasks.isNotEmpty()) {
+        throw GradleException(
+            "${project.path}: google-services.json is missing, so the release would ship without Firebase. " +
+                "Put it in app-android/ (it is not in Git), or pass -Pfutacha.allowReleaseWithoutFirebase=true " +
+                "for a build that is not for the store."
+        )
+    }
 }
 
 android {
@@ -103,7 +116,6 @@ android {
     }
 
     namespace = "com.valoser.futacha"
-    compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
     ndkVersion = "30.0.16248370"
 
@@ -114,14 +126,19 @@ android {
         }
     }
 
-    splits {
-        abi {
-            // AGP cannot package an AAB with multiple shrunk reference app resource sets.
-            // Enable CPU-specific reference app explicitly; keep normal bundle builds valid.
-            isEnable = providers.gradleProperty("futacha.splitApks").map { it.toBooleanStrict() }.getOrElse(false)
-            reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
+    // 11-8: the GitHub reference app come from tools/build-github-apks.sh (one AAB per ABI, bundletool --mode=universal, so
+    // :feature_ai is fused in). assembleRelease's ABI splits would leave the ONNX Runtime out, so they are gone.
+    if (providers.gradleProperty("futacha.splitApks").isPresent) {
+        throw GradleException("futacha.splitApks was removed in 11-8: build the GitHub reference app with tools/build-github-apks.sh")
+    }
+    // The reference app of a plain assembleRelease is the base alone: no ONNX Runtime, so the AI editors cannot run in it and
+    // cannot fetch it either. It still builds (lint, size checks), but must not be mistaken for a GitHub reference app.
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.project == project && it.name == "assembleRelease" }) {
+            logger.warn(
+                "WARNING: ${project.path}:assembleRelease builds the base reference app only, without the AI runtime (:feature_ai). " +
+                    "Do not publish it: the GitHub reference app come from tools/build-github-apks.sh, the Play build from bundleRelease."
+            )
         }
     }
 
@@ -129,11 +146,23 @@ android {
         applicationId = "com.valoser.futacha"
         minSdk = 26
         targetSdk = 37
-        versionCode = 268
-        versionName = "14.9"
+        versionCode = 273
+        versionName = "15.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // H-5: the @HiltAndroidTest tests need HiltTestApplication, the others the real
+        // FutachaApplication, and the runner fixes the Application for the whole run. So
+        // -Pfutacha.hiltInstrumentation builds the test APK with HiltTestRunner and runs only
+        // @HiltAndroidTest; a plain run keeps AndroidJUnitRunner and skips them.
+        if (providers.gradleProperty("futacha.hiltInstrumentation").isPresent) {
+            testInstrumentationRunner = "com.valoser.futacha.hilt.HiltTestRunner"
+            testInstrumentationRunnerArguments["annotation"] = "dagger.hilt.android.testing.HiltAndroidTest"
+        } else {
+            testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            testInstrumentationRunnerArguments["notAnnotation"] = "dagger.hilt.android.testing.HiltAndroidTest"
+        }
         manifestPlaceholders["benchmarkFixtureEnabled"] = "false"
+        // Audit 70: shipping builds do not look for the benchmark data at startup at all.
+        buildConfigField("boolean", "BENCHMARK_FIXTURE_ENABLED", "false")
         externalNativeBuild {
             cmake {
                 arguments += listOf(
@@ -165,7 +194,14 @@ android {
             isShrinkResources = true
             // Phones only: x86/x86_64 left the release build (docs/v2-migration-plan.md, decision 3).
             // Debug keeps every ABI so emulators run it.
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+            // -Pfutacha.abi=<one ABI>: a single-ABI AAB for that ABI's GitHub reference app (tools/build-github-apks.sh).
+            val onlyAbi = providers.gradleProperty("futacha.abi").orNull
+            ndk {
+                abiFilters += onlyAbi?.let(::listOf) ?: listOf("arm64-v8a", "armeabi-v7a")
+                // 2-2 #11: the AAB carries the native libraries' symbol tables (BUNDLE-METADATA), so Play can show the
+                // function names of a native crash. They stay out of every reference app made from it.
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
             if (hasReleaseSigningConfig) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -177,7 +213,10 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+    // 11-8: the ONNX Runtime (:ai-ort) is a Play feature module in release builds.
+    dynamicFeatures += ":feature_ai"
     sourceSets.named("main") {
         // AGP 9.3 rejects Providers on the legacy SourceSet API.  This is a
         // fixed build-directory path; merge*Assets is explicitly wired to the
@@ -187,11 +226,32 @@ android {
     sourceSets.named("androidTest") {
         kotlin.directories.add(rootProject.file("shared/src/videoTestFixtures/kotlin").absolutePath)
         kotlin.directories.add(rootProject.file("shared/src/inferenceTestFixtures/kotlin").absolutePath)
+        kotlin.directories.add(rootProject.file("shared/src/httpTestFixtures/kotlin").absolutePath)
+        // 12-S1: the seeded compatibility databases (schema/<n>.sql, rows/<n>.sql) for the device's backup measurement.
+        assets.directories.add(rootProject.file("shared/src/test/resources/compat-db").absolutePath)
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+}
+
+// B-7: the R8 mapping goes to Crashlytics only from a build signed for shipping - the release signing properties or
+// Android Studio's "Generate Signed Bundle" (-Pandroid.injected.signing.*) with any keystore but the measuring one
+// (build/measure-keystore/measure.jks, tools/dev/startup-time.sh). Benchmark builds never send one.
+// -Pfutacha.uploadCrashlyticsMapping=true|false decides it explicitly.
+// Gemini 12-07 Low: an empty -Pandroid.injected.signing.store.file= is no keystore.
+val injectedSigningStore = providers.gradleProperty("android.injected.signing.store.file").orNull?.takeIf { it.isNotBlank() }
+val uploadsCrashlyticsMapping: Boolean = when (providers.gradleProperty("futacha.uploadCrashlyticsMapping").orNull) {
+    "true" -> true
+    "false" -> false
+    // Gemini 12-07 r2 Low: a keystore path alone (no passwords, so AGP does not sign with it) is not a shipping build.
+    else -> when {
+        injectedSigningStore != null && File(injectedSigningStore).name == "measure.jks" -> false
+        hasInjectedSigningConfig -> true
+        else -> hasReleaseSigningConfig
     }
+}
+android.buildTypes.configureEach {
+    val upload = name == "release" && uploadsCrashlyticsMapping
+    extensions.findByType(com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension::class.java)
+        ?.mappingFileUploadEnabled = upload
 }
 
 val prepareAndroidTracking = tasks.register<Exec>("prepareAndroidTracking") {
@@ -201,10 +261,15 @@ val prepareAndroidTracking = tasks.register<Exec>("prepareAndroidTracking") {
     commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
         rootProject.file("tools/prepare-android-tracking.py"))
 }
+// Every test under tools/tests, not only the symbol packaging's: the tests of the golden compare, the VOICEVOX
+// preparation, the release and identifier checks and the dev scripts were run by nothing (Phase 11 audit), so a later
+// edit could undo their fixes with the gate still green. The public source has only the symbol test, which is all
+// this finds there. A test that needs something this machine lacks (Pillow, bash) skips itself.
 val testNativeSymbolPackaging = tasks.register<Exec>("testNativeSymbolPackaging") {
     group = "verification"
+    inputs.dir(rootProject.file("tools/tests"))
     commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
-        "-m", "unittest", "discover", "-s", rootProject.file("tools/tests"), "-p", "test_android_symbols.py", "-v")
+        "-m", "unittest", "discover", "-s", rootProject.file("tools/tests"), "-p", "test_*.py", "-v")
 }
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(testNativeSymbolPackaging) }
 tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
@@ -234,12 +299,14 @@ tasks.matching { it.name == "extractReleaseNativeSymbolTables" }.configureEach {
     val archive = layout.buildDirectory.file("outputs/native-symbols/release/all-native-symbols.zip")
     inputs.file(optimizer)
     outputs.file(archive)
+    // Captured here: the configuration cache cannot serialize the Project behind `providers`.
+    val providerFactory = providers
     doLast {
         val directories = outputs.files.files.filter { it.isDirectory }
         check(directories.size == 1) { "Expected one native symbol directory: $directories" }
         val inputList = temporaryDir.resolve("symbol-inputs.json")
         inputList.writeText(JsonOutput.toJson(directories.map { it.absolutePath }), Charsets.UTF_8)
-        val result = providers.exec {
+        val result = providerFactory.exec {
             commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
                 optimizer, "--inputs", inputList, "--output", directories.single(),
                 "--archive", archive.get().asFile)
@@ -262,10 +329,43 @@ androidComponents {
         variant.instrumentation.setAsmFramesComputationMode(
             com.android.build.api.instrumentation.FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS
         )
+        if (variant.name == "benchmarkRelease") {
+            // 12-1: the smoke journeys' extra receivers. The Baseline Profile plugin makes this build type itself, and
+            // its src/benchmarkRelease directory is not picked up on its own, so it is added here, to this variant only.
+            variant.sources.kotlin?.addStaticSourceDirectory("src/benchmarkRelease/java")
+            variant.sources.manifests.addStaticManifestFile("src/benchmarkRelease/AndroidManifest.xml")
+        }
         if (variant.name == "nonMinifiedRelease" || variant.name == "benchmarkRelease") {
             variant.manifestPlaceholders.put("benchmarkFixtureEnabled", "true")
+            variant.buildConfigFields?.put(
+                "BENCHMARK_FIXTURE_ENABLED",
+                com.android.build.api.variant.BuildConfigField("boolean", "true", null)
+            )
+        }
+        // KSP 2.3.14 does not hook AGP 9's built-in Kotlin: kspXxxKotlin got no sources and an
+        // empty processor classpath, so Hilt generated nothing. Wire both here (see below).
+        (listOf(variant) + variant.nestedComponents).forEach { component ->
+            val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
+            val roots = listOfNotNull(component.sources.java?.all, component.sources.kotlin?.all)
+            tasks.withType<com.google.devtools.ksp.gradle.KspAATask>()
+                .matching { it.name == taskName }
+                .configureEach { roots.forEach { kspConfig.sourceRoots.from(it) } }
         }
     }
+}
+
+// The other half of the KSP wiring above: `ksp` feeds the app variants, `kspAndroidTest` the
+// instrumented tests and `kspTest` the unit tests (KSP's usual configuration names).
+val kspAndroidTest = configurations.maybeCreate("kspAndroidTest")
+val kspTest = configurations.maybeCreate("kspTest")
+configurations.matching { it.name.startsWith("ksp") && it.name.endsWith("KotlinProcessorClasspath") }.configureEach {
+    extendsFrom(
+        when {
+            name.contains("AndroidTest") -> kspAndroidTest
+            name.contains("UnitTest") -> kspTest
+            else -> configurations.getByName("ksp")
+        }
+    )
 }
 
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
@@ -298,6 +398,8 @@ if (injectedApkLocation.isPresent) {
         dependsOn(packageNonMinifiedRelease)
         outputs.dir(preservedTargetApkDirectory)
         outputs.upToDateWhen { false }
+        // Only runs from Android Studio's baseline-profile flow; `sync` here is the Project's.
+        notCompatibleWithConfigurationCache("Uses Project.sync in its action")
         doLast {
             sync {
                 from(injectedNonMinifiedReleaseDirectory)
@@ -321,12 +423,6 @@ if (injectedApkLocation.isPresent) {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
-    }
-}
-
 dependencies {
 
     constraints {
@@ -336,21 +432,23 @@ dependencies {
     }
 
     implementation(project(":shared"))
+    // 11-8: release builds get the ONNX Runtime from :feature_ai. Debug keeps it in the base too (installDebug and the
+    // connected tests install only the base reference app). Benchmark builds take it from :feature_ai as release does: a second
+    // copy in the base clashes with the feature's in R8 (11-12), and no benchmark journey runs the AI.
+    debugImplementation(project(":ai-ort"))
 
-    // Ktor Client for network operations
-    implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.okhttp)
+    implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.core)
     implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.ktor.http)
-    implementation(libs.ktor.io)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.biometric)
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.lifecycle.common)
     implementation(libs.androidx.compose.ui)
@@ -368,14 +466,31 @@ dependencies {
     implementation(libs.play.services.tasks)
     implementation(libs.google.play.app.update)
     implementation(libs.google.play.app.update.ktx)
+    // 11-8: fetching :feature_ai (the ONNX Runtime) from Play when the AI editors need it.
+    implementation(libs.google.play.feature.delivery)
     implementation(libs.androidx.profileinstaller)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.analytics)
     implementation(libs.firebase.crashlytics)
     implementation(libs.firebase.performance)
     testImplementation(libs.junit)
+    testImplementation(libs.konsist)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.kotlinxCoroutines.get()}")
     testImplementation(libs.androidx.navigationevent)
-    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.okhttp.mockwebserver3)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
+    ksp(libs.kotlin.metadata.jvm)
+    annotationProcessor(libs.kotlin.metadata.jvm)
+    androidTestImplementation(libs.hilt.android.testing)
+    androidTestImplementation(libs.androidx.work.testing)
+    // 12-S0: RoomPragmaInstrumentedTest builds Room databases over the probe (shared keeps Room as implementation).
+    androidTestImplementation(libs.androidx.room.runtime)
+    add("kspAndroidTest", libs.hilt.compiler)
+    add("kspAndroidTest", libs.kotlin.metadata.jvm)
+    androidTestAnnotationProcessor(libs.kotlin.metadata.jvm)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.kotlin.test)
@@ -393,8 +508,7 @@ dependencies {
     androidTestImplementation(libs.androidx.media3.datasource)
     androidTestImplementation(libs.coil3.compose)
     androidTestImplementation(libs.coil3.core)
-    androidTestImplementation(libs.coil3.network.ktor)
-    androidTestImplementation(libs.ktor.client.mock)
+    androidTestImplementation(libs.coil3.network.okhttp)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     baselineProfile(project(":baselineprofile"))
@@ -405,4 +519,15 @@ dependencies {
 configurations.matching { it.name == "benchmarkReleaseImplementation" }.configureEach {
     dependencies.add(project.dependencies.platform(libs.androidx.compose.bom.get()))
     dependencies.add(project.dependencies.create("androidx.compose.runtime:runtime-tracing"))
+}
+
+// Phase 12, 12-11: the field-name test writes the names of every recorded serializer here; verifyIdentifiers compares
+// them with quality/identifiers/fields.txt.
+tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") {
+        val fieldsOut = layout.buildDirectory.file("identifiers/fields.txt")
+        outputs.file(fieldsOut)
+        inputs.file(rootProject.file("quality/identifiers/serializers.txt"))
+        systemProperty("futacha.serialFieldsOut", fieldsOut.get().asFile.absolutePath)
+    }
 }

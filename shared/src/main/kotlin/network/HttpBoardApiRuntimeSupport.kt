@@ -1,14 +1,11 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.ResponseException
-import io.ktor.client.network.sockets.SocketTimeoutException
-import io.ktor.http.ContentType
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.io.IOException
+import java.io.IOException
 
 internal class HttpBoardApiThreadSafeLruCache<K, V>(private val maxSize: Int) {
     private val mutex = Mutex()
@@ -57,18 +54,11 @@ internal fun shouldRetryHttpBoardApiRequest(error: Exception): Boolean {
     while (current != null) {
         when (current) {
             is CancellationException -> return false
-            is SocketTimeoutException,
-            is HttpRequestTimeoutException,
+            // Timeouts (the hop watch's HopTimeoutException, socket timeouts) are IOExceptions too.
             is IOException -> return true
             is NetworkException -> {
                 val status = current.statusCode
                 if (status != null && (status == 429 || status >= 500)) {
-                    return true
-                }
-            }
-            is ResponseException -> {
-                val status = current.response.status.value
-                if (status == 429 || status >= 500) {
                     return true
                 }
             }

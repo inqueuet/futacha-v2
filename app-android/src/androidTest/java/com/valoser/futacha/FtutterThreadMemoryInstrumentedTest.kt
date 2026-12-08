@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
@@ -14,9 +16,6 @@ import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.*
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
 import com.valoser.futacha.shared.network.NetworkException
 import org.junit.*
 import org.junit.Assert.*
@@ -40,7 +39,7 @@ class FtutterThreadMemoryInstrumentedTest {
         }
     }
     private lateinit var loader: ImageLoader
-    private val client = HttpClient(MockEngine { respond("") })
+    private val client = FakeHttp(HttpStack.OkHttp) { respond("") }
     private fun post(id: String) = Post(id, author = null, subject = null, timestamp = "", messageHtml = "memory-body-$id", imageUrl = null, thumbnailUrl = null)
     @Before fun prepare() { loader = ImageLoader.Builder(rule.activity).build() }
     @After fun cleanup() {
@@ -50,7 +49,7 @@ class FtutterThreadMemoryInstrumentedTest {
     @Composable private fun Screen(memory: FtutterThreadMemory, history: ThreadHistoryEntry) {
         CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
             FtutterTheme(null, FtutterBrightness.LIGHT) {
-                FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client,
+                FtutterThreadScreen(board, FtutterThreadRef(board.id, "100", entry.title), repo, client?.http,
                     emptyMap(), parseFtutterDesign(emptyMap()), history, emptySet(), null,
                     { _, _ -> }, {}, {}, {}, { _, _, _, _ -> }, {}, {}, {}, {},
                     initialPage = memory.page(url), refreshOnOpen = false)
@@ -74,9 +73,11 @@ class FtutterThreadMemoryInstrumentedTest {
         rule.setContent { Screen(memory, entry.copy(isAutoRefreshDisabled = true, threadStatus = ThreadStatus(isDead = true))) }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("memory-body-100").fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodesWithText("過去ログを取得").assertCountEquals(0)
-        rule.onNode(hasText("スレッドは落ちています") and hasAnyAncestor(hasTestTag("ftutter-end-band")))
-            .assertIsDisplayed()
-        assertEquals(0, fetches)
+        // The quiet archive look-up runs first; once it misses, the band says so (exact text).
         rule.waitUntil(10_000) { archiveAsks >= 1 }
+        val band = hasText("スレッドは落ちています（過去ログは見つかりませんでした）") and hasAnyAncestor(hasTestTag("ftutter-end-band"))
+        rule.waitUntil(10_000) { rule.onAllNodes(band).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(band).assertIsDisplayed()
+        assertEquals(0, fetches)
     }
 }

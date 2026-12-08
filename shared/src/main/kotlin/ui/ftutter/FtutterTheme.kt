@@ -259,10 +259,9 @@ internal fun FtutterTheme(
         LocalFtutterColors provides colors,
         LocalFtutterUseCustomTab provides preferences.ftutterBool(FtutterKeys.USE_CUSTOM_TAB, true),
         com.valoser.futacha.shared.ui.board.LocalBugReportThemeName provides ftutterBugReportThemeName(mainColor, brightness),
-        // 「伸びるアニメーション」は Android の端の伸びる効果。iPhone では跳ね返りを残す（App Storeのレビュー 2026-11-16：
-        // 既定ONのこの設定で跳ね返りまで消え、スクロールが Android 風だった）。
+        // 「伸びるアニメーション」は Android の端の伸びる効果。
         androidx.compose.foundation.LocalOverscrollFactory provides
-            if (ftutterRemovesOverscroll(disableStretch, com.valoser.futacha.shared.util.isAndroid())) null
+            if (ftutterRemovesOverscroll(disableStretch)) null
             else androidx.compose.foundation.LocalOverscrollFactory.current
     ) {
         MaterialTheme(colorScheme = materialScheme, typography = typography) {
@@ -294,5 +293,5 @@ internal fun ftutterContrast(foreground: Color, background: Color): Float {
 /** メニューのボタンの色（原作のメインカラー）。ポップアップの地で4.5:1に届かない配色では文字の色。 */
 internal fun FtutterColors.menuAccent(): Color = if (ftutterContrast(highlight, popUp) >= 4.5f) highlight else text
 
-/** The setting removes the edge effect only where it is Android's stretch; iOS keeps its bounce. */
-internal fun ftutterRemovesOverscroll(disableStretch: Boolean, android: Boolean): Boolean = disableStretch && android
+/** The setting removes Android's stretch edge effect. */
+internal fun ftutterRemovesOverscroll(disableStretch: Boolean): Boolean = disableStretch

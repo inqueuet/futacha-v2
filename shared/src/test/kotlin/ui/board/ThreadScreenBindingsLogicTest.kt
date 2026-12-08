@@ -29,7 +29,6 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.service.buildThreadStorageId
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SaveDirectorySelection
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -292,7 +291,8 @@ class ThreadScreenBindingsLogicTest {
         var replySubject = ""
         var replyComment = ""
         var replyPassword = ""
-        var replyImageData: ImageData? = null
+        var replyImageData: com.valoser.futacha.shared.util.SanitizedAttachment? = null
+        var replyPendingInput: ImageData? = null
         var isReplyDialogVisible = false
         val formBindings = buildThreadScreenFormBindings(
             ThreadScreenFormInputs(
@@ -308,12 +308,14 @@ class ThreadScreenBindingsLogicTest {
                 currentReplyComment = { replyComment },
                 currentReplyPassword = { replyPassword },
                 currentReplyImageData = { replyImageData },
+                currentReplyPendingInput = { replyPendingInput },
                 setReplyName = { replyName = it },
                 setReplyEmail = { replyEmail = it },
                 setReplySubject = { replySubject = it },
                 setReplyComment = { replyComment = it },
                 setReplyPassword = { replyPassword = it },
                 setReplyImageData = { replyImageData = it },
+                setReplyPendingInput = { replyPendingInput = it },
                 isReplyDialogVisible = { isReplyDialogVisible },
                 setReplyDialogVisible = { isReplyDialogVisible = it }
             )
@@ -338,7 +340,7 @@ class ThreadScreenBindingsLogicTest {
                     subject = "s",
                     comment = "c",
                     password = "p",
-                    imageData = imageData
+                    imageData = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(imageData)
                 )
             )
         )
@@ -352,7 +354,7 @@ class ThreadScreenBindingsLogicTest {
         assertEquals("s", replySubject)
         assertEquals("c", replyComment)
         assertEquals("p", replyPassword)
-        assertEquals(imageData, replyImageData)
+        assertEquals(imageData, replyImageData?.image)
     }
 
     @Test
@@ -368,7 +370,8 @@ class ThreadScreenBindingsLogicTest {
         var replySubject = ""
         var replyComment = ""
         var replyPassword = ""
-        var replyImageData: ImageData? = null
+        var replyImageData: com.valoser.futacha.shared.util.SanitizedAttachment? = null
+        var replyPendingInput: ImageData? = null
         var isReplyDialogVisible = false
 
         val messageNgBindings = buildThreadScreenMessageNgBindings(
@@ -399,12 +402,14 @@ class ThreadScreenBindingsLogicTest {
                 currentReplyComment = { replyComment },
                 currentReplyPassword = { replyPassword },
                 currentReplyImageData = { replyImageData },
+                currentReplyPendingInput = { replyPendingInput },
                 setReplyName = { replyName = it },
                 setReplyEmail = { replyEmail = it },
                 setReplySubject = { replySubject = it },
                 setReplyComment = { replyComment = it },
                 setReplyPassword = { replyPassword = it },
                 setReplyImageData = { replyImageData = it },
+                setReplyPendingInput = { replyPendingInput = it },
                 isReplyDialogVisible = { isReplyDialogVisible },
                 setReplyDialogVisible = { isReplyDialogVisible = it }
             )
@@ -1049,7 +1054,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenAutoSaveDependencies(
                 autoSaveRepository = autoSaveRepository,
-                httpClient = HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 fileSystem = fileSystem,
                 threadId = "123",
                 threadTitle = "title",
@@ -1063,7 +1068,7 @@ class ThreadScreenBindingsLogicTest {
                 effectiveBoardUrl = "https://example.com/test",
                 currentTimeMillis = { nowMillis },
                 buildSaveRuntime = { _, _ ->
-                    buildThreadSaveRuntime(ThreadSaveService(HttpClient(), fileSystem))
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem))
                 },
                 performAutoSave = { config, _, onInitialSavedThread ->
                     autoSaveRunCount += 1
@@ -1139,7 +1144,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenAutoSaveDependencies(
                 autoSaveRepository = autoSaveRepository,
-                httpClient = HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 fileSystem = fileSystem,
                 threadId = "123",
                 threadTitle = "title",
@@ -1379,7 +1384,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenManualSaveDependencies(
                 manualSaveRepository = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY),
-                httpClient = HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 fileSystem = fileSystem,
                 threadId = "123",
                 threadTitle = "title",
@@ -1397,7 +1402,7 @@ class ThreadScreenBindingsLogicTest {
                 requiresManualLocationSelection = false,
                 shouldRequireManualSaveDirectoryChange = false,
                 buildSaveRuntime = { _, _ ->
-                    buildThreadSaveRuntime(ThreadSaveService(HttpClient(), fileSystem))
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem))
                 },
                 performManualSave = { config, _ ->
                     assertEquals("123", config.threadId)
@@ -1480,7 +1485,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenManualSaveDependencies(
                 manualSaveRepository = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY),
-                httpClient = HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 fileSystem = fileSystem,
                 threadId = "123",
                 threadTitle = "title",
@@ -1498,7 +1503,7 @@ class ThreadScreenBindingsLogicTest {
                 requiresManualLocationSelection = false,
                 shouldRequireManualSaveDirectoryChange = false,
                 buildSaveRuntime = { _, _ ->
-                    buildThreadSaveRuntime(ThreadSaveService(HttpClient(), fileSystem))
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem))
                 },
                 performManualSave = { _, _ ->
                     ThreadManualSaveRunResult.Success(savedThread)
@@ -2494,7 +2499,8 @@ class ThreadScreenBindingsLogicTest {
         var replySubject = ""
         var replyComment = ""
         var replyPassword = ""
-        var replyImageData: ImageData? = null
+        var replyImageData: com.valoser.futacha.shared.util.SanitizedAttachment? = null
+        var replyPendingInput: ImageData? = null
         var isReplyDialogVisible = false
 
         val readAloudStateBindings = ThreadScreenReadAloudStateBindings(
@@ -2542,12 +2548,14 @@ class ThreadScreenBindingsLogicTest {
                 currentReplyComment = { replyComment },
                 currentReplyPassword = { replyPassword },
                 currentReplyImageData = { replyImageData },
+                currentReplyPendingInput = { replyPendingInput },
                 setReplyName = { replyName = it },
                 setReplyEmail = { replyEmail = it },
                 setReplySubject = { replySubject = it },
                 setReplyComment = { replyComment = it },
                 setReplyPassword = { replyPassword = it },
                 setReplyImageData = { replyImageData = it },
+                setReplyPendingInput = { replyPendingInput = it },
                 isReplyDialogVisible = { isReplyDialogVisible },
                 setReplyDialogVisible = { isReplyDialogVisible = it }
             )

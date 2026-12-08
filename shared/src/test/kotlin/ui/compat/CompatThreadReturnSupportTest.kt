@@ -65,4 +65,30 @@ class CompatThreadReturnSupportTest {
         tracker.lastHost = CompatHost.Post("tab-a")
         assertFalse(tracker.returnsFromOwnChild("tab-a"))
     }
+
+    @Test
+    fun backFromTheThreadsOwnScreensIsNotRecordedAsAVisit() {
+        // audit2 S17A-01: each return re-recorded the history visit and lifted a deletion made meanwhile.
+        val tracker = CompatThreadReturnTracker()
+        tracker.lastThreadTabKey = "tab-a"
+        for (host in listOf(
+            viewer,
+            gallery,
+            CompatHost.Settings(origin = thread),
+            CompatHost.Post("tab-a"),
+            CompatHost.ToolbarEditor(CompatToolbarSurface.POST, CompatHost.Post("tab-a"))
+        )) {
+            tracker.lastHost = host
+            assertTrue(tracker.returnsWithoutOpening("tab-a"), "$host")
+        }
+        // Opening it is a visit: from the catalog, another tab's post screen, or as another tab.
+        tracker.lastHost = CompatHost.Catalog("board")
+        assertFalse(tracker.returnsWithoutOpening("tab-a"))
+        tracker.lastHost = CompatHost.Post("tab-b")
+        assertFalse(tracker.returnsWithoutOpening("tab-a"))
+        tracker.lastHost = viewer
+        assertFalse(tracker.returnsWithoutOpening("tab-b"))
+        tracker.lastThreadTabKey = null
+        assertFalse(tracker.returnsWithoutOpening("tab-a"))
+    }
 }

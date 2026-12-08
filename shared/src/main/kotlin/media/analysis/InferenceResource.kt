@@ -5,7 +5,8 @@ import kotlinx.coroutines.flow.getAndUpdate
 
 /** Closing the owner prevents new borrowers; the final borrower releases the native value.
  * Cancellation callbacks borrow independently, so they cannot touch an already freed RunOptions. */
-internal class InferenceResource<T : Any>(value: T, private val dispose: (T) -> Unit) : AutoCloseable {
+/** Public only for `:ai-ort`. */
+class InferenceResource<T : Any>(value: T, private val dispose: (T) -> Unit) : AutoCloseable {
     private data class State<T>(val value: T?, val closed: Boolean = false, val readers: Int = 0)
     private val state = MutableStateFlow(State(value))
     val isClosed get() = state.value.closed
@@ -47,7 +48,8 @@ internal class InferenceResource<T : Any>(value: T, private val dispose: (T) -> 
     }
 }
 
-internal class InferenceLease<T : Any>(value: T, private val release: () -> Unit) : AutoCloseable {
+/** Public only for `:ai-ort`. */
+class InferenceLease<T : Any>(value: T, private val release: () -> Unit) : AutoCloseable {
     private val held = MutableStateFlow<T?>(value)
     val value get() = checkNotNull(held.value) { "推論リソースの参照は解放済みです" }
     override fun close() { if (held.getAndUpdate { null } != null) release() }

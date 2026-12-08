@@ -3,11 +3,11 @@ import com.android.build.gradle.internal.tasks.ManagedDeviceInstrumentationTestT
 plugins {
     alias(libs.plugins.android.test)
     alias(libs.plugins.androidx.baselineprofile)
+    id("futacha.android.base")
 }
 
 android {
     namespace = "com.valoser.futacha.baselineprofile"
-    compileSdk { version = release(37) { minorApiLevel = 2 } }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
@@ -26,10 +26,6 @@ android {
         }
     }
 
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
 }
 
 baselineProfile {

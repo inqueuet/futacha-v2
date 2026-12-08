@@ -22,11 +22,9 @@ import com.valoser.futacha.shared.ui.compat.COMPAT_CACHE_ENABLED_KEY
 import com.valoser.futacha.shared.ui.compat.buildCompatArchiveThreadCandidates
 import com.valoser.futacha.shared.ui.image.archiveImageFallbackCandidates
 import com.valoser.futacha.shared.util.JvmFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.HttpRequestData
-import io.ktor.http.HttpStatusCode
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -93,7 +91,7 @@ class RoutingBoardRepositoryAimogeTest {
     fun theAimogeClientIsOnlyMadeForAnAimogeRequest() = withAimoge {
         runBlocking {
             var made = 0
-            val routing = withAimogeRouting(Counting()) { made++; HttpClient(MockEngine { respond("{}", HttpStatusCode.NotFound) }) }
+            val routing = withAimogeRouting(Counting()) { made++; (FakeHttp(HttpStack.OkHttp) { respond("{}", 404) }).http }
             routing.getThreadContent(F_BOARD, "1")
             routing.close()
             assertEquals(0, made)
@@ -104,12 +102,12 @@ class RoutingBoardRepositoryAimogeTest {
     @Test
     fun writeCallsSendNothingForAimogeBeforeApproval() = withAimoge {
         runBlocking {
-            val requests = mutableListOf<HttpRequestData>()
-            val client = HttpClient(MockEngine { requests += it; respond("{}", HttpStatusCode.OK) })
-            val routing = RoutingBoardRepository(Counting(), AimogeBoardRepository(client))
+            val requests = mutableListOf<FakeRequest>()
+            val client = FakeHttp(HttpStack.OkHttp) { requests += it; respond("{}", 200) }
+            val routing = RoutingBoardRepository(Counting(), AimogeBoardRepository(client.http))
             val writes: List<Pair<String, suspend () -> Any?>> = listOf(
-                "replyToThread" to { routing.replyToThread(A_BOARD, UUID, "", "", "", "本文", "", null, null, true) },
-                "createThread" to { routing.createThread(A_BOARD, "", "", "", "本文", "", null, null, true) },
+                "replyToThread" to { routing.replyToThread(A_BOARD, UUID, "", "", "", "本文", "", null, true) },
+                "createThread" to { routing.createThread(A_BOARD, "", "", "", "本文", "", null, true) },
                 "voteSaidane" to { routing.voteSaidane(A_BOARD, UUID, "1") },
                 "requestDeletion" to { routing.requestDeletion(A_BOARD, UUID, "1", "110") },
                 "deleteByUser" to { routing.deleteByUser(A_BOARD, UUID, "1", "key", false) },
@@ -122,7 +120,7 @@ class RoutingBoardRepositoryAimogeTest {
                 // Not approved (AM-B9): the approval is asked for and nothing is read or sent.
                 assertEquals(AIMOGE_APPROVAL_NEEDED_MESSAGE, failure.message, name)
             }
-            assertTrue(requests.isEmpty(), requests.joinToString { it.url.toString() })
+            assertTrue(requests.isEmpty(), requests.joinToString { it.url })
             client.close()
         }
     }
@@ -131,15 +129,15 @@ class RoutingBoardRepositoryAimogeTest {
     fun theSharedRepositoryPassesAimogeStraightThrough() = withAimoge {
         runBlocking {
             val root = Files.createTempDirectory("am-b4-shared").toFile()
-            val requests = mutableListOf<HttpRequestData>()
-            val client = HttpClient(MockEngine { requests += it; respond("missing", HttpStatusCode.NotFound) })
+            val requests = mutableListOf<FakeRequest>()
+            val client = FakeHttp(HttpStack.OkHttp) { requests += it; respond("missing", 404) }
             try {
                 val store = androidCompatibilityStore(JvmFileSystem(root))
                 store.initialize()
                 store.savePreference(COMPAT_CACHE_ENABLED_KEY, "ON")
                 store.savePreference(COMPAT_CACHE_AVAILABLE_KEY, "ON")
                 val delegate = Counting()
-                val shared = FutachaSharedBoardRepository(delegate, store, client)
+                val shared = FutachaSharedBoardRepository(delegate, store, client.http)
                 shared.getThreadContent(A_BOARD, UUID)
                 val content = shared.getThreadContentByUrl(A_THREAD)
                 shared.getCatalogPage(A_BOARD, CatalogMode.Catalog)
@@ -150,7 +148,7 @@ class RoutingBoardRepositoryAimogeTest {
                     listOf("thread $A_BOARD", "url $A_THREAD", "catalog $A_BOARD", "catalogList $A_BOARD"),
                     delegate.calls
                 )
-                assertTrue(requests.isEmpty(), requests.joinToString { it.url.toString() })
+                assertTrue(requests.isEmpty(), requests.joinToString { it.url })
             } finally {
                 client.close()
                 root.deleteRecursively()

@@ -11,7 +11,8 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.ui.compat.threadReloadOnOpenEnabled
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -89,7 +90,7 @@ internal class ThreadLoadTimeoutException(message: String) : Exception(message)
 
 internal fun buildThreadLoadRunnerCallbacks(
     repository: BoardRepository,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     threadId: String,
     threadTitle: String?,
@@ -261,6 +262,9 @@ internal suspend fun performThreadLoadWithOfflineFallback(
             config = config,
             fallbackState = fallbackState
         )
+        if (fallbackState.shouldTryArchiveFallback && fallbackState.shouldTryOfflineFallback) {
+            return loadGoneThreadSideBySide(config, callbacks, e, fallbackState)
+        }
         val archiveOutcome = if (!shouldPreferOffline && fallbackState.shouldTryArchiveFallback) {
             withTimeoutOrNull(config.archiveFallbackTimeoutMillis) {
                 callbacks.loadArchiveFallback()
@@ -318,6 +322,70 @@ internal suspend fun performThreadLoadWithOfflineFallback(
                     is ThreadLoadPostOfflineDecision.Fail -> throw offlineDecision.error
                 }
             }
+        }
+    }
+}
+
+/**
+ * R-2a: the thread answered 404/410. The local copy is read at once, side by side with the archive lookup,
+ * instead of only after the archive's 8 s ran out and then cut at 5 s; a 300-1000 reply copy on a slow folder
+ * failed both. The archive still wins when it answers in time (it may hold replies the copy lacks, and the
+ * screen merges the two); otherwise the local copy opens however long it took to read. A local read that fails
+ * counts as no copy.
+ */
+private suspend fun loadGoneThreadSideBySide(
+    config: ThreadLoadRunnerConfig,
+    callbacks: ThreadLoadRunnerCallbacks,
+    primaryError: Exception,
+    fallbackState: ThreadLoadFallbackState
+): ThreadLoadExecutionResult = kotlinx.coroutines.coroutineScope {
+    val local = async {
+        try {
+            withTimeoutOrNull(config.offlineFallbackTimeoutMillis) { callbacks.loadOfflineFallback() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+    val archiveOutcome = withTimeoutOrNull(config.archiveFallbackTimeoutMillis) {
+        callbacks.loadArchiveFallback()
+    } ?: run {
+        callbacks.onArchiveFallbackTimeout(
+            buildArchiveFallbackTimeoutMessage(
+                threadId = config.threadId,
+                timeoutMillis = config.archiveFallbackTimeoutMillis
+            )
+        )
+        ArchiveFallbackOutcome.NoMatch
+    }
+    when (val decision = resolveThreadLoadPostArchiveDecision(primaryError, fallbackState, archiveOutcome)) {
+        is ThreadLoadPostArchiveDecision.UseArchive -> {
+            local.cancel()
+            ThreadLoadExecutionResult(
+                page = decision.page,
+                embeddedHtml = decision.embeddedHtml,
+                usedOffline = false,
+                nextThreadUrlOverride = decision.threadUrl ?: config.threadUrlOverride,
+                fromArchive = true
+            )
+        }
+        is ThreadLoadPostArchiveDecision.Fail -> {
+            local.cancel()
+            throw decision.error
+        }
+        ThreadLoadPostArchiveDecision.TryOffline -> {
+            val localPage = local.await()
+            if (localPage == null) {
+                callbacks.onOfflineFallbackMiss()
+                throw primaryError
+            }
+            ThreadLoadExecutionResult(
+                page = localPage,
+                usedOffline = true,
+                nextThreadUrlOverride = config.threadUrlOverride,
+                remoteGone = true
+            )
         }
     }
 }

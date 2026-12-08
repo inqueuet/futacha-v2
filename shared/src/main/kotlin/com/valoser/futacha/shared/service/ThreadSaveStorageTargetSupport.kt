@@ -57,7 +57,7 @@ internal suspend fun prepareThreadSaveStorageTarget(
 ) {
     if (target.saveLocation != null) {
         if (clearExistingOutput) {
-            fileSystem.delete(target.saveLocation, target.storageId).getOrNull()
+            fileSystem.delete(target.saveLocation, target.storageId)
         }
         fileSystem.createDirectory(target.saveLocation, target.storageId).getOrThrow()
         val boardMediaPath = target.relativeStoragePath(boardPath)
@@ -71,10 +71,10 @@ internal suspend fun prepareThreadSaveStorageTarget(
             target.saveLocation,
             "$boardMediaPath/thumb/.nomedia",
             ""
-        ).getOrNull()
+        )
     } else {
         if (clearExistingOutput) {
-            fileSystem.deleteRecursively(target.absoluteBaseDir).getOrNull()
+            fileSystem.deleteRecursively(target.absoluteBaseDir)
         }
         fileSystem.createDirectory(target.baseDirectory).getOrThrow()
         fileSystem.createDirectory(target.absoluteBaseDir).getOrThrow()
@@ -83,7 +83,7 @@ internal suspend fun prepareThreadSaveStorageTarget(
         fileSystem.createDirectory("$boardMediaRoot/src").getOrThrow()
         fileSystem.createDirectory("$boardMediaRoot/thumb").getOrThrow()
         fileSystem.createDirectory("$boardMediaRoot/videos").getOrThrow()
-        fileSystem.writeString("$boardMediaRoot/thumb/.nomedia", "").getOrNull()
+        fileSystem.writeString("$boardMediaRoot/thumb/.nomedia", "")
     }
 }
 
@@ -113,9 +113,9 @@ internal suspend fun cleanupThreadSaveStorageTarget(
     target: ThreadSaveStorageTarget
 ) {
     if (target.saveLocation != null) {
-        fileSystem.delete(target.saveLocation, target.storageId).getOrNull()
+        fileSystem.delete(target.saveLocation, target.storageId)
     } else {
-        fileSystem.deleteRecursively(target.absoluteBaseDir).getOrNull()
+        fileSystem.deleteRecursively(target.absoluteBaseDir)
     }
 }
 
@@ -223,10 +223,10 @@ internal suspend fun cleanupThreadSaveBinaryWriteTarget(
     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         when {
             target.saveLocation != null && target.relativePath != null -> {
-                fileSystem.delete(target.saveLocation, target.relativePath).getOrNull()
+                fileSystem.delete(target.saveLocation, target.relativePath)
             }
             target.absolutePath != null -> {
-                fileSystem.delete(target.absolutePath).getOrNull()
+                fileSystem.delete(target.absolutePath)
             }
         }
     }

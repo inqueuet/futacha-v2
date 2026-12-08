@@ -24,7 +24,6 @@ import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.compat.COMPAT_URL_BODY_CHAR_CLASS
 import com.valoser.futacha.shared.compat.trimCompatInlineUrlEnd
 import kotlinx.coroutines.sync.Mutex
@@ -133,6 +132,7 @@ internal fun ThreadMessageText(
     quoteReferences: List<QuoteReference>,
     onQuoteClick: (QuoteReference) -> Unit,
     onUrlClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
     highlightRanges: List<IntRange> = emptyList(),
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     // The body's tap detector consumes every down, so the post card's own
@@ -140,8 +140,7 @@ internal fun ThreadMessageText(
     // link or quote are handed back through these instead.
     onPlainLongPress: (() -> Unit)? = null,
     quoteLongPressOpensMenu: Boolean = false,
-    onPlainTap: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onPlainTap: (() -> Unit)? = null
 ) {
     val latestPlainLongPress = rememberUpdatedState(onPlainLongPress)
     val latestPlainTap = rememberUpdatedState(onPlainTap)
@@ -224,7 +223,6 @@ internal fun ThreadMessageText(
                         ?.let { index -> quoteReferences.getOrNull(index) }
                         ?.takeIf { it.targetPostIds.isNotEmpty() }
                     if (quote != null) {
-                        AnalyticsTracker.uiControl("thread_message", "レス内の引用を長押しで開く")
                         onQuoteClick(quote)
                     } else {
                         latestPlainLongPress.value?.invoke()
@@ -246,7 +244,6 @@ internal fun ThreadMessageText(
                         .firstOrNull()
                         ?.item
                     if (url != null) {
-                        AnalyticsTracker.uiControl("thread_message", "レス本文のURLを選択")
                         onUrlClick(url)
                         return@detectTapGestures
                     }
@@ -258,7 +255,6 @@ internal fun ThreadMessageText(
                         ?.let { index -> quoteReferences.getOrNull(index) }
                         ?.takeIf { it.targetPostIds.isNotEmpty() }
                     if (quote != null) {
-                        AnalyticsTracker.uiControl("thread_message", "レス内の引用を開く")
                         onQuoteClick(quote)
                     } else {
                         latestPlainTap.value?.invoke()

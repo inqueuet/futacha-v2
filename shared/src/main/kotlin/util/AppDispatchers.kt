@@ -57,7 +57,7 @@ object AppDispatchers {
     val mockData: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1)
 
     // FIX: I/O処理専用Dispatcher（ファイル、ネットワーク）
-    val io: CoroutineDispatcher = platformIoDispatcher
+    val io: CoroutineDispatcher = Dispatchers.IO
 
     /**
      * 画像フェッチ専用Dispatcherファクトリー

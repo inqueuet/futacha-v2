@@ -1,14 +1,9 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.http.HttpMethod
-import io.ktor.util.AttributeKey
+import com.valoser.futacha.shared.network.web.HttpMethod
 
-/**
- * Marks requests whose retry loop is already owned by the caller.  Without
- * this marker, [HttpBoardApi] retries could be multiplied by the platform
- * client's [io.ktor.client.plugins.HttpRequestRetry] plugin.
- */
-internal val HigherLayerRetryManaged = AttributeKey<Boolean>("HigherLayerRetryManaged")
+// A request whose retry loop the caller owns says so with RetryOwner.Caller (the port); the client then never retries
+// it, so HttpBoardApi's retries are not multiplied by the client's.
 
 internal fun isSafeAutomaticRetryMethod(method: HttpMethod): Boolean =
     method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Options

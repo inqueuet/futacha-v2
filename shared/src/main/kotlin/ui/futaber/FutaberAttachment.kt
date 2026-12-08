@@ -8,9 +8,9 @@ import com.valoser.futacha.shared.network.BoardPostingCapabilities
 import com.valoser.futacha.shared.ui.board.isVideoAttachmentName
 import com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision
 import com.valoser.futacha.shared.ui.compat.compatPostAttachmentDecisionMessage
-import com.valoser.futacha.shared.ui.compat.compressCompatPostImage
 import com.valoser.futacha.shared.ui.compat.decideCompatPostAttachment
 import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -57,7 +57,8 @@ internal fun futaberAttachmentVerdict(
  */
 @Stable
 internal class FutaberAttachment(private val scope: CoroutineScope) {
-    var image by mutableStateOf<ImageData?>(null)
+    /** The processed attachment (SanitizedAttachment step 5). */
+    var image by mutableStateOf<SanitizedAttachment?>(null)
         private set
     var processing by mutableStateOf(false)
         private set
@@ -78,7 +79,7 @@ internal class FutaberAttachment(private val scope: CoroutineScope) {
     var quality: FutaberImageQuality = FutaberImageQuality.High
 
     /** Puts back a picture that was already accepted (ふたったー風 keeps it across a failed send, T-B3). */
-    fun restore(accepted: ImageData?) {
+    fun restore(accepted: SanitizedAttachment?) {
         image = accepted
     }
 
@@ -105,21 +106,27 @@ internal class FutaberAttachment(private val scope: CoroutineScope) {
         pendingCompression = null
     }
 
-    /** A file the user picked or pasted. */
-    fun offer(picked: ImageData, capabilities: BoardPostingCapabilities, isReply: Boolean) {
+    /**
+     * A file the user picked or pasted. True when it is taken (being processed); false when refused or a question is
+     * asked first (あぷ小, compression) (audit 2026-12-08 G13).
+     */
+    fun offer(picked: ImageData, capabilities: BoardPostingCapabilities, isReply: Boolean): Boolean {
         error = null
         val attachmentAllowed = !isReply || capabilities.replyAttachmentsAllowed
         when (val ups = com.valoser.futacha.shared.ui.compat.compatVideoUpsOffer(picked, capabilities.supportedExtensions, aimogeBoard, attachmentAllowed)) {
-            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Offer -> { pendingUps = picked to ups.message; return }
-            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Refuse -> { error = ups.message; return }
+            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Offer -> { pendingUps = picked to ups.message; return false }
+            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Refuse -> { error = ups.message; return false }
             null -> Unit
         }
-        when (val verdict = futaberAttachmentVerdict(picked, capabilities, isReply)) {
-            FutaberAttachmentVerdict.Accept -> finish(picked)
-            FutaberAttachmentVerdict.AskCompression -> pendingCompression = picked
-            is FutaberAttachmentVerdict.Reject -> error = verdict.message
-            FutaberAttachmentVerdict.ConvertToJpeg -> process("JPEGに変換できませんでした") {
-                compressCompatPostImage(picked, capabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), forceJpeg = true)
+        return when (val verdict = futaberAttachmentVerdict(picked, capabilities, isReply)) {
+            FutaberAttachmentVerdict.Accept -> { finish(picked); true }
+            FutaberAttachmentVerdict.AskCompression -> { pendingCompression = picked; false }
+            is FutaberAttachmentVerdict.Reject -> { error = verdict.message; false }
+            FutaberAttachmentVerdict.ConvertToJpeg -> {
+                process("JPEGに変換できませんでした") {
+                    SanitizedAttachment.metadataDropped(picked, capabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), forceJpeg = true, stripGifMetadata = false)
+                }
+                true
             }
         }
     }
@@ -129,24 +136,39 @@ internal class FutaberAttachment(private val scope: CoroutineScope) {
         pendingCompression = null
         val jpeg = futaberRedrawsAsJpeg(quality, picked.isHandwriting, picked.fileName.isVideoAttachmentName())
         process("圧縮できませんでした") {
-            compressCompatPostImage(picked, capabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), forceJpeg = jpeg)
+            SanitizedAttachment.metadataDropped(picked, capabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), forceJpeg = jpeg, stripGifMetadata = false)
         }
     }
 
+    /**
+     * P12-12: an あいもげ 2nd/3rd picture of a multiple pick gets what [finish] does to the first: location data removed
+     * (a GIF's comment/XMP too), its rotation applied, drawn as JPEG under 「JPG圧縮」.
+     */
+    suspend fun prepareExtra(picked: ImageData): Result<SanitizedAttachment> =
+        SanitizedAttachment.picked(
+            picked, forceJpeg = futaberRedrawsAsJpeg(quality, picked.isHandwriting, picked.fileName.isVideoAttachmentName())
+        )
+
     private fun finish(picked: ImageData) {
         if (picked.isHandwriting || picked.fileName.isVideoAttachmentName()) {
-            job?.cancel()
-            processing = false
-            image = picked
+            // S-2: a video loses its location boxes, in place and without re-encoding (WebM as it is). SanitizedAttachment
+            // step 2: a picture named like a video, or handwriting, loses its GPS in place (the app's own drawing comes
+            // back as it is), and what cannot be removed is told as before.
+            process("画像の位置情報を削除できませんでした") {
+                if (picked.isHandwriting) SanitizedAttachment.locationOnly(picked)
+                else SanitizedAttachment.video(picked)
+            }
             return
         }
         val jpeg = futaberRedrawsAsJpeg(quality, picked.isHandwriting, isVideo = false)
         process(if (jpeg) "JPEGに変換できませんでした" else "画像の位置情報を削除できませんでした") {
-            compressCompatPostImage(picked, max(picked.bytes.size, 8 * 1024 * 1024), forceJpeg = jpeg)
+            // P12-11 (owner decision 2026-12-06): location removal always applies here, so a kept GIF also loses its
+            // comment and XMP blocks (MED-09's strip). The limit is at least the file's size: the GIF always fits.
+            SanitizedAttachment.metadataDropped(picked, max(picked.bytes.size, 8 * 1024 * 1024), forceJpeg = jpeg, stripGifMetadata = true)
         }
     }
 
-    private fun process(failureMessage: String, block: suspend () -> Result<ImageData>) {
+    private fun process(failureMessage: String, block: suspend () -> Result<SanitizedAttachment>) {
         job?.cancel()
         processing = true
         val launched = scope.launch {

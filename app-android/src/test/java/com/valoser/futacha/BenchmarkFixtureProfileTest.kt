@@ -24,4 +24,17 @@ class BenchmarkFixtureProfileTest {
         assertNull(parseBenchmarkFixtureProfile(""))
         assertNull(parseBenchmarkFixtureProfile("futacha"))
     }
+
+    // Audit 70: every shipping startup looked for the benchmark file.
+    @org.junit.Test
+    fun aShippingBuildDoesNotLookForTheBenchmarkFile() {
+        var asked = false
+        org.junit.Assert.assertNull(benchmarkLargeThreadFile(enabled = false) { asked = true; "/data" })
+        org.junit.Assert.assertFalse(asked)
+        org.junit.Assert.assertEquals(
+            java.io.File("/data", "no_backup"),
+            benchmarkLargeThreadFile(enabled = true) { "/data" }?.parentFile
+        )
+        org.junit.Assert.assertFalse(BuildConfig.BENCHMARK_FIXTURE_ENABLED)
+    }
 }

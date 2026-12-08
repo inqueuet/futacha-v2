@@ -1,11 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.material3.DrawerState
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
-import com.valoser.futacha.shared.analytics.analyticsTextHasUrl
-import com.valoser.futacha.shared.analytics.analyticsTextLengthBucket
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogNavEntryId
@@ -53,28 +48,21 @@ internal fun buildCatalogHistoryDrawerCallbacks(
 ): CatalogHistoryDrawerCallbacks {
     return CatalogHistoryDrawerCallbacks(
         onHistoryEntrySelected = { entry ->
-            AnalyticsTracker.event(
-                "history_entry_selected",
-                historyEntryTouchContext(entry, source = "catalog")
-            )
             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 drawerState.close()
                 onHistoryEntrySelected(entry)
             }
         },
         onBoardClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "back_to_boards"))
             coroutineScope.launch {
                 drawerState.close()
                 onBack()
             }
         },
         onRefreshClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "refresh"))
             onRefreshClick()
         },
         onExportClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "export"))
             coroutineScope.launch {
                 try {
                     val message = onHistoryExport()
@@ -89,7 +77,6 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onExportThenClearClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "export_then_clear"))
             coroutineScope.launch {
                 try {
                     val message = onHistoryExportThenClear()
@@ -104,13 +91,6 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onExportSelectedClick = { selectedEntries ->
-            AnalyticsTracker.event(
-                "history_drawer_action",
-                mapOf(
-                    "action" to "export_selected",
-                    "selection_count_bucket" to analyticsCountBucket(selectedEntries.size)
-                )
-            )
             coroutineScope.launch {
                 try {
                     val message = onHistoryExportSelected(selectedEntries)
@@ -125,11 +105,9 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onLoadImportPreview = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "import_preview"))
             onHistoryLoadImportPreview()
         },
         onImportClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "import"))
             coroutineScope.launch {
                 try {
                     val message = onHistoryImport()
@@ -144,13 +122,6 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onImportSelectedClick = { selectedSnapshotIds ->
-            AnalyticsTracker.event(
-                "history_drawer_action",
-                mapOf(
-                    "action" to "import_selected",
-                    "selection_count_bucket" to analyticsCountBucket(selectedSnapshotIds.size)
-                )
-            )
             coroutineScope.launch {
                 try {
                     val message = onHistoryImportSelected(selectedSnapshotIds)
@@ -165,7 +136,6 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onBatchDeleteClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "clear"))
             coroutineScope.launch {
                 onHistoryCleared()
                 // The drawer closes at once; the snackbar (which waits until it goes away) comes after (re-audit L36).
@@ -174,7 +144,6 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onSettingsClick = {
-            AnalyticsTracker.event("history_drawer_action", mapOf("action" to "settings"))
             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 drawerState.close()
                 onShowGlobalSettings()
@@ -182,17 +151,6 @@ internal fun buildCatalogHistoryDrawerCallbacks(
         }
     )
 }
-
-private fun historyEntryTouchContext(
-    entry: ThreadHistoryEntry,
-    source: String
-): Map<String, String> = mapOf(
-    "source" to source,
-    "board_context" to analyticsSessionContextId("board", entry.boardId, entry.boardUrl),
-    "thread_context" to analyticsSessionContextId("thread", entry.boardUrl, entry.threadId),
-    "title_length_bucket" to analyticsTextLengthBucket(entry.title),
-    "reply_count_bucket" to analyticsCountBucket(entry.replyCount)
-)
 
 internal data class CatalogTopBarCallbacks(
     val onSearchQueryChange: (String) -> Unit,
@@ -213,35 +171,21 @@ internal fun buildCatalogTopBarCallbacks(
 ): CatalogTopBarCallbacks {
     return CatalogTopBarCallbacks(
         onSearchQueryChange = { query ->
-            AnalyticsTracker.event(
-                "catalog_search_query_changed",
-                mapOf(
-                    "query_length_bucket" to analyticsTextLengthBucket(query),
-                    "query_has_url" to analyticsTextHasUrl(query)
-                )
-            )
             setSearchQuery(query)
         },
         onSearchActiveChange = { active ->
-            AnalyticsTracker.event(
-                "catalog_search_state",
-                mapOf("state" to if (active) "active" else "inactive")
-            )
             setSearchActive(active)
             if (!active) {
                 setSearchQuery("")
             }
         },
         onNavigationClick = {
-            AnalyticsTracker.event("history_drawer_opened", mapOf("source" to "catalog"))
             coroutineScope.launch { drawerState.open() }
         },
         onModeSelected = { mode ->
-            AnalyticsTracker.event("catalog_mode_selected", mapOf("mode" to mode.name.lowercase()))
             persistCatalogMode(mode)
         },
         onMenuAction = { action ->
-            AnalyticsTracker.event("catalog_top_menu_action", mapOf("action" to action.name.lowercase()))
             if (action == CatalogMenuAction.Settings) {
                 onShowGlobalSettings()
             } else {
@@ -272,7 +216,6 @@ internal fun buildCatalogNavigationCallbacks(
 ): CatalogNavigationCallbacks {
     return CatalogNavigationCallbacks(
         onNavigate = { destination ->
-            AnalyticsTracker.event("catalog_nav_action", mapOf("action" to destination.name.lowercase()))
             when (destination) {
                 CatalogNavEntryId.CreateThread -> {
                     setCreateThreadPassword(
@@ -345,7 +288,6 @@ internal fun buildCatalogSettingsMenuCallbacks(
     return CatalogSettingsMenuCallbacks(
         onDismiss = { setShowSettingsMenu(false) },
         onAction = { menuItem ->
-            AnalyticsTracker.event("catalog_settings_action", mapOf("action" to menuItem.name.lowercase()))
             val resolvedAction = resolveCatalogSettingsActionState(menuItem)
             if (resolvedAction.scrollToTop) {
                 scrollCatalogToTop()
@@ -367,13 +309,6 @@ internal fun buildCatalogSettingsMenuCallbacks(
             }
             if (resolvedAction.togglePrivacy) {
                 val enabled = !isPrivacyFilterEnabled()
-                AnalyticsTracker.event(
-                    "preference_changed",
-                    mapOf(
-                        "preference" to "privacy_filter",
-                        "value" to if (enabled) "enabled" else "disabled"
-                    )
-                )
                 coroutineScope.launch {
                     stateStore?.setPrivacyFilterEnabled(enabled)
                 }
@@ -413,7 +348,7 @@ internal fun buildCatalogPastThreadSearchResultCallbacks(
             setIsPastSearchSheetVisible(sheetState.shouldShowSheet)
         },
         onRetry = {
-            runPastThreadSearch(currentArchiveSearchQuery(), currentLastArchiveSearchScope())
+            val _ = runPastThreadSearch(currentArchiveSearchQuery(), currentLastArchiveSearchScope())
         },
         onItemSelected = { item ->
             val selectionState = selectPastThreadSearchItem(currentPastSearchGeneration(), item)

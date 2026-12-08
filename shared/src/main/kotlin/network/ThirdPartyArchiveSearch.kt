@@ -2,10 +2,11 @@ package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.AppDispatchers
-import io.ktor.client.HttpClient
-import io.ktor.client.request.parameter
-import io.ktor.client.request.prepareGet
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.RetryOwner
+import com.valoser.futacha.shared.network.http.urlWithQuery
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -42,7 +43,7 @@ private val HTML_TAG_REGEX = Regex("<[^>]+>")
  * thread or, once it has fallen, the same external-archive fallback every fallen thread gets.
  */
 internal suspend fun searchThirdPartyArchiveThreads(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     query: String,
     scope: ArchiveSearchScope?,
     limit: Int,
@@ -81,35 +82,37 @@ private suspend fun runThirdPartySearch(source: String, onFailure: (String) -> U
     }
 
 private suspend fun fetchThirdPartyText(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     url: String,
-    configure: io.ktor.client.request.HttpRequestBuilder.() -> Unit
+    vararg parameters: Pair<String, Any?>
 ): String = withTimeoutOrNull(THIRD_PARTY_SEARCH_REQUEST_TIMEOUT_MILLIS) {
-    httpClient.prepareGet(url) {
+    httpClient.execute(HttpRequestSpec(
+        HttpMethodName.GET,
+        urlWithQuery(url, *parameters),
         // A site that does not answer must not hold the search for the client's own retries.
-        attributes.put(HigherLayerRetryManaged, true)
-        configure()
-    }.execute { response ->
-        check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+        retry = RetryOwner.Caller,
+    )) { response ->
+        check(response.status in 200..299) { "HTTP ${response.status}" }
         readBoundedHttpResponseText(response, THIRD_PARTY_SEARCH_RESPONSE_MAX_BYTES)
     }
 } ?: throw IllegalStateException("検索がタイムアウトしました")
 
 private suspend fun searchFutapo(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     query: String,
     scope: ArchiveSearchScope,
     limit: Int
 ): List<ArchiveSearchItem> {
-    val body = fetchThirdPartyText(httpClient, FUTAPO_SEARCH_URL) {
-        parameter("s", "${scope.server.lowercase()}_${scope.board.lowercase()}")
-        parameter("k", query)
-        parameter("li", limit)
-        parameter("sm", 0)
-        parameter("so", 1)
-        parameter("as", 0)
-        parameter("st", 0)
-    }
+    val body = fetchThirdPartyText(
+        httpClient, FUTAPO_SEARCH_URL,
+        "s" to "${scope.server.lowercase()}_${scope.board.lowercase()}",
+        "k" to query,
+        "li" to limit,
+        "sm" to 0,
+        "so" to 1,
+        "as" to 0,
+        "st" to 0,
+    )
     return withContext(AppDispatchers.parsing) { parseFutapoSearchResponse(body, scope, limit) }
 }
 
@@ -140,15 +143,12 @@ internal fun parseFutapoSearchResponse(body: String, scope: ArchiveSearchScope, 
 }
 
 private suspend fun searchFutabaForest(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     query: String,
     scope: ArchiveSearchScope,
     limit: Int
 ): List<ArchiveSearchItem> {
-    val body = fetchThirdPartyText(httpClient, "$FUTABA_FOREST_BASE_URL/index.htm") {
-        parameter("sm", 1)
-        parameter("words", query)
-    }
+    val body = fetchThirdPartyText(httpClient, "$FUTABA_FOREST_BASE_URL/index.htm", "sm" to 1, "words" to query)
     return withContext(AppDispatchers.parsing) { parseFutabaForestSearchResponse(body, scope, limit) }
 }
 

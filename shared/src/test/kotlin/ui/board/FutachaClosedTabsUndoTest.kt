@@ -63,4 +63,30 @@ class FutachaClosedTabsUndoTest {
             directory.deleteRecursively()
         }
     }
+
+    /** Audit 2026-12-08 S04-02: after a close the store's expiry job woke every second for the record's 24 hours. */
+    @Test
+    fun theExpiryJobEndsWhenTheNoticeEnds() = runBlocking {
+        val directory = Files.createTempDirectory("futacha-closed-tabs-expiry").toFile()
+        var now = 10_000L
+        val store = androidCompatibilityStore(JvmFileSystem(directory), nowMillis = { now })
+        try {
+            store.initialize()
+            store.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "may", boardUrl, boardUrl, 0))
+            listOf(tab("1"), tab("2")).forEach { store.openTab(it, null) }
+            val batch = assertNotNull(store.closeTabs(setOf(tab("2").key), now))
+            val job = kotlinx.coroutines.withTimeout(5_000) {
+                var found: kotlinx.coroutines.Job? = null
+                while (found == null) { found = store.closedBatchExpiryJobForTest; if (found == null) kotlinx.coroutines.delay(10) }
+                found
+            }
+            // Past the notice, long before the record's 24 hours.
+            now = batch.noticeUntilEpochMillis.coerceAtLeast(now) + 1_000L
+            kotlinx.coroutines.withTimeout(5_000) { job.join() }
+            assertTrue(job.isCompleted)
+        } finally {
+            store.close()
+            directory.deleteRecursively()
+        }
+    }
 }

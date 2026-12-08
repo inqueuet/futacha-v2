@@ -33,6 +33,21 @@ internal class AndroidAppLockSnapshotProtection(private val activity: Activity) 
     }
 }
 
+/**
+ * Gemini 12-07 r2 R2-H4: the protection an app lock gives (no Recents snapshot; below API 33 FLAG_SECURE) while this is
+ * shown, for a screen drawn only when the lock is set: the stop screen's lock, which stands in for FutachaApp (whose
+ * own protection left with it).
+ */
+@Composable
+fun AppLockSnapshotProtectedWhileShown() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val policy = view.context.snapshotActivity()?.let(::AndroidAppLockSnapshotProtection)
+        policy?.update(true)
+        onDispose { policy?.close() }
+    }
+}
+
 /** Observe configuration outside recomposition; OS snapshots must not wait for another Compose frame. */
 @Composable
 internal fun PlatformAppLockSnapshotProtection(store: AppStateStore, lock: FutachaAppLockHolder, retryGeneration: Int = 0) {

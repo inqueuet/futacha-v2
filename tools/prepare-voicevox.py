@@ -25,6 +25,7 @@ def preparation_lock(path):
 
 import platform
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -55,31 +56,52 @@ def digest(path):
     return h.hexdigest()
 
 
+def fetch(name, family, target, expected):
+    """Verifies under the partial name, so a bad copy never takes the real name (audit D17)."""
+    partial = target.with_name(target.name + ".part")
+    researched = ROOT / "build/character-voice-research-2026-10-19" / name
+    if researched.exists() and digest(researched) == expected:
+        shutil.copyfile(researched, partial)
+    else:
+        repo, tag = ("voicevox_core", "0.17.1") if family == "core" else ("onnxruntime-builder", "voicevox_onnxruntime-1.23.2")
+        with urllib.request.urlopen(f"https://github.com/VOICEVOX/{repo}/releases/download/{tag}/{name}", timeout=60) as response, partial.open("wb") as output:
+            shutil.copyfileobj(response, output, 1024 * 1024)
+    if digest(partial) != expected:
+        partial.unlink()
+        raise RuntimeError(f"Checksum mismatch: {name}")
+    partial.replace(target)
+
+
 def artifact(name):
     family, expected = ASSETS[name]
     target = OUT / "downloads" / name
     target.parent.mkdir(parents=True, exist_ok=True)
+    # A cached copy that no longer matches is set aside (kept for inspection) and fetched again;
+    # a file that fails the check is still never used.
+    if target.exists() and digest(target) != expected:
+        target.replace(target.with_name(target.name + ".corrupt"))
     if not target.exists():
-        researched = ROOT / "build/character-voice-research-2026-10-19" / name
-        if researched.exists() and digest(researched) == expected:
-            shutil.copyfile(researched, target)
-        else:
-            repo, tag = ("voicevox_core", "0.17.1") if family == "core" else ("onnxruntime-builder", "voicevox_onnxruntime-1.23.2")
-            partial = target.with_suffix(target.suffix + ".part")
-            with urllib.request.urlopen(f"https://github.com/VOICEVOX/{repo}/releases/download/{tag}/{name}", timeout=60) as response, partial.open("wb") as output:
-                shutil.copyfileobj(response, output, 1024 * 1024)
-            partial.replace(target)
-    if digest(target) != expected:
-        raise RuntimeError(f"Checksum mismatch: {name}")
+        fetch(name, family, target, expected)
     return target
 
 
-def write_if_changed(path, data):
+def write_if_changed(path, source):
+    """Streams `source` (bytes or a binary stream) next to `path` and replaces it only when the bytes differ.
+
+    At most one chunk of each side is in memory, not the old and new library together (audit D19).
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists() or path.read_bytes() != data:
-        temporary = path.with_name(path.name + f".{os.getpid()}.part")
-        temporary.write_bytes(data)
-        temporary.replace(path)
+    stream = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
+    temporary = path.with_name(path.name + f".{os.getpid()}.part")
+    try:
+        with temporary.open("wb") as output:
+            shutil.copyfileobj(stream, output, 1024 * 1024)
+        if path.exists() and path.stat().st_size == temporary.stat().st_size and digest(path) == digest(temporary):
+            temporary.unlink()
+        else:
+            temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def android(ndk):
@@ -95,17 +117,19 @@ def android(ndk):
         with zipfile.ZipFile(artifact(f"voicevox_core-android-{core_arch}-0.17.1.zip")) as archive:
             for member in archive.namelist():
                 if member.endswith("/lib/libvoicevox_core.so"):
-                    write_if_changed(dest / "libvoicevox_core.so", archive.read(member))
+                    with archive.open(member) as stream:
+                        write_if_changed(dest / "libvoicevox_core.so", stream)
                 elif member.endswith("/include/voicevox_core.h"):
                     write_if_changed(OUT / "include/voicevox_core.h", archive.read(member))
         with tarfile.open(artifact(f"voicevox_onnxruntime-android-{ort_arch}-1.23.2.tgz")) as archive:
             member = next(m for m in archive.getmembers() if m.isfile() and m.name.endswith("/lib/libvoicevox_onnxruntime.so"))
-            write_if_changed(dest / "libvoicevox_onnxruntime.so", archive.extractfile(member).read())
+            with archive.extractfile(member) as stream:
+                write_if_changed(dest / "libvoicevox_onnxruntime.so", stream)
         # Upstream Open JTalk needs the shared C++ runtime; existing tracking is static.
         # Strip only the generated copy, never the NDK or an upstream source file.
         original = host / "sysroot/usr/lib" / triple / "libc++_shared.so"
         stamp = dest / "libcxx-source.sha256"
-        if not stamp.exists() or stamp.read_text() != digest(original):
+        if not stamp.exists() or not (dest / "libc++_shared.so").exists() or stamp.read_text() != digest(original):
             dest.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(original, dest / "libc++_shared.so")
             subprocess.run([str(host / ("bin/llvm-strip.exe" if platform.system() == "Windows" else "bin/llvm-strip")), "--strip-debug", str(dest / "libc++_shared.so")], check=True)
@@ -178,7 +202,8 @@ def ios(target):
                 relative = member[len(base):]
                 if relative.startswith("Headers/") or relative.startswith("Modules/") or relative.startswith("_CodeSignature/"):
                     continue
-                write_if_changed(runtime_dest / relative, archive.read(member))
+                with archive.open(member) as stream:
+                    write_if_changed(runtime_dest / relative, stream)
     # The upstream framework identifier contains an underscore, which Xcode's
     # signed iOS application validation rejects. Repackage only this metadata;
     # keep the runtime executable and its deployment target unchanged.

@@ -24,7 +24,6 @@ internal fun rememberGlobalSettingsDerivedState(
     manualSaveLocation: SaveLocation?,
     resolvedManualSaveDirectory: String?,
     saveDirectorySelection: SaveDirectorySelection,
-    isAndroidPlatform: Boolean,
     hasCookieManager: Boolean,
     preferredFileManagerLabel: String?,
     hasPickerLauncher: Boolean,
@@ -34,32 +33,30 @@ internal fun rememberGlobalSettingsDerivedState(
     historyJsonByteSize: Long?,
     showHistoryDiagnostics: Boolean
 ): GlobalSettingsDerivedState {
-    val behaviorText = remember(isAndroidPlatform) {
-        resolveGlobalSettingsBehaviorText(isAndroidPlatform)
+    val behaviorText = remember {
+        resolveGlobalSettingsBehaviorText()
     }
-    val saveText = remember(isAndroidPlatform) {
-        resolveGlobalSettingsSaveText(isAndroidPlatform)
+    val saveText = remember {
+        resolveGlobalSettingsSaveText()
     }
     val resolvedManualPath = remember(manualSaveDirectory, resolvedManualSaveDirectory) {
         resolvedManualSaveDirectory ?: resolveFallbackManualSavePathValue(manualSaveDirectory)
     }
-    val saveDestinationModeLabel = remember(saveDirectorySelection, isAndroidPlatform) {
-        buildSaveDestinationModeLabelValue(saveDirectorySelection, isAndroidPlatform)
+    val saveDestinationModeLabel = remember(saveDirectorySelection) {
+        buildSaveDestinationModeLabelValue(saveDirectorySelection)
     }
-    val saveDestinationHint = remember(saveDirectorySelection, isAndroidPlatform) {
-        buildSaveDestinationHintValue(saveDirectorySelection, isAndroidPlatform)
+    val saveDestinationHint = remember(saveDirectorySelection) {
+        buildSaveDestinationHintValue(saveDirectorySelection)
     }
     val defaultAndroidSaveWarningText = remember(
         manualSaveDirectory,
         manualSaveLocation,
-        saveDirectorySelection,
-        isAndroidPlatform
+        saveDirectorySelection
     ) {
         resolveDefaultAndroidSaveWarningText(
             manualSaveDirectory = manualSaveDirectory,
             manualSaveLocation = manualSaveLocation,
-            saveDirectorySelection = saveDirectorySelection,
-            isAndroidPlatform = isAndroidPlatform
+            saveDirectorySelection = saveDirectorySelection
         )
     }
     val settingsEntries = remember(hasCookieManager) {
@@ -73,9 +70,8 @@ internal fun rememberGlobalSettingsDerivedState(
     val preferredFileManagerState = remember(preferredFileManagerLabel) {
         resolvePreferredFileManagerSummaryState(preferredFileManagerLabel)
     }
-    val saveDirectoryPickerState = remember(isAndroidPlatform, hasPickerLauncher) {
+    val saveDirectoryPickerState = remember(hasPickerLauncher) {
         resolveSaveDirectoryPickerState(
-            isAndroidPlatform = isAndroidPlatform,
             hasPickerLauncher = hasPickerLauncher
         )
     }

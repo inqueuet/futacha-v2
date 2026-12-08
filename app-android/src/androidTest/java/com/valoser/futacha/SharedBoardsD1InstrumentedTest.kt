@@ -33,19 +33,35 @@ class SharedBoardsD1InstrumentedTest {
      * of としあき(仮), with this store's real cascade. The AppState modes' bridge used to delete it (and, by the foreign
      * keys, its tab, history, board NG rule and new-thread draft) because the AppState list did not have it. A deletion
      * in the mode's own list still takes it from both.
+     *
+     * 12-S6 (docs/v2-phase13-design-12-S6.md §8-10): the same on the one table of an imported device (the AppState list
+     * in compat_board, the passes in the store), with the same expectations.
      */
     @Test
     fun aRestoredBoardAndItsRowsSurviveTheBoardSynchronizationOfEveryMode() = runBlocking {
-        for (usesAppStateData in listOf(true, false)) {
-            for (legacy in listOf(false, true)) checkRestoredBoardSurvives(usesAppStateData, legacy)
+        for (onTable in listOf(false, true)) {
+            for (usesAppStateData in listOf(true, false)) {
+                for (legacy in listOf(false, true)) checkRestoredBoardSurvives(usesAppStateData, legacy, onTable)
+            }
         }
     }
 
-    private suspend fun checkRestoredBoardSurvives(usesAppStateData: Boolean, legacy: Boolean) = coroutineScope {
+    private suspend fun checkRestoredBoardSurvives(usesAppStateData: Boolean, legacy: Boolean, onTable: Boolean) = coroutineScope {
         val name = "compat_d1_${System.nanoTime()}.db"
         val compat = AndroidCompatibilityStore(context, databaseName = name)
-        val state = com.valoser.futacha.shared.state.AppStateStore(com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage())
-        val label = "appState=$usesAppStateData legacy=$legacy"
+        val storage = com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage()
+        val state = if (onTable) {
+            val table = com.valoser.futacha.shared.state.AppStateBoardRoute.Table(
+                com.valoser.futacha.shared.state.room.compat.RoomBoardStore(compat)
+            )
+            com.valoser.futacha.shared.state.AppStateStore(storage, boardStore = object : com.valoser.futacha.shared.state.AppStateBoardStore {
+                override fun start(scope: kotlinx.coroutines.CoroutineScope) = Unit
+                override suspend fun route(): com.valoser.futacha.shared.state.AppStateBoardRoute = table
+            })
+        } else {
+            com.valoser.futacha.shared.state.AppStateStore(storage)
+        }
+        val label = "onTable=$onTable appState=$usesAppStateData legacy=$legacy"
         val may = com.valoser.futacha.shared.model.BoardSummary("b", "may", "", "https://may.2chan.net/b/futaba.php", "")
         val imgUrl = "https://img.2chan.net/b/"
         val imgKey = compatBoardKey(imgUrl)
@@ -68,6 +84,11 @@ class SharedBoardsD1InstrumentedTest {
         }
         try {
             compat.initialize()
+            if (onTable) {
+                compat.takeBoardsAsOnTableForTest()
+                state.startBoardStoreChoice()
+                assertTrue(label, state.boardRoute() is com.valoser.futacha.shared.state.AppStateBoardRoute.Table)
+            }
             state.setBoards(listOf(may))
             compat.upsertBoards(com.valoser.futacha.shared.compat.modernBoardsToCompatibility(listOf(may)))
             synchronizeUntil(timeoutMillis = 500) { false }

@@ -1,10 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.ui.futaber.futaberDefaultBoardName
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,14 +10,14 @@ import kotlin.test.assertNull
 
 /** H10: like the original, a board whose page cannot be read is not added. */
 class FtutterBoardAddFetchTest {
-    private fun clientAnswering(status: HttpStatusCode, body: String = "") =
-        HttpClient(MockEngine { _ -> respond(body, status) })
+    private fun clientAnswering(status: Int, body: String = "") =
+        FakeHttp(HttpStack.OkHttp) { _ -> respond(body, status) }
 
     @Test
     fun aBoardThatAnswers404GivesNoName() = runBlocking {
-        val client = clientAnswering(HttpStatusCode.NotFound, "<html>404</html>")
+        val client = clientAnswering(404, "<html>404</html>")
         try {
-            assertNull(fetchFtutterBoardName(client, "https://may.2chan.net/zz/futaba.php"))
+            assertNull(fetchFtutterBoardName(client.http, "https://may.2chan.net/zz/futaba.php"))
         } finally {
             client.close()
         }
@@ -27,9 +25,9 @@ class FtutterBoardAddFetchTest {
 
     @Test
     fun aFailedConnectionGivesNoName() = runBlocking {
-        val client = HttpClient(MockEngine { _ -> throw IllegalStateException("offline") })
+        val client = FakeHttp(HttpStack.OkHttp) { _ -> throw IllegalStateException("offline") }
         try {
-            assertNull(fetchFtutterBoardName(client, "https://may.2chan.net/27/futaba.php"))
+            assertNull(fetchFtutterBoardName(client.http, "https://may.2chan.net/27/futaba.php"))
         } finally {
             client.close()
         }
@@ -37,9 +35,20 @@ class FtutterBoardAddFetchTest {
 
     @Test
     fun aReadablePageGivesItsTitle() = runBlocking {
-        val client = clientAnswering(HttpStatusCode.OK, """<span id="tit">ねこ＠ふたば</span>""")
+        val client = clientAnswering(200, """<span id="tit">ねこ＠ふたば</span>""")
         try {
-            assertEquals("ねこ", fetchFtutterBoardName(client, "https://may.2chan.net/27/futaba.php"))
+            assertEquals("ねこ", fetchFtutterBoardName(client.http, "https://may.2chan.net/27/futaba.php"))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun anOversizedPageIsRefused() = runBlocking {
+        val big = """<span id="tit">ねこ＠ふたば</span>""" + "x".repeat(3 * 1024 * 1024)
+        val client = clientAnswering(200, big)
+        try {
+            assertNull(fetchFtutterBoardName(client.http, "https://may.2chan.net/27/futaba.php"))
         } finally {
             client.close()
         }

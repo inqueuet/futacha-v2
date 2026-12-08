@@ -57,7 +57,7 @@ private const val FUTABER_AI_HANDLED_COMMAND_ID_MAX_COUNT = 128
 
 /**
  * Where the commands received at the app root go: the mode's screen registers [runner] while it is on screen. Made by
- * [FutaberAiCommandSink] and passed down to [FutaberApp].
+ * [rememberFutaberAiCommandSink] and passed down to [FutaberApp].
  */
 @Stable
 internal class FutaberAiInbox {

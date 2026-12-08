@@ -9,7 +9,7 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 
 internal data class FutachaNavigationRuntimeState(
@@ -27,7 +27,7 @@ internal fun rememberFutachaNavigationRuntimeState(
     screenBindings: FutachaScreenBindingsBundle,
     stateStore: AppStateStore,
     sharedRepository: BoardRepository,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
     cookieRepository: CookieRepository?,
     autoSavedThreadRepository: SavedThreadRepository?,

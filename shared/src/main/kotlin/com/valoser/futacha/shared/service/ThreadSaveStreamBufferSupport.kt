@@ -1,9 +1,6 @@
 package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.util.readResponseBody
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.cancel
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,8 +19,10 @@ internal data class ThreadSaveChannelReadConfig(
     val onBytesRead: (Int) -> Unit = {}
 )
 
+/** The thread-save read over any chunked body (the app's port, 10-7c): [readChunk] returns -1 at the end. */
 internal suspend fun readThreadSaveChannelBytes(
-    channel: ByteReadChannel,
+    readChunk: suspend (ByteArray) -> Int,
+    cancel: () -> Unit,
     config: ThreadSaveChannelReadConfig
 ): ByteArray {
     require(config.maxBytes > 0) { "maxBytes must be positive" }
@@ -39,7 +38,7 @@ internal suspend fun readThreadSaveChannelBytes(
         while (true) {
             coroutineContext.ensureActive()
             val read = withTimeoutOrNull(config.readIdleTimeoutMillis) {
-                readResponseBody { channel.readAvailable(buffer, 0, buffer.size) }
+                readChunk(buffer)
             } ?: throw IllegalStateException(config.stalledMessage)
 
             if (read == -1) break
@@ -82,7 +81,7 @@ internal suspend fun readThreadSaveChannelBytes(
             }
         }
     } finally {
-        runCatching { channel.cancel() }
+        val _ = runCatching { cancel() }
     }
 
     return if (totalBytes == output.size) {

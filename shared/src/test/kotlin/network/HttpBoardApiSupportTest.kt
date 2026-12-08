@@ -1,9 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.http.ContentType
-import io.ktor.http.content.PartData
-import kotlinx.io.readByteArray
+import com.valoser.futacha.shared.network.http.HopTimeoutException
+import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.http.MultipartPart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -350,7 +349,7 @@ class HttpBoardApiSupportTest {
         assertTrue(shouldRetryHttpBoardApiRequest(httpBoardApiResponseReadStalled("body")))
         assertTrue(shouldRetryHttpBoardApiRequest(httpBoardApiResponseReadStalled("head")))
         assertFalse(shouldRetryHttpBoardApiRequest(NetworkException("Response size exceeds maximum allowed")))
-        assertTrue(shouldRetryHttpBoardApiRequest(HttpRequestTimeoutException("timeout", null)))
+        assertTrue(shouldRetryHttpBoardApiRequest(HopTimeoutException("https://may.2chan.net/b/res/1.htm", 1_000)))
         assertFalse(shouldRetryHttpBoardApiRequest(Exception(CancellationException("cancelled"))))
 
         assertEquals(
@@ -409,7 +408,7 @@ class HttpBoardApiSupportTest {
         ) {
             retryAttempts += 1
             if (retryAttempts == 1) {
-                throw HttpRequestTimeoutException("timeout", null)
+                throw HopTimeoutException("https://may.2chan.net/b/res/1.htm", 1_000)
             }
             "ok"
         }
@@ -539,13 +538,13 @@ class HttpBoardApiSupportTest {
         )
 
         val hashPart = formData
-            .filterIsInstance<PartData.FormItem>()
+            .filterIsInstance<MultipartPart.Text>()
             .first { it.name == "hash" }
         val ptuaPart = formData
-            .filterIsInstance<PartData.FormItem>()
+            .filterIsInstance<MultipartPart.Text>()
             .first { it.name == "ptua" }
         val maxFileSizePart = formData
-            .filterIsInstance<PartData.FormItem>()
+            .filterIsInstance<MultipartPart.Text>()
             .first { it.name == "MAX_FILE_SIZE" }
 
         assertEquals("server-hash", hashPart.value)
@@ -577,8 +576,8 @@ class HttpBoardApiSupportTest {
             )
         )
 
-        val fields = formData.filterIsInstance<PartData.FormItem>().associate { it.name to it.value }
-        val chrenc = formData.first { it.name == "chrenc" } as PartData.BinaryItem
+        val fields = formData.filterIsInstance<MultipartPart.Text>().associate { it.name to it.value }
+        val chrenc = formData.first { it.name == "chrenc" } as MultipartPart.Binary
         val upload = formData.first { it.name == "upfile" }
 
         assertEquals("regist", fields["mode"])
@@ -587,12 +586,12 @@ class HttpBoardApiSupportTest {
         assertEquals("3072000", fields["MAX_FILE_SIZE"])
         assertEquals("live-hash", fields["hash"])
         assertEquals("live-ptua", fields["ptua"])
-        assertEquals("UTF-8", chrenc.provider().readByteArray().decodeToString())
+        assertEquals("UTF-8", chrenc.bytes.decodeToString())
         assertFalse("textonly" in fields)
         assertTrue(
-            upload.headers.getAll("Content-Disposition").orEmpty().any { it.contains("filename=\"movie.webm\"") }
+            upload.headerValues("Content-Disposition").any { it.contains("filename=\"movie.webm\"") }
         )
-        assertEquals("video/webm", upload.headers["Content-Type"])
+        assertEquals("video/webm", upload.headerValues("Content-Type").firstOrNull())
     }
 
     @Test
@@ -612,11 +611,11 @@ class HttpBoardApiSupportTest {
                         supportedExtensions = types.keys
                     )
                 )
-                val upload = parts.first { it.name == "upfile" } as PartData.BinaryItem
-                assertEquals(mime, upload.headers["Content-Type"])
-                assertTrue(upload.headers.getAll("Content-Disposition").orEmpty().any { it.contains("camera.$extension") })
-                assertTrue(bytes.contentEquals(upload.provider().readByteArray()))
-                val fields = parts.filterIsInstance<PartData.FormItem>().associate { it.name to it.value }
+                val upload = parts.first { it.name == "upfile" } as MultipartPart.Binary
+                assertEquals(mime, upload.headerValues("Content-Type").firstOrNull())
+                assertTrue(upload.headerValues("Content-Disposition").any { it.contains("camera.$extension") })
+                assertTrue(bytes.contentEquals(upload.bytes))
+                val fields = parts.filterIsInstance<MultipartPart.Text>().associate { it.name to it.value }
                 assertEquals(threadId, fields["resto"])
             }
         }
@@ -645,7 +644,7 @@ class HttpBoardApiSupportTest {
             forceAjaxResponse = true
         )
 
-        val fields = formData.filterIsInstance<PartData.FormItem>().associate { it.name to it.value }
+        val fields = formData.filterIsInstance<MultipartPart.Text>().associate { it.name to it.value }
         val upload = formData.first { it.name == "upfile" }
 
         assertEquals("regist", fields["mode"])
@@ -654,9 +653,9 @@ class HttpBoardApiSupportTest {
         assertEquals("on", fields["textonly"])
         assertEquals("8192000", fields["MAX_FILE_SIZE"])
         assertTrue(
-            upload.headers.getAll("Content-Disposition").orEmpty().any { it.contains("filename=") }
+            upload.headerValues("Content-Disposition").any { it.contains("filename=") }
         )
-        assertEquals("application/octet-stream", upload.headers["Content-Type"])
+        assertEquals("application/octet-stream", upload.headerValues("Content-Type").firstOrNull())
     }
 
     @Test
@@ -746,3 +745,6 @@ class HttpBoardApiSupportTest {
         assertEquals("abc123", parseHttpBoardApiInputValue(html, "hash"))
     }
 }
+
+private fun MultipartPart.headerValues(name: String): List<String> =
+    headers.filter { it.first.equals(name, ignoreCase = true) }.map { it.second }

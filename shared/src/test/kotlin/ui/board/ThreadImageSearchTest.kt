@@ -2,11 +2,11 @@ package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
 import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
@@ -32,21 +32,22 @@ class ThreadImageSearchTest {
 
     @Test fun fileAndAscii2dSearchUseExistingProvidersAndReturnInlineOrRemoteResults() = runBlocking<Unit> {
         val hosts = mutableListOf<String>()
-        val client = HttpClient(MockEngine { request ->
-            hosts += request.url.host
-            when (request.url.host) {
-                "may.2chan.net" -> respond(byteArrayOf(1, 2, 3), headers = headersOf("Content-Type", "image/png"))
+        // The plain OkHttp fake does not follow redirects (the old client's followRedirects = false).
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            hosts += request.host
+            when (request.host) {
+                "may.2chan.net" -> respond(byteArrayOf(1, 2, 3), headers = mapOf("Content-Type" to "image/png"))
                 "iqdb.org" -> respond("<html><body>Image match</body></html>")
-                "ascii2d.net" -> respond("", HttpStatusCode.Found, headersOf("Location", "/search/abc123"))
+                "ascii2d.net" -> respond("", 302, mapOf("Location" to "/search/abc123"))
                 else -> error("Unexpected request")
             }
-        }) { followRedirects = false }
+        }
         try {
             assertIs<CompatImageSearchResult.InlineHtml>(
-                searchThreadImage(client, imageUrl, CompatImageSearchTarget.IQDB_FILE).getOrThrow()
+                searchThreadImage(client.http, imageUrl, CompatImageSearchTarget.IQDB_FILE).getOrThrow()
             )
             assertEquals("https://ascii2d.net/search/abc123", assertIs<CompatImageSearchResult.RemoteUrl>(
-                searchThreadImage(client, imageUrl, CompatImageSearchTarget.ASCII2D_URL).getOrThrow()
+                searchThreadImage(client.http, imageUrl, CompatImageSearchTarget.ASCII2D_URL).getOrThrow()
             ).url)
             assertEquals(listOf("may.2chan.net", "iqdb.org", "ascii2d.net"), hosts)
         } finally { client.close() }
@@ -54,23 +55,35 @@ class ThreadImageSearchTest {
 
     @Test fun failedImageAcquisitionDoesNotUploadAndCancellationPropagates() = runBlocking<Unit> {
         var requests = 0
-        val failed = HttpClient(MockEngine { requests++; respond("missing", HttpStatusCode.NotFound) })
-        val cancelled = HttpClient(MockEngine { throw CancellationException("closed") })
+        val failed = FakeHttp(HttpStack.OkHttp) { requests++; respond("missing", 404) }
+        // A CancellationException thrown on OkHttp's thread does not reach the caller as a cancellation (OkHttp turns
+        // it into an IOException), so the request cancels the calling coroutine instead: the same "closed while
+        // the request was in flight" case.
+        lateinit var caller: Job
+        val cancelled = FakeHttp(HttpStack.OkHttp) { caller.cancel(CancellationException("closed")); respond("closed") }
         try {
-            assertTrue(searchThreadImage(failed, imageUrl, CompatImageSearchTarget.LENS_FILE).isFailure)
+            assertTrue(searchThreadImage(failed.http, imageUrl, CompatImageSearchTarget.LENS_FILE).isFailure)
             assertEquals(1, requests)
             assertFailsWith<CancellationException> {
-                searchThreadImage(cancelled, imageUrl, CompatImageSearchTarget.LENS_FILE)
+                coroutineScope {
+                    caller = coroutineContext.job
+                    searchThreadImage(cancelled.http, imageUrl, CompatImageSearchTarget.LENS_FILE)
+                }
             }
         } finally { failed.close(); cancelled.close() }
     }
 
     @Test fun providerTimeoutReturnsAnErrorInsteadOfLeavingSearchPending() = runBlocking<Unit> {
-        val client = HttpClient(MockEngine { withTimeout(1) { delay(100); error("unreachable") } })
-        try {
-            val error = searchThreadImage(client, imageUrl, CompatImageSearchTarget.LENS_FILE).exceptionOrNull()
-            // The provider now reports its own timeout; either message must surface instead of a pending search.
-            assertTrue(error?.message.orEmpty().contains("タイムアウトしました"), error?.message)
-        } finally { client.close() }
+        // 10-9: the timeout is raised by the transport call itself (as MockEngine's handler raised it in the caller's
+        // coroutine); an OkHttp-thread fake would turn it into an IOException, so the port is a direct stub.
+        val client = object : com.valoser.futacha.shared.network.http.FutachaHttp {
+            override suspend fun <T> execute(
+                request: com.valoser.futacha.shared.network.http.HttpRequestSpec,
+                block: suspend (com.valoser.futacha.shared.network.http.HttpResponseView) -> T,
+            ): T = withTimeout(1) { delay(100); error("unreachable") }
+        }
+        val error = searchThreadImage(client, imageUrl, CompatImageSearchTarget.LENS_FILE).exceptionOrNull()
+        // The provider now reports its own timeout; either message must surface instead of a pending search.
+        assertTrue(error?.message.orEmpty().contains("タイムアウトしました"), error?.message)
     }
 }

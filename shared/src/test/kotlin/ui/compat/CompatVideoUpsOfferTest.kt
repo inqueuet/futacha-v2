@@ -49,11 +49,11 @@ class CompatVideoUpsOfferTest {
     fun theUploadAddsTheNameToTheBody() = runTest {
         var body = "本文"
         val uploaded = mutableListOf<String>()
-        val message = uploadCompatVideoToUps(video(), { uploaded += it.fileName; "fu12345.mp4" }) { body = appendCompatPostText(body, it) }
+        val message = uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { uploaded += it.fileName; "fu12345.mp4" }) { body = appendCompatPostText(body, it) }
         assertEquals(listOf("clip.mp4"), uploaded)
         assertEquals("本文\nfu12345.mp4", body)
         assertTrue("fu12345.mp4" in message)
-        assertTrue("上げられませんでした" in uploadCompatVideoToUps(video(), { error("x") }) { body = "changed" })
+        assertTrue("上げられませんでした" in uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { error("x") }) { body = "changed" })
         assertEquals("本文\nfu12345.mp4", body)
     }
 

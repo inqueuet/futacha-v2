@@ -1,15 +1,12 @@
 package com.valoser.futacha.shared.media.analysis
 
 import com.valoser.futacha.shared.download.*
-import io.ktor.client.HttpClient
-import io.ktor.client.HttpClientConfig
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import okio.BufferedSink
 import okio.Path
 
-internal fun HttpClientConfig<*>.configureModelDownloads() = configureAssetDownloads()
-
-internal class KtorModelDownloader(client: HttpClient = createModelDownloadClient()) : ModelDownloader, AutoCloseable {
-    private val delegate = KtorAssetDownloader(client)
+internal class HttpModelDownloader(http: FutachaHttp = sharedAssetDownloadHttp()) : ModelDownloader, AutoCloseable {
+    private val delegate = HttpAssetDownloader(http)
     override val supportsResume: Boolean get() = delegate.supportsResume
     override suspend fun download(distribution: ModelDistribution, sink: BufferedSink) =
         delegate.download(distribution.asset(), sink)

@@ -78,6 +78,23 @@ class ReadAloudStatusUpdateOrderingTest {
         assertNull(ordering.apply(snapshot(), restarted, now))
     }
 
+    // Audit 05: the old process's "speaking" arriving after the new process's "stopped" was taken as yet another
+    // new session, and the stopped reading showed as playing again.
+    @Test
+    fun aLateUpdateFromAReplacedPhoneProcessIsDropped() {
+        val ordering = ReadAloudStatusUpdateOrdering()
+        val oldSpeaking = WatchReadAloudStatusUpdate(
+            status(WatchReadAloudPlaybackState.Speaking, now - 2_000L), now - 2_000L, sessionId = 7L, sequence = 3L
+        )
+        val newStopped = WatchReadAloudStatusUpdate(status = null, updatedAtMillis = now - 1_000L, sessionId = 8L, sequence = 1L)
+        assertNotNull(ordering.apply(snapshot(), WatchReadAloudStatusUpdate(null, now - 3_000L, sessionId = 7L, sequence = 2L), now))
+        val stoppedSnapshot = ordering.apply(snapshot(), newStopped, now)
+        assertNotNull(stoppedSnapshot)
+        assertNull(ordering.apply(stoppedSnapshot!!, oldSpeaking, now))
+        // The current session goes on.
+        assertNotNull(ordering.apply(stoppedSnapshot, WatchReadAloudStatusUpdate(null, now, sessionId = 8L, sequence = 2L), now))
+    }
+
     @Test
     fun legacyUpdatesWithoutSequenceKeepTheTimestampOrdering() {
         val ordering = ReadAloudStatusUpdateOrdering()

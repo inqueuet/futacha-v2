@@ -1,20 +1,15 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockEngineConfig
-import io.ktor.client.engine.mock.MockRequestHandleScope
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.plugins.HttpRequestRetry
-import io.ktor.client.request.HttpRequestData
-import io.ktor.client.request.HttpResponseData
-import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpStatusCode
-import kotlinx.coroutines.CancellationException
+import com.valoser.futacha.shared.network.http.FutabaHopInterceptor
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.FakeResponse
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.io.IOException
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,38 +20,22 @@ import kotlin.test.assertTrue
 class HttpBoardApiAutomaticRetryTest {
     private var attempts = 0
 
-    private fun retryingClient(handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) =
-        HttpClient(MockEngine(MockEngineConfig().apply { addHandler(handler) })) {
-            install(HttpRequestRetry) {
-                maxRetries = 2
-                delayMillis { 1L }
-                retryIf(maxRetries) { request, response ->
-                    shouldUseClientAutomaticRetry(
-                        method = request.method,
-                        higherLayerRetryManaged = request.attributes.getOrNull(HigherLayerRetryManaged) == true
-                    ) && response.status.value in 500..599
-                }
-                retryOnExceptionIf { request, cause ->
-                    shouldUseClientAutomaticRetry(
-                        method = request.method,
-                        higherLayerRetryManaged = request.attributes.getOrNull(HigherLayerRetryManaged) == true
-                    ) && cause !is CancellationException
-                }
-            }
-        }
+    /** The Futaba client's own retry on OkHttp: the hop interceptor (reads retried twice on 5xx and failures). */
+    private fun retryingClient(handler: suspend FakeHttpScope.(FakeRequest) -> FakeResponse) =
+        FakeHttp(HttpStack.OkHttp, okHttp = { addInterceptor(FutabaHopInterceptor(null, retryDelayMillis = { 1L })) }, handler = handler)
 
     @Test
     fun saidaneVoteIsSentOnceEvenWhenTheResponseIsAServerError() = runBlocking {
         val client = retryingClient {
             attempts += 1
-            respond("error", HttpStatusCode.InternalServerError)
+            respond("error", status = 500)
         }
         // Control: an ordinary GET is retried by this client.
-        assertEquals("error", client.get("https://may.2chan.net/b/futaba.htm").bodyAsText())
+        assertEquals("error", client.http.get("https://may.2chan.net/b/futaba.htm") { it.body.readUtf8() })
         assertEquals(3, attempts)
 
         attempts = 0
-        val api = HttpBoardApi(client)
+        val api = HttpBoardApi(client.http)
         try {
             assertFailsWith<NetworkException> {
                 api.voteSaidane("https://may.2chan.net/b/futaba.php", "123", "456")
@@ -64,22 +43,23 @@ class HttpBoardApiAutomaticRetryTest {
             assertEquals(1, attempts)
         } finally {
             api.close()
+            client.close()
         }
     }
 
     @Test
     fun goneProbeIsNotRetriedByTheClient() = runBlocking {
-        val api = HttpBoardApi(
-            retryingClient {
-                attempts += 1
-                throw IOException("connection reset")
-            }
-        )
+        val client = retryingClient {
+            attempts += 1
+            throw IOException("connection reset")
+        }
+        val api = HttpBoardApi(client.http)
         try {
             assertFalse(api.probeThreadGone("https://may.2chan.net/b/res/123.htm"))
             assertEquals(1, attempts)
         } finally {
             api.close()
+            client.close()
         }
     }
 
@@ -93,7 +73,7 @@ class HttpBoardApiAutomaticRetryTest {
         try {
             val error = assertFailsWith<NetworkException> {
                 fetchHttpBoardApiPostingConfig(
-                    client = client,
+                    client = client.http,
                     board = "https://may.2chan.net/b/futaba.php",
                     threadId = "123",
                     userAgent = "test",
@@ -103,7 +83,7 @@ class HttpBoardApiAutomaticRetryTest {
                     logTag = "HttpBoardApiAutomaticRetryTest",
                     fallbackChrencValue = "文字",
                     readSmallResponseSummary = { null },
-                    readResponseBodyAsString = { it.bodyAsText() },
+                    readResponseBodyAsString = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.body.readUtf8() } },
                     timeoutMillis = 50L
                 )
             }

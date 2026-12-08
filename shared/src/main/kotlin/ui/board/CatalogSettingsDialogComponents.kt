@@ -23,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
@@ -36,11 +35,10 @@ internal fun CatalogSettingsSheet(
     onDismiss: () -> Unit,
     onAction: (CatalogSettingsMenuItem) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
 
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("catalog_settings", "カタログ設定メニューを閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -76,7 +74,6 @@ internal fun CatalogSettingsSheet(
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.small)
                         .clickable {
-                            AnalyticsTracker.uiControl("catalog_settings", "カタログ設定: ${menuItem.label}")
                             onAction(menuItem)
                         }
                 )
@@ -105,18 +102,16 @@ internal fun WatchWordsSheet(
     onClearBoardOverride: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var globalInput by remember { mutableStateOf("") }
     var boardInput by remember { mutableStateOf("") }
     val globalInputState = rememberStableTextInputState(
         text = globalInput,
-        onTextChange = { globalInput = it },
-        analyticsFieldLabel = "共通監視ワード"
+        onTextChange = { globalInput = it }
     )
     val boardInputState = rememberStableTextInputState(
         text = boardInput,
-        onTextChange = { boardInput = it },
-        analyticsFieldLabel = "板別監視ワード"
+        onTextChange = { boardInput = it }
     )
     val features = LocalFutachaSharedFeatures.current
     var diagnosticsOpen by remember { mutableStateOf(false) }
@@ -128,7 +123,6 @@ internal fun WatchWordsSheet(
 
     FutachaAppLockAwareWindow { ModalBottomSheet(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("watch_words", "監視ワード設定を閉じる")
             onDismiss()
         },
         sheetState = sheetState
@@ -156,7 +150,6 @@ internal fun WatchWordsSheet(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 IconButton(onClick = {
-                    AnalyticsTracker.uiControl("watch_words", "監視ワード設定を閉じる")
                     onDismiss()
                 }) {
                     Icon(Icons.Rounded.Close, contentDescription = "閉じる")
@@ -205,7 +198,6 @@ internal fun WatchWordsSheet(
                 if (isBoardOverridden) {
                     TextButton(
                         onClick = {
-                            AnalyticsTracker.uiControl("watch_words", "板別監視ワードを共通設定に戻す")
                             onClearBoardOverride()
                         },
                         enabled = isLoaded
@@ -275,15 +267,6 @@ private fun WatchWordsSection(
         OutlinedTextField(
             value = input,
             onValueChange = { nextValue ->
-                val wasFilled = input.text.isNotBlank()
-                val isFilled = nextValue.text.isNotBlank()
-                if (wasFilled != isFilled) {
-                    AnalyticsTracker.uiControl(
-                        "watch_word_field_state",
-                        if (isFilled) "$title の監視ワード入力を開始" else "$title の監視ワードを消去",
-                        mapOf("input_state" to if (isFilled) "入力あり" else "空")
-                    )
-                }
                 onInputChange(nextValue)
             },
             label = { Text("追加するワード") },
@@ -294,7 +277,6 @@ private fun WatchWordsSection(
                 IconButton(
                     onClick = {
                         if (input.text.isNotBlank()) {
-                            AnalyticsTracker.uiControl("watch_words", "$title の監視ワードを追加")
                             onAddWord()
                         }
                     },
@@ -329,7 +311,6 @@ private fun WatchWordsSection(
                         trailingContent = {
                             IconButton(
                                 onClick = {
-                                    AnalyticsTracker.uiControl("watch_words", "$title の監視ワードを削除")
                                     onRemoveWord(entry)
                                 },
                                 enabled = enabled
@@ -355,7 +336,6 @@ internal fun DisplayStyleDialog(
 ) {
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
-            AnalyticsTracker.uiControl("catalog_display_style", "カタログ表示方法を閉じる")
             onDismiss()
         },
         title = { Text("表示スタイル") },
@@ -366,7 +346,6 @@ internal fun DisplayStyleDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                AnalyticsTracker.uiControl("catalog_display_style", "カタログ表示方法: ${style.label}")
                                 onStyleSelected(style)
                             }
                             .padding(vertical = 12.dp, horizontal = 16.dp),
@@ -375,7 +354,6 @@ internal fun DisplayStyleDialog(
                         RadioButton(
                             selected = style == currentStyle,
                             onClick = {
-                                AnalyticsTracker.uiControl("catalog_display_style", "カタログ表示方法: ${style.label}")
                                 onStyleSelected(style)
                             }
                         )
@@ -407,7 +385,6 @@ internal fun DisplayStyleDialog(
                             FilterChip(
                                 selected = columns == currentGridColumns,
                                 onClick = {
-                                    AnalyticsTracker.uiControl("catalog_display_style", "カタログの列数を${columns}列に変更")
                                     onGridColumnsSelected(columns)
                                 },
                                 label = { Text("${columns}列") }
@@ -420,7 +397,6 @@ internal fun DisplayStyleDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                AnalyticsTracker.uiControl("catalog_display_style", "カタログ表示方法を閉じる")
                 onDismiss()
             }) {
                 Text("閉じる")

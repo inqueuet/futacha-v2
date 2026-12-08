@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.network
 
-import io.ktor.http.HttpMethod
+import com.valoser.futacha.shared.network.web.HttpMethod
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue

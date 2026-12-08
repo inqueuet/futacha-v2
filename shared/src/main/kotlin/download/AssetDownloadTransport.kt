@@ -1,30 +1,20 @@
 package com.valoser.futacha.shared.download
 
-import com.valoser.futacha.shared.util.readResponseBody
-import io.ktor.client.*
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsChannel
-import io.ktor.http.*
-import io.ktor.utils.io.readAvailable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.ResponseTooLargeException
+import com.valoser.futacha.shared.network.http.copyToCapped
+import com.valoser.futacha.shared.network.web.*
 import okio.BufferedSink
 import okio.IOException
 import okio.Path
 
-internal fun HttpClientConfig<*>.configureAssetDownloads() {
-    followRedirects = false // Validate every redirect before following it; never allow HTTP downgrade.
-    expectSuccess = false
-    install(HttpTimeout) {
-        connectTimeoutMillis = 30_000
-        socketTimeoutMillis = 30_000
-        requestTimeoutMillis = io.ktor.client.plugins.HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-    }
-}
-
-/** Owns a fresh cookie-free client, never a clone of the board or media client. */
-internal class KtorAssetDownloader(private val client: HttpClient = createAssetDownloadClient()) : AssetDownloader, AutoCloseable {
+/**
+ * Downloads over the asset use of the app's port (cookie-free, never the board or media client). Each redirect hop is
+ * checked here before it is followed. Closing it closes nothing: the port is shared and lives with the process.
+ */
+internal class HttpAssetDownloader(private val http: FutachaHttp = sharedAssetDownloadHttp()) : AssetDownloader, AutoCloseable {
     override val supportsResume: Boolean get() = true
     override suspend fun download(distribution: AssetDistribution, sink: BufferedSink) = resumeDownload(distribution, sink, 0L)
     override suspend fun resumeDownload(distribution: AssetDistribution, sink: BufferedSink, offset: Long) {
@@ -34,11 +24,12 @@ internal class KtorAssetDownloader(private val client: HttpClient = createAssetD
             require(next.protocol == URLProtocol.HTTPS && next.user == null && next.password == null) { "モデル配布URLが不正です" }
             var location: String? = null
             var complete = false
-            client.prepareGet(next) {
-                headers.append(HttpHeaders.AcceptEncoding, "identity")
-                if (offset > 0L) headers.append(HttpHeaders.Range, "bytes=$offset-")
-            }.execute { response ->
-                if (response.status.value in setOf(301, 302, 303, 307, 308)) {
+            val headers = buildList {
+                add(HttpHeaders.AcceptEncoding to "identity")
+                if (offset > 0L) add(HttpHeaders.Range to "bytes=$offset-")
+            }
+            http.execute(HttpRequestSpec(HttpMethodName.GET, next.toString(), headers)) { response ->
+                if (response.status in setOf(301, 302, 303, 307, 308)) {
                     location = response.headers[HttpHeaders.Location] ?: throw IOException("モデル配布先を確認できません")
                 } else {
                     // A resumed response that cannot continue the persisted bytes makes the partial useless:
@@ -46,8 +37,8 @@ internal class KtorAssetDownloader(private val client: HttpClient = createAssetD
                     // instead of keeping it and repeating the same rejection on every attempt.
                     fun invalid(message: String): Nothing =
                         throw if (offset > 0L) AssetResumeUnavailableException(message) else IOException(message)
-                    if (offset > 0L && response.status.value in setOf(200, 416)) throw AssetResumeUnavailableException()
-                    if (response.status.value != if (offset == 0L) 200 else 206) throw AssetHttpStatusException(response.status.value)
+                    if (offset > 0L && response.status in setOf(200, 416)) throw AssetResumeUnavailableException()
+                    if (response.status != if (offset == 0L) 200 else 206) throw AssetHttpStatusException(response.status)
                     if (offset > 0L) {
                         val expectedRange = "bytes $offset-${distribution.bytes - 1}/${distribution.bytes}"
                         if (response.headers[HttpHeaders.ContentRange] != expectedRange) invalid("モデルの再開位置が一致しません")
@@ -56,17 +47,11 @@ internal class KtorAssetDownloader(private val client: HttpClient = createAssetD
                     if (encoding != null && !encoding.equals("identity", ignoreCase = true)) invalid("モデルの転送形式が不正です")
                     val length = response.headers[HttpHeaders.ContentLength]
                     if (length != null && length.toLongOrNull() != distribution.bytes - offset) invalid("モデルのサイズが一致しません")
-                    val channel = response.bodyAsChannel()
-                    val buffer = ByteArray(64 * 1024)
-                    var count = offset
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n = readResponseBody { channel.readAvailable(buffer) }
-                        if (n < 0) break
-                        if (n == 0) continue
-                        if (n > distribution.bytes - count) throw IOException("モデルのサイズが一致しません")
-                        sink.write(buffer, 0, n); sink.emit()
-                        count += n
+                    // Past the remaining bytes is a size mismatch, stopped while reading (not after buffering it).
+                    val count = try {
+                        offset + response.copyToCapped(sink, distribution.bytes - offset)
+                    } catch (e: ResponseTooLargeException) {
+                        throw IOException("モデルのサイズが一致しません", e)
                     }
                     if (count != distribution.bytes) throw IOException("モデルの取得が完了しませんでした")
                     complete = true
@@ -77,7 +62,7 @@ internal class KtorAssetDownloader(private val client: HttpClient = createAssetD
             next = URLBuilder(next).takeFrom(requireNotNull(location)).build()
         }
     }
-    override fun close() = client.close()
+    override fun close() = Unit
 }
 
 /** An unexpected HTTP status. The text is the image models' own; other assets word it for their screen (L7). */

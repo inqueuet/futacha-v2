@@ -1,15 +1,12 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.network.readBoundedHttpResponseText
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.client.request.parameter
-import io.ktor.client.request.forms.prepareForm
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Parameters
-import io.ktor.http.encodeURLParameter
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.web.encodeURLParameter
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -48,7 +45,7 @@ internal fun buildCompatFutapoUrl(threadUrl: String): String? {
 
 /** Registers a thread in つまんね。 and returns its board landing page. */
 internal suspend fun registerCompatTsumanne(
-    client: HttpClient,
+    client: FutachaHttp,
     threadUrl: String,
     title: String
 ): Result<String> = runSuspendCatchingPreservingCancellation {
@@ -63,19 +60,17 @@ internal suspend fun registerCompatTsumanne(
     // The reference app first checks the JSON index. A direct registration
     // POST is not idempotent on tsumanne.net and can create duplicates.
     // Streamed so the bounded reader applies before the body is buffered.
-    val lookupBody = client.prepareGet("${baseUrl}indexes.php") {
+    val lookupBody = client.get(
         // D.Server.Cache.Json.Display in reference app resolves to "w".
-        parameter("w", threadUrl)
-        parameter("sbmt", "URL")
-        parameter("format", "json")
-        headers[HttpHeaders.Referrer] = baseUrl
-    }.execute { lookupResponse ->
+        urlWithQuery("${baseUrl}indexes.php", "w" to threadUrl, "sbmt" to "URL", "format" to "json"),
+        listOf(HttpHeaders.Referrer to baseUrl),
+    ) { lookupResponse ->
         val text = readBoundedHttpResponseText(
             lookupResponse,
             COMPAT_EXTERNAL_ARCHIVE_RESPONSE_MAX_BYTES
         )
-        check(lookupResponse.status.isSuccess()) {
-            "つまんね。の登録確認に失敗しました（HTTP ${lookupResponse.status.value}）"
+        check(lookupResponse.isSuccess) {
+            "つまんね。の登録確認に失敗しました（HTTP ${lookupResponse.status}）"
         }
         text
     }
@@ -100,17 +95,17 @@ internal suspend fun registerCompatTsumanne(
         null -> error("つまんね。の応答を解釈できませんでした")
     }
 
-    val responseBody = client.prepareForm(
-        url = "${baseUrl}input.php",
-        formParameters = Parameters.build {
-            append("url", threadUrl)
-            append("category", title.lineSequence().firstOrNull()?.trim().orEmpty().take(50))
-            append("sbmt", "追加")
-        }
-    ) {
-        headers[HttpHeaders.Referrer] = baseUrl
-    }.execute { response ->
-        check(response.status.isSuccess()) { "スレ登録失敗（HTTP ${response.status.value}）" }
+    val responseBody = client.execute(HttpRequestSpec(
+        HttpMethodName.POST,
+        "${baseUrl}input.php",
+        headers = listOf(HttpHeaders.Referrer to baseUrl),
+        body = HttpBodySpec.Form(listOf(
+            "url" to threadUrl,
+            "category" to title.lineSequence().firstOrNull()?.trim().orEmpty().take(50),
+            "sbmt" to "追加",
+        )),
+    )) { response ->
+        check(response.isSuccess) { "スレ登録失敗（HTTP ${response.status}）" }
         readBoundedHttpResponseText(
             response,
             COMPAT_EXTERNAL_ARCHIVE_RESPONSE_MAX_BYTES

@@ -1,19 +1,16 @@
 package com.valoser.futacha.shared.util
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.HttpStatusCode
-import io.ktor.utils.io.ByteChannel
+import com.valoser.futacha.shared.network.http.HttpMethodName
+import com.valoser.futacha.shared.network.http.HttpRequestSpec
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
-import kotlinx.io.IOException
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
@@ -52,8 +49,8 @@ class ResponseBodyReadSupportTest {
     }
 
     @Test fun aTimeoutBehindTheCancellationKeepsItsKind(): Unit = runBlocking {
-        val timeout = io.ktor.client.network.sockets.SocketTimeoutException("read timed out")
-        val error = assertFailsWith<io.ktor.client.network.sockets.SocketTimeoutException> {
+        val timeout = java.net.SocketTimeoutException("read timed out")
+        val error = assertFailsWith<java.net.SocketTimeoutException> {
             readResponseBody<Unit> { throw CancellationException("Receive failed", timeout) }
         }
         assertSame(timeout, error)
@@ -67,13 +64,18 @@ class ResponseBodyReadSupportTest {
         kotlin.test.assertNull(transportCauseOf(deep))
     }
 
-    @Test fun aCutBodyReadThroughKtorFailsAsAnIoException(): Unit = runBlocking {
-        val client = HttpClient(MockEngine {
-            respond(ByteChannel().apply { cancel(IOException("response connection lost")) }, HttpStatusCode.OK)
-        })
+    @Test fun aCutBodyReadThroughThePortFailsAsAnIoException(): Unit = runBlocking {
+        val cut = object : okio.Source {
+            override fun read(sink: okio.Buffer, byteCount: Long): Long = throw IOException("response connection lost")
+            override fun timeout() = okio.Timeout.NONE
+            override fun close() {}
+        }
+        val client = FakeHttp(HttpStack.OkHttp) { respondStream(cut, 200) }
         try {
             assertFailsWith<IOException> {
-                client.prepareGet("https://example.com/").execute { response -> readResponseBody { response.bodyAsText() } }
+                client.http.execute(HttpRequestSpec(HttpMethodName.GET, "https://example.com/")) { response ->
+                    readResponseBody { response.body.readUtf8() }
+                }
             }
         } finally { client.close() }
     }

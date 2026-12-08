@@ -10,7 +10,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 
 internal data class FutachaCoreRuntimeState(
     val repositoryHolder: RepositoryHolder,
@@ -21,7 +21,7 @@ internal data class FutachaCoreRuntimeState(
 @Composable
 internal fun rememberFutachaCoreRuntimeState(
     stateStore: AppStateStore,
-    httpClient: HttpClient?,
+    httpClient: FutachaHttp?,
     sharedRepository: BoardRepository?,
     sharedHistoryRefresher: HistoryRefresher?,
     fileSystem: FileSystem?,
@@ -43,7 +43,7 @@ internal fun rememberFutachaCoreRuntimeState(
                 catalogFetchSettingsProvider = catalogFetchSettingsProvider,
                 // The Android host may render the first screen while its Ktor
                 // graph is still being created on Dispatchers.IO.  Do not let
-                // the null-client branch construct a second HttpClient from
+                // the null-client branch construct a second FutachaHttp from
                 // Compose/Main; the holder will be rebuilt when the shared
                 // client becomes available.  A failing fake also makes an
                 // accidental network action during this short window visible

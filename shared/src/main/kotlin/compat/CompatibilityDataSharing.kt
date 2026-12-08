@@ -366,7 +366,7 @@ private fun historyIdentity(entry: ThreadHistoryEntry): String {
     }
 }
 
-private fun boardIdentity(url: String): String =
+internal fun boardIdentity(url: String): String =
     com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(url)
         ?: if (isBundledTutorialBoardUrl(url)) BUNDLED_TUTORIAL_IDENTITY else url.trim().trimEnd('/').lowercase()
 

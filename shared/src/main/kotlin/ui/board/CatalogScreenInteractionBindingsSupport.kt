@@ -14,7 +14,7 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.ImageData
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
@@ -90,11 +90,13 @@ internal data class CatalogScreenRuntimeInputs(
     val loadCatalogItems: CatalogLoadItems,
     val activeRepository: BoardRepository,
     val currentCreateThreadDraft: () -> CreateThreadDraft,
-    val currentCreateThreadImage: () -> ImageData?,
+    val currentCreateThreadImage: () -> com.valoser.futacha.shared.util.SanitizedAttachment?,
+    val currentCreateThreadPendingImage: () -> ImageData?,
     val currentIsCreateThreadSubmitting: () -> Boolean,
     val setIsCreateThreadSubmitting: (Boolean) -> Unit,
     val setCreateThreadDraft: (CreateThreadDraft) -> Unit,
-    val setCreateThreadImage: (ImageData?) -> Unit,
+    val setCreateThreadImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
+    val setCreateThreadPendingImage: (ImageData?) -> Unit,
     val setShowCreateThreadDialog: (Boolean) -> Unit,
     val updateLastUsedDeleteKey: (String) -> Unit,
     val snackbarHostState: SnackbarHostState,
@@ -111,7 +113,7 @@ internal data class CatalogScreenRuntimeInputs(
     val onHistoryImportSelected: suspend (Set<String>) -> String = { "" },
     val currentPastSearchRuntimeState: () -> CatalogPastSearchRuntimeState,
     val setPastSearchRuntimeState: (CatalogPastSearchRuntimeState) -> Unit,
-    val httpClient: HttpClient?,
+    val httpClient: FutachaHttp?,
     val archiveSearchJson: Json,
     val onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit,
     val onBack: () -> Unit,
@@ -205,10 +207,12 @@ internal fun buildCatalogScreenInteractionBindingsBundle(
         activeRepository = runtimeInputs.activeRepository,
         currentCreateThreadDraft = runtimeInputs.currentCreateThreadDraft,
         currentCreateThreadImage = runtimeInputs.currentCreateThreadImage,
+        currentCreateThreadPendingImage = runtimeInputs.currentCreateThreadPendingImage,
         currentIsCreateThreadSubmitting = runtimeInputs.currentIsCreateThreadSubmitting,
         setIsCreateThreadSubmitting = runtimeInputs.setIsCreateThreadSubmitting,
         setCreateThreadDraft = runtimeInputs.setCreateThreadDraft,
         setCreateThreadImage = runtimeInputs.setCreateThreadImage,
+        setCreateThreadPendingImage = runtimeInputs.setCreateThreadPendingImage,
         setShowCreateThreadDialog = runtimeInputs.setShowCreateThreadDialog,
         updateLastUsedDeleteKey = runtimeInputs.updateLastUsedDeleteKey,
         snackbarHostState = runtimeInputs.snackbarHostState,

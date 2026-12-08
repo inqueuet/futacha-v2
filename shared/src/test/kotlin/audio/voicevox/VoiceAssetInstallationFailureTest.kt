@@ -62,6 +62,27 @@ class VoiceAssetInstallationFailureTest {
         finally { f.close() }
     }
 
+    /** Audit 35: once the new pack is published, failing to delete the former one must not fail the install. */
+    @Test fun aCleanupFailureAfterPublicationKeepsTheInstall() = runBlocking<Unit> {
+        val f = Fixture()
+        try {
+            val failing = object : ForwardingFileSystem(f.fs) {
+                override fun delete(path: Path, mustExist: Boolean) {
+                    if (".previous" in path.toString() && FileSystem.SYSTEM.exists(f.current.resolve("0.vvm"))) {
+                        throw IOException("injected cleanup failure")
+                    }
+                    super.delete(path, mustExist)
+                }
+            }
+            promoteVerifiedVoicePack(failing, f.model, f.staging, f.current)
+            assertEquals(f.modelBytes, FileSystem.SYSTEM.read(f.current.resolve("0.vvm")) { readUtf8() })
+            // The leftover former pack is removed by the next recovery, not restored over the new one.
+            recoverInterruptedVoicePack(f.fs, f.model, f.staging, f.current)
+            f.assertInstalled()
+            assertFalse(FileSystem.SYSTEM.exists(f.root.resolve("pack.previous")))
+        } finally { f.close() }
+    }
+
     private class Fixture {
         val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("voice-promotion-${Random.nextLong()}")
         val model = root.resolve("verified-model.vvm")

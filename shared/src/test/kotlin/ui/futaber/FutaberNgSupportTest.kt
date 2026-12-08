@@ -37,6 +37,38 @@ class FutaberNgSupportTest {
         assertEquals(setOf("1"), futaberNgResolve(null, posts, prepared))
     }
 
+    /** Audit PST-02: a regular expression among the thread rules is matched off the main thread; what is hidden stays. */
+    @Test
+    fun aRegexThreadRuleIsNeverMatchedOnTheMainThreadAndHidesTheSame() {
+        val plain = rule(CompatNgKind.THREAD_POST_NO, "103", scope = "tab")
+        val regex = CompatNgRule("r-regex", CompatNgKind.THREAD_WORD, "*", "禁止.+ある", 0L, isRegex = true)
+        val prepared = futaberNgPrepare(emptyList(), emptyList(), listOf(plain, regex), "tab", "board")
+        val quick = futaberNgQuick(null, posts, prepared)
+        kotlin.test.assertFalse(quick.complete, "a four-post thread still goes to the worker")
+        assertTrue(quick.hold)
+        assertEquals(setOf("101", "103"), futaberNgResolve(null, posts, prepared))
+        assertEquals(setOf("101", "103"), futaberNgHiddenIds(posts, emptyList(), emptyList(), listOf(plain, regex), "tab", "board"))
+        // Appended posts with a regex rule wait for the worker too, and plain rules alone stay on the main thread.
+        val earlier = FutaberNgSnapshot(posts.take(2), prepared, futaberNgResolve(null, posts.take(2), prepared))
+        kotlin.test.assertFalse(futaberNgQuick(earlier, posts, prepared).complete)
+        val plainOnly = futaberNgPrepare(emptyList(), emptyList(), listOf(plain), "tab", "board")
+        assertTrue(futaberNgQuick(null, posts, plainOnly).complete)
+    }
+
+    /** Owner decision 2026-12-06 (audit PST-02): regex thread rules apply also when they are the only rules. */
+    @Test
+    fun regexThreadRulesAloneHideTheirPostsOffTheMainThread() {
+        val regex = CompatNgRule("r-regex", CompatNgKind.THREAD_WORD, "*", "禁止.+ある", 0L, isRegex = true)
+        val prepared = futaberNgPrepare(emptyList(), emptyList(), listOf(regex), "tab", "board")
+        kotlin.test.assertFalse(prepared.isEmpty)
+        kotlin.test.assertFalse(futaberNgQuick(null, posts, prepared).complete, "matched by the worker")
+        assertEquals(setOf("101"), futaberNgResolve(null, posts, prepared))
+        assertEquals(setOf("101"), futaberNgHiddenIds(posts, emptyList(), emptyList(), listOf(regex), "tab", "board"))
+        // A regex rule of another thread still hides nothing here.
+        val elsewhere = CompatNgRule("r-regex-b", CompatNgKind.THREAD_WORD, "tab-B", "禁止.+ある", 0L, isRegex = true)
+        assertTrue(futaberNgHiddenIds(posts, emptyList(), emptyList(), listOf(elsewhere), "tab", "board").isEmpty())
+    }
+
     @Test
     fun nothingIsHiddenWithoutRules() {
         assertTrue(futaberNgHiddenIds(posts, emptyList(), emptyList(), emptyList(), "tab", "board").isEmpty())

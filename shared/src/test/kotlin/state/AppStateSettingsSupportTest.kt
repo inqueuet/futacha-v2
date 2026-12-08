@@ -33,7 +33,9 @@ class AppStateSettingsSupportTest {
         val storage = FakePlatformStateStorage().apply { updateSelfPostIdentifiersJson("{broken") }
         val store = AppStateStore(storage)
         try {
-            kotlin.test.assertFailsWith<UnreadableStoredListException> { store.addSelfPostIdentifier("1", "100", "b") }
+            // Told through lastStorageError, not thrown (audit 2026-12-08 S03-01); the damaged value stays.
+            store.addSelfPostIdentifier("1", "100", "b")
+            assertEquals("addSelfPostIdentifier", store.lastStorageError.value?.operation)
             assertEquals("{broken", storage.selfPostIdentifiersJson.first())
             store.clearSelfPostIdentifiers()
             assertEquals("{}", storage.selfPostIdentifiersJson.first())

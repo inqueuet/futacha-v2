@@ -41,8 +41,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
 
     private val repo = object : BoardRepository by FakeBoardRepository() {
         override suspend fun replyToThread(board: String, threadId: String, name: String, email: String, subject: String,
-            comment: String, password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean,
-            handwriting: Boolean): String? {
+            comment: String, password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
             started.complete(Unit); release.await(); sent.incrementAndGet(); return "8471"
         }
     }
@@ -62,6 +61,19 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         rule.activity.deleteDatabase(db)
     }
 
+    /** 12-4: tap only once the button has stopped moving (the keyboard opening moved it from under the tap on x86_64). */
+    private fun tapSendOnceStill() {
+        var lastBounds: androidx.compose.ui.geometry.Rect? = null
+        rule.waitUntil(10_000) {
+            val bounds = rule.onNodeWithContentDescription("送信する").fetchSemanticsNode().boundsInRoot
+            val still = bounds == lastBounds
+            lastBounds = bounds
+            if (!still) Thread.sleep(200)
+            still
+        }
+        rule.onNodeWithContentDescription("送信する").performClick()
+    }
+
     @Test fun aReplyBeingSentWhenItsScreenGoesIsSentAndItsDraftCleared() {
         val shown = mutableStateOf(true)
         val backs = AtomicInteger(0)
@@ -76,7 +88,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("L47 body").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithContentDescription("送信する").performClick()
+        tapSendOnceStill()
         rule.waitUntil(10_000) { started.isCompleted }
 
         // Taken away from outside (not by its own back) while the reply is being sent.
@@ -112,7 +124,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("L47 body").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithContentDescription("送信する").performClick()
+        tapSendOnceStill()
         rule.waitUntil(10_000) { started.isCompleted }
 
         rule.runOnUiThread { shown.value = false }
@@ -139,8 +151,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
     @Test fun aSendFailingAfterItsScreenWentIsToldThroughTheApp() {
         val failing = object : BoardRepository by repo {
             override suspend fun replyToThread(board: String, threadId: String, name: String, email: String, subject: String,
-                comment: String, password: String, imageFile: ByteArray?, imageFileName: String?, textOnly: Boolean,
-                handwriting: Boolean): String? {
+                comment: String, password: String, attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean): String? {
                 started.complete(Unit); release.await(); throw java.io.IOException("L157 test: server error")
             }
         }
@@ -155,7 +166,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("L47 body").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithContentDescription("送信する").performClick()
+        tapSendOnceStill()
         rule.waitUntil(10_000) { started.isCompleted }
         rule.runOnUiThread { shown.value = false }
         rule.waitForIdle()

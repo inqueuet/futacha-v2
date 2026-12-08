@@ -83,23 +83,19 @@ class SavePathDisplaySupportTest {
     fun saveDestinationLabels_andHints_reflectSelectionAndPlatform() {
         assertEquals(
             "手入力の保存先",
-            buildSaveDestinationModeLabelValue(SaveDirectorySelection.MANUAL_INPUT, isAndroidPlatform = true)
+            buildSaveDestinationModeLabelValue(SaveDirectorySelection.MANUAL_INPUT)
         )
         assertEquals(
             "選択フォルダへの保存先",
-            buildSaveDestinationModeLabelValue(SaveDirectorySelection.PICKER, isAndroidPlatform = true)
-        )
-        assertEquals(
-            "選択フォルダの保存先",
-            buildSaveDestinationModeLabelValue(SaveDirectorySelection.PICKER, isAndroidPlatform = false)
+            buildSaveDestinationModeLabelValue(SaveDirectorySelection.PICKER)
         )
         assertEquals(
             "この場所にスレ保存と画像・動画の単体保存をまとめて保存します。",
-            buildSaveDestinationHintValue(SaveDirectorySelection.MANUAL_INPUT, isAndroidPlatform = true)
+            buildSaveDestinationHintValue(SaveDirectorySelection.MANUAL_INPUT)
         )
         assertEquals(
             "SAF で選んだフォルダ配下に保存します。画像・動画の単体保存も同じフォルダ系統です。",
-            buildSaveDestinationHintValue(SaveDirectorySelection.PICKER, isAndroidPlatform = true)
+            buildSaveDestinationHintValue(SaveDirectorySelection.PICKER)
         )
     }
 

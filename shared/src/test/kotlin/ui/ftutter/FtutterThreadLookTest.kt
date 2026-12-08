@@ -24,16 +24,12 @@ class FtutterThreadLookTest {
         assertEquals("ねこ (0)", ftutterThreadSubtitle("ねこ", 0))
     }
 
-    @Test fun theLegacyLookIsOffUntilChosen() {
-        assertFalse(ftutterLegacyThreadLook(emptyMap()))
-        assertTrue(ftutterLegacyThreadLook(mapOf(FTUTTER_LEGACY_THREAD_LOOK_KEY to "true")))
-    }
-
-    @Test fun onlyAnchoredUrlsBecomeLinksUnlessLegacy() {
+    @Test fun onlyAnchoredUrlsBecomeLinks() {
         val anchors = ftutterAnchorTargets("""見て <a href="https://example.com/a?x=1&amp;y=2" target="_blank">https://example.com/a</a>""")
-        assertTrue(ftutterKeepsLink("https://example.com/a?x=1&y=2", anchors, legacy = false))
-        assertFalse(ftutterKeepsLink("https://other.example/b", anchors, legacy = false))
-        assertTrue(ftutterKeepsLink("https://other.example/b", anchors, legacy = true))
+        assertTrue(ftutterKeepsLink("https://example.com/a?x=1&y=2", anchors, everyUrl = false))
+        assertFalse(ftutterKeepsLink("https://other.example/b", anchors, everyUrl = false))
+        // あいもげのレス（`<a>`が無い）は全部（FtutterAimogeLinkTest）。
+        assertTrue(ftutterKeepsLink("https://other.example/b", anchors, everyUrl = true))
     }
 
     @Test fun redFontLinesAreFound() {
@@ -59,12 +55,6 @@ class FtutterThreadLookTest {
         assertEquals(1, ftutterSoudaneAfterVote("", null))
     }
 
-    @Test fun delIsSentWithoutAskingUnlessTheNgExtensionOrTheLegacySwitch() {
-        assertFalse(ftutterDelAsks(emptyMap(), offerNg = false))
-        assertTrue(ftutterDelAsks(emptyMap(), offerNg = true))
-        assertTrue(ftutterDelAsks(mapOf(FTUTTER_LEGACY_DEL_CONFIRM_KEY to "true"), offerNg = false))
-    }
-
     @Test fun addingOneNgRuleSaysWhatWasAdded() {
         val a = FtutterNgRule("abc", 0)
         assertEquals("abc を追加しました", ftutterNgAddedNotice(emptyList(), listOf(a)))
@@ -75,20 +65,18 @@ class FtutterThreadLookTest {
     fun onlyWhollyVisibleRowsCountAsReadLikeTheOriginal() {
         // 行0〜2は最後まで見え、行3は下で少しだけ見えている（原作のNo.8とNo.9の形）。
         val items = listOf(Triple(0, 0, 300), Triple(1, 300, 300), Triple(2, 600, 300), Triple(3, 900, 300))
-        assertEquals(listOf(0, 1, 2), ftutterLastSeenRow(items, 1000, legacy = false))
-        assertEquals(listOf(0, 1, 2, 3), ftutterLastSeenRow(items, 1000, legacy = true))
+        assertEquals(listOf(0, 1, 2), ftutterLastSeenRow(items, 1000))
         // 1つの行が画面より大きい時は、見えているその行を使う。
-        assertEquals(listOf(5), ftutterLastSeenRow(listOf(Triple(5, -200, 3000)), 1000, legacy = false))
-        assertEquals(emptyList(), ftutterLastSeenRow(emptyList(), 1000, legacy = false))
+        assertEquals(listOf(5), ftutterLastSeenRow(listOf(Triple(5, -200, 3000)), 1000))
+        assertEquals(emptyList(), ftutterLastSeenRow(emptyList(), 1000))
     }
 
     @Test
-    fun aFailedRefreshBlanksThePageLikeTheOriginalUnlessTheLegacySwitchIsOn() {
-        assertEquals(true, ftutterBlanksOnFailure(emptyMap(), null))
-        assertEquals(true, ftutterBlanksOnFailure(emptyMap(), 500))
+    fun aFailedRefreshBlanksThePageLikeTheOriginal() {
+        assertEquals(true, ftutterBlanksOnFailure(null))
+        assertEquals(true, ftutterBlanksOnFailure(500))
         // 落ちは従来どおり（本文を残す、1度も読めていなければ「スレッドは落ちています」）。
-        assertEquals(false, ftutterBlanksOnFailure(emptyMap(), 404))
-        assertEquals(false, ftutterBlanksOnFailure(emptyMap(), 410))
-        assertEquals(false, ftutterBlanksOnFailure(mapOf(FTUTTER_LEGACY_KEEP_ON_FAILURE_KEY to "true"), null))
+        assertEquals(false, ftutterBlanksOnFailure(404))
+        assertEquals(false, ftutterBlanksOnFailure(410))
     }
 }

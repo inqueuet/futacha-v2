@@ -10,8 +10,6 @@ import com.valoser.futacha.shared.ui.board.FutachaSharedBoardRepository
 import com.valoser.futacha.shared.ui.compat.COMPAT_CACHE_AVAILABLE_KEY
 import com.valoser.futacha.shared.ui.compat.COMPAT_CACHE_ENABLED_KEY
 import com.valoser.futacha.shared.util.JvmFileSystem
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
 import java.nio.file.Files
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -37,15 +35,15 @@ class FutachaSharedBoardRepositoryRequestsTest {
         val root = Files.createTempDirectory("am-b0-shared").toFile()
         // The cache server (may.inqueuet.com) and the archives answer 404, the board its fixtures.
         val recorder = FutabaRequestRecorder { request ->
-            if (request.url.host.endsWith(".2chan.net")) futabaFixtureResponse(request)
-            else respond("missing", HttpStatusCode.NotFound)
+            if (request.host.endsWith(".2chan.net")) futabaFixtureResponse(request)
+            else respond("missing", 404)
         }
         val outcome = try {
             val store = androidCompatibilityStore(JvmFileSystem(root))
             store.initialize()
             preferences.forEach { (key, value) -> store.savePreference(key, value) }
-            val delegate = createRemoteBoardRepository(recorder.client, CookieRepository(recorder.cookieStorage))
-            "ok:" + call(FutachaSharedBoardRepository(delegate, store, recorder.client))?.let { it::class.simpleName }
+            val delegate = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage))
+            "ok:" + call(FutachaSharedBoardRepository(delegate, store, recorder.http))?.let { it::class.simpleName }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {

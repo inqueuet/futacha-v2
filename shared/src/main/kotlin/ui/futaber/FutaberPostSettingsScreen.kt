@@ -18,7 +18,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.ui.compat.applyCompatMailPreset
 import com.valoser.futacha.shared.ui.compat.compatPostMailPresets
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 
 /** The sections of futaber's 書き込み設定 (`P/out-post/90-12`), then this app's own. */
 internal enum class FutaberPostSettingsSection { Writing, ImageQuality, Other, NameAndMail }
@@ -68,7 +68,7 @@ internal fun FutaberPostSettingsScreen(
         email = it.futaberTakeChars(60)
         onSettingsChange(name, email, confirmBeforeSend)
     })
-    PlatformBackHandler(enabled = true) { onDone() }
+    BackHandler(enabled = true) { onDone() }
     // The writing's text under this page keeps no focus while it is up: what is typed goes to the field tapped here.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current

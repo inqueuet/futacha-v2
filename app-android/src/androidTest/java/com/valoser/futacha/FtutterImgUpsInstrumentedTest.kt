@@ -19,7 +19,7 @@ import org.junit.Test
 class FtutterImgUpsInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun show(boardUrl: String, reply: Boolean, legacy: Boolean, filer: String? = null) {
+    private fun show(boardUrl: String, reply: Boolean, filer: String? = null) {
         rule.setContent {
             FtutterTheme(null, FtutterBrightness.LIGHT) {
                 FtutterPostDialog(
@@ -32,8 +32,7 @@ class FtutterImgUpsInstrumentedTest {
                     onSaveDraft = { _, _ -> },
                     onSend = { Result.success(null) },
                     onSent = {},
-                    onDismiss = {},
-                    legacyDialog = legacy
+                    onDismiss = {}
                 )
             }
         }
@@ -42,26 +41,20 @@ class FtutterImgUpsInstrumentedTest {
     }
 
     @Test fun theImgReplySheetOffersUpsWithoutTheFileAttachment() {
-        show("https://img.2chan.net/b/", reply = true, legacy = false)
+        show("https://img.2chan.net/b/", reply = true)
         rule.onNodeWithTag("ftutter-post-ups").assertExists()
         rule.onAllNodesWithTag("ftutter-post-attach").assertCountEquals(0)
     }
 
-    @Test fun theImgReplyLegacyDialogOffersUpsWithoutTheFileAttachment() {
-        show("https://img.2chan.net/b/", reply = true, legacy = true)
-        rule.onNodeWithTag("ftutter-post-ups").performScrollTo().assertExists()
-        rule.onAllNodesWithTag("ftutter-post-attach").assertCountEquals(0)
-    }
-
     @Test fun anotherBoardsReplyStillOffersBoth() {
-        show("https://may.2chan.net/b/", reply = true, legacy = true)
-        rule.onNodeWithTag("ftutter-post-ups").performScrollTo().assertExists()
+        show("https://may.2chan.net/b/", reply = true)
+        rule.onNodeWithTag("ftutter-post-ups").assertExists()
         rule.onNodeWithTag("ftutter-post-attach").assertExists()
     }
 
     /** aimg seq41: the attach button offers the multiple pick right away, not three taps deep. */
     @Test fun theAttachButtonOffersOneOrSeveral() {
-        show("https://may.2chan.net/b/", reply = true, legacy = false)
+        show("https://may.2chan.net/b/", reply = true)
         rule.onNodeWithTag("ftutter-post-attach").performClick()
         rule.onNodeWithTag("ftutter-post-attach-one").assertExists()
         rule.onNodeWithTag("ftutter-post-attach-multi").assertExists()
@@ -71,7 +64,7 @@ class FtutterImgUpsInstrumentedTest {
 
     /** Audit 2026-11-20 中2・低6: the sheet's pickers open the system chooser for the allowed types only, never the preferred filer. */
     @Test fun thePickersAskForTheAllowedTypesWithoutThePreferredFiler() {
-        show("https://may.2chan.net/b/", reply = true, legacy = false, filer = "com.example.filer")
+        show("https://may.2chan.net/b/", reply = true, filer = "com.example.filer")
         fun picked(item: String): android.content.Intent {
             var seen: android.content.Intent? = null
             val monitor = object : android.app.Instrumentation.ActivityMonitor() {
@@ -102,12 +95,5 @@ class FtutterImgUpsInstrumentedTest {
         org.junit.Assert.assertNull(video.`package`)
         org.junit.Assert.assertEquals(listOf("video/mp4", "video/webm"),
             video.getStringArrayExtra(android.content.Intent.EXTRA_MIME_TYPES)?.toList())
-    }
-
-    /** Audit 2026-11-20 中1: the legacy dialog has no video item. */
-    @Test fun theLegacyDialogHasNoVideoItem() {
-        show("https://may.2chan.net/b/", reply = true, legacy = true)
-        rule.onNodeWithTag("ftutter-post-attach").performScrollTo().performClick()
-        rule.onAllNodesWithTag("ftutter-post-attach-video").assertCountEquals(0)
     }
 }

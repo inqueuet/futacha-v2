@@ -120,6 +120,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -139,7 +140,6 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -240,15 +240,16 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.CompatibilityCacheLocation
 import com.valoser.futacha.shared.ui.image.getPlatformCacheAvailableBytes
 import com.valoser.futacha.shared.ui.image.isPlatformRemovableCacheAvailable
-import com.valoser.futacha.shared.ui.util.PlatformBackHandler
+import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.SanitizedAttachment
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.rememberUrlLauncher
-import io.ktor.client.HttpClient
+import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -318,6 +319,21 @@ internal fun compatPostResetFields(
 }
 
 /**
+ * Gemini 12-07 M-06 / r2 R2-M04: the attachment work of the posting form. [busy] while any is running (the send and
+ * the attachment buttons wait); [newPick] numbers each choice so a later one wins over an earlier one finishing late.
+ */
+internal class CompatAttachmentWork {
+    private var running by mutableIntStateOf(0)
+    private var latestPick = 0
+
+    val busy: Boolean get() = running > 0
+    fun begin() { running++ }
+    fun end() { if (running > 0) running-- }
+    fun newPick(): Int = ++latestPick
+    fun isLatest(pick: Int): Boolean = pick == latestPick
+}
+
+/**
  * The small-upload confirmation used by both compatibility posting screens.
  *
  * Keep this as a directly testable composable: both reference app use the
@@ -325,6 +341,7 @@ internal fun compatPostResetFields(
  * outside tap/back dismissal. Upload progress is shown by the separate
  * non-cancelable waiting dialog after [onSubmit] is invoked.
  */
+
 @Composable
 fun CompatUpsUploadDialog(
     fileName: String,
@@ -442,7 +459,7 @@ internal fun CompatPostScreen(
     tab: CompatTab,
     board: CompatBoard,
     repository: BoardRepository?,
-    httpClient: HttpClient? = null,
+    httpClient: FutachaHttp? = null,
     store: CompatibilityStore,
     stateStore: com.valoser.futacha.shared.state.AppStateStore? = null,
     toolbarRefreshToken: Long = 0L,
@@ -494,19 +511,22 @@ internal fun CompatPostScreen(
         }
     }
     var deleteKey by remember(ownerKey) { mutableStateOf("") }
-    var attachment by remember(ownerKey) { mutableStateOf<ImageData?>(null) }
+    var attachment by remember(ownerKey) { mutableStateOf<SanitizedAttachment?>(null) }
     var attachmentLocator by remember(ownerKey) { mutableStateOf<String?>(null) }
     var initialDraft by remember(ownerKey) {
         mutableStateOf(CompatReplyDraft(tabKey = ownerKey, updatedAtEpochMillis = 0L))
     }
-    var initialAttachment by remember(ownerKey) { mutableStateOf<ImageData?>(null) }
+    var initialAttachment by remember(ownerKey) { mutableStateOf<SanitizedAttachment?>(null) }
     var initialAttachmentLocator by remember(ownerKey) { mutableStateOf<String?>(null) }
     var draftLoaded by remember(ownerKey) { mutableStateOf(false) }
     // The stored draft could not be read: the form is still used, its input kept (L51) and its help shown (L149).
     var draftLoadFailed by remember(ownerKey) { mutableStateOf(false) }
-    var savingAttachment by remember(ownerKey) { mutableStateOf(false) }
+    // Gemini 12-07 M-06 / r2 R2-M04: the attachment work still running, counted; the first one done no longer ends
+    // the wait of the next, nor does a save end that of the compression handing it on.
+    val attachmentWork = remember(ownerKey) { CompatAttachmentWork() }
     var sending by remember(ownerKey) { mutableStateOf(false) }
-    com.valoser.futacha.shared.ui.ReportPostingInFlight(sending)
+    // The send itself is counted in LocalPostingInFlight (begin/end around it, also after the screen went, L157);
+    // reporting `sending` as well counted one send twice.
     var message by remember(ownerKey) { mutableStateOf<String?>(null) }
     // Post failures stay until acknowledged (the transient notice below fades after 2.5 s).
     var postFailureMessage by remember(ownerKey) { mutableStateOf<String?>(null) }
@@ -515,13 +535,13 @@ internal fun CompatPostScreen(
         scope.launchCompatScreenAction("CompatPost", { failure ->
             message = failure.toCompatUserMessage("操作に失敗しました")
         }, block)
-    var pendingCompression by remember(ownerKey) { mutableStateOf<ImageData?>(null) }
+    var pendingCompression by remember(ownerKey) { mutableStateOf<SanitizedAttachment?>(null) }
     /** A video the board does not take, waiting for "あぷ小へ上げますか？" (aimg seq63), and the question. */
-    var pendingVideoUps by remember(ownerKey) { mutableStateOf<Pair<ImageData, String>?>(null) }
+    var pendingVideoUps by remember(ownerKey) { mutableStateOf<Pair<SanitizedAttachment, String>?>(null) }
     var attachmentPreviewOpen by remember(ownerKey) { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
     var toolbarOverflowOpen by remember { mutableStateOf(false) }
-    var upsAttachment by remember(ownerKey) { mutableStateOf<ImageData?>(null) }
+    var upsAttachment by remember(ownerKey) { mutableStateOf<SanitizedAttachment?>(null) }
     var upsDialogOpen by remember(ownerKey) { mutableStateOf(false) }
     var upsComment by remember(ownerKey) { mutableStateOf("") }
     var upsDeleteKey by remember(ownerKey) { mutableStateOf("") }
@@ -636,7 +656,7 @@ internal fun CompatPostScreen(
                 store.loadDraft(tab.key)
             } ?: CompatReplyDraft(tabKey = ownerKey, updatedAtEpochMillis = Clock.System.now().toEpochMilliseconds())
             val restoredAttachment = draft.attachmentUri?.let { locator ->
-                fileSystem?.let { loadCompatPostAttachment(it, locator).getOrNull()?.copy(isHandwriting = draft.attachmentIsHandwriting) }
+                fileSystem?.let { restoreCompatDraftAttachment(it, locator, draft.attachmentIsHandwriting) }
             }
             val effectiveDraft = if (draft.attachmentUri != null && restoredAttachment == null) {
                 draft.copy(attachmentUri = null)
@@ -748,7 +768,9 @@ internal fun CompatPostScreen(
         }
     }
 
-    fun persistAcceptedAttachment(selected: ImageData) {
+    fun persistAcceptedAttachment(selected: SanitizedAttachment, pick: Int = attachmentWork.newPick()) {
+        // Gemini 12-07 r2 R2-M04: a choice made after this one is the attachment, whichever finishes first.
+        if (!attachmentWork.isLatest(pick)) return
         val localFileSystem = fileSystem
         if (localFileSystem == null) {
             editedDraftFields.add(CompatPostDraftField.ATTACHMENT)
@@ -757,13 +779,19 @@ internal fun CompatPostScreen(
             return
         }
         val previousLocator = attachmentLocator
-        savingAttachment = true
+        attachmentWork.begin()
         // Kept on even when the screen closes meanwhile; the draft written then waits for it (L52).
         attachmentSave[0] = (lastingScope ?: scope).launchCompatScreenAction("CompatPost", { failure ->
             message = failure.toCompatUserMessage("操作に失敗しました")
         }) {
-            try { persistCompatPostAttachment(localFileSystem, ownerKey, selected)
+            try { persistCompatPostAttachment(localFileSystem, ownerKey, selected.image)
                 .onSuccess { persistedLocator ->
+                    if (!attachmentWork.isLatest(pick)) {
+                        if (persistedLocator != attachmentLocator) {
+                            deleteCompatPostAttachment(localFileSystem, persistedLocator, deleteContainer = true)
+                        }
+                        return@onSuccess
+                    }
                     editedDraftFields.add(CompatPostDraftField.ATTACHMENT)
                     attachmentLocator = persistedLocator
                     attachment = selected
@@ -774,18 +802,22 @@ internal fun CompatPostScreen(
                 .onFailure { error ->
                     message = "添付ファイルを一時保存できませんでした: ${error.message.orEmpty()}"
                 }
-            } finally { savingAttachment = false }
+            } finally { attachmentWork.end() }
         }
     }
 
     // The あぷ小 pick has pickers of its own: a pick left without a choice left an "あぷ小 mode" behind, which then
     // took the next attachment, a shared image too, as an upload (L49).
     fun acceptUpsAttachment(picked: ImageData) {
-        scope.launch {
-            val prepared = prepareCompatUpsUpload(picked).getOrNull()
+        // Gemini 12-07 r2 R2-M02: a failure (a picture too large to go through in memory) is told, not a crash.
+        launchScreenAction {
+            // S-1 (owner 2026-12-06): the place goes, in place; the picture is otherwise uploaded as before.
+            // SanitizedAttachment step 2: what the strip cannot finish is redrawn; one that cannot be is told as a failure.
+            val located = SanitizedAttachment.locationOnly(picked).getOrThrow()
+            val prepared = prepareCompatUpsUpload(located).getOrNull()
             if (prepared == null) {
                 message = "ファイルサイズ超過です\n3000KBまで"
-                return@launch
+                return@launchScreenAction
             }
             if (prepared.shrunk) message = COMPAT_UPS_SHRUNK_NOTICE
             val selected = prepared.image
@@ -800,8 +832,8 @@ internal fun CompatPostScreen(
         }
     }
 
-    fun acceptAttachment(selected: ImageData) {
-        val upsOffer = compatVideoUpsOffer(selected, postingCapabilities.supportedExtensions,
+    fun acceptLocatedAttachment(selected: SanitizedAttachment, pick: Int = attachmentWork.newPick()) {
+        val upsOffer = compatVideoUpsOffer(selected.image, postingCapabilities.supportedExtensions,
             com.valoser.futacha.shared.compat.boardSiteOf(board.originalUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE,
             attachmentAllowed = isBuild || postingCapabilities.replyAttachmentsAllowed)
         when (upsOffer) {
@@ -814,29 +846,26 @@ internal fun CompatPostScreen(
             return
         }
         val decision = decideCompatPostAttachment(
-                attachment = selected,
+                attachment = selected.image,
                 maxBytes = attachmentLimitBytes,
                 supportedExtensions = postingCapabilities.supportedExtensions
             )
         when (decision) {
-            CompatPostAttachmentDecision.Accept -> persistAcceptedAttachment(selected)
+            CompatPostAttachmentDecision.Accept -> persistAcceptedAttachment(selected, pick)
             CompatPostAttachmentDecision.AskImageCompression -> {
                 message = compatPostAttachmentDecisionMessage(decision, selected.fileName, attachmentLimitBytes)
                 pendingCompression = selected
             }
             CompatPostAttachmentDecision.ConvertToJpeg -> {
                 message = compatPostAttachmentDecisionMessage(decision, selected.fileName, attachmentLimitBytes)
-                savingAttachment = true
+                attachmentWork.begin()
                 launchScreenAction {
-                    var handedOff = false
                     try {
-                        compressCompatPostImage(selected, attachmentLimitBytes, forceJpeg = true)
-                            .onSuccess {
-                                handedOff = fileSystem != null
-                                persistAcceptedAttachment(it)
-                            }.onFailure { message = "JPEGに変換できませんでした: ${it.message.orEmpty()}" }
+                        SanitizedAttachment.metadataDropped(selected.image, attachmentLimitBytes, forceJpeg = true, stripGifMetadata = false)
+                            .onSuccess { persistAcceptedAttachment(it, pick) }
+                            .onFailure { message = "JPEGに変換できませんでした: ${it.message.orEmpty()}" }
                     } finally {
-                        if (!handedOff) savingAttachment = false
+                        attachmentWork.end()
                     }
                 }
             }
@@ -844,11 +873,30 @@ internal fun CompatPostScreen(
         }
     }
 
+    /**
+     * S-1 (owner 2026-12-06: 「位置情報は消そう」, invisibly): every picture or video attached here loses the place it was
+     * taken, in place (same size, pixels and orientation), before it is decided on as before. The send waits meanwhile.
+     */
+    fun acceptAttachment(picked: ImageData) {
+        val pick = attachmentWork.newPick()
+        attachmentWork.begin()
+        // Gemini 12-07 r2 R2-M02: a failure (a picture too large to go through in memory) is told and the picture left
+        // out, not a crash. R2-M04: a picture chosen after this one is the attachment, whichever is ready first.
+        launchScreenAction {
+            val selected = try {
+                SanitizedAttachment.locationOnly(picked).getOrThrow()
+            } finally {
+                attachmentWork.end()
+            }
+            if (attachmentWork.isLatest(pick)) acceptLocatedAttachment(selected, pick)
+        }
+    }
+
     val clipboardPaste = com.valoser.futacha.shared.util.rememberClipboardImagePaste(
         onImage = ::acceptAttachment, onError = { message = it }
     )
     fun pasteImage() {
-        if (sending || savingAttachment || upsUploadInProgress || clipboardPaste.busy) return
+        if (sending || attachmentWork.busy || upsUploadInProgress || clipboardPaste.busy) return
         if (!isBuild && !postingCapabilities.replyAttachmentsAllowed) {
             message = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
         } else clipboardPaste.paste()
@@ -857,27 +905,35 @@ internal fun CompatPostScreen(
     val isAimogeBoard = remember(board.originalUrl) {
         com.valoser.futacha.shared.compat.boardSiteOf(board.originalUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE
     }
+    val aimogeExtrasOwner = rememberAimogeExtrasOwner(attachment, ownerKey, board.originalUrl, matchContent = true)
     val launchMultiplePicker = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = compatMultiPickMax(isAimogeBoard),
         maxBytes = COMPAT_POST_PICKER_MAX_BYTES,
         onSelectionError = { message = it },
-        onImagesSelected = { picked ->
+        onImagesSelected = { picked, notice ->
             if (!upsUploadInProgress) {
                 upsUploadInProgress = true
                 launchScreenAction {
                     try {
                         val client = httpClient
-                        message = applyCompatPickedPictures(
-                            picked, attachment, isBuild || postingCapabilities.replyAttachmentsAllowed, isAimogeBoard, board.originalUrl,
-                            setAttachment = ::acceptAttachment,
+                        // S-1: all of them lose their place first - the attachment, the あいもげ pictures, the あぷ小 ones.
+                        // Design 2-2: once, here; the 2nd and 3rd and the あぷ小 ones go as they are, the first to acceptAttachment.
+                        // Owner 2026-12-07: one at a time, each waiting in a temp file again (locateCompatPickedPictures).
+                        val located = locateCompatPickedPictures(picked)
+                        message = applyCompatPreparedPictures(
+                            located, attachment, isBuild || postingCapabilities.replyAttachmentsAllowed, isAimogeBoard, board.originalUrl,
+                            // Always taken: its location strip starts, and a failure is told then (G13).
+                            setAttachment = { acceptAttachment(it); true },
                             upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", storedDeleteKey, appVersion).getOrThrow() } },
-                            appendName = { replaceComment(appendCompatPostText(commentState.text.toString(), it)) }
+                            appendName = { replaceComment(appendCompatPostText(commentState.text.toString(), it)) },
+                            owner = aimogeExtrasOwner,
+                            notice = notice
                         )
                     } finally {
                         upsUploadInProgress = false
                     }
                 }
-            }
+            } else picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
         }
     )
 
@@ -948,10 +1004,13 @@ internal fun CompatPostScreen(
             message = validationError
         } else if (waitingForPreviousScreen) {
             message = "前の書き込みの送信が終わるまでお待ちください"
-        } else if (!sending && !savingAttachment && !clipboardPaste.busy) {
+        } else if (!sending && !attachmentWork.busy && !clipboardPaste.busy) {
             // Claim the guard before the coroutine is dispatched, so a second
             // tap in the same frame cannot send the post twice (E-13).
             sending = true
+            // F-1/F-5: the あいもげ 2nd and 3rd pictures go with this post as the form shows them now (a pick still
+            // preparing them is waited for).
+            val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.originalUrl)
             postSend[0] = (lastingScope ?: scope).launchCompatScreenAction("CompatPost", { failure ->
                 message = failure.toCompatUserMessage("操作に失敗しました")
             }) {
@@ -970,6 +1029,7 @@ internal fun CompatPostScreen(
                         return@launchCompatScreenAction
                     }
                     runSuspendCatchingPreservingCancellation {
+                        com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
                         if (isBuild) {
                             checkNotNull(repository).createThread(
                                 board = board.originalUrl,
@@ -978,10 +1038,8 @@ internal fun CompatPostScreen(
                                 subject = subject,
                                 comment = comment,
                                 password = deleteKey,
-                                imageFile = attachment?.bytes,
-                                imageFileName = attachment?.fileName,
-                                textOnly = attachment == null,
-                                handwriting = attachment?.isHandwriting == true
+                                attachment = attachment,
+                                textOnly = attachment == null
                             )
                         } else {
                             checkNotNull(repository).replyToThread(
@@ -992,11 +1050,10 @@ internal fun CompatPostScreen(
                                 subject = subject,
                                 comment = comment,
                                 password = deleteKey,
-                                imageFile = attachment?.bytes,
-                                imageFileName = attachment?.fileName,
-                                textOnly = attachment == null,
-                                handwriting = attachment?.isHandwriting == true
+                                attachment = attachment,
+                                textOnly = attachment == null
                             )
+                        }
                         }
                     }.onSuccess { responseId ->
                         draftLoaded = false
@@ -1066,7 +1123,7 @@ internal fun CompatPostScreen(
         }
     }
     fun openHelp() {
-        if (!(draftLoaded || draftLoadFailed) || sending || savingAttachment || upsUploadInProgress || clipboardPaste.busy ||
+        if (!(draftLoaded || draftLoadFailed) || sending || attachmentWork.busy || upsUploadInProgress || clipboardPaste.busy ||
             pendingCompression != null || openingHelp
         ) return
         overflowOpen = false
@@ -1125,11 +1182,11 @@ internal fun CompatPostScreen(
             // in-memory bytes and the old locator would leave a post that cannot be sent.
             val restoredInitial = attachment
             if (fileSystem != null && restoredInitial != null && resetAttachmentLocator != null) {
-                savingAttachment = true
+                attachmentWork.begin()
                 launchScreenAction {
                     try {
                         if (!fileSystem.exists(resetAttachmentLocator)) {
-                            persistCompatPostAttachment(fileSystem, ownerKey, restoredInitial)
+                            persistCompatPostAttachment(fileSystem, ownerKey, restoredInitial.image)
                                 .onSuccess { freshLocator ->
                                     if (attachmentLocator == resetAttachmentLocator) {
                                         attachmentLocator = freshLocator
@@ -1141,7 +1198,7 @@ internal fun CompatPostScreen(
                                 }
                         }
                     } finally {
-                        savingAttachment = false
+                        attachmentWork.end()
                     }
                 }
             }
@@ -1176,7 +1233,7 @@ internal fun CompatPostScreen(
     CompatPostImePolicyEffect()
     // WaitingDialogFragment in both reference app is explicitly non-cancelable.
     // Consume Back while sending/uploading, or while saving the draft before Help replaces this screen.
-    PlatformBackHandler(enabled = sending || upsUploadInProgress || openingHelp) {}
+    BackHandler(enabled = sending || upsUploadInProgress || openingHelp) {}
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -1204,14 +1261,14 @@ internal fun CompatPostScreen(
                                 tonalElevation = 0.dp,
                                 shadowElevation = 8.dp
                             ) {
-                                DropdownMenuItem(text = { Text("画像を貼り付け") }, enabled = !sending && !savingAttachment && !upsUploadInProgress && !clipboardPaste.busy, colors = compatibilityMenuItemColors(), onClick = { overflowOpen = false; pasteImage() })
+                                DropdownMenuItem(text = { Text("画像を貼り付け") }, enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy, colors = compatibilityMenuItemColors(), onClick = { overflowOpen = false; pasteImage() })
                                 launchMultiplePicker?.let { launch ->
-                                    DropdownMenuItem(text = { Text(COMPAT_MULTI_PICK_LABEL) }, enabled = !sending && !savingAttachment && !upsUploadInProgress,
+                                    DropdownMenuItem(text = { Text(COMPAT_MULTI_PICK_LABEL) }, enabled = !sending && !attachmentWork.busy && !upsUploadInProgress,
                                         colors = compatibilityMenuItemColors(), onClick = { overflowOpen = false; launch() })
                                 }
                                 DropdownMenuItem(text = { Text("ツールバー編集") }, colors = compatibilityMenuItemColors(), onClick = { overflowOpen = false; onToolbarEdit() })
                                 DropdownMenuItem(text = { Text("ヘルプ") },
-                                    enabled = (draftLoaded || draftLoadFailed) && !sending && !savingAttachment && !upsUploadInProgress &&
+                                    enabled = (draftLoaded || draftLoadFailed) && !sending && !attachmentWork.busy && !upsUploadInProgress &&
                                         !clipboardPaste.busy && pendingCompression == null && !openingHelp,
                                     colors = compatibilityMenuItemColors(), onClick = ::openHelp)
                             }
@@ -1238,7 +1295,7 @@ internal fun CompatPostScreen(
                 .verticalScroll(formScrollState)
                 .padding(horizontal = 10.dp, vertical = 0.dp)
         ) {
-            com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending, onAttach = ::acceptAttachment)
+            com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending, onAttach = { acceptAttachment(it); true })
             // Keep the compact reference app spacing while retaining enough vertical
             // room for the label, baseline and IME text.  A fixed 45dp box
             // clips the glyphs on current Material3 fonts.
@@ -1275,7 +1332,7 @@ internal fun CompatPostScreen(
             // it once per edit off the main thread (iOS encoding is slow for
             // long texts); the first value is computed synchronously so the
             // label never flashes an empty count.
-            var byteCount by remember { mutableStateOf(compatPostShiftJisByteCount(comment)) }
+            var byteCount by remember { mutableIntStateOf(compatPostShiftJisByteCount(comment)) }
             LaunchedEffect(comment) {
                 byteCount = withContext(AppDispatchers.textAnnotation) {
                     compatPostShiftJisByteCount(comment)
@@ -1290,9 +1347,9 @@ internal fun CompatPostScreen(
             Spacer(Modifier.height(25.dp))
             attachment?.let { selected ->
                 CompatPostAttachmentPreview(
-                    attachment = selected,
+                    attachment = selected.image,
                     onImagePreview = { attachmentPreviewOpen = true },
-                    onVideoPreview = { launchVideoPreview(selected) }
+                    onVideoPreview = { launchVideoPreview(selected.image) }
                 )
             }
             if (postingCapabilities.nameAllowed) com.valoser.futacha.shared.ui.board.ImeTextField(
@@ -1375,7 +1432,7 @@ internal fun CompatPostScreen(
                         if (item.key == "attach") {
                             Box(
                                 modifier = Modifier.fillMaxSize().combinedClickable(
-                                    enabled = !sending && !savingAttachment && !upsUploadInProgress && !clipboardPaste.busy,
+                                    enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy,
                                     onClick = { attachmentCommand() },
                                     onLongClick = { attachmentCommand(explicitChooser = true) }
                                 ),
@@ -1395,7 +1452,7 @@ internal fun CompatPostScreen(
                         } else if (item.key == "sio") {
                             Box(
                                 modifier = Modifier.fillMaxSize().combinedClickable(
-                                    enabled = !sending && !savingAttachment && !upsUploadInProgress && !clipboardPaste.busy,
+                                    enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy,
                                     onClick = { upsUploadCommand() },
                                     onLongClick = { upsUploadCommand(explicitChooser = true) }
                                 ),
@@ -1412,7 +1469,7 @@ internal fun CompatPostScreen(
                         } else {
                             IconButton(
                                 onClick = { resolvedPostActions[item.key]?.invoke() },
-                                enabled = !sending && !savingAttachment && !upsUploadInProgress && !clipboardPaste.busy
+                                enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy
                             ) {
                                 if (item.key == "send" && sending) {
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
@@ -1519,20 +1576,20 @@ internal fun CompatPostScreen(
             onCompress = {
                 pendingCompression = null
                 // Compression can take seconds; sending meanwhile would post without the attachment.
-                savingAttachment = true
+                attachmentWork.begin()
+                val pick = attachmentWork.newPick()
                 launchScreenAction {
-                    var handedOff = false
                     try {
-                        compressCompatPostImage(
-                            oversizedImage,
-                            attachmentLimitBytes
+                        SanitizedAttachment.metadataDropped(
+                            oversizedImage.image,
+                            attachmentLimitBytes,
+                            stripGifMetadata = false
                         ).onSuccess {
-                            // persistAcceptedAttachment keeps/releases the guard itself when it persists.
-                            handedOff = fileSystem != null
-                            persistAcceptedAttachment(it)
+                            // The save counts itself; this compression's count ends after it has begun.
+                            persistAcceptedAttachment(it, pick)
                         }.onFailure { message = "画像を圧縮できませんでした: ${it.message.orEmpty()}" }
                     } finally {
-                        if (!handedOff) savingAttachment = false
+                        attachmentWork.end()
                     }
                 }
             },
@@ -1668,7 +1725,7 @@ internal fun CompatPostScreen(
             items = toolbarItems,
             actions = resolvedPostActions,
             onPasteImage = ::pasteImage,
-            pasteEnabled = !sending && !savingAttachment && !upsUploadInProgress && !clipboardPaste.busy,
+            pasteEnabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy,
             onDismiss = { toolbarOverflowOpen = false }
         )
     }

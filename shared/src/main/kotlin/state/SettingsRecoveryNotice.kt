@@ -42,7 +42,7 @@ object SettingsRecoveryNotices {
         val current = pendingState.value
         val pending = current.firstOrNull() ?: return
         update(current.drop(1))
-        runCatching(pending.onAcknowledged)
+        val _ = runCatching(pending.onAcknowledged)
     }
 
     private fun update(pending: List<Pending>) {
@@ -67,8 +67,9 @@ internal fun buildSettingsRecoveryNoticeMessage(
         append("設定ファイルが破損していて読み取れなかったため、設定を初期状態に戻しました。")
     }
     if (appLockPasswordLost) {
-        append("\n\nアプリロックのパスワードを復元できなかったため、アプリロックは解除されています。")
-        append("必要な場合は設定から再度設定してください。")
+        append("\n\nアプリロックのパスワードを復元できませんでした。")
+        append("本体の画面ロックで確認したあと、新しいパスワードを設定してください。")
+        append("本体に画面ロックがない場合は、アプリロックは解除されます。")
     }
     if (backupFileName != null) {
         append("\n\n破損したファイルは設定の保存場所に「")

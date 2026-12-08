@@ -28,7 +28,6 @@ import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.service.buildThreadStorageId
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SaveDirectorySelection
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -76,6 +75,9 @@ class ThreadScreenSaveActionLogicTest {
                 totalCount = 2,
                 isSaveEnabled = true,
                 isSaveInProgress = false
+            ,
+                previousEntry = entries[0],
+                nextEntry = entries[0]
             ),
             resolveThreadMediaPreviewDialogState(
                 state = opened,
@@ -144,6 +146,9 @@ class ThreadScreenSaveActionLogicTest {
                 totalCount = 2,
                 isSaveEnabled = false,
                 isSaveInProgress = true
+            ,
+                previousEntry = entries[0],
+                nextEntry = entries[0]
             ),
             resolveThreadMediaPreviewDialogState(
                 state = opened,
@@ -710,7 +715,7 @@ class ThreadScreenSaveActionLogicTest {
     @Test
     fun threadSaveRuntimeHelpers_bundleSaveCallbacksAndOptionalMediaCallbacks() {
         val saveService = ThreadSaveService(
-            httpClient = HttpClient(),
+            httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
             fileSystem = InMemoryFileSystem()
         )
 
@@ -727,13 +732,13 @@ class ThreadScreenSaveActionLogicTest {
         )
         assertNull(
             buildOptionalThreadSingleMediaSaveRunnerCallbacks(
-                httpClient = HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 fileSystem = null
             )
         )
         assertNotNull(
             buildOptionalThreadSingleMediaSaveRunnerCallbacks(
-                httpClient = HttpClient(),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 fileSystem = InMemoryFileSystem()
             )
         )
@@ -895,10 +900,10 @@ class ThreadScreenSaveActionLogicTest {
             subject = "subject",
             comment = "comment",
             password = "ignored",
-            imageData = ImageData(
+            imageData = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(
                 bytes = byteArrayOf(1, 2, 3),
                 fileName = "a.jpg"
-            )
+            ))
         )
 
         assertEquals(
@@ -926,8 +931,7 @@ class ThreadScreenSaveActionLogicTest {
                 subject = "subject",
                 comment = "comment",
                 password = "trimmed",
-                imageBytes = draft.imageData!!.bytes,
-                imageFileName = "a.jpg",
+                attachment = draft.imageData,
                 textOnly = false
             ),
             buildThreadReplyActionConfig(
@@ -1144,23 +1148,15 @@ class ThreadScreenSaveActionLogicTest {
 
     @Test
     fun threadSavePreconditions_andPermissionIssueDetection_workAsExpected() {
-        assertTrue(requiresThreadManualSaveLocationSelection(isAndroidPlatform = true, manualSaveLocation = null))
+        assertTrue(requiresThreadManualSaveLocationSelection(manualSaveLocation = null))
         assertFalse(
             requiresThreadManualSaveLocationSelection(
-                isAndroidPlatform = true,
                 manualSaveLocation = SaveLocation.Path("/tmp")
             )
         )
         assertFalse(
             requiresThreadManualSaveLocationSelection(
-                isAndroidPlatform = true,
                 manualSaveLocation = SaveLocation.TreeUri("content://tree")
-            )
-        )
-        assertFalse(
-            requiresThreadManualSaveLocationSelection(
-                isAndroidPlatform = false,
-                manualSaveLocation = null
             )
         )
         assertTrue(isThreadSaveLocationPermissionIssue(IllegalStateException("cannot resolve tree uri")))

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
 import com.valoser.futacha.shared.model.ThreadPage
-import io.ktor.http.Url
+import com.valoser.futacha.shared.network.web.Url
 
 /** Futapo substitutes these successful PNG responses for attachments it never saved. */
 private fun isFutapoMissingImage(value: String?): Boolean {

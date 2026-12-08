@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToKey
@@ -35,6 +37,7 @@ import androidx.compose.ui.test.onAllNodesWithTag as allTagged
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.semantics.getOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import androidx.test.core.app.ApplicationProvider
@@ -86,6 +89,15 @@ class FtutterModeInstrumentedTest {
             originalFtutterPreferences = app.compatibilityStore.preferences.first()
                 .filterKeys { it.startsWith("compat.ftutter.") || it == "compat.manualPostMarks" }
             app.compatibilityStore.savePreferences((originalFtutterPreferences.keys + ftutterKeys).associateWith { null })
+            // On a freshly cleared install the store is not seeded yet. Seed it with the app's own defaults first, so
+            // restoring "previous" in @After never writes an explicitly empty history, which keeps seedIfEmpty from
+            // adding the チュートリアル entry for later classes (MainActivitySmokeTest opens it).
+            app.appStateStore.seedIfEmpty(
+                com.valoser.futacha.shared.state.AppStateSeedDefaults(
+                    boards = com.valoser.futacha.shared.ui.board.mockBoardSummaries,
+                    history = com.valoser.futacha.shared.ui.board.mockThreadHistory
+                )
+            )
             originalHistory = app.appStateStore.history.first()
             originalNoticeShown = app.appStateStore.hasShownPostingNotice.first()
             originalNg = Triple(app.appStateStore.ngWords.first(), app.appStateStore.ngHeaders.first(), app.appStateStore.catalogNgWords.first())
@@ -360,6 +372,40 @@ class FtutterModeInstrumentedTest {
         assertTrue(rule.allTagged("ftutter-thread").fetchSemanticsNodes().isNotEmpty())
     }
 
+    /**
+     * Phase 11 (48dp item): a toolbar button answers a touch just outside its drawn 40dp box and the catalog's sort control
+     * one just above its text. Compose extends a small touch target up to 48dp but not past its cell, and the frozen
+     * toolbar cell is 45dp, so the whole cell is the target; a full 48dp would need a bigger cell (a change of look).
+     */
+    @Test fun toolbarButtonsAnswerTouchesAcrossTheirWholeCell() {
+        openTutorialCatalog()
+        saveShot("48dp-catalog-toolbar")
+        val order = rule.onNodeWithTag("ftutter-catalog-order").fetchSemanticsNode().boundsInRoot
+        val above = with(rule.density) { 6.dp.toPx() }
+        assertTrue("sort control height ${order.height}", order.height < with(rule.density) { 48.dp.toPx() })
+        rule.onNodeWithTag("ftutter-catalog-order").performTouchInput { click(Offset(centerX, -above)) }
+        val orderItem = androidx.compose.ui.test.SemanticsMatcher("a sort menu item") {
+            it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("ftutter-order-") == true
+        }
+        rule.waitUntil(5_000) { rule.onAllNodes(orderItem).fetchSemanticsNodes().isNotEmpty() }
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+            .performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        rule.waitForIdle()
+        rule.allTagged("ftutter-catalog-item")[0].performClick()
+        waitForTag("ftutter-thread")
+        waitForTag("ftutter-post")
+        saveShot("48dp-thread-toolbar")
+        val before = preference("compat.ftutter.isTree")
+        // 2dp outside the 40dp box is still inside the default 45dp cell.
+        val beside = with(rule.density) { 2.dp.toPx() }
+        rule.onNodeWithTag("ftutter-thread-tool-tree").performTouchInput { click(Offset(-beside, centerY)) }
+        rule.waitUntil(10_000) { preference("compat.ftutter.isTree") != before }
+        val toggled = preference("compat.ftutter.isTree")
+        // Back to the list view (the stored value was absent before, so compare with the toggled one).
+        rule.onNodeWithTag("ftutter-thread-tool-tree").performClick()
+        rule.waitUntil(10_000) { preference("compat.ftutter.isTree") != toggled }
+    }
+
     @Test fun theTreeAndThePopularFilterReorderAndNarrowThePosts() {
         openTutorialThread()
         val all = rule.allTagged("ftutter-post").fetchSemanticsNodes().size
@@ -412,6 +458,16 @@ class FtutterModeInstrumentedTest {
     private val tutorialUrl = "https://www.example.com/t/res/1364612020.htm"
     private val fakeTab2 = "https://www.example.com/t/res/1000000002.htm"
     private val fakeTab3 = "https://www.example.com/t/res/1000000003.htm"
+    /**
+     * The closed-tab count is read from the tab store after the closing write settles, so it follows the tab list a
+     * moment later (11-1: the label was checked as soon as the list changed and still said the count before).
+     */
+    private fun waitForRestoreLabel(remaining: Int) {
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithContentDescription("閉じたタブを戻す（残り${remaining}件）").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     private fun tabs(): List<String> = preference("compat.ftutter.tabs").orEmpty().split("\n").filter { it.isNotBlank() }
 
     private fun openDrawerOnTabs() {
@@ -471,11 +527,12 @@ class FtutterModeInstrumentedTest {
         // M35：原作はアイコンだけ。文は出さず、残りの件数は読み上げの説明で出す。
         assertTrue(rule.onAllNodesWithText("タブを戻す", substring = true).fetchSemanticsNodes().isEmpty())
         rule.onNodeWithContentDescription("閉じたタブを戻す（残り0件）").assertIsDisplayed()
-        val historyBefore = runBlocking { app.appStateStore.history.first() }
+        val historyBefore = onStore { app.appStateStore.history.first() }
         rule.allTagged("ftutter-drawer-swipe")[1].performTouchInput { swipeRight() }
         rule.waitUntil(10_000) { tabs() == listOf(tutorialUrl, fakeTab3) }
         rule.allTagged("ftutter-drawer-swipe")[1].performTouchInput { swipeRight() }
         rule.waitUntil(10_000) { tabs() == listOf(tutorialUrl) }
+        waitForRestoreLabel(2)
         rule.onNodeWithContentDescription("閉じたタブを戻す（残り2件）").assertIsDisplayed()
         rule.onNodeWithTag("ftutter-drawer-content").performClick()
         rule.onNodeWithTag("ftutter-drawer-content-HISTORY").performClick()
@@ -487,6 +544,7 @@ class FtutterModeInstrumentedTest {
         rule.onNodeWithTag("ftutter-drawer-restore").performClick()
         rule.waitUntil(10_000) { tabs() == listOf(tutorialUrl, fakeTab3) && preference("compat.ftutter.opening") == fakeTab3 }
         assertEquals(fakeTab3, preference("compat.ftutter.opening"))
+        waitForRestoreLabel(1)
         rule.onNodeWithContentDescription("閉じたタブを戻す（残り1件）").assertIsDisplayed()
         rule.onNodeWithTag("ftutter-drawer-restore-notice").assertIsDisplayed()
         saveShot("tab-undo-one-remaining")
@@ -496,8 +554,9 @@ class FtutterModeInstrumentedTest {
         rule.waitUntil(10_000) { tabs() == listOf(tutorialUrl, fakeTab2, fakeTab3) && preference("compat.ftutter.opening") == fakeTab2 }
         assertEquals(fakeTab2, preference("compat.ftutter.opening"))
         rule.onNodeWithTag("ftutter-drawer-restore").assertIsNotEnabled()
+        waitForRestoreLabel(0)
         rule.onNodeWithContentDescription("閉じたタブを戻す（残り0件）").assertIsDisplayed()
-        assertEquals(historyBefore, runBlocking { app.appStateStore.history.first() })
+        assertEquals(historyBefore, onStore { app.appStateStore.history.first() })
     }
 
     @Test fun closeAllKeepsProtectedTabsAndAProtectedTabAsksBeforeClosing() {
@@ -565,25 +624,11 @@ class FtutterModeInstrumentedTest {
         assertTrue(rule.onAllNodesWithText("abc123").fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodesWithText("キャンセル").fetchSemanticsNodes().isEmpty())
         assertTrue(rule.onAllNodesWithText("記事削除").fetchSemanticsNodes().size == 1)
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-delete-post-dialog").fetchSemanticsNodes().isEmpty() }
+        backToFocusedWindow { rule.allTagged("ftutter-delete-post-dialog").fetchSemanticsNodes().isEmpty() }
         longPressPost(1)
         rule.onNodeWithTag("ftutter-post-menu-repSelect").performClick()
         waitForTag("ftutter-choose-quote")
         rule.onNodeWithTag("ftutter-choose-quote-ok").assertIsEnabled()
-        // 従来の動きのスイッチがONなら前の形（見出し「記事削除」とキャンセル、OKは選ぶまで押せない）。
-        androidx.test.espresso.Espresso.pressBack()
-        runBlocking { app.compatibilityStore.savePreference("compat.ftutter.legacyPostBoxes", "true") }
-        rule.waitForIdle()
-        longPressPost(1)
-        rule.onNodeWithTag("ftutter-post-menu-repSelect").performClick()
-        waitForTag("ftutter-choose-quote")
-        rule.onNodeWithTag("ftutter-choose-quote-ok").assertIsNotEnabled()
-        androidx.test.espresso.Espresso.pressBack()
-        longPressPost(1)
-        rule.onNodeWithTag("ftutter-post-menu-delete").performClick()
-        waitForTag("ftutter-delete-post-dialog")
-        assertTrue(rule.onAllNodesWithText("キャンセル").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun theLongPressMenuOffersTheNineItemsCopiesAndMarksAPost() {
@@ -804,8 +849,8 @@ class FtutterModeInstrumentedTest {
         waitForTag("ftutter-catalog-menu-browser")
     }
 
-    /** T-B1（H9）：スレッドのメニューは原作の並び。従来の動きのスイッチをONにすると、前の並びに戻る。 */
-    @Test fun theThreadMenuIsTheOriginalsAndTheLegacySwitchListsOurItemsAgain() {
+    /** T-B1（H9）：スレッドのメニューは原作の並び。こちらの項目は「その他の機能」の中。 */
+    @Test fun theThreadMenuIsTheOriginalsWithOurItemsUnderMore() {
         openTutorialThread()
         rule.onNodeWithTag("ftutter-thread-tool-menu").performClick()
         waitForTag("ftutter-thread-menu-more")
@@ -818,18 +863,10 @@ class FtutterModeInstrumentedTest {
         waitForTag("ftutter-thread-menu-reply")
         assertMenuOrder(listOf("書き込む", "画像一覧", "ジェスチャーの操作を選ぶ"))
         saveShot("t-b1-thread-menu-more")
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-thread-menu-reply").fetchSemanticsNodes().isEmpty() }
-        runBlocking { app.compatibilityStore.savePreference("compat.ftutter.legacyMenus", "true") }
-        rule.waitForIdle()
-        rule.onNodeWithTag("ftutter-thread-tool-menu").performClick()
-        waitForTag("ftutter-thread-menu-reply")
-        assertTrue(rule.allTagged("ftutter-thread-menu-more").fetchSemanticsNodes().isEmpty())
-        assertMenuOrder(listOf("書き込む", "画像一覧", "ジェスチャーの操作を選ぶ", "ツールバー編集", "スレを保存", "ブラウザで開く"))
     }
 
     /** T-B2（H1・M1・M84）：ポップアップは端から端までの板で、下を暗くする。返信数の一覧は上部のバーのすぐ下。 */
-    @Test fun thePopupsAreFullWidthOverADimmedScreenAndTheLegacySwitchBringsTheCardsBack() {
+    @Test fun thePopupsAreFullWidthOverADimmedScreen() {
         openTutorialThread()
         rule.onNodeWithTag("ftutter-thread-list").performScrollToKey("p10")
         waitForTag("ftutter-reply-count")
@@ -843,17 +880,6 @@ class FtutterModeInstrumentedTest {
         val pinnedTop = popup.top
         assertTrue("$pinnedTop < $countTop", pinnedTop < countTop)
         saveShot("t-b2-popup")
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-popup").fetchSemanticsNodes().isEmpty() }
-
-        runBlocking { app.compatibilityStore.savePreference("compat.ftutter.legacyPopups", "true") }
-        rule.waitForIdle()
-        rule.allTagged("ftutter-reply-count")[0].performClick()
-        waitForTag("ftutter-popup")
-        val card = rule.onNodeWithTag("ftutter-popup").fetchSemanticsNode().boundsInRoot
-        assertTrue("left=${card.left}", card.left > 10f && card.width < width - 20f)
-        assertTrue(rule.allTagged("ftutter-popup-scrim").fetchSemanticsNodes().isEmpty())
-        saveShot("t-b2-popup-legacy")
     }
 
     /** T-B1（M27）：設定トップは原作の名前と並びで、こちらだけの行はその後ろの「その他の機能」の節。 */
@@ -888,7 +914,12 @@ class FtutterModeInstrumentedTest {
     }
 
     @Test fun aQuoteReplyKeepsItsDraftAndSendingOnTheTutorialBoardClearsIt() {
-        runBlocking { app.appStateStore.setHasShownPostingNotice(true) }
+        // The key is generated only when the shared one (D-B6) is empty too. An earlier test's shared key ("abc123")
+        // replaced the generated one whenever it arrived before the assertion (12-4: seen on the faster x86_64 emulator).
+        runBlocking {
+            app.appStateStore.setHasShownPostingNotice(true)
+            app.appStateStore.setLastUsedDeleteKey("")
+        }
         openTutorialThread()
         longPressPost(1)
         rule.onNodeWithTag("ftutter-post-menu-repNo").performClick()
@@ -1056,7 +1087,12 @@ class FtutterModeInstrumentedTest {
         waitForTag("ftutter-toolbar-editor")
         saveShot("20-toolbar-editor")
         rule.onNodeWithTag("ftutter-order-save").performClick()
-        rule.waitUntil(10_000) { preference("compat.ftutter.sureTBOrderName")?.startsWith("drawer") == true }
+        // 12-4: the editor saves the order and then the on/off list, two writes; reading the second as soon as the
+        // first arrived found it not yet written (1 of 3 class runs on emulator-5580: expected 14, was null).
+        rule.waitUntil(10_000) {
+            preference("compat.ftutter.sureTBOrderName")?.startsWith("drawer") == true &&
+                preference("compat.ftutter.sureTBOrderBool") != null
+        }
         assertEquals(14, preference("compat.ftutter.sureTBOrderBool")?.split("\n")?.size)
     }
 
@@ -1080,11 +1116,6 @@ class FtutterModeInstrumentedTest {
         assertTrue(rule.allTagged("ftutter-two-pane-empty").fetchSemanticsNodes().isEmpty())
         openTutorialCatalog()
         waitForTag("ftutter-post")
-        // 従来の動きのスイッチがONなら空のまま。
-        runBlocking { app.compatibilityStore.savePreference("compat.ftutter.legacyTwoPaneEmpty", "true") }
-        openTutorialCatalog()
-        waitForTag("ftutter-two-pane-empty")
-        assertTrue(rule.allTagged("ftutter-post").fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun dragAfterALongPressReordersTheTabStrip() {
@@ -1193,8 +1224,7 @@ class FtutterModeInstrumentedTest {
         rule.waitUntil(5_000) { rule.allTagged("ftutter-viewer").fetchSemanticsNodes().isEmpty() }
     }
 
-    /** M57〜M61：ビューアの下のバーは原作の形（保存先選択・原作の検索と「+ 追加」・全幅のレス）。従来の動きで前の形。 */
-    /** T-B10 M32・M62：板一覧の長押しは題も「閉じる」も無い。板の追加の形式の誤りは閉じてトースト（前の形は欄の下に出す）。 */
+    /** T-B10 M32・M62：板一覧の長押しは題も「閉じる」も無い。板の追加の形式の誤りは閉じてトースト。 */
     @Test fun theBoardListAndItsAddDialogFollowTheOriginal() {
         rule.activityRule.scenario.recreate()
         waitForTag("ftutter-board-row")
@@ -1219,20 +1249,6 @@ class FtutterModeInstrumentedTest {
         rule.waitUntil(5_000) { rule.allTagged("ftutter-add-board-input").fetchSemanticsNodes().isEmpty() }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("URLの形式が正しくありません").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(before, runBlocking { app.appStateStore.boards.first().size })
-        // 前の形：欄の下に出して閉じない。
-        runBlocking { app.compatibilityStore.savePreference("compat.ftutter.legacyBoards", "true") }
-        rule.activityRule.scenario.recreate()
-        waitForTag("ftutter-board-row")
-        rule.allTagged("ftutter-board-row")[0].performTouchInput { longClick() }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("閉じる").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("閉じる").performClick()
-        rule.onNodeWithTag("ftutter-add-board").performClick()
-        waitForTag("ftutter-add-board-input")
-        rule.onNodeWithTag("ftutter-add-board-input").performTextInput("abc")
-        rule.onNodeWithTag("ftutter-add-board-ok").performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("URLの形式が正しくありません").fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(rule.allTagged("ftutter-add-board-input").fetchSemanticsNodes().isNotEmpty())
-        rule.onNodeWithText("キャンセル").performClick()
     }
 
     /** T-B10 M63：「URLから開く」で、ふたばでないURLは知らせるだけで、板一覧は変わらない。 */
@@ -1250,7 +1266,7 @@ class FtutterModeInstrumentedTest {
         waitForTag("ftutter-catalog")
     }
 
-    /** T-B10 M31：選んだタブは枠でなく下に線（前の形は枠）。 */
+    /** T-B10 M31：選んだタブは枠でなく下に線。 */
     @Test fun theSelectedTabIsUnderlinedLikeTheOriginal() {
         runBlocking { app.compatibilityStore.savePreference("compat.ftutter.showTab", "true") }
         openTutorialThread()
@@ -1301,8 +1317,7 @@ class FtutterModeInstrumentedTest {
         rule.onNodeWithTag("ftutter-catalog-menu-more").performClick()
         waitForTag("ftutter-catalog-menu-more-back")
         check("catalog more")
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-catalog-menu-more-back").fetchSemanticsNodes().isEmpty() }
+        backToFocusedWindow { rule.allTagged("ftutter-catalog-menu-more-back").fetchSemanticsNodes().isEmpty() }
         rule.allTagged("ftutter-catalog-item")[0].performClick()
         waitForTag("ftutter-post")
         check("thread")
@@ -1314,17 +1329,24 @@ class FtutterModeInstrumentedTest {
         rule.onNodeWithTag("ftutter-thread-menu-reply").performClick()
         waitForTag("ftutter-post-comment")
         check("post sheet")
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) {
-            if (rule.allTagged("ftutter-post-dialog").fetchSemanticsNodes().isEmpty()) true
-            else { androidx.test.espresso.Espresso.pressBack(); false }
+        // Real Back keys (12-4 cause A): the sheet's window holds the focus Espresso waits for on the activity root.
+        // The first Back may only close the keyboard, so press up to three times, each after the last one settled.
+        val device = androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation())
+        val sheetGone = { rule.allTagged("ftutter-post-dialog").fetchSemanticsNodes().isEmpty() }
+        repeat(3) {
+            if (!sheetGone()) {
+                device.pressBack()
+                runCatching { rule.waitUntil(2_000) { sheetGone() } }
+            }
         }
+        rule.waitUntil(5_000) { sheetGone() }
         rule.onNodeWithTag("ftutter-thread-settings").performClick()
         waitForTag("ftutter-settings")
         check("settings")
         assertTrue(unnamed.joinToString("\n"), unnamed.isEmpty())
     }
 
+    /** M57〜M61：ビューアの下のバーは原作の形（保存先選択・原作の検索と「+ 追加」・全幅のレス）。 */
     @Test fun theViewerBarFollowsTheOriginal() {
         openTutorialThread()
         rule.onNodeWithTag("ftutter-thread-list").performScrollToKey("p0")
@@ -1337,8 +1359,8 @@ class FtutterModeInstrumentedTest {
         waitForTag("ftutter-save-destination-dialog")
         assertTrue(rule.onAllNodesWithText("保存先選択").fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.allTagged("ftutter-save-destination-add").fetchSemanticsNodes().isNotEmpty())
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-save-destination-dialog").fetchSemanticsNodes().isEmpty() }
+        // Real Back keys: Espresso's pressBack waits for the dialog's window focus and timed out on x86_64 (12-4).
+        backToFocusedWindow { rule.allTagged("ftutter-save-destination-dialog").fetchSemanticsNodes().isEmpty() }
         // 検索：google画像検索と「+ 追加」。知らないアドレスは断り、二次元画像詳細検索は名前で足す。
         rule.onNodeWithTag("ftutter-viewer-search").performClick()
         waitForTag("ftutter-viewer-search-dialog")
@@ -1354,8 +1376,7 @@ class FtutterModeInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("追加しました").fetchSemanticsNodes().isNotEmpty() }
         waitForTag("ftutter-viewer-search-ascii2d")
         assertTrue(rule.onAllNodesWithText("二次元画像詳細検索").fetchSemanticsNodes().isNotEmpty())
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-viewer-search-dialog").fetchSemanticsNodes().isEmpty() }
+        backToFocusedWindow { rule.allTagged("ftutter-viewer-search-dialog").fetchSemanticsNodes().isEmpty() }
         // レスは全幅のポップアップ。外を押すと閉じる。
         rule.onNodeWithTag("ftutter-viewer-res").performClick()
         waitForTag("ftutter-viewer-conversation")
@@ -1363,15 +1384,6 @@ class FtutterModeInstrumentedTest {
         rule.onNodeWithTag("ftutter-viewer-res-scrim").performTouchInput { click(androidx.compose.ui.geometry.Offset(centerX, bottom - 10f)) }
         rule.waitUntil(5_000) { rule.allTagged("ftutter-viewer-conversation").fetchSemanticsNodes().isEmpty() }
         assertTrue(rule.allTagged("ftutter-viewer").fetchSemanticsNodes().isNotEmpty())
-        androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(5_000) { rule.allTagged("ftutter-viewer").fetchSemanticsNodes().isEmpty() }
-        // 従来の動き：前の保存先の枠に戻る。
-        runBlocking { app.compatibilityStore.savePreference("compat.ftutter.legacyViewer", "true") }
-        rule.onNodeWithTag("ftutter-thread-list").performScrollToKey("p0")
-        rule.onAllNodesWithTag("ftutter-post-image", useUnmergedTree = true)[0].performClick()
-        waitForTag("ftutter-viewer")
-        waitForTag("ftutter-save-destination")
-        assertTrue(rule.allTagged("ftutter-save-destination-label").fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun theGallerySavesItsColumnsAndALongPressStartsTheSelection() {
@@ -1626,7 +1638,21 @@ class FtutterModeInstrumentedTest {
         // 共有の画像NGの登録ダイアログ（登録はしない）。
         rule.waitUntil(10_000) { rule.onAllNodesWithText("NG画像に登録").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodesWithText("この板のみ").fetchSemanticsNodes().isNotEmpty())
-        androidx.test.espresso.Espresso.pressBack()
+        backToFocusedWindow { rule.onAllNodesWithText("NG画像に登録").fetchSemanticsNodes().isEmpty() }
+    }
+
+    /**
+     * 12-4: a real Back key to the focused window, as a person's, then waits until [closed]. Espresso.pressBack picks a
+     * root first: right after a dialog opened its window could hold the focus without having told the app yet, and
+     * Espresso then waited 10 s on the activity window (item 7 of 12-4: 3 of 3 runs of the app classes on
+     * emulator-5580, and 4 and 1 of 20 alone, at the image-NG and the choose-quote dialogs; Phase 11 fixed the same in
+     * d44b47a).
+     */
+    private fun backToFocusedWindow(closed: () -> Boolean) {
+        androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        ).pressBack()
+        rule.waitUntil(10_000) { closed() }
     }
 
     @Test fun theCommonNgHidesSharedWordsOnlyWhileItsSwitchIsOn() {
@@ -1670,7 +1696,7 @@ class FtutterModeInstrumentedTest {
 
     private val fakeTab4 = "https://www.example.com/t/res/1000000004.htm"
 
-    private fun seedHistory(vararg urls: String) = runBlocking {
+    private fun seedHistory(vararg urls: String) = onStore {
         val now = System.currentTimeMillis()
         app.appStateStore.setHistory(urls.mapIndexed { i, url ->
             com.valoser.futacha.shared.model.ThreadHistoryEntry(
@@ -1681,7 +1707,18 @@ class FtutterModeInstrumentedTest {
         })
     }
 
-    private fun historyUrls(): List<String> = runBlocking { app.appStateStore.history.first().map { it.boardUrl } }
+    private fun historyUrls(): List<String> = onStore { app.appStateStore.history.first().map { it.boardUrl } }
+    /**
+     * A store call from the test thread, run on IO while the test waits with the Compose clock moving (as restore()
+     * does): a store lock held by the screen then cannot deadlock the test, and a hang fails within [timeoutMillis].
+     */
+    private fun <T> onStore(timeoutMillis: Long = 30_000, block: suspend () -> T): T {
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).async { block() }
+        rule.waitUntil(timeoutMillis) { job.isCompleted }
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        return job.getCompleted()
+    }
+
 
     private fun openDrawerOnHistory(rows: Int) {
         rule.onNodeWithTag("ftutter-catalog-tool-drawer").performClick()

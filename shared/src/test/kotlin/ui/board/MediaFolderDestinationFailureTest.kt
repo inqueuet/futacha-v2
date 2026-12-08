@@ -1,13 +1,12 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
@@ -38,10 +37,10 @@ class MediaFolderDestinationFailureTest {
                 return backing.writeByteStreamReplacing(base, relativePath, block).also { if (it.isSuccess) writes++ }
             }
         }
-        HttpClient(MockEngine { requests++; respond(byteArrayOf(1, 2, 3)) }).use { client ->
+        FakeHttp(HttpStack.OkHttp) { requests++; respond(byteArrayOf(1, 2, 3)) }.use { client ->
             val result = runCatching {
                 runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.FOLDER, page, "b", "board", "title",
-                    base, client, fs, MutableStateFlow<SaveProgress?>(null))
+                    base, client.http, fs, MutableStateFlow<SaveProgress?>(null))
             }
             assertTrue(result.isFailure, "A destination failure must reach the result UI instead of a reasonless count")
             assertEquals(if (afterFirst) 1 else 0, requests)

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Toolbar icons that were byte for byte the same PNG (lint IconDuplicates): one file, the other names kept as aliases. -->
+<resources>
+    <drawable name="menu_ico_drawer_toolbar_check">@drawable/menu_ico_catalog_toolbar_check</drawable>
+    <drawable name="menu_ico_thread_toolbar_check">@drawable/menu_ico_catalog_toolbar_check</drawable>
+    <drawable name="menu_ico_post_attach">@drawable/menu_ico_thread_toolbar_gallery</drawable>
+    <drawable name="menu_ico_thread_toolbar_post">@drawable/menu_ico_catalog_toolbar_post</drawable>
+    <drawable name="menu_ico_thread_toolbar_privacy">@drawable/menu_ico_catalog_toolbar_privacy</drawable>
+    <drawable name="menu_ico_thread_toolbar_reload">@drawable/menu_ico_catalog_toolbar_reload</drawable>
+    <drawable name="menu_ico_thread_toolbar_server_bypass_off">@drawable/menu_ico_catalog_toolbar_server_bypass_off</drawable>
+    <drawable name="menu_ico_thread_toolbar_server_bypass_on">@drawable/menu_ico_catalog_toolbar_server_bypass_on</drawable>
+    <drawable name="menu_ico_drawer_toolbar_tab">@drawable/menu_ico_catalog_toolbar_tab</drawable>
+    <drawable name="menu_ico_thread_toolbar_tab">@drawable/menu_ico_catalog_toolbar_tab</drawable>
+    <drawable name="menu_ico_thread_toolbar_tab_update">@drawable/menu_ico_catalog_toolbar_tab_update</drawable>
+    <drawable name="menu_ico_thread_toolbar_search">@drawable/menu_ico_catalog_toolbar_search</drawable>
+    <drawable name="menu_ico_viewer_toolbar_search">@drawable/menu_ico_catalog_toolbar_search</drawable>
+</resources>

@@ -91,7 +91,7 @@ internal fun logcatLineTag(line: String): String? {
 
 private fun startErrorLogcatCapture(context: Context) {
     Thread({
-        runCatching {
+        val _ = runCatching {
             // Recover this UID's preceding crash before following the live process.
             val retained = readRetainedCrashLog(android.os.Process.myUid(), ::runLogcatCommand)
             if (retained.isNotBlank()) persistUnseenRetainedCrash(context, retained)
@@ -103,12 +103,20 @@ private fun startErrorLogcatCapture(context: Context) {
                     "--pid=${android.os.Process.myPid()}", "*:E"
                 )
             )
-            BufferedReader(InputStreamReader(process.inputStream), 1_024).useLines { lines ->
-                lines.forEach { line ->
-                    if (!loggerLogcatEchoes.consumeIfEcho(line)) {
-                        appendPersistentLog("LOGCAT", "Android", line)
+            // Nothing reads logcat's stderr otherwise; a full pipe would stop the child.
+            Thread({ val _ = runCatching { process.errorStream.use { err -> val buf = ByteArray(512); while (err.read(buf) >= 0) { } } } }, "futacha-logcat-stderr")
+                .apply { isDaemon = true; start() }
+            try {
+                BufferedReader(InputStreamReader(process.inputStream), 1_024).useLines { lines ->
+                    lines.forEach { line ->
+                        if (!loggerLogcatEchoes.consumeIfEcho(line)) {
+                            appendPersistentLog("LOGCAT", "Android", line)
+                        }
                     }
                 }
+            } finally {
+                // The child is ended with the reader (it outlived a failed read before).
+                process.destroy()
             }
         }
         synchronized(persistentLogLock) { persistentLogcatStarted = false }
@@ -132,7 +140,7 @@ private fun persistUnseenRetainedCrash(context: Context, retained: String) {
             val lastStored = markerFile.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
                 ?: legacyStoredCrashLine(context, retained)
             val unseen = unseenRetainedCrashLines(retained, lastStored)
-            if (unseen.isEmpty() || appendPersistentLogNow("CRASH", "Android", unseen)) {
+            if (unseen.isEmpty() || appendPersistentLogNow("CRASH", "Android", unseen, lineByLine = true)) {
                 retained.lines().lastOrNull { it.isNotBlank() }?.let { markerFile.writeText(it) }
             }
         } finally {
@@ -175,24 +183,52 @@ private fun isAcceptedLogcatRun(run: LogcatRun): Boolean =
         !run.output.trimStart().startsWith("Usage:") &&
         !run.output.contains("nrecognized option", ignoreCase = true)
 
-private fun runLogcatCommand(command: List<String>): LogcatRun? = runCatching {
-    val process = ProcessBuilder(command).start()
-    try {
-        val output = BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
-            reader.lineSequence().take(500).joinToString("\n")
-        }
-        if (!process.waitFor(LOGCAT_EXIT_WAIT_SECONDS, TimeUnit.SECONDS)) {
-            process.destroy()
-            null
-        } else {
-            LogcatRun(process.exitValue(), output)
-        }
-    } finally {
-        runCatching { process.errorStream.close() }
-    }
-}.getOrNull()
+private fun runLogcatCommand(command: List<String>): LogcatRun? = runCommandWithDeadline(
+    // Standard error is not read: unread, it could fill its pipe and stop the command (audit 96).
+    start = { ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.to(java.io.File("/dev/null"))).start() },
+    timeoutMillis = LOGCAT_TIMEOUT_MILLIS,
+    maxLines = 500
+)
 
-private const val LOGCAT_EXIT_WAIT_SECONDS = 5L
+/**
+ * Runs a command and returns its exit code and first [maxLines] lines, or null when it fails to start or does not
+ * finish within [timeoutMillis] of starting (audit 96: the 5 s covered only the wait for the exit, after the whole
+ * output had been read, so a command that stopped printing held the thread for good). The output is read on its own
+ * thread; at the deadline the command is ended, which also ends that read.
+ */
+internal fun runCommandWithDeadline(start: () -> Process, timeoutMillis: Long, maxLines: Int): LogcatRun? {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+    val process = runCatching(start).getOrNull() ?: return null
+    try {
+        val lines = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val reader = Thread({
+            val _ = runCatching {
+                BufferedReader(InputStreamReader(process.inputStream)).use { input ->
+                    // Read to the end so the command never blocks on a full pipe after the kept lines.
+                    val kept = ArrayList<String>()
+                    input.lineSequence().forEach { if (kept.size < maxLines) kept += it }
+                    lines.set(kept.joinToString("\n"))
+                }
+            }
+        }, "LogcatOutput")
+        reader.isDaemon = true
+        reader.start()
+        fun remainingMillis() = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0)
+        // join(0) waits for ever: when starting the command already used the time up, nothing is waited for
+        // (Phase 11 audit; the finally below ends the command, which also ends the reader).
+        val wait = remainingMillis()
+        if (wait <= 0L) return null
+        reader.join(wait)
+        if (reader.isAlive || !process.waitFor(remainingMillis(), TimeUnit.MILLISECONDS)) return null
+        val output = lines.get() ?: return null
+        return LogcatRun(process.exitValue(), output)
+    } finally {
+        if (runCatching { process.exitValue() }.isFailure) process.destroyForcibly()
+        val _ = runCatching { process.inputStream.close() }
+    }
+}
+
+private const val LOGCAT_TIMEOUT_MILLIS = 5_000L
 
 private fun appendPersistentLog(level: String, tag: String, message: String, throwable: Throwable? = null) {
     if (persistentLogContext == null) return
@@ -204,10 +240,12 @@ private fun appendPersistentLogNow(
     level: String,
     tag: String,
     message: String,
-    throwable: Throwable? = null
+    throwable: Throwable? = null,
+    /** Keep [message]'s lines as lines (a crash's stack trace), still in one append. */
+    lineByLine: Boolean = false
 ): Boolean {
     val file = resolvePersistentLogFile() ?: return false
-    val text = formatPersistentLogLine(level, tag, message) +
+    val text = (if (lineByLine) formatPersistentLogLines(level, tag, message) else formatPersistentLogLine(level, tag, message)) +
         (throwable?.stackTraceToString()?.plus("\n") ?: "")
     return synchronized(persistentLogLock) {
         runCatching {
@@ -256,34 +294,37 @@ private fun appendPersistentLogNow(
  */
 object Logger {
     fun d(tag: String, message: String) {
-        Log.d(tag, message)
+        androidLogcatMessage("DEBUG", message, persistentLogDebuggable)?.let { Log.d(tag, it) }
         appendPersistentLog("DEBUG", tag, message)
     }
 
     fun e(tag: String, message: String, throwable: Throwable? = null) {
-        if (persistentLogContext != null) {
-            // android.util.Log prints exactly this text. Expect it before
-            // printing so the logcat capture cannot see the copy first.
-            loggerLogcatEchoes.expect(
-                tag,
-                if (throwable == null) message else message + "\n" + Log.getStackTraceString(throwable)
-            )
-        }
-        if (throwable != null) {
-            Log.e(tag, message, throwable)
-        } else {
-            Log.e(tag, message)
+        val printed = androidLogcatMessage("ERROR", message, persistentLogDebuggable) ?: message
+        // Same text Log.e(tag, message, throwable) prints, with the stack trace's URLs cut in release.
+        val text = androidLogcatErrorText(
+            printed,
+            throwable?.let { Log.getStackTraceString(it) },
+            persistentLogDebuggable
+        )
+        // One logcat entry each, below logd's size limit, so a long trace is not cut (Log.e with a throwable splits too).
+        for (entry in androidLogcatEntries(text)) {
+            if (persistentLogContext != null) {
+                // android.util.Log prints exactly this text. Expect it before
+                // printing so the logcat capture cannot see the copy first.
+                loggerLogcatEchoes.expect(tag, entry)
+            }
+            Log.e(tag, entry)
         }
         appendPersistentLog("ERROR", tag, message, throwable)
     }
 
     fun w(tag: String, message: String) {
-        Log.w(tag, message)
+        androidLogcatMessage("WARN", message, persistentLogDebuggable)?.let { Log.w(tag, it) }
         appendPersistentLog("WARN", tag, message)
     }
 
     fun i(tag: String, message: String) {
-        Log.i(tag, message)
+        androidLogcatMessage("INFO", message, persistentLogDebuggable)?.let { Log.i(tag, it) }
         appendPersistentLog("INFO", tag, message)
     }
 }

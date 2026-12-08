@@ -18,6 +18,8 @@ import kotlinx.datetime.toLocalDateTime
 interface AimogeSecretStorage {
     fun read(): String?
     fun write(value: String)
+    /** Throws away the stored value and its key, so a store that can no longer be read can be used again. */
+    fun reset() { write("") }
 }
 
 @Serializable
@@ -96,6 +98,16 @@ sealed interface AimogeRevokeResult {
 
 const val AIMOGE_PENDING_LIFETIME_MILLIS = 10 * 60 * 1000L
 const val AIMOGE_HELD_DRAFT_LIFETIME_MILLIS = 24 * 60 * 60 * 1000L
+/** How far in the future a waiting approval may have been made (a clock corrected by the network) and still count. */
+internal const val AIMOGE_CLOCK_BACK_SLACK_MILLIS = 5 * 60 * 1000L
+
+/**
+ * Whether a waiting approval made at [createdAtMillis] has expired (audit 90). One made "in the future" (the clock was
+ * moved back) by more than [AIMOGE_CLOCK_BACK_SLACK_MILLIS] has: its age is unknown, and a moved clock must not let an
+ * old wait pass the local check for longer than its lifetime.
+ */
+internal fun aimogePendingExpired(createdAtMillis: Long, nowMillis: Long): Boolean =
+    nowMillis - createdAtMillis > AIMOGE_PENDING_LIFETIME_MILLIS || createdAtMillis - nowMillis > AIMOGE_CLOCK_BACK_SLACK_MILLIS
 const val AIMOGE_EXPIRES_SOON_MILLIS = 24 * 60 * 60 * 1000L
 const val AIMOGE_START_RATE_LIMITED_MESSAGE = "しばらく待ってから承認してください"
 const val AIMOGE_START_REFUSED_MESSAGE = "承認を始められませんでした。しばらくしてからやり直してください"
@@ -138,11 +150,30 @@ class AimogeAuth(
 
     init {
         // The store is Android Keystore / iOS Keychain: read it off the main thread (this ran in Application.onCreate).
-        aimogeStoreScope.launch { runCatching { refresh() } }
+        aimogeStoreScope.launch { val _ = runCatching { refresh() } }
     }
 
     /** Set while the last read failed; a write then would erase what could not be read, so it is refused. */
     private var unreadable = false
+
+    /**
+     * Credentials the server refused (audit 88). They are never used again in this process, even when removing them
+     * from the store failed; each later use tries the removal again.
+     */
+    private val rejected = HashSet<String>()
+
+    /** The stored credential when it is still usable: not expired and not refused by the server. */
+    private fun usableCredential(secrets: AimogeSecrets): AimogeStoredCredential? =
+        secrets.credential?.takeIf { it.expiresAtMillis > nowMillis() && it.credential !in rejected }
+
+    /** Loads the secrets, first retrying the removal of a refused credential whose earlier removal failed. */
+    private fun loadDroppingRejected(): AimogeSecrets {
+        val secrets = load()
+        val stored = secrets.credential ?: return secrets
+        if (stored.credential !in rejected) return secrets
+        val dropped = secrets.copy(credential = null)
+        return if (trySave(dropped)) dropped else secrets
+    }
 
     private fun load(): AimogeSecrets {
         val raw = try {
@@ -154,7 +185,15 @@ class AimogeAuth(
         }
         unreadable = false
         val text = raw?.takeIf { it.isNotBlank() } ?: return AimogeSecrets()
-        return runCatching { secretsJson.decodeFromString(AimogeSecrets.serializer(), text) }.getOrDefault(AimogeSecrets())
+        return try {
+            secretsJson.decodeFromString(AimogeSecrets.serializer(), text)
+        } catch (e: Exception) {
+            // Audit 43: text that decrypts but does not parse (another app version's format) is unreadable, not
+            // empty, so a save cannot overwrite it; the settings page offers the reset.
+            unreadable = true
+            mutableStatus.value = mutableStatus.value.copy(unreadable = true, approved = false)
+            AimogeSecrets()
+        }
     }
 
     /** Throws [AimogeSecretStoreException] when the store is unreadable, the value too large, or the write fails. */
@@ -176,7 +215,7 @@ class AimogeAuth(
     private fun refreshStatus(secrets: AimogeSecrets) {
         if (unreadable) return
         val now = nowMillis()
-        val credential = secrets.credential?.takeIf { it.expiresAtMillis > now }
+        val credential = usableCredential(secrets)
         mutableStatus.value = AimogeAuthStatus(
             supported = storage != null,
             approved = credential != null,
@@ -185,6 +224,27 @@ class AimogeAuth(
             hasDeleteKey = !secrets.deleteKey.isNullOrEmpty(),
             deleteKeyConsented = secrets.deleteKeyConsentAtMillis != null
         )
+    }
+
+    /**
+     * Starts over when the store cannot be read: the approval, the delete key and any waiting approval are lost.
+     * Returns false when it still cannot be used afterwards.
+     */
+    suspend fun resetUnreadable(): Boolean = mutex.withLock {
+        val store = storage ?: return@withLock false
+        // The screen's "unreadable" can be stale (a Keystore read that failed while the device was locked works
+        // after unlocking): read again first, and never wipe a store that can be read.
+        val current = load()
+        if (!unreadable) {
+            refreshStatus(current)
+            return@withLock true
+        }
+        memoryPending = null
+        try { store.reset() } catch (e: Exception) { return@withLock false }
+        val secrets = load()
+        if (unreadable) return@withLock false
+        refreshStatus(secrets)
+        true
     }
 
     /** Recomputes the expiry state (the settings page calls this when it opens). */
@@ -221,13 +281,16 @@ class AimogeAuth(
         AimogeBeginResult.Open(started.authorizationUrl)
     }
 
-    /** Forgets a waiting approval (the iOS session ended without a return, or the person cancelled). */
-    suspend fun cancelPending() = mutex.withLock {
+    /**
+     * Forgets a waiting approval (the iOS session ended without a return, or the person cancelled). False when the
+     * stored wait could not be removed (audit 45): it then still stands, and a return for it is still handled.
+     */
+    suspend fun cancelPending(): Boolean = mutex.withLock {
         memoryPending = null
-        if (persistPending) {
-            val secrets = load()
-            if (secrets.pending != null) trySave(secrets.copy(pending = null))
-        }
+        if (!persistPending) return@withLock true
+        val secrets = load()
+        if (unreadable) return@withLock false
+        secrets.pending == null || trySave(secrets.copy(pending = null))
     }
 
     /**
@@ -241,9 +304,13 @@ class AimogeAuth(
             // access_denied / cancelled: the waiting approval is dropped and the person is told once.
             val secrets = load()
             val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@withLock AimogeReturnResult.Ignored
-            if (refusal.state != null && refusal.state != pending.state) return@withLock AimogeReturnResult.Ignored
+            // A refusal without our state (missing or malformed) could come from anyone: the wait is kept.
+            if (refusal.state != pending.state) return@withLock AimogeReturnResult.Ignored
+            // Audit 45: a refusal whose removal could not be saved is not finished as done; the wait still stands.
+            if (persistPending && !trySave(secrets.copy(pending = null))) {
+                return@withLock AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+            }
             memoryPending = null
-            if (persistPending) trySave(secrets.copy(pending = null))
             return@withLock AimogeReturnResult.Failed(
                 if (refusal.cancelled) AIMOGE_APPROVAL_CANCELLED_MESSAGE else AIMOGE_APPROVAL_DENIED_MESSAGE
             )
@@ -258,7 +325,7 @@ class AimogeAuth(
             // The code is never exchanged unless the waiting state is gone (a second delivery must not send it again).
             if (!trySave(secrets)) return@withLock AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
         }
-        if (nowMillis() - pending.createdAtMillis > AIMOGE_PENDING_LIFETIME_MILLIS) {
+        if (aimogePendingExpired(pending.createdAtMillis, nowMillis())) {
             return@withLock AimogeReturnResult.Failed(AIMOGE_PENDING_EXPIRED_MESSAGE)
         }
         val credential = try {
@@ -277,6 +344,8 @@ class AimogeAuth(
     /** Revokes on the server; the local credential is removed whatever the server answers. */
     suspend fun revoke(): AimogeRevokeResult = mutex.withLock {
         val secrets = load()
+        // Audit 44: a store that could not be read is not "nothing to revoke".
+        if (unreadable) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
         val credential = secrets.credential ?: return@withLock AimogeRevokeResult.Revoked
         val removedHere = trySave(secrets.copy(credential = null))
         if (!removedHere) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
@@ -290,12 +359,26 @@ class AimogeAuth(
 
     /** The credential to send with a write, checked on the device only (no request). Null when absent or expired. */
     suspend fun credentialForWrite(): String? = mutex.withLock {
-        load().credential?.takeIf { it.expiresAtMillis > nowMillis() }?.credential
+        usableCredential(loadDroppingRejected())?.credential
+    }
+
+    /**
+     * Drops the stored credential when it is still [credential] (a newer approval is kept). The credential is unusable
+     * from now on either way; false means the store still holds it (its removal is retried on the next use).
+     */
+    suspend fun forgetCredential(credential: String): Boolean = mutex.withLock {
+        rejected += credential
+        val secrets = load()
+        if (secrets.credential?.credential != credential) return@withLock !unreadable
+        val removed = trySave(secrets.copy(credential = null))
+        // A failed save did not update the status: the settings page must still stop showing "approved".
+        if (!removed) refreshStatus(secrets)
+        removed
     }
 
     /** The credential and its id for a write (the record keeps the id to notice a new approval). Null when absent or expired. */
     suspend fun writeIdentity(): AimogeWriteIdentity? = mutex.withLock {
-        load().credential?.takeIf { it.expiresAtMillis > nowMillis() }?.let { AimogeWriteIdentity(it.credential, it.credentialId) }
+        usableCredential(loadDroppingRejected())?.let { AimogeWriteIdentity(it.credential, it.credentialId) }
     }
 
     /** The delete key, only once the person agreed to send it (J7); null otherwise. */
@@ -344,8 +427,12 @@ class AimogeAuth(
     suspend fun discardExpired() = mutex.withLock {
         val secrets = load()
         val now = nowMillis()
-        val draft = secrets.heldDraft?.takeIf { now - it.savedAtMillis <= AIMOGE_HELD_DRAFT_LIFETIME_MILLIS }
-        val pending = secrets.pending?.takeIf { now - it.createdAtMillis <= AIMOGE_PENDING_LIFETIME_MILLIS }
+        // Audit 90: a draft saved "in the future" (the clock was moved back) is the person's text, so it is kept but
+        // re-stamped to now: it then ages out a day later instead of living as long as the clock was moved.
+        val draft = secrets.heldDraft
+            ?.let { if (it.savedAtMillis > now) it.copy(savedAtMillis = now) else it }
+            ?.takeIf { now - it.savedAtMillis <= AIMOGE_HELD_DRAFT_LIFETIME_MILLIS }
+        val pending = secrets.pending?.takeIf { !aimogePendingExpired(it.createdAtMillis, now) }
         if (draft != secrets.heldDraft || pending != secrets.pending) trySave(secrets.copy(heldDraft = draft, pending = pending))
     }
 

@@ -22,7 +22,7 @@ object AnalysisModelArtifactProbe {
         var acquisitions = 0
         val store = ModelStore(gate, { output }, downloader = {
             if (network) object : ModelDownloader, AutoCloseable {
-                val transport = KtorModelDownloader()
+                val transport = HttpModelDownloader()
                 override suspend fun download(distribution: ModelDistribution, sink: okio.BufferedSink) {
                     acquisitions++; transport.download(distribution, sink)
                 }
@@ -74,12 +74,13 @@ object AnalysisModelArtifactProbe {
     private suspend fun probeContourModels(store: ModelStore, permit: MediaFeaturePermit) {
         val encoder = requireNotNull(store.verified(AnalysisModel.MOBILE_SAM_ENCODER, permit))
         val decoder = requireNotNull(store.verified(AnalysisModel.MOBILE_SAM_DECODER, permit))
+        val runtimes = requireCpuInferenceBackend(CpuInferenceBackends.current())
         val tensors = mutableListOf<InferenceTensor>()
-        fun tensor(vararg shape: Long) = createInferenceTensor(shape.toList()).also { tensors += it }
+        fun tensor(vararg shape: Long) = runtimes.createTensor(shape.toList()).also { tensors += it }
         try {
             val image = tensor(256, 1024, 3)
             val embeddings = tensor(1, 256, 64, 64)
-            openCpuInferenceSession(encoder.path.toString()).use { runtime ->
+            runtimes.openSession(encoder.path.toString()).use { runtime ->
                 runtime.run(mapOf("input_image" to image), mapOf("image_embeddings" to embeddings))
                 check(embeddings.read().all { it.isFinite() })
             }
@@ -91,7 +92,7 @@ object AnalysisModelArtifactProbe {
             val lowResolution = tensor(1, 4, 256, 256)
             val scores = tensor(1, 4)
             val masks = tensor(1, 4, 256, 1024)
-            openCpuInferenceSession(decoder.path.toString()).use { runtime ->
+            runtimes.openSession(decoder.path.toString()).use { runtime ->
                 runtime.run(mapOf("image_embeddings" to embeddings, "point_coords" to points, "point_labels" to labels,
                     "mask_input" to mask, "has_mask_input" to hasMask, "orig_im_size" to originalSize),
                     mapOf("low_res_masks" to lowResolution, "iou_predictions" to scores, "masks" to masks))

@@ -86,7 +86,7 @@ suspend fun <T> withThreadSavePlatformProtection(
         // A completed file save must never be reported as failed only because the
         // completion notification could not be posted.
         if (protectionStarted && completed) {
-            runCatching { AndroidThreadSaveForegroundService.notifySaveDone(context) }
+            val _ = runCatching { AndroidThreadSaveForegroundService.notifySaveDone(context) }
         }
         // Do not stopService here: a fast save can finish before the service
         // reached startForeground, and stopping a service that was started with

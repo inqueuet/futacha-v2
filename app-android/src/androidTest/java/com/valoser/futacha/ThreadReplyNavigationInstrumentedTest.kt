@@ -139,6 +139,11 @@ class ThreadReplyNavigationInstrumentedTest {
         currentPage.set(page(40))
         rule.onAllNodesWithContentDescription(if (compat) "リロード" else "更新").onFirst().performClick()
         rule.waitForIdle()
+        // としあき(仮)'s jump uses the posts the screen has when it is pressed. The reload finishes off the UI thread, so
+        // wait until the header counts the 40 posts; pressed earlier, it scrolls to the old end and the list then grows
+        // under it (12-4: x86_64 emulator and the real device, the divider left at the bottom edge).
+        if (compat) rule.waitUntil(10_000) { rule.onAllNodesWithText("39レス", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
         val bottomLabel = if (compat) "ページ最下部へ" else "最下部"
         rule.onNodeWithContentDescription(bottomLabel).performClick()
         rule.waitForIdle()

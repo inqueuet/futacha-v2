@@ -620,16 +620,24 @@ class FutaberLookInstrumentedTest {
                 settle()
                 shot("sheets-$theme-nested-bubbles")
             }
-            if (present("futaber-quote-close-all")) rule.onNodeWithTag("futaber-quote-close-all").performClick()
-            rule.waitUntil(5_000) { !present("futaber-quote-card") }
+            // Nested cards can still be opening after one close-all; keep closing while a card is shown.
+            rule.waitUntil(5_000) {
+                if (present("futaber-quote-card") && present("futaber-quote-close-all")) {
+                    rule.onNodeWithTag("futaber-quote-close-all").performClick()
+                }
+                !present("futaber-quote-card")
+            }
             // A tab of this thread, then its sheet (the panel button's long press registers it).
             rule.onNodeWithTag("futaber-manage").performTouchInput { longClick() }
             waitForTag("futaber-tab")
+            // The test runs on the app's saved state, so tabs from earlier runs may already be there: the long-pressed
+            // tab, and only it, must go.
+            val tabsBefore = rule.onAllNodesWithTag("futaber-tab").fetchSemanticsNodes().size
             rule.onAllNodesWithTag("futaber-tab")[0].performTouchInput { longClick() }
             waitForTag("futaber-post-actions")
             shot("sheets-$theme-tab")
             rule.onNodeWithTag("futaber-action-tab-remove").performClick()
-            rule.waitUntil(5_000) { !present("futaber-tab") }
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag("futaber-tab").fetchSemanticsNodes().size == tabsBefore - 1 }
             androidx.test.espresso.Espresso.pressBack()
             waitForTag("futaber-catalog-item")
             // L-B5: the catalog row's sheet of a thread that has been read (「履歴から削除」 is shown only then).

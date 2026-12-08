@@ -2,7 +2,9 @@ package com.valoser.futacha
 
 import com.valoser.futacha.shared.watch.WatchReadAloudPlaybackState
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
+import com.valoser.futacha.shared.watch.WatchSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class WatchSyncManagerSupportTest {
@@ -20,17 +22,18 @@ class WatchSyncManagerSupportTest {
     }
 
     @Test
-    fun isStaleWatchCommandDataItem_dropsCommandsQueuedWhileDisconnected() {
-        val now = 1_800_000_000_000L
-        assertEquals(false, isStaleWatchCommandDataItem(updatedAtMillis = now - 30_000L, nowMillis = now))
-        assertEquals(
-            false,
-            isStaleWatchCommandDataItem(updatedAtMillis = now - WATCH_COMMAND_DATA_ITEM_MAX_AGE_MILLIS, nowMillis = now)
-        )
-        assertEquals(true, isStaleWatchCommandDataItem(updatedAtMillis = now - 3 * 60 * 60_000L, nowMillis = now))
-        // Older watch builds without a timestamp and a watch clock ahead of the phone.
-        assertEquals(false, isStaleWatchCommandDataItem(updatedAtMillis = 0L, nowMillis = now))
-        assertEquals(false, isStaleWatchCommandDataItem(updatedAtMillis = now + 60_000L, nowMillis = now))
+    fun withWatchSendOrder_numbersSnapshotsWithinOneSessionAndKeepsTheContent() {
+        val source = WatchReadAloudSequenceSource(sessionId = 42L)
+        val built = WatchSnapshot(1_000L, emptyList(), emptyList(), emptyList(), 0, 0)
+        val first = built.withWatchSendOrder(source)
+        val second = built.copy(generatedAtMillis = 500L).withWatchSendOrder(source)
+        assertEquals(built.copy(sessionId = 42L, sequence = 1L), first)
+        // Even when the phone clock moves backwards the sequence keeps increasing.
+        assertEquals(2L, second.sequence)
+        assertEquals(42L, second.sessionId)
+        assertEquals(500L, second.generatedAtMillis)
+        assertNotEquals(watchReadAloudSequenceSource.sessionId, 0L)
+        assertNotEquals(watchSnapshotSequenceSource.sessionId, 0L)
     }
 
     @Test
@@ -221,4 +224,18 @@ class WatchSyncManagerSupportTest {
         totalPosts = 10,
         updatedAtMillis = currentIndex.toLong()
     )
+
+    /** Audit 01: a revisit (only lastVisited changes) must reach the watch so it clears the thread's new replies. */
+    @Test
+    fun watchSnapshotFingerprint_changesWhenOnlyTheLastVisitChanges() {
+        val entry = com.valoser.futacha.shared.model.ThreadHistoryEntry(
+            threadId = "1", boardId = "img", title = "t", titleImageUrl = "", boardName = "img",
+            boardUrl = "https://may.2chan.net/img/res/1.htm", lastVisitedEpochMillis = 1_000L, replyCount = 3
+        )
+        val revisited = entry.copy(lastVisitedEpochMillis = 2_000L)
+        org.junit.Assert.assertNotEquals(
+            listOf(entry).watchSnapshotFingerprint(),
+            listOf(revisited).watchSnapshotFingerprint()
+        )
+    }
 }

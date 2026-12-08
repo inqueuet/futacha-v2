@@ -2,6 +2,8 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,16 +24,11 @@ import com.valoser.futacha.shared.compat.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.state.createAppStateStore
+import com.valoser.futacha.shared.state.AppStateSeedDefaults
 import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.theme.*
 import com.valoser.futacha.shared.util.createFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -92,14 +89,14 @@ class FutachaBatch23InstrumentedTest {
 
     private fun host(
         repository: BoardRepository = FakeBoardRepository(),
-        httpClient: HttpClient? = null,
+        httpClient: FakeHttp? = null,
         withFileSystem: Boolean = false,
         content: @Composable () -> Unit
     ) {
         val fs = if (withFileSystem) createFileSystem(rule.activity) else null
         rule.setContent { FutachaTheme(ThemeMode.Light, ThemePalette.Current) {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                ProvideFutachaSharedFeatures(store, httpClient, repository, fs, null, "test") { content() }
+                ProvideFutachaSharedFeatures(store, httpClient?.http, repository, fs, null, "test") { content() }
             }
         } }
     }
@@ -161,12 +158,12 @@ class FutachaBatch23InstrumentedTest {
     @Test fun mediaOnlySaveWritesZipAndFolderAndIsOfferedOnlyWhenRequested() {
         val bytes = jpegBytes()
         val requests = mutableListOf<String>()
-        val client = HttpClient(MockEngine { request ->
-            synchronized(requests) { requests += request.url.toString() }
-            if (request.url.host == "may.2chan.net" && request.url.encodedPath.contains("/src/")) {
-                respond(bytes, headers = headersOf("Content-Type", "image/jpeg"))
-            } else respond("missing", HttpStatusCode.NotFound)
-        })
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            synchronized(requests) { requests += request.url }
+            if (request.host == "may.2chan.net" && request.encodedPath.contains("/src/")) {
+                respond(bytes, headers = mapOf("Content-Type" to "image/jpeg"))
+            } else respond("missing", status = 404)
+        }
         val saveDir = File(rule.activity.getExternalFilesDir(null), "batch23-save-${System.nanoTime()}").apply { mkdirs() }
         runBlocking { store.savePreference("compat.storage.dummyDownloadDir", saveDir.absolutePath) }
         var offer by mutableStateOf(false)
@@ -213,12 +210,13 @@ class FutachaBatch23InstrumentedTest {
     @Test fun aCancelledFolderSaveTellsHowManyFilesItSaved() {
         val bytes = jpegBytes()
         val second = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val client = HttpClient(MockEngine { request ->
-            if (request.url.encodedPath.endsWith("170000000002.jpg")) { second.complete(Unit); kotlinx.coroutines.awaitCancellation() }
-            if (request.url.host == "may.2chan.net" && request.url.encodedPath.contains("/src/")) {
-                respond(bytes, headers = headersOf("Content-Type", "image/jpeg"))
-            } else respond("missing", HttpStatusCode.NotFound)
-        })
+        val released = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.encodedPath.endsWith("170000000002.jpg")) { second.complete(Unit); released.await() }
+            if (request.host == "may.2chan.net" && request.encodedPath.contains("/src/")) {
+                respond(bytes, headers = mapOf("Content-Type" to "image/jpeg"))
+            } else respond("missing", status = 404)
+        }
         val saveDir = File(rule.activity.getExternalFilesDir(null), "batch23-cancel-${System.nanoTime()}").apply { mkdirs() }
         runBlocking { store.savePreference("compat.storage.dummyDownloadDir", saveDir.absolutePath) }
         var features: FutachaSharedFeatures? = null
@@ -240,7 +238,7 @@ class FutachaBatch23InstrumentedTest {
         } finally {
             runBlocking { store.savePreference("compat.storage.dummyDownloadDir", "") }
             saveDir.deleteRecursively()
-            client.close()
+            released.complete(Unit); client.close()
         }
     }
 
@@ -367,7 +365,16 @@ class FutachaBatch23InstrumentedTest {
     }
 
     @Test fun unregisteredHistoryBoardCanBeAddedAndOpened() {
-        val appStore = createAppStateStore(rule.activity.applicationContext)
+        // 12-S6 (S6R-M5): the app's own store, whose boards may be on the table once imported.
+        val appStore = (rule.activity.application as FutachaApplication).appStateStore
+        // On a fresh install the store is not seeded yet. Seed it with the app's own defaults first, so
+        // restoring "previous" below never writes an empty history that blocks the tutorial seed for
+        // later classes (MainActivitySmokeTest opens the seeded チュートリアル entry).
+        runBlocking {
+            appStore.seedIfEmpty(
+                AppStateSeedDefaults(boards = mockBoardSummaries, history = mockThreadHistory)
+            )
+        }
         val previousBoards = runBlocking { appStore.boards.first() }
         val previousHistory = runBlocking { appStore.history.first() }
         val tutorial = previousBoards.firstOrNull { it.url.contains("example.com") }

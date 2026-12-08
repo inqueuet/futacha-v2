@@ -9,7 +9,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.test.espresso.Espresso
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
@@ -137,7 +136,9 @@ class CompatReplyHelpInstrumentedTest {
         openHelpMenu()
         rule.onNodeWithTag("compat-post-waiting-dialog").assertIsDisplayed()
         rule.onNodeWithTag("help-operation-guide").assertDoesNotExist()
-        Espresso.pressBack()
+        // 12-4: real Back keys to the focused window; Espresso's pressBack picked the activity window and timed out (x86_64).
+        realBack()
+        rule.waitForIdle()
         rule.onNodeWithTag("compat-post-waiting-dialog").assertIsDisplayed()
         releaseDraftWrites.complete(Unit)
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("help-operation-guide").fetchSemanticsNodes().isNotEmpty() }
@@ -145,12 +146,12 @@ class CompatReplyHelpInstrumentedTest {
         rule.onNodeWithTag("help-operation-guide").performClick()
         rule.onNodeWithText("操作ガイド：${ExperienceProfile.TOSHIAKI_COMPAT.displayName}").assertIsDisplayed()
         rule.onNodeWithTag("operation-guide-attach").performScrollTo().assertIsDisplayed()
-        Espresso.pressBack()
+        realBack { rule.onAllNodesWithTag("help-report-bug").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("help-report-bug").performClick()
         rule.onNodeWithTag("bug-report-steps").assertIsDisplayed()
         // Inspect the report entry only; never invoke mail, external URLs or send a post.
-        Espresso.pressBack()
-        Espresso.pressBack()
+        realBack { rule.onAllNodesWithTag("bug-report-steps").fetchSemanticsNodes().isEmpty() }
+        realBack()
         assertRestored(body)
         runBlocking {
             val draft = checkNotNull(store.loadDraft(tabKey))
@@ -166,9 +167,15 @@ class CompatReplyHelpInstrumentedTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("help-operation-guide").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("help-operation-guide").performClick()
         rule.onNodeWithTag("operation-guide-write").assertIsDisplayed()
-        Espresso.pressBack()
-        Espresso.pressBack()
+        realBack { rule.onAllNodesWithTag("operation-guide-write").fetchSemanticsNodes().isEmpty() }
+        realBack()
         assertRestored("スレ立ての本文")
+    }
+
+    /** A real Back key to the focused window, then (when given) a wait for what it should cause. */
+    private fun realBack(done: (() -> Boolean)? = null) {
+        androidx.test.uiautomator.UiDevice.getInstance(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()).pressBack()
+        if (done != null) rule.waitUntil(10_000) { done() }
     }
 
     private fun assertRestored(comment: String) {

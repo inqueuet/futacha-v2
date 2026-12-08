@@ -15,7 +15,7 @@ internal val LocalFtutterUseCustomTab = compositionLocalOf { true }
 
 /** Futaba always uses HTTPS, including legacy/imported useHttps=false settings. */
 internal fun ftutterNetworkUrl(url: String): String {
-    val parsed = runCatching { io.ktor.http.Url(url) }.getOrNull() ?: return url
+    val parsed = runCatching { com.valoser.futacha.shared.network.web.Url(url) }.getOrNull() ?: return url
     if (parsed.protocol.name !in setOf("http", "https") ||
         !(parsed.host == "2chan.net" || parsed.host.endsWith(".2chan.net"))) return url
     return "https://" + url.substringAfter("://")

@@ -64,7 +64,7 @@ internal fun futaberSharedTabsPlan(
     val views = ArrayList<CompatSharedTabView>()
     tabKeys.forEach { key ->
         val tab = tabFor(key) ?: return@forEach
-        tabs.getOrPut(tab.key) { tab }
+        val _ = tabs.getOrPut(tab.key) { tab }
         views += CompatSharedTabView(tab.key, profile, views.size, nowEpochMillis)
     }
     return FutaberSharedTabsPlan(tabs.values.toList(), views)
@@ -118,9 +118,9 @@ internal fun futaberTabSnapshot(
     val shared = LinkedHashMap<FutaberTabKey, CompatTab>()
     val own = views.filter { it.profile == FUTABER_TAB_PROFILE }.sortedBy { it.ordinal }
     val ownKeys = own.mapTo(HashSet()) { it.tabKey }
-    own.mapNotNull { byTabKey[it.tabKey] }.forEach { tab -> keyOf(tab)?.let { shared.getOrPut(it) { tab } } }
+    own.mapNotNull { byTabKey[it.tabKey] }.forEach { tab -> keyOf(tab)?.let { val _ = shared.getOrPut(it) { tab } } }
     sharedTabs.filter { it.key !in ownKeys }.sortedBy { it.insertedAtEpochMillis }
-        .forEach { tab -> keyOf(tab)?.let { shared.getOrPut(it) { tab } } }
+        .forEach { tab -> keyOf(tab)?.let { val _ = shared.getOrPut(it) { tab } } }
     val sharedCompatKeys = byTabKey.keys
     val legacy = rowKeys.filter { key ->
         if (key in shared) return@filter false

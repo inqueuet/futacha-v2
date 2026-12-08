@@ -1,0 +1,2177 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 17,
+    "identityHash": "bc1cff5c76f70e4a4c896d62384c8ed0",
+    "entities": [
+      {
+        "tableName": "compat_metadata",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))",
+        "fields": [
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_board",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`board_key` TEXT NOT NULL, `name` TEXT NOT NULL, `canonical_url` TEXT NOT NULL, `original_url` TEXT NOT NULL, `sort_order` INTEGER NOT NULL, `compat_listed` INTEGER NOT NULL DEFAULT 1, `app_position` INTEGER, `app_id` TEXT, `app_name` TEXT, `app_url` TEXT, `app_category` TEXT NOT NULL DEFAULT '', `app_description` TEXT NOT NULL DEFAULT '', `app_pinned` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`board_key`))",
+        "fields": [
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "canonicalUrl",
+            "columnName": "canonical_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalUrl",
+            "columnName": "original_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sort_order",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "compatListed",
+            "columnName": "compat_listed",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "appPosition",
+            "columnName": "app_position",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "appId",
+            "columnName": "app_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "appName",
+            "columnName": "app_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "appUrl",
+            "columnName": "app_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "appCategory",
+            "columnName": "app_category",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "appDescription",
+            "columnName": "app_description",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "appPinned",
+            "columnName": "app_pinned",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "board_key"
+          ]
+        },
+        "indices": [
+          {
+            "name": "compat_board_canonical_url_idx",
+            "unique": true,
+            "columnNames": [
+              "canonical_url"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `compat_board_canonical_url_idx` ON `${TABLE_NAME}` (`canonical_url`)"
+          },
+          {
+            "name": "compat_board_listed_idx",
+            "unique": false,
+            "columnNames": [
+              "compat_listed",
+              "sort_order"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_board_listed_idx` ON `${TABLE_NAME}` (`compat_listed`, `sort_order`)"
+          },
+          {
+            "name": "compat_board_app_position_idx",
+            "unique": false,
+            "columnNames": [
+              "app_position"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_board_app_position_idx` ON `${TABLE_NAME}` (`app_position`)"
+          }
+        ]
+      },
+      {
+        "tableName": "compat_workspace",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`singleton_id` INTEGER, `active_tab_key` TEXT, `catalog_host_board_key` TEXT, `main_selector_open` INTEGER NOT NULL DEFAULT 0, `catalog_selector_open` INTEGER NOT NULL DEFAULT 0, `thread_selector_open` INTEGER NOT NULL DEFAULT 0, `selector_presentation` TEXT NOT NULL, `generation` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`singleton_id`))",
+        "fields": [
+          {
+            "fieldPath": "singletonId",
+            "columnName": "singleton_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "activeTabKey",
+            "columnName": "active_tab_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "catalogHostBoardKey",
+            "columnName": "catalog_host_board_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "mainSelectorOpen",
+            "columnName": "main_selector_open",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "catalogSelectorOpen",
+            "columnName": "catalog_selector_open",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "threadSelectorOpen",
+            "columnName": "thread_selector_open",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "selectorPresentation",
+            "columnName": "selector_presentation",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "singleton_id"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_tab",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tab_key` TEXT NOT NULL, `canonical_url` TEXT NOT NULL, `original_url` TEXT NOT NULL, `board_key` TEXT NOT NULL, `board_name` TEXT NOT NULL, `thread_no` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnail_url` TEXT, `reply_count` INTEGER NOT NULL, `checked_reply_count` INTEGER NOT NULL, `is_dead` INTEGER NOT NULL, `is_isolated` INTEGER NOT NULL, `is_exploded` INTEGER NOT NULL, `is_old` INTEGER NOT NULL, `favorite` INTEGER NOT NULL, `inserted_at` INTEGER NOT NULL, `content_updated_at` INTEGER NOT NULL, `scroll_anchor_json` TEXT NOT NULL, `snapshot_revision` INTEGER NOT NULL, `is_deleted` INTEGER NOT NULL DEFAULT 0, `refresh_on_activation` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`tab_key`), FOREIGN KEY(`board_key`) REFERENCES `compat_board`(`board_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "tabKey",
+            "columnName": "tab_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "canonicalUrl",
+            "columnName": "canonical_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalUrl",
+            "columnName": "original_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardName",
+            "columnName": "board_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadNo",
+            "columnName": "thread_no",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "thumbnailUrl",
+            "columnName": "thumbnail_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "replyCount",
+            "columnName": "reply_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "checkedReplyCount",
+            "columnName": "checked_reply_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isDead",
+            "columnName": "is_dead",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isIsolated",
+            "columnName": "is_isolated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isExploded",
+            "columnName": "is_exploded",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isOld",
+            "columnName": "is_old",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "favorite",
+            "columnName": "favorite",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "insertedAt",
+            "columnName": "inserted_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentUpdatedAt",
+            "columnName": "content_updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scrollAnchorJson",
+            "columnName": "scroll_anchor_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "snapshotRevision",
+            "columnName": "snapshot_revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isDeleted",
+            "columnName": "is_deleted",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "refreshOnActivation",
+            "columnName": "refresh_on_activation",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "tab_key"
+          ]
+        },
+        "indices": [
+          {
+            "name": "compat_tab_inserted_idx",
+            "unique": false,
+            "columnNames": [
+              "inserted_at"
+            ],
+            "orders": [
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_tab_inserted_idx` ON `${TABLE_NAME}` (`inserted_at` DESC)"
+          },
+          {
+            "name": "compat_tab_canonical_url_idx",
+            "unique": true,
+            "columnNames": [
+              "canonical_url"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `compat_tab_canonical_url_idx` ON `${TABLE_NAME}` (`canonical_url`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "compat_board",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key"
+            ],
+            "referencedColumns": [
+              "board_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_reply_draft",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tab_key` TEXT NOT NULL, `name` TEXT NOT NULL, `email` TEXT NOT NULL, `subject` TEXT NOT NULL, `comment` TEXT NOT NULL, `attachment_uri` TEXT, `attachment_handwriting` INTEGER NOT NULL DEFAULT 0, `delete_key` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`tab_key`), FOREIGN KEY(`tab_key`) REFERENCES `compat_tab`(`tab_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "tabKey",
+            "columnName": "tab_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "email",
+            "columnName": "email",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "subject",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comment",
+            "columnName": "comment",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attachmentUri",
+            "columnName": "attachment_uri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "attachmentHandwriting",
+            "columnName": "attachment_handwriting",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "deleteKey",
+            "columnName": "delete_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "tab_key"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "compat_tab",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "tab_key"
+            ],
+            "referencedColumns": [
+              "tab_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_build_draft",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`board_key` TEXT NOT NULL, `name` TEXT NOT NULL, `email` TEXT NOT NULL, `subject` TEXT NOT NULL, `comment` TEXT NOT NULL, `attachment_uri` TEXT, `attachment_handwriting` INTEGER NOT NULL DEFAULT 0, `delete_key` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`board_key`), FOREIGN KEY(`board_key`) REFERENCES `compat_board`(`board_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "email",
+            "columnName": "email",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subject",
+            "columnName": "subject",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comment",
+            "columnName": "comment",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attachmentUri",
+            "columnName": "attachment_uri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "attachmentHandwriting",
+            "columnName": "attachment_handwriting",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "deleteKey",
+            "columnName": "delete_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "board_key"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "compat_board",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key"
+            ],
+            "referencedColumns": [
+              "board_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`canonical_url` TEXT NOT NULL, `original_url` TEXT NOT NULL, `board_key` TEXT NOT NULL, `board_name` TEXT NOT NULL, `thread_no` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnail_url` TEXT, `reply_count` INTEGER NOT NULL, `content_updated_at` INTEGER NOT NULL, `last_visited_at` INTEGER NOT NULL, `scroll_anchor_json` TEXT NOT NULL, PRIMARY KEY(`canonical_url`), FOREIGN KEY(`board_key`) REFERENCES `compat_board`(`board_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "canonicalUrl",
+            "columnName": "canonical_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalUrl",
+            "columnName": "original_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardName",
+            "columnName": "board_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadNo",
+            "columnName": "thread_no",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "thumbnailUrl",
+            "columnName": "thumbnail_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "replyCount",
+            "columnName": "reply_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentUpdatedAt",
+            "columnName": "content_updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastVisitedAt",
+            "columnName": "last_visited_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scrollAnchorJson",
+            "columnName": "scroll_anchor_json",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "canonical_url"
+          ]
+        },
+        "indices": [
+          {
+            "name": "compat_history_updated_idx",
+            "unique": false,
+            "columnNames": [
+              "content_updated_at"
+            ],
+            "orders": [
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_history_updated_idx` ON `${TABLE_NAME}` (`content_updated_at` DESC)"
+          },
+          {
+            "name": "compat_history_visited_idx",
+            "unique": false,
+            "columnNames": [
+              "last_visited_at"
+            ],
+            "orders": [
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_history_visited_idx` ON `${TABLE_NAME}` (`last_visited_at` DESC)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "compat_board",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key"
+            ],
+            "referencedColumns": [
+              "board_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_thread_snapshot",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tab_key` TEXT NOT NULL, `revision` INTEGER NOT NULL, `fetched_at` INTEGER NOT NULL, `board_title` TEXT, `expires_label` TEXT, `deleted_notice` TEXT, `byte_count` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`tab_key`))",
+        "fields": [
+          {
+            "fieldPath": "tabKey",
+            "columnName": "tab_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fetchedAt",
+            "columnName": "fetched_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardTitle",
+            "columnName": "board_title",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "expiresLabel",
+            "columnName": "expires_label",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "deletedNotice",
+            "columnName": "deleted_notice",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "byteCount",
+            "columnName": "byte_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "tab_key"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_post",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tab_key` TEXT NOT NULL, `revision` INTEGER NOT NULL, `position` INTEGER NOT NULL, `post_json` TEXT NOT NULL, PRIMARY KEY(`tab_key`, `revision`, `position`))",
+        "fields": [
+          {
+            "fieldPath": "tabKey",
+            "columnName": "tab_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postJson",
+            "columnName": "post_json",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "tab_key",
+            "revision",
+            "position"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_catalog_preference",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`board_key` TEXT NOT NULL, `sort_mode` TEXT NOT NULL, `layout_mode` TEXT NOT NULL, `reply_priority_enabled` INTEGER NOT NULL, `show_non_priority` INTEGER NOT NULL, `few_replies_delay` INTEGER NOT NULL, PRIMARY KEY(`board_key`), FOREIGN KEY(`board_key`) REFERENCES `compat_board`(`board_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortMode",
+            "columnName": "sort_mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "layoutMode",
+            "columnName": "layout_mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replyPriorityEnabled",
+            "columnName": "reply_priority_enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "showNonPriority",
+            "columnName": "show_non_priority",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fewRepliesDelay",
+            "columnName": "few_replies_delay",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "board_key"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "compat_board",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key"
+            ],
+            "referencedColumns": [
+              "board_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_catalog_snapshot",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`board_key` TEXT NOT NULL, `mode` TEXT NOT NULL, `revision` INTEGER NOT NULL, `fetched_at` INTEGER NOT NULL, PRIMARY KEY(`board_key`, `mode`, `revision`), FOREIGN KEY(`board_key`) REFERENCES `compat_board`(`board_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fetchedAt",
+            "columnName": "fetched_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "board_key",
+            "mode",
+            "revision"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "compat_board",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key"
+            ],
+            "referencedColumns": [
+              "board_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_catalog_item",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`board_key` TEXT NOT NULL, `mode` TEXT NOT NULL, `revision` INTEGER NOT NULL, `position` INTEGER NOT NULL, `item_json` TEXT NOT NULL, PRIMARY KEY(`board_key`, `mode`, `revision`, `position`), FOREIGN KEY(`board_key`, `mode`, `revision`) REFERENCES `compat_catalog_snapshot`(`board_key`, `mode`, `revision`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revision",
+            "columnName": "revision",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemJson",
+            "columnName": "item_json",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "board_key",
+            "mode",
+            "revision",
+            "position"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "compat_catalog_snapshot",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key",
+              "mode",
+              "revision"
+            ],
+            "referencedColumns": [
+              "board_key",
+              "mode",
+              "revision"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_preference",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `value_json` TEXT NOT NULL, PRIMARY KEY(`key`))",
+        "fields": [
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "valueJson",
+            "columnName": "value_json",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_toolbar",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`surface` TEXT NOT NULL, `command_key` TEXT NOT NULL, `position` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`surface`, `command_key`))",
+        "fields": [
+          {
+            "fieldPath": "surface",
+            "columnName": "surface",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "commandKey",
+            "columnName": "command_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "active",
+            "columnName": "active",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "surface",
+            "command_key"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_ng_rule",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rule_id` TEXT NOT NULL, `kind` TEXT NOT NULL, `scope_key` TEXT, `normalized_value` TEXT NOT NULL, `payload_json` TEXT NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`rule_id`))",
+        "fields": [
+          {
+            "fieldPath": "ruleId",
+            "columnName": "rule_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeKey",
+            "columnName": "scope_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "normalizedValue",
+            "columnName": "normalized_value",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payload_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "rule_id"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_watch_rule",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rule_id` TEXT NOT NULL, `board_key` TEXT, `normalized_value` TEXT NOT NULL, `display_value` TEXT NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`rule_id`))",
+        "fields": [
+          {
+            "fieldPath": "ruleId",
+            "columnName": "rule_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "normalizedValue",
+            "columnName": "normalized_value",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayValue",
+            "columnName": "display_value",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "rule_id"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_closed_batch",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`batch_id` TEXT NOT NULL, `expires_at` INTEGER NOT NULL, `batch_json` TEXT NOT NULL, PRIMARY KEY(`batch_id`))",
+        "fields": [
+          {
+            "fieldPath": "batchId",
+            "columnName": "batch_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAt",
+            "columnName": "expires_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "batchJson",
+            "columnName": "batch_json",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "batch_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "compat_closed_batch_expires_idx",
+            "unique": false,
+            "columnNames": [
+              "expires_at"
+            ],
+            "orders": [
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_closed_batch_expires_idx` ON `${TABLE_NAME}` (`expires_at` DESC)"
+          }
+        ]
+      },
+      {
+        "tableName": "archive_report_outbox",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_id` TEXT NOT NULL, `thread_url` TEXT NOT NULL, `state` TEXT NOT NULL DEFAULT 'pending', `first_seen_at` INTEGER NOT NULL, `next_attempt_at` INTEGER NOT NULL, `attempt_count` INTEGER NOT NULL DEFAULT 0, `batch_request_id` TEXT, `batch_payload_hash` TEXT, `sending_started_at` INTEGER, `accepted_at` INTEGER, `expires_at` INTEGER, `last_error` TEXT, PRIMARY KEY(`thread_id`))",
+        "fields": [
+          {
+            "fieldPath": "threadId",
+            "columnName": "thread_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadUrl",
+            "columnName": "thread_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'pending'"
+          },
+          {
+            "fieldPath": "firstSeenAt",
+            "columnName": "first_seen_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAt",
+            "columnName": "next_attempt_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attempt_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "batchRequestId",
+            "columnName": "batch_request_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "batchPayloadHash",
+            "columnName": "batch_payload_hash",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sendingStartedAt",
+            "columnName": "sending_started_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "acceptedAt",
+            "columnName": "accepted_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "expiresAt",
+            "columnName": "expires_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "last_error",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "thread_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_archive_report_outbox_due",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "next_attempt_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_archive_report_outbox_due` ON `${TABLE_NAME}` (`state`, `next_attempt_at`)"
+          },
+          {
+            "name": "idx_archive_report_outbox_batch",
+            "unique": false,
+            "columnNames": [
+              "batch_request_id",
+              "state"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_archive_report_outbox_batch` ON `${TABLE_NAME}` (`batch_request_id`, `state`)"
+          },
+          {
+            "name": "idx_archive_report_outbox_expiry",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "expires_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_archive_report_outbox_expiry` ON `${TABLE_NAME}` (`state`, `expires_at`)"
+          }
+        ]
+      },
+      {
+        "tableName": "compat_catalog_dropped",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`board_key` TEXT NOT NULL, `thread_id` TEXT NOT NULL, `item_json` TEXT NOT NULL, `dropped_at` INTEGER NOT NULL, `last_seen_at` INTEGER NOT NULL DEFAULT 0, `drop_class` TEXT NOT NULL DEFAULT 'DIE', `inserted_at` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`board_key`, `thread_id`), FOREIGN KEY(`board_key`) REFERENCES `compat_board`(`board_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "boardKey",
+            "columnName": "board_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadId",
+            "columnName": "thread_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemJson",
+            "columnName": "item_json",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "droppedAt",
+            "columnName": "dropped_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeenAt",
+            "columnName": "last_seen_at",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "dropClass",
+            "columnName": "drop_class",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'DIE'"
+          },
+          {
+            "fieldPath": "insertedAt",
+            "columnName": "inserted_at",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "board_key",
+            "thread_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "compat_catalog_dropped_recent_idx",
+            "unique": false,
+            "columnNames": [
+              "board_key",
+              "dropped_at",
+              "thread_id"
+            ],
+            "orders": [
+              "ASC",
+              "DESC",
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_catalog_dropped_recent_idx` ON `${TABLE_NAME}` (`board_key` ASC, `dropped_at` DESC, `thread_id` DESC)"
+          },
+          {
+            "name": "compat_catalog_dropped_class_idx",
+            "unique": false,
+            "columnNames": [
+              "board_key",
+              "last_seen_at"
+            ],
+            "orders": [
+              "ASC",
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `compat_catalog_dropped_class_idx` ON `${TABLE_NAME}` (`board_key` ASC, `last_seen_at` DESC)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "compat_board",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "board_key"
+            ],
+            "referencedColumns": [
+              "board_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "compat_history_tombstone",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`canonical_url` TEXT NOT NULL, `deleted_at` INTEGER NOT NULL, PRIMARY KEY(`canonical_url`))",
+        "fields": [
+          {
+            "fieldPath": "canonicalUrl",
+            "columnName": "canonical_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedAt",
+            "columnName": "deleted_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "canonical_url"
+          ]
+        }
+      },
+      {
+        "tableName": "compat_tab_view",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tab_key` TEXT NOT NULL, `profile` TEXT NOT NULL, `ordinal` INTEGER NOT NULL, `added_at` INTEGER NOT NULL, PRIMARY KEY(`tab_key`, `profile`), FOREIGN KEY(`tab_key`) REFERENCES `compat_tab`(`tab_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "tabKey",
+            "columnName": "tab_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profile",
+            "columnName": "profile",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ordinal",
+            "columnName": "ordinal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "added_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "tab_key",
+            "profile"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "compat_tab",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "tab_key"
+            ],
+            "referencedColumns": [
+              "tab_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "history_entry",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`identity` TEXT NOT NULL, `sort_key` INTEGER NOT NULL, `thread_id` TEXT NOT NULL, `board_id` TEXT NOT NULL, `board_url` TEXT NOT NULL, `board_name` TEXT NOT NULL, `title` TEXT NOT NULL, `title_image_url` TEXT NOT NULL, `last_visited_at` INTEGER NOT NULL, `reply_count` INTEGER NOT NULL, `last_read_item_index` INTEGER NOT NULL, `last_read_item_offset` INTEGER NOT NULL, `last_read_post_id` TEXT, `has_auto_save` INTEGER NOT NULL, `auto_refresh_disabled` INTEGER NOT NULL, `last_confirmed_alive_at` INTEGER, `has_self_post` INTEGER NOT NULL, `last_self_post_at` INTEGER, `thread_status` TEXT, `viewed_post_count` INTEGER, `viewed_last_post_id` TEXT, `viewed_at` INTEGER, `canonical_thread_url` TEXT, `in_app` INTEGER NOT NULL DEFAULT 1, `in_compat` INTEGER NOT NULL DEFAULT 0, `compat_url` TEXT, `compat_original_url` TEXT, `compat_board_key` TEXT, `compat_board_name` TEXT, `compat_thread_no` TEXT, `compat_title` TEXT, `compat_thumbnail_url` TEXT, `compat_reply_count` INTEGER, `compat_content_updated_at` INTEGER, `compat_last_visited_at` INTEGER, `compat_orphan` INTEGER, PRIMARY KEY(`identity`))",
+        "fields": [
+          {
+            "fieldPath": "identity",
+            "columnName": "identity",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortKey",
+            "columnName": "sort_key",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadId",
+            "columnName": "thread_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardId",
+            "columnName": "board_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardUrl",
+            "columnName": "board_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardName",
+            "columnName": "board_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titleImageUrl",
+            "columnName": "title_image_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastVisitedAt",
+            "columnName": "last_visited_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replyCount",
+            "columnName": "reply_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadItemIndex",
+            "columnName": "last_read_item_index",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadItemOffset",
+            "columnName": "last_read_item_offset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadPostId",
+            "columnName": "last_read_post_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hasAutoSave",
+            "columnName": "has_auto_save",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoRefreshDisabled",
+            "columnName": "auto_refresh_disabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastConfirmedAliveAt",
+            "columnName": "last_confirmed_alive_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "hasSelfPost",
+            "columnName": "has_self_post",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSelfPostAt",
+            "columnName": "last_self_post_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "threadStatus",
+            "columnName": "thread_status",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "viewedPostCount",
+            "columnName": "viewed_post_count",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "viewedLastPostId",
+            "columnName": "viewed_last_post_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "viewedAt",
+            "columnName": "viewed_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "canonicalThreadUrl",
+            "columnName": "canonical_thread_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "inApp",
+            "columnName": "in_app",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "inCompat",
+            "columnName": "in_compat",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "compatUrl",
+            "columnName": "compat_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatOriginalUrl",
+            "columnName": "compat_original_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatBoardKey",
+            "columnName": "compat_board_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatBoardName",
+            "columnName": "compat_board_name",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatThreadNo",
+            "columnName": "compat_thread_no",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatTitle",
+            "columnName": "compat_title",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatThumbnailUrl",
+            "columnName": "compat_thumbnail_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "compatReplyCount",
+            "columnName": "compat_reply_count",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "compatContentUpdatedAt",
+            "columnName": "compat_content_updated_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "compatLastVisitedAt",
+            "columnName": "compat_last_visited_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "compatOrphan",
+            "columnName": "compat_orphan",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "identity"
+          ]
+        },
+        "indices": [
+          {
+            "name": "history_entry_sort_idx",
+            "unique": false,
+            "columnNames": [
+              "sort_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `history_entry_sort_idx` ON `${TABLE_NAME}` (`sort_key`)"
+          },
+          {
+            "name": "history_entry_visited_idx",
+            "unique": false,
+            "columnNames": [
+              "last_visited_at"
+            ],
+            "orders": [
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `history_entry_visited_idx` ON `${TABLE_NAME}` (`last_visited_at` DESC)"
+          },
+          {
+            "name": "history_entry_canonical_idx",
+            "unique": false,
+            "columnNames": [
+              "canonical_thread_url"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `history_entry_canonical_idx` ON `${TABLE_NAME}` (`canonical_thread_url`)"
+          },
+          {
+            "name": "history_entry_compat_url_idx",
+            "unique": true,
+            "columnNames": [
+              "compat_url"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `history_entry_compat_url_idx` ON `${TABLE_NAME}` (`compat_url`)"
+          },
+          {
+            "name": "history_entry_compat_visited_idx",
+            "unique": false,
+            "columnNames": [
+              "in_compat",
+              "compat_last_visited_at",
+              "compat_url"
+            ],
+            "orders": [
+              "ASC",
+              "DESC",
+              "ASC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `history_entry_compat_visited_idx` ON `${TABLE_NAME}` (`in_compat` ASC, `compat_last_visited_at` DESC, `compat_url` ASC)"
+          },
+          {
+            "name": "history_entry_compat_board_idx",
+            "unique": false,
+            "columnNames": [
+              "compat_board_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `history_entry_compat_board_idx` ON `${TABLE_NAME}` (`compat_board_key`)"
+          }
+        ]
+      },
+      {
+        "tableName": "history_tombstone",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`side` TEXT NOT NULL DEFAULT 'app', `identity` TEXT NOT NULL, `deleted_at` INTEGER NOT NULL, `last_visited_at` INTEGER NOT NULL, PRIMARY KEY(`side`, `identity`))",
+        "fields": [
+          {
+            "fieldPath": "side",
+            "columnName": "side",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'app'"
+          },
+          {
+            "fieldPath": "identity",
+            "columnName": "identity",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedAt",
+            "columnName": "deleted_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastVisitedAt",
+            "columnName": "last_visited_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "side",
+            "identity"
+          ]
+        }
+      },
+      {
+        "tableName": "history_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))",
+        "fields": [
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key"
+          ]
+        }
+      },
+      {
+        "tableName": "history_skipped",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`source` TEXT NOT NULL, `name` TEXT NOT NULL, `reason` TEXT NOT NULL, `raw` BLOB NOT NULL, PRIMARY KEY(`source`, `name`))",
+        "fields": [
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "raw",
+            "columnName": "raw",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "source",
+            "name"
+          ]
+        }
+      },
+      {
+        "tableName": "history_position",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`identity` TEXT NOT NULL, `mode` TEXT NOT NULL, `payload` TEXT NOT NULL, PRIMARY KEY(`identity`, `mode`))",
+        "fields": [
+          {
+            "fieldPath": "identity",
+            "columnName": "identity",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payload",
+            "columnName": "payload",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "identity",
+            "mode"
+          ]
+        }
+      },
+      {
+        "tableName": "saved_thread",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`resolved_storage_id` TEXT NOT NULL, `sort_key` INTEGER NOT NULL, `thread_id` TEXT NOT NULL, `board_id` TEXT NOT NULL, `board_name` TEXT NOT NULL, `title` TEXT NOT NULL, `storage_id` TEXT, `thumbnail_path` TEXT, `saved_at` INTEGER NOT NULL, `post_count` INTEGER NOT NULL, `image_count` INTEGER NOT NULL, `video_count` INTEGER NOT NULL, `total_size` INTEGER NOT NULL, `status` TEXT NOT NULL, `incomplete_media_count` INTEGER NOT NULL, `html_missing` INTEGER NOT NULL, `continuation_stalled_at` INTEGER NOT NULL, `media_size` INTEGER, `media_evicted` INTEGER NOT NULL, `purge_identity` TEXT NOT NULL, PRIMARY KEY(`resolved_storage_id`))",
+        "fields": [
+          {
+            "fieldPath": "resolvedStorageId",
+            "columnName": "resolved_storage_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortKey",
+            "columnName": "sort_key",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threadId",
+            "columnName": "thread_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardId",
+            "columnName": "board_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boardName",
+            "columnName": "board_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "storageId",
+            "columnName": "storage_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "thumbnailPath",
+            "columnName": "thumbnail_path",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "savedAt",
+            "columnName": "saved_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postCount",
+            "columnName": "post_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageCount",
+            "columnName": "image_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "videoCount",
+            "columnName": "video_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalSize",
+            "columnName": "total_size",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "incompleteMediaCount",
+            "columnName": "incomplete_media_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "htmlMissing",
+            "columnName": "html_missing",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "continuationStalledAt",
+            "columnName": "continuation_stalled_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mediaSize",
+            "columnName": "media_size",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "mediaEvicted",
+            "columnName": "media_evicted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "purgeIdentity",
+            "columnName": "purge_identity",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "resolved_storage_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "saved_thread_saved_at_idx",
+            "unique": false,
+            "columnNames": [
+              "saved_at"
+            ],
+            "orders": [
+              "DESC"
+            ],
+            "createSql": "CREATE INDEX IF NOT EXISTS `saved_thread_saved_at_idx` ON `${TABLE_NAME}` (`saved_at` DESC)"
+          },
+          {
+            "name": "saved_thread_storage_idx",
+            "unique": false,
+            "columnNames": [
+              "storage_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `saved_thread_storage_idx` ON `${TABLE_NAME}` (`storage_id`)"
+          },
+          {
+            "name": "saved_thread_identity_idx",
+            "unique": false,
+            "columnNames": [
+              "purge_identity"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `saved_thread_identity_idx` ON `${TABLE_NAME}` (`purge_identity`)"
+          }
+        ]
+      },
+      {
+        "tableName": "saved_thread_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key` TEXT NOT NULL, `value` TEXT NOT NULL, PRIMARY KEY(`key`))",
+        "fields": [
+          {
+            "fieldPath": "key",
+            "columnName": "key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key"
+          ]
+        }
+      },
+      {
+        "tableName": "saved_thread_folder_identity",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`storage_id` TEXT NOT NULL, `purge_identity` TEXT NOT NULL, `metadata_mtime` INTEGER NOT NULL, PRIMARY KEY(`storage_id`))",
+        "fields": [
+          {
+            "fieldPath": "storageId",
+            "columnName": "storage_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "purgeIdentity",
+            "columnName": "purge_identity",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "metadataMtime",
+            "columnName": "metadata_mtime",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "storage_id"
+          ]
+        }
+      },
+      {
+        "tableName": "saved_thread_skipped",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`source` TEXT NOT NULL, `name` TEXT NOT NULL, `reason` TEXT NOT NULL, `raw` BLOB NOT NULL, PRIMARY KEY(`source`, `name`))",
+        "fields": [
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "raw",
+            "columnName": "raw",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "source",
+            "name"
+          ]
+        }
+      },
+      {
+        "tableName": "own_post",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`thread_key` TEXT NOT NULL, `post_no` TEXT NOT NULL, `inserted_seq` INTEGER NOT NULL, PRIMARY KEY(`thread_key`, `post_no`))",
+        "fields": [
+          {
+            "fieldPath": "threadKey",
+            "columnName": "thread_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postNo",
+            "columnName": "post_no",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "insertedSeq",
+            "columnName": "inserted_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "thread_key",
+            "post_no"
+          ]
+        },
+        "indices": [
+          {
+            "name": "own_post_seq_idx",
+            "unique": false,
+            "columnNames": [
+              "inserted_seq"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `own_post_seq_idx` ON `${TABLE_NAME}` (`inserted_seq`)"
+          }
+        ]
+      },
+      {
+        "tableName": "watch_result",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`slot` INTEGER NOT NULL, `payload` TEXT NOT NULL, PRIMARY KEY(`slot`))",
+        "fields": [
+          {
+            "fieldPath": "slot",
+            "columnName": "slot",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payload",
+            "columnName": "payload",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "slot"
+          ]
+        }
+      },
+      {
+        "tableName": "watch_alert_ledger",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`identity_key` TEXT NOT NULL, `notified_at` INTEGER NOT NULL, PRIMARY KEY(`identity_key`))",
+        "fields": [
+          {
+            "fieldPath": "identityKey",
+            "columnName": "identity_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notifiedAt",
+            "columnName": "notified_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "identity_key"
+          ]
+        }
+      },
+      {
+        "tableName": "row_set_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`source` TEXT NOT NULL, `import_failures` INTEGER NOT NULL, PRIMARY KEY(`source`))",
+        "fields": [
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "importFailures",
+            "columnName": "import_failures",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "source"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bc1cff5c76f70e4a4c896d62384c8ed0')"
+    ]
+  }
+}

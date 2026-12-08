@@ -6,9 +6,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __APPLE__
-#include <TargetConditionals.h>
-#endif
 
 /* All calls are additionally serialized by the process-wide Kotlin worker.
  * Keep the library loaded: upstream ONNX initialization is process-global. */
@@ -62,11 +59,6 @@ static int load_core(const char *path) {
 
 int futacha_voice_open(const char *core, const char *runtime, const char *dictionary,
                       const char *model_path, unsigned threads, FutachaVoiceSession **out) {
-#if defined(__APPLE__) && TARGET_OS_IOS
-    /* Guard the native loader itself, in addition to the Kotlin/UI capability check.
-     * The bundled runtime requires iOS 16; neither it nor core is linked at launch. */
-    if (__builtin_available(iOS 16.0, *)) {} else return error("ずんだもんにはiOS 16以降が必要です");
-#endif
     *out = NULL;
     if (load_core(core)) return -1;
     struct VoicevoxLoadOnnxruntimeOptions load = p_voicevox_make_default_load_onnxruntime_options();

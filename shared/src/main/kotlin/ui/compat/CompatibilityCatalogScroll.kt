@@ -780,7 +780,17 @@ internal fun compatScrollIndicatorTarget(y: Float, height: Float, totalItems: In
 /** How long the bar stays draggable after a scroll stops (it fades in the meantime). */
 internal const val COMPAT_SCROLL_INDICATOR_GRAB_MILLIS = 1500L
 
-/** A narrow scrollbar rail owns only explicit edge touches; ordinary content drags never become absolute jumps. */
+/**
+ * Whether the bar can be grabbed: while the list scrolls (the bar is shown) and for [COMPAT_SCROLL_INDICATOR_GRAB_MILLIS]
+ * after it stopped (it fades), or while a grab is going on. Otherwise the bar is not there to touch (audit2 S11-01).
+ */
+internal fun compatScrollIndicatorGrabbable(scrolling: Boolean, millisSinceStop: Long?, grabbing: Boolean): Boolean =
+    grabbing || scrolling || (millisSinceStop != null && millisSinceStop < COMPAT_SCROLL_INDICATOR_GRAB_MILLIS)
+
+/**
+ * A narrow scrollbar rail owns only explicit edge touches; ordinary content drags never become absolute jumps. It is there
+ * only while the bar shows: an always-present strip made any touch at the right edge jump the list (audit2 S11-01).
+ */
 @Composable
 private fun BoxScope.CompatScrollIndicatorDrag(
     isScrolling: () -> Boolean,
@@ -791,7 +801,21 @@ private fun BoxScope.CompatScrollIndicatorDrag(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val targets = androidx.compose.runtime.remember { kotlinx.coroutines.channels.Channel<Int>(kotlinx.coroutines.channels.Channel.CONFLATED) }
     val latestScrollTo by androidx.compose.runtime.rememberUpdatedState(scrollTo)
+    val latestIsScrolling by androidx.compose.runtime.rememberUpdatedState(isScrolling)
     LaunchedEffect(targets) { targets.receiveAsFlow().collectLatest { latestScrollTo(it) } }
+    var recentlyScrolled by remember { mutableStateOf(false) }
+    var grabbing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { latestIsScrolling() }.collectLatest { scrolling ->
+            if (scrolling) {
+                recentlyScrolled = true
+            } else {
+                delay(COMPAT_SCROLL_INDICATOR_GRAB_MILLIS)
+                recentlyScrolled = false
+            }
+        }
+    }
+    if (!compatScrollIndicatorGrabbable(recentlyScrolled, null, grabbing)) return
     androidx.compose.foundation.layout.Box(
         androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.CenterEnd)
             .fillMaxHeight().width(12.dp)
@@ -801,15 +825,20 @@ private fun BoxScope.CompatScrollIndicatorDrag(
                     val down = awaitFirstDown(requireUnconsumed = true)
                     val stoppingFling = isScrolling()
                     down.consume()
-                    if (stoppingFling) scope.launch { stopScroll() }
-                    else targets.trySend(compatScrollIndicatorTarget(down.position.y, size.height.toFloat(), totalItems()))
-                    // A touch that stopped a fling only stops it; a fresh touch can jump and drag.
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        if (!change.pressed) break
-                        if (!stoppingFling) targets.trySend(compatScrollIndicatorTarget(change.position.y, size.height.toFloat(), totalItems()))
+                    grabbing = true
+                    try {
+                        if (stoppingFling) scope.launch { stopScroll() }
+                        else targets.trySend(compatScrollIndicatorTarget(down.position.y, size.height.toFloat(), totalItems()))
+                        // A touch that stopped a fling only stops it; a fresh touch can jump and drag.
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            if (!stoppingFling) targets.trySend(compatScrollIndicatorTarget(change.position.y, size.height.toFloat(), totalItems()))
+                        }
+                    } finally {
+                        grabbing = false
                     }
                 }
             }
@@ -852,3 +881,9 @@ internal const val COMPAT_CATALOG_ENTRY_REFRESH_KEY = "catalogRefreshOnlyOnEntry
 internal fun compatCatalogShouldReload(hasCache: Boolean, reloadOnOpen: Boolean, entryOnly: Boolean,
     explicitOpen: Boolean, forceRefresh: Boolean): Boolean =
     !hasCache || forceRefresh || if (entryOnly) explicitOpen else reloadOnOpen
+
+/** The catalog's volume-key scroll: one screen ([visibleCount] cells) up or down within [itemCount] items. */
+internal fun compatVolumeKeyScrollTarget(firstVisible: Int, visibleCount: Int, upward: Boolean, itemCount: Int): Int {
+    val page = visibleCount.coerceAtLeast(1)
+    return (firstVisible + if (upward) -page else page).coerceIn(0, (itemCount - 1).coerceAtLeast(0))
+}

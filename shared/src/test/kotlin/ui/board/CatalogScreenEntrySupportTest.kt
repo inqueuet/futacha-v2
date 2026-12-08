@@ -9,7 +9,6 @@ import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import io.ktor.client.HttpClient
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -61,7 +60,7 @@ class CatalogScreenEntrySupportTest {
         val stateStore = AppStateStore(FakePlatformStateStorage())
         val fileSystem = InMemoryFileSystem()
         val savedThreadRepository = SavedThreadRepository(fileSystem)
-        val httpClient = HttpClient()
+        val httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val onThreadSelected: (CatalogItem) -> Unit = {}
         val args = buildCatalogScreenContentArgs(
             board = boardSummary(),
@@ -84,7 +83,7 @@ class CatalogScreenEntrySupportTest {
         assertSame(savedThreadRepository, args.dependencies.autoSavedThreadRepository)
         assertSame(fileSystem, args.dependencies.fileSystem)
         assertSame(httpClient, args.dependencies.httpClient)
-        httpClient.close()
+        httpClient.client.connectionPool.evictAll()
     }
 
     @Test
@@ -98,7 +97,7 @@ class CatalogScreenEntrySupportTest {
         val stateStore = AppStateStore(FakePlatformStateStorage())
         val fileSystem = InMemoryFileSystem()
         val savedThreadRepository = SavedThreadRepository(fileSystem)
-        val httpClient = HttpClient()
+        val httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient())
         val preferencesCallbacks = ScreenPreferencesCallbacks(
             onBackgroundRefreshChanged = {}
         )
@@ -135,7 +134,7 @@ class CatalogScreenEntrySupportTest {
         assertSame(httpClient, context.httpClient)
         assertSame(args.preferencesState, context.preferencesState)
         assertSame(preferencesCallbacks, context.preferencesCallbacks)
-        httpClient.close()
+        httpClient.client.connectionPool.evictAll()
     }
 
     private fun boardSummary(): BoardSummary {

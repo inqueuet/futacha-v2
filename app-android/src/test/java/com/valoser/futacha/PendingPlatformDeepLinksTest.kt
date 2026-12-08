@@ -56,4 +56,44 @@ class PendingPlatformDeepLinksTest {
         assertNull(oversized.boundedPlatformDeepLinkOrNull())
         assertEquals("ok", "ok".boundedPlatformDeepLinkOrNull())
     }
+
+    @Test
+    fun shortcutChannelIsLastWinsAndConsumedOnItsOwn() {
+        val thread = "https://may.2chan.net/b/res/100.htm"
+        val pending = PendingPlatformDeepLinks(thread = thread)
+            .withIncoming(ai = null, thread = null, shortcut = "futacha://shortcut/new")
+            .withIncoming(ai = null, thread = null, shortcut = "futacha://shortcut/saved")
+        assertEquals("futacha://shortcut/saved", pending.shortcut)
+        assertTrue(pending.hasAny)
+        assertEquals(pending, pending.consumeShortcut("futacha://shortcut/new"))
+        val consumed = pending.consumeShortcut("futacha://shortcut/saved")
+        assertNull(consumed.shortcut)
+        assertEquals(thread, consumed.thread)
+        assertFalse(PendingPlatformDeepLinks(shortcut = "futacha://shortcut/new").consumeShortcut("futacha://shortcut/new").hasAny)
+    }
+
+    @Test
+    fun onlyKnownShortcutLinksAreAccepted() {
+        assertEquals("futacha://shortcut/new", "futacha://shortcut/new".platformShortcutLinkOrNull())
+        assertEquals("futacha://shortcut/saved", "futacha://shortcut/saved/".platformShortcutLinkOrNull())
+        assertNull("futacha://shortcut/other".platformShortcutLinkOrNull())
+        assertNull("futacha://ai?action=open_settings".platformShortcutLinkOrNull())
+        assertNull((null as String?).platformShortcutLinkOrNull())
+    }
+
+    // 12-8: the continue-reading post comes and goes with its thread link.
+    @Test
+    fun theContinueReadingPostComesAndGoesWithItsThread() {
+        val thread = "https://may.2chan.net/b/res/100.htm"
+        val withPost = PendingPlatformDeepLinks().withIncoming(ai = null, thread = thread, threadReadAloudPostId = "456")
+        assertEquals("456", withPost.threadReadAloudPostId)
+        // An unrelated intent keeps it; a new thread link replaces it, with or without a post.
+        assertEquals("456", withPost.withIncoming(ai = "futacha://ai?action=open_settings", thread = null).threadReadAloudPostId)
+        val other = withPost.withIncoming(ai = null, thread = "https://may.2chan.net/b/res/200.htm")
+        assertNull(other.threadReadAloudPostId)
+        assertNull(withPost.consumeThread(thread).threadReadAloudPostId)
+        assertEquals(withPost, withPost.consumeThread("https://may.2chan.net/b/res/999.htm"))
+        // Anything but a plain post id is dropped and the thread opens as without one.
+        assertNull(PendingPlatformDeepLinks().withIncoming(ai = null, thread = thread, threadReadAloudPostId = "../x").threadReadAloudPostId)
+    }
 }

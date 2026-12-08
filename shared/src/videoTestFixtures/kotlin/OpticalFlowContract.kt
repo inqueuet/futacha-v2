@@ -11,7 +11,7 @@ import kotlin.math.abs
 
 /** The same reference texture/motion is run through both native OpenCV bindings. */
 object OpticalFlowContract {
-    suspend fun actualTimelineManualAnchorsAndCancellation(context: Any? = null) {
+    suspend fun actualTimelineManualAnchorsAndCancellation(context: android.content.Context? = null) {
         val fs = createFileSystem(context)
         val root = "video_tracking_contract"
         val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(videoEditorEnabled = true)) }

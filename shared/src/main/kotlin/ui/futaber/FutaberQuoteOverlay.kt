@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -83,7 +84,7 @@ internal fun FutaberQuoteOverlay(
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Offset.Zero) }
     var overlaySize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    var cardHeight by remember(layer) { mutableStateOf(0) }
+    var cardHeight by remember(layer) { mutableIntStateOf(0) }
     val ordinals = remember(allPosts) { futaberOrdinalsById(allPosts) }
     val gapPx = with(density) { 10.dp.toPx() }
     val marginPx = with(density) { FUTABER_BUBBLE_MARGIN_DP.dp.toPx() }

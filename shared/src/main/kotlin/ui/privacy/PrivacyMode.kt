@@ -1,9 +1,11 @@
 package com.valoser.futacha.shared.ui.privacy
 
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,13 +81,13 @@ internal fun PrivacyModeHost(
     compatibilityMode: Boolean,
     content: @Composable () -> Unit
 ) {
-    val preferences = store.preferences.collectAsState(emptyMap())
+    val preferences = store.preferences.collectAsStateWithLifecycle(emptyMap())
     // The dice colour is shared by all 4 modes, and every mode is drawn inside this host (No.30).
     androidx.compose.runtime.LaunchedEffect(preferences) {
         androidx.compose.runtime.snapshotFlow { preferences.value }
             .collect { com.valoser.futacha.shared.ui.board.applyDiceColorPreference(it) }
     }
-    val modernEnabled by stateStore?.isPrivacyFilterEnabled?.collectAsState(initial = true)
+    val modernEnabled by stateStore?.isPrivacyFilterEnabled?.collectAsStateWithLifecycle(initialValue = true)
         ?: remember { mutableStateOf(false) }
     val options by remember(preferences) { derivedStateOf { privacyOptions(preferences.value) } }
     val compatEnabled by remember(preferences) { derivedStateOf { preferences.value.compatPrivacyEnabled() } }
@@ -220,7 +222,7 @@ internal fun PrivacySettingsControls() {
         }
         if (state.options.scope == PrivacyScope.IMAGES) {
             Text("画像の暗さ ${imageStrength.toInt()}%")
-            Slider(imageStrength, { imageStrength = it }, valueRange = 0f..100f, steps = 9,
+            ValueSlider(imageStrength, { imageStrength = it }, valueRange = 0f..100f, steps = 9,
                 onValueChangeFinished = { state.save(PRIVACY_IMAGE_STRENGTH_KEY, imageStrength.toInt().toString()) },
                 modifier = Modifier.testTag("privacy-image-strength"))
             Text("文字と操作ボタンの明るさは変えません。未調整の場合は既存の画像透明度を使います。")
@@ -233,7 +235,7 @@ internal fun PrivacySettingsControls() {
             }
         }
         Text("フィルターの強さ ${strength.toInt()}%")
-        Slider(strength, { strength = it }, valueRange = 20f..80f, steps = 5,
+        ValueSlider(strength, { strength = it }, valueRange = 20f..80f, steps = 5,
             onValueChangeFinished = { state.save(PRIVACY_STRENGTH_KEY, strength.toInt().toString()) },
             modifier = Modifier.testTag("privacy-filter-strength"))
         Text("強くすると自分からも読みにくくなります。カタログ・スレッドの「プライバシー」からも切り替えられます。", style = MaterialTheme.typography.bodyMedium)

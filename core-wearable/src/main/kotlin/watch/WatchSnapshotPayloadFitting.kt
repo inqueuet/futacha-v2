@@ -15,9 +15,22 @@ fun encodeWatchSnapshotWithinPayload(
     snapshot: WatchSnapshot,
     maxBytes: Int,
     encode: (WatchSnapshot) -> String
-): String? {
-    fun fits(candidate: WatchSnapshot): String? =
-        encode(candidate).takeIf { it.encodeToByteArray().size <= maxBytes }
+): String? = fitWatchSnapshotWithinPayload(snapshot, maxBytes, encode)?.encoded
+
+/** The trimmed snapshot that was sent, with its encoding. */
+data class FittedWatchSnapshot(val snapshot: WatchSnapshot, val encoded: String)
+
+/**
+ * As [encodeWatchSnapshotWithinPayload], also returning the trimmed snapshot itself (audit 22: the phone decoded the
+ * JSON it had just encoded to learn what it was sending, on every send).
+ */
+fun fitWatchSnapshotWithinPayload(
+    snapshot: WatchSnapshot,
+    maxBytes: Int,
+    encode: (WatchSnapshot) -> String
+): FittedWatchSnapshot? {
+    fun fits(candidate: WatchSnapshot): FittedWatchSnapshot? =
+        encode(candidate).takeIf { it.encodeToByteArray().size <= maxBytes }?.let { FittedWatchSnapshot(candidate, it) }
 
     fits(snapshot)?.let { return it }
 
@@ -39,8 +52,7 @@ fun encodeWatchSnapshotWithinPayload(
         val boardsDropped = (step - previewSteps.size - threadSteps).coerceIn(0, boardSteps)
         return snapshot.copy(
             threads = threads,
-            unreadTotal = threads.sumOf { it.newReplyCount.toLong() }
-                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            unreadTotal = watchUnreadTotal(threads),
             watchMatchTotal = threads.count { it.isWatchWordMatch },
             boards = snapshot.boards.dropLast(boardsDropped)
         )
@@ -48,7 +60,7 @@ fun encodeWatchSnapshotWithinPayload(
 
     var low = 1
     var high = stepCount
-    var found: String? = null
+    var found: FittedWatchSnapshot? = null
     while (low <= high) {
         val mid = (low + high) ushr 1
         val encoded = fits(candidate(mid))

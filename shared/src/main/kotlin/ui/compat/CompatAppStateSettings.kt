@@ -16,7 +16,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,8 +119,8 @@ internal class CompatAppStateSettingsState(val lockEnabled: Boolean, val icon: A
 
 @Composable
 internal fun rememberCompatAppStateSettings(stateStore: AppStateStore?): CompatAppStateSettingsState {
-    val hash by (stateStore?.appLockPasswordHash ?: flowOf<String?>(null)).collectAsState(null)
-    val icon by (stateStore?.appIconVariant ?: flowOf(AppIconVariant.Current)).collectAsState(AppIconVariant.Current)
+    val hash by (stateStore?.appLockPasswordHash ?: flowOf<String?>(null)).collectAsStateWithLifecycle(null)
+    val icon by (stateStore?.appIconVariant ?: flowOf(AppIconVariant.Current)).collectAsStateWithLifecycle(AppIconVariant.Current)
     return remember(hash, icon) { CompatAppStateSettingsState(!hash.isNullOrBlank(), icon) }
 }
 

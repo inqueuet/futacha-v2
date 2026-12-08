@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
@@ -77,12 +79,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import coil3.ImageLoader
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
-import io.ktor.http.HttpStatusCode
-import io.ktor.http.headersOf
 import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
 import com.valoser.futacha.shared.compat.CompatBoard
 import com.valoser.futacha.shared.compat.CompatCatalogSnapshot
 import com.valoser.futacha.shared.compat.CompatCatalogSort
@@ -290,7 +288,8 @@ class CompatSettingsSchemaInstrumentedTest {
             rule.activity.window,
             rule.activity.window.decorView
         )
-        controller.isAppearanceLightStatusBars = true
+        // The window's views belong to the main thread (CalledFromWrongThreadException otherwise).
+        rule.runOnUiThread { controller.isAppearanceLightStatusBars = true }
         rule.setContent {
             MaterialTheme {
                 CompatibilityApp(store = store, repository = null, onExitApplication = {})
@@ -569,6 +568,49 @@ class CompatSettingsSchemaInstrumentedTest {
      * which require a single node are brittle across Compose versions; for
      * content-presence checks we only need at least one matching node.
      */
+    /** The viewer opens from the gallery after its media list is read; wait for its page before using it. */
+    /**
+     * Back as a person presses it, to the focused window, then waits for [closed] (11-1). Espresso.pressBack picks a
+     * root first: right after one menu dialog replaced another, no window had focus yet, so it picked the activity
+     * window and waited 10 s for focus that went to the menu (1 of 20 alone on emulator-5580).
+     */
+    private fun pressBackToFocusedWindowUntil(closed: () -> Boolean) {
+        androidx.test.uiautomator.UiDevice.getInstance(
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        ).pressBack()
+        rule.waitUntil(10_000, closed)
+    }
+
+    private fun menuGone(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty()
+
+    private fun waitForViewerPage() {
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag("compat-viewer-image-page").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithTag("compat-viewer-toolbar-icon-back", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** Waits until the software keyboard shows, on a device that shows one for the focused field. */
+    private fun waitForTheSoftwareKeyboardIfAny() {
+        val hasEnabledIme = rule.activity
+            .getSystemService(InputMethodManager::class.java)
+            .enabledInputMethodList
+            .isNotEmpty()
+        val softwareImeIsAllowed =
+            rule.activity.resources.configuration.keyboard == Configuration.KEYBOARD_NOKEYS ||
+                Settings.Secure.getInt(
+                    rule.activity.contentResolver,
+                    "show_ime_with_hard_keyboard",
+                    0
+                ) == 1
+        if (hasEnabledIme && softwareImeIsAllowed) {
+            rule.waitUntil(5_000) {
+                ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+        }
+    }
+
     private fun assertTextPresent(text: String, substring: Boolean = false) {
         waitForTextPresent(text, substring)
         assertTrue(
@@ -1182,14 +1224,15 @@ class CompatSettingsSchemaInstrumentedTest {
         // which would cover the progress dialog this test checks.
         val saveFolder = java.io.File(context.cacheDir, "folder-save-${System.nanoTime()}")
         runBlocking { store.savePreference("compat.storage.dummyDownloadDir", saveFolder.absolutePath) }
-        val client = HttpClient(MockEngine { awaitCancellation() })
+        val released = CompletableDeferred<Unit>()
+        val client = FakeHttp(HttpStack.OkHttp) { released.await(); respondError(500) }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
                     CompatibilityApp(
                         store = store,
                         repository = null,
-                        httpClient = client,
+                        httpClient = client?.http,
                         fileSystem = AndroidFileSystem(context),
                         initialThreadDeepLink = threadUrl,
                         onExitApplication = {}
@@ -1223,7 +1266,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 .isNotEmpty()
         }
         rule.onNodeWithText("キャンセルしました").assertIsDisplayed()
-        client.close()
+        released.complete(Unit); client.close()
         saveFolder.deleteRecursively()
     }
 
@@ -1275,18 +1318,21 @@ class CompatSettingsSchemaInstrumentedTest {
             Base64.DEFAULT
         )
         rule.setContent {
-            MaterialTheme {
-                Column {
-                    CompatPostAttachmentPreview(
-                        attachment = ImageData(landscapePng, "landscape.png"),
-                        onImagePreview = { imageOpened = true },
-                        onVideoPreview = {}
-                    )
-                    CompatPostAttachmentPreview(
-                        attachment = ImageData(byteArrayOf(1), "reference.webm"),
-                        onImagePreview = {},
-                        onVideoPreview = { videoOpened = true }
-                    )
+            // The preview draws its thumbnail through the app's image loader, as the post screen provides it.
+            CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
+                MaterialTheme {
+                    Column {
+                        CompatPostAttachmentPreview(
+                            attachment = ImageData(landscapePng, "landscape.png"),
+                            onImagePreview = { imageOpened = true },
+                            onVideoPreview = {}
+                        )
+                        CompatPostAttachmentPreview(
+                            attachment = ImageData(byteArrayOf(1), "reference.webm"),
+                            onImagePreview = {},
+                            onVideoPreview = { videoOpened = true }
+                        )
+                    }
                 }
             }
         }
@@ -1799,9 +1845,10 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-gallery-context-menu").performScrollToIndex(20)
         rule.waitForIdle()
         rule.onNodeWithText("Bing Visual Search (URL)").assertIsDisplayed()
-        pressBack()
+        pressBackToFocusedWindowUntil { menuGone("Bing Visual Search (URL)") }
 
         rule.onNodeWithTag("compat-gallery-item-1").performClick()
+        waitForViewerPage()
         rule.onNodeWithTag("compat-viewer-image-page").performTouchInput { longClick() }
         rule.onNodeWithText("保存").assertIsDisplayed()
         rule.onNodeWithText("共有").assertIsDisplayed()
@@ -1813,7 +1860,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-viewer-image-search-menu").performScrollToIndex(12)
         rule.onNodeWithText("Bing Visual Search (URL)").assertIsDisplayed()
         rule.onAllNodesWithText("キャンセル").assertCountEquals(0)
-        pressBack()
+        pressBackToFocusedWindowUntil { menuGone("Bing Visual Search (URL)") }
         rule.onNodeWithTag("compat-viewer-image-page").assertIsDisplayed()
 
         // ViewerActivity in both reference app uses two different result codes:
@@ -1821,6 +1868,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-viewer-toolbar-icon-gallery", useUnmergedTree = true).performClick()
         rule.onNodeWithText("画像一覧").assertIsDisplayed()
         rule.onNodeWithTag("compat-gallery-item-1").performClick()
+        waitForViewerPage()
         rule.onNodeWithTag("compat-viewer-toolbar-icon-back", useUnmergedTree = true).performClick()
         assertTextPresent("画像レス本文")
         rule.onNodeWithContentDescription("画像一覧").performClick()
@@ -2282,9 +2330,13 @@ class CompatSettingsSchemaInstrumentedTest {
         assertTrue(abs(checkboxRow.height - with(rule.density) { 54.dp.toPx() }) <= 1f)
         assertTrue(abs(deletedRow.height - with(rule.density) { 73.dp.toPx() }) <= 1f)
         assertTrue(abs(listRow.height - with(rule.density) { 73.dp.toPx() }) <= 1f)
+        // "表示する" is the uploader thumbnail row's value; the later rows above scrolled it away on a
+        // viewport where it does not fit together with them, so bring it back before checking it.
+        threadSettingsList.performScrollToNode(hasTestTag("compat-setting-threadUpsThumbMethod"))
         rule.onNodeWithText("表示する").assertIsDisplayed()
         rule.onAllNodesWithText("表示しない").assertCountEquals(0)
 
+        threadSettingsList.performScrollToNode(hasTestTag("compat-setting-threadHeaderSoudaneDisplay"))
         rule.onNodeWithTag("compat-setting-threadHeaderSoudaneDisplay").performClick()
         rule.onNodeWithText("シンプル(右寄せ)").performClick()
         rule.waitUntil(5_000) {
@@ -2301,7 +2353,9 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onAllNodesWithText("設定").assertCountEquals(0)
 
         openDisplayOptions()
-        rule.onNodeWithTag("compat-setting-threadHeaderSoudaneDisplay").performScrollTo()
+        // The reopened list starts at the top, where the row is not composed yet on a short viewport.
+        rule.onNodeWithTag("compat-settings-list-thread")
+            .performScrollToNode(hasTestTag("compat-setting-threadHeaderSoudaneDisplay"))
         rule.onNodeWithText("シンプル(右寄せ)").assertIsDisplayed()
         pressBack()
         waitForTagPresent("compat-thread-pager")
@@ -2633,6 +2687,8 @@ class CompatSettingsSchemaInstrumentedTest {
     @Test
     fun archiveReportPrivacyControlsToggleExplainAndDeleteLocalOutbox() {
         runBlocking {
+            // "閲覧スレ通知" is opt-in (only a stored "ON" enables it), so the switch starts on here and the tap turns it off.
+            store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON")
             store.enqueueArchiveReport("https://may.2chan.net/b/res/123.htm", 1_000L)
         }
         var lastEnabledCallback: Boolean? = null
@@ -2662,11 +2718,15 @@ class CompatSettingsSchemaInstrumentedTest {
         }
         assertFalse(lastEnabledCallback ?: true)
 
-        rule.onNodeWithText("送信内容について").performScrollTo().performClick()
+        // The root list has grown past index 30 (rows such as the あいもげ event calendar were added), so the
+        // last rows may not be composed yet: scroll the list itself to them.
+        rule.onNodeWithTag("compat-settings-list-root").performScrollToNode(hasText("送信内容について"))
+        rule.onNodeWithText("送信内容について").performClick()
         rule.onNodeWithText("閲覧スレ通知について").assertIsDisplayed()
         rule.onNodeWithText("閉じる").performClick()
 
-        rule.onNodeWithText("通知データを削除").performScrollTo().performClick()
+        rule.onNodeWithTag("compat-settings-list-root").performScrollToNode(hasText("通知データを削除"))
+        rule.onNodeWithText("通知データを削除").performClick()
         rule.onNodeWithText("未送信、再送待ち、受付済み、送信対象外の記録をすべて端末から削除します。この操作は元に戻せません。")
             .assertIsDisplayed()
         rule.onNodeWithText("削除する").performClick()
@@ -2687,8 +2747,10 @@ class CompatSettingsSchemaInstrumentedTest {
                     sortOrder = 0
                 )
             )
+            // "閲覧スレ通知" is opt-in: only a stored "ON" queues a report.
+            store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON")
         }
-        var queuedCount = 0
+        var queuedCount: Int? = null
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
@@ -2704,8 +2766,11 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.waitUntil(10_000) {
-            queuedCount == 1 && runBlocking { store.archiveReportOutboxStats().total == 1 }
+            queuedCount != null && runBlocking { store.archiveReportOutboxStats().total == 1 }
         }
+        // The host is told; the number is what an urgent run could send now (audit 56), and the new row is still in
+        // its first delay, as FutachaArchiveReportInstrumentedTest and FutaberArchiveReportTest pin.
+        assertEquals(0, queuedCount)
     }
 
     @Test
@@ -2925,19 +2990,15 @@ class CompatSettingsSchemaInstrumentedTest {
     @Test
     fun networkStatusIsProbedOnReferenceHostStartupAndPersistedWithHour() {
         val requests = CopyOnWriteArrayList<String>()
-        val httpClient = HttpClient(MockEngine) {
-            engine {
-                addHandler { request ->
-                    requests += request.url.encodedPath
-                    when (request.url.encodedPath) {
-                        "/health/search" -> respond(
-                            content = "{\"ok\":true}",
-                            status = HttpStatusCode.OK,
-                            headers = headersOf()
-                        )
-                        else -> error("Unexpected cache status request: ${request.url}")
-                    }
-                }
+        val httpClient = FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.encodedPath
+            when (request.encodedPath) {
+                "/health/search" -> respond(
+                    "{\"ok\":true}",
+                    status = 200,
+                    headers = emptyMap()
+                )
+                else -> error("Unexpected cache status request: ${request.url}")
             }
         }
         rule.setContent {
@@ -2946,7 +3007,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     CompatibilityApp(
                         store = store,
                         repository = null,
-                        httpClient = httpClient,
+                        httpClient = httpClient?.http,
                         onExitApplication = {}
                     )
                 }
@@ -3000,6 +3061,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // As in the display-switch test: wait for the catalog's overflow (12-4, x86_64 full sweep shard 0).
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("その他").fetchSemanticsNodes().size >= 2 }
         rule.onAllNodesWithContentDescription("その他")[1].performClick()
         rule.onNodeWithText("通信の軽量化").performClick()
         rule.onAllNodesWithText("確認").assertCountEquals(0)
@@ -3076,8 +3139,10 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText(boardUrl).performClick()
         waitForTagDisplayed("compat-catalog-grid")
 
+        // An all-on catalog toolbar scrolls sideways (M47/M76: defaults fit, "その他" stays pinned),
+        // so an icon past the right edge is scrolled into view before it is captured.
         fun pixels(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true)
-            .assertIsDisplayed().captureToImage().toPixelMap()
+            .performScrollTo().assertIsDisplayed().captureToImage().toPixelMap()
         fun signature(pixelMap: androidx.compose.ui.graphics.PixelMap): List<Int> = buildList {
             for (y in 0 until pixelMap.height) {
                 for (x in 0 until pixelMap.width) add(pixelMap[x, y].toArgb())
@@ -3203,7 +3268,7 @@ class CompatSettingsSchemaInstrumentedTest {
     }
 
     @Test
-    fun catalogSourceTitleLimitAppliesBeforeDisplayAndSearchLikeReferenceLoader() {
+    fun catalogSourceTitleLimitCutsOnlyTheShownTitleWhileSearchMatchesWholeTitle() {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         val visiblePrefix = "1234567890"
@@ -3251,9 +3316,17 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onAllNodesWithContentDescription(visiblePrefix + discardedSuffix).assertCountEquals(0)
 
         rule.onNodeWithContentDescription("スレッド検索").performClick()
+        // seq53: search, NG and watch words match the whole title; only the shown title is cut.
         rule.onNodeWithText("検索文字").performTextInput(discardedSuffix)
+        rule.onNodeWithContentDescription(visiblePrefix).assertIsDisplayed()
+        rule.onAllNodesWithContentDescription(visiblePrefix + discardedSuffix).assertCountEquals(0)
+        rule.onNodeWithText("1件").assertIsDisplayed()
+
+        rule.onNodeWithText(discardedSuffix).performTextReplacement("NOT-IN-THE-TITLE")
         rule.onAllNodesWithContentDescription(visiblePrefix).assertCountEquals(0)
         rule.onNodeWithText("0件").assertIsDisplayed()
+
+        rule.onNodeWithText("NOT-IN-THE-TITLE").performTextReplacement(discardedSuffix)
 
         rule.onNodeWithText(discardedSuffix).performTextReplacement(visiblePrefix)
         rule.onNodeWithContentDescription(visiblePrefix).assertIsDisplayed()
@@ -3445,6 +3518,9 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // The catalog's overflow is the second "その他" once the board has opened (12-4: on a loaded x86_64 emulator
+        // the lookup ran before the catalog was composed).
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("その他").fetchSemanticsNodes().size >= 2 }
         rule.onAllNodesWithContentDescription("その他")[1].performClick()
         rule.onNodeWithText("表示の切り替え").assertIsDisplayed()
         rule.mainClock.autoAdvance = false
@@ -3767,10 +3843,8 @@ class CompatSettingsSchemaInstrumentedTest {
                 subject: String,
                 comment: String,
                 password: String,
-                imageFile: ByteArray?,
-                imageFileName: String?,
-                textOnly: Boolean,
-        handwriting: Boolean
+                attachment: com.valoser.futacha.shared.util.SanitizedAttachment?,
+                textOnly: Boolean
             ): String? {
                 requestStarted.set(true)
                 awaitCancellation()
@@ -3789,6 +3863,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // The catalog slides in after the board tap; its toolbar exists before it is on screen.
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed().performClick()
         rule.onNodeWithText("コメント").performTextInput("送信待機表示の確認")
         rule.onNodeWithText("削除キー").performTextInput("1234")
@@ -3838,6 +3914,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // Wait for the catalog as the other post tests do (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         closeSoftKeyboard()
         val overflowNodes = rule.onAllNodesWithContentDescription("その他").fetchSemanticsNodes()
@@ -3884,6 +3962,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // Wait for the catalog as the other post tests do (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithText("コメント").assertIsDisplayed()
         rule.waitUntil(5_000) {
@@ -3893,23 +3973,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }.getOrDefault(false)
         }
         rule.onNodeWithTag("compat-post-comment-field").assertIsFocused()
-        val hasEnabledIme = rule.activity
-            .getSystemService(InputMethodManager::class.java)
-            .enabledInputMethodList
-            .isNotEmpty()
-        val softwareImeIsAllowed =
-            rule.activity.resources.configuration.keyboard == Configuration.KEYBOARD_NOKEYS ||
-                Settings.Secure.getInt(
-                    rule.activity.contentResolver,
-                    "show_ime_with_hard_keyboard",
-                    0
-                ) == 1
-        if (hasEnabledIme && softwareImeIsAllowed) {
-            rule.waitUntil(5_000) {
-                ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            }
-        }
+        waitForTheSoftwareKeyboardIfAny()
         rule.waitForIdle()
         assertEquals(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
@@ -3945,6 +4009,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // Wait for the catalog as the other post tests do (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("送信する").performClick()
         rule.onNodeWithText("投稿の確認").assertIsDisplayed()
@@ -3988,6 +4054,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
+        // Wait for the catalog as the other post tests do (12-4: tapped before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("添付画像").performTouchInput { longClick() }
         onView(withText("ファイル選択アプリを選択")).check(matches(isDisplayed()))
@@ -4614,6 +4682,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText("mayb").performClick()
+        // The catalog shows after the board tap (12-4: asserted before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("REPLY-DELTA-96").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("REPLY-DELTA-96").assertIsDisplayed()
         rule.onAllNodesWithText("+10").assertCountEquals(0)
 
@@ -4660,6 +4730,10 @@ class CompatSettingsSchemaInstrumentedTest {
 
         rule.onNodeWithText("mayb").performClick()
         rule.waitUntil(5_000) { requestCount.get() == 1 }
+        // A pull while the first load is still running is ignored by design. Wait for that load to show its items
+        // (12-4: on the x86_64 emulator the swipe came while the first load was in flight, 19 of 20 runs).
+        rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("PULL-1").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
         rule.onNodeWithTag("compat-pull-refresh").performTouchInput { swipeDown() }
         rule.waitUntil(5_000) { requestCount.get() == 2 }
         assertEquals(2, requestCount.get())
@@ -4679,12 +4753,13 @@ class CompatSettingsSchemaInstrumentedTest {
                 mode: CatalogMode,
                 settings: CatalogFetchSettings
             ): List<CatalogItem> {
-                requestCount.incrementAndGet()
+                // The refreshed list has new titles, so the test can see when it is on screen (11-1).
+                val prefix = if (requestCount.incrementAndGet() == 1) "RELOAD" else "RELOADED"
                 return (1..100).map { number ->
                     CatalogItem(
                         id = number.toString(),
                         threadUrl = "https://may.2chan.net/b/res/$number.htm",
-                        title = "RELOAD-$number",
+                        title = "$prefix-$number",
                         thumbnailUrl = null,
                         fullImageUrl = null,
                         replyCount = number
@@ -4701,13 +4776,15 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText(boardUrl).performClick()
-        rule.waitUntil(5_000) { requestCount.get() == 1 }
+        // 11-1: the request count rises when a request starts; the items are shown only after the catalog's store
+        // writes (IO that waitForIdle does not wait for). Wait for the items themselves.
+        waitForCatalogItem("RELOAD-1")
         rule.onNodeWithTag("compat-catalog-grid").performScrollToIndex(80)
         rule.onNodeWithContentDescription("RELOAD-80").assertIsDisplayed()
         rule.onNodeWithContentDescription("リロード").performClick()
         rule.waitUntil(5_000) { requestCount.get() == 2 }
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription("RELOAD-80").assertIsDisplayed()
+        waitForCatalogItem("RELOADED-1", "RELOADED-80")
+        rule.onNodeWithContentDescription("RELOADED-80").assertIsDisplayed()
     }
 
     @Test
@@ -4725,12 +4802,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 mode: CatalogMode,
                 settings: CatalogFetchSettings
             ): List<CatalogItem> {
-                requestCount.incrementAndGet()
+                val prefix = if (requestCount.incrementAndGet() == 1) "TOP" else "REFRESHED"
                 return (1..100).map { number ->
                     CatalogItem(
                         id = number.toString(),
                         threadUrl = "$boardUrl/res/$number.htm",
-                        title = "TOP-$number",
+                        title = "$prefix-$number",
                         thumbnailUrl = null,
                         fullImageUrl = null,
                         replyCount = number
@@ -4746,13 +4823,22 @@ class CompatSettingsSchemaInstrumentedTest {
             }
         }
         rule.onNodeWithText("mayb").performClick()
-        rule.waitUntil(5_000) { requestCount.get() == 1 }
+        waitForCatalogItem("TOP-1")
         rule.onNodeWithTag("compat-catalog-grid").performScrollToIndex(80)
         rule.onNodeWithContentDescription("TOP-80").assertIsDisplayed()
         rule.onNodeWithContentDescription("リロード").performClick()
         rule.waitUntil(5_000) { requestCount.get() == 2 }
+        // Shown at either end: the refresh is on screen, and only then is the position checked.
+        waitForCatalogItem("REFRESHED-1", "REFRESHED-80")
         rule.waitForIdle()
-        rule.onNodeWithContentDescription("TOP-1").assertIsDisplayed()
+        rule.onNodeWithContentDescription("REFRESHED-1").assertIsDisplayed()
+    }
+
+    /** Waits until one of [descriptions] is in the catalog (the items of a finished load are composed). */
+    private fun waitForCatalogItem(vararg descriptions: String) {
+        rule.waitUntil(5_000) {
+            descriptions.any { rule.onAllNodesWithContentDescription(it).fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     @Test
@@ -5127,6 +5213,9 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-thread-search-field").assertIsDisplayed()
         rule.onNodeWithText("2/2件").assertIsDisplayed()
 
+        // The restored field asks for the keyboard again; a Back sent while that is still under way is taken by the
+        // keyboard before it ever reports a height, so the screen cannot count it as the first stage (11-1).
+        waitForTheSoftwareKeyboardIfAny()
         pressBack()
         rule.onNodeWithTag("compat-thread-search-field").assertIsDisplayed()
         pressBack()
@@ -6175,6 +6264,8 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         rule.onNodeWithText("mayb").performClick()
+        // The catalog shows after the board tap (12-4: asserted before it was there on x86_64).
+        rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("現在の対象").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("現在の対象").assertIsDisplayed()
         val undoPixels = rule.onNodeWithTag("compat-toolbar-icon-undo", useUnmergedTree = true)
             .assertIsDisplayed().captureToImage().toPixelMap()
@@ -6434,11 +6525,15 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("本当によろしいですか？").assertIsDisplayed()
         rule.onNodeWithText("削除する").performClick()
         rule.onNodeWithText("ＮＧワード 0個").assertIsDisplayed()
+        // Audit2 2026-12-08 S17B-01 (eb360601): 「全て削除」 deletes this board's rules and the all-board ones only; the
+        // other board's rule, which the list never showed, stays.
         rule.waitUntil(5_000) {
             runBlocking {
-                store.ngRules.first().none {
-                    it.kind == CompatNgKind.CATALOG_IGNORE || it.kind == CompatNgKind.CATALOG_WORD
-                }
+                val rules = store.ngRules.first()
+                rules.none {
+                    (it.kind == CompatNgKind.CATALOG_IGNORE || it.kind == CompatNgKind.CATALOG_WORD) &&
+                        it.scopeKey != otherBoardKey
+                } && rules.any { it.id == "other-board-ignore" }
             }
         }
     }
@@ -6532,11 +6627,15 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("全て削除").performClick()
         rule.onNodeWithText("削除する").performClick()
         rule.onNodeWithText("ＮＧスレッド 0個").assertIsDisplayed()
+        // Audit2 2026-12-08 S17B-01 (eb360601): 「全て削除」 deletes this board's rules and the all-board ones only; the
+        // other board's rule, which the list never showed, stays.
         rule.waitUntil(5_000) {
             runBlocking {
-                store.ngRules.first().none {
-                    it.kind == CompatNgKind.CATALOG_REFUSE || it.kind == CompatNgKind.CATALOG_THREAD
-                }
+                val rules = store.ngRules.first()
+                rules.none {
+                    (it.kind == CompatNgKind.CATALOG_REFUSE || it.kind == CompatNgKind.CATALOG_THREAD) &&
+                        it.scopeKey != otherBoardKey
+                } && rules.any { it.id == "other-board-refuse" }
             }
         }
     }
@@ -7115,7 +7214,9 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("検索する").assertIsEnabled()
         rule.onNodeWithText("キャンセル").performClick()
 
-        rule.onNodeWithContentDescription("レス抽出").performClick()
+        // The thread toolbar scrolls sideways when its items do not fit (M47/M76); a click on an icon past
+        // the edge lands outside the window, so scroll it into view first.
+        rule.onNodeWithContentDescription("レス抽出").performScrollTo().performClick()
         rule.onNodeWithText("キーワード").performClick()
         rule.onNodeWithText("キーワード").assertIsDisplayed()
         rule.onNodeWithTag("compat-thread-extraction-keyword", useUnmergedTree = true).assertIsDisplayed()

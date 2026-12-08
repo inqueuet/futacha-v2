@@ -7,10 +7,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
-import com.valoser.futacha.shared.analytics.analyticsBoardKind
-import com.valoser.futacha.shared.analytics.analyticsCountBucket
-import com.valoser.futacha.shared.analytics.analyticsSessionContextId
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.model.CatalogMode
@@ -76,16 +72,6 @@ internal fun CatalogBrowseProgressObservationEffect(
             .map { index -> (index.coerceAtLeast(0) / CATALOG_BROWSE_PROGRESS_STEP) * CATALOG_BROWSE_PROGRESS_STEP }
             .distinctUntilChanged()
             .collect { startIndex ->
-                AnalyticsTracker.event(
-                    "catalog_browse_progress",
-                    mapOf(
-                        "board_context" to analyticsSessionContextId("board", activeBoard.id, activeBoard.url),
-                        "board_kind" to analyticsBoardKind(activeBoard.url),
-                        "display_style" to displayStyle.name.lowercase(),
-                        "visible_card_range" to "${startIndex}_${startIndex + CATALOG_BROWSE_PROGRESS_STEP - 1}",
-                        "catalog_item_count_bucket" to analyticsCountBucket(catalogItemCount)
-                    )
-                )
             }
     }
 }

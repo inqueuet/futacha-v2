@@ -1,26 +1,26 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.media.FUTABA_COMPAT_MEDIA_EXTENSIONS
-import io.ktor.client.HttpClient
-import io.ktor.client.HttpClientConfig
-import io.ktor.client.plugins.HttpRequestRetry
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.api.SendingRequest
-import io.ktor.client.plugins.api.createClientPlugin
-import io.ktor.http.HttpMethod
-import io.ktor.http.Url
-import io.ktor.http.decodeURLPart
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpMethod
+import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.web.decodeURLPart
 
-/** Application-owned image transport. It cannot be passed to BoardApi as an HttpClient. */
-class FutachaImageTransport internal constructor(internal val client: HttpClient) {
-    val originalMediaSession = com.valoser.futacha.shared.media.source.createOriginalMediaSession(client)
+/**
+ * Application-owned image transport (10-9: OkHttp only). It cannot be passed to BoardApi as a Futaba client.
+ * [http] is the image port and [okHttp] the image OkHttpClient behind it (Coil's network, coil-network-okhttp): the
+ * same cookies, identity, hop checks, pool and dispatcher.
+ */
+class FutachaImageTransport internal constructor(
+    val http: FutachaHttp,
+    internal val okHttp: okhttp3.OkHttpClient,
+) {
+    /** The original media is read through the image port as it is: the image use checks every hop (10-9). */
+    val originalMediaSession = createOriginalMediaSession(http)
     fun close() {
         originalMediaSession.close()
-        client.close()
     }
 }
-
-internal class ImageRequestRejected : IllegalArgumentException("Not an image transport request")
 
 internal fun isAllowedImageRequest(method: HttpMethod, url: Url): Boolean {
     if (method != HttpMethod.Get && method != HttpMethod.Head) return false
@@ -34,23 +34,3 @@ internal fun isAllowedImageRequest(method: HttpMethod, url: Url): Boolean {
         }) return false
     return path.substringAfterLast('.', "") in FUTABA_COMPAT_MEDIA_EXTENSIONS
 }
-
-private val ImageRequestPolicy = createClientPlugin("FutachaImageRequestPolicy") {
-    // Unlike onRequest, this also runs for every redirect/retry send.
-    on(SendingRequest) { request, _ ->
-        if (!isAllowedImageRequest(request.method, request.url.build())) throw ImageRequestRejected()
-    }
-}
-
-internal fun HttpClientConfig<*>.configureImageRequests() {
-    install(ImageRequestPolicy)
-    install(HttpTimeout) {
-        requestTimeoutMillis = 90_000
-        connectTimeoutMillis = 15_000
-        socketTimeoutMillis = 15_000
-    }
-    // Coil owns the retry budget for headers AND streaming response bodies.
-    install(HttpRequestRetry) { maxRetries = 0 }
-
-}
-

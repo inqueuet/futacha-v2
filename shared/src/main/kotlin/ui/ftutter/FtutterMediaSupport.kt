@@ -21,9 +21,7 @@ internal data class FtutterMediaSettings(
     val videoAutoPlay: Boolean = false,
     val videoLoop: Boolean = false,
     val reduceThumbnail: Boolean = true,
-    val thumbnailPixels: Int = 200,
-    /** 従来の動き：画像一覧のセルを正方形に切り抜く（M85。原作は画像全体を出す）。 */
-    val legacyGallerySquare: Boolean = false
+    val thumbnailPixels: Int = 200
 )
 
 internal fun parseFtutterMediaSettings(p: Map<String, String>) = FtutterMediaSettings(
@@ -36,15 +34,8 @@ internal fun parseFtutterMediaSettings(p: Map<String, String>) = FtutterMediaSet
     videoLoop = p.ftutterBool(FtutterKeys.VIDEO_LOOP, false),
     reduceThumbnail = p.ftutterBool(FtutterKeys.USE_MEM_SIZE, true),
     thumbnailPixels = p.ftutterInt(FtutterKeys.MEM_SIZE, 200, 1..4096),
-    stripSize = p.ftutterInt(FtutterKeys.GALLERY_TAB_SIZE, 80, 20..300),
-    legacyGallerySquare = p.ftutterBool(FTUTTER_LEGACY_GALLERY_SQUARE_KEY, false)
+    stripSize = p.ftutterInt(FtutterKeys.GALLERY_TAB_SIZE, 80, 20..300)
 )
-
-/** 従来の動き：画像一覧のセルを正方形に切り抜く（M85）。 */
-internal val FTUTTER_LEGACY_GALLERY_SQUARE_KEY: String get() = FtutterKeys.PREFIX + "legacyGallerySquare"
-internal const val FTUTTER_LEGACY_GALLERY_SQUARE_LABEL = "画像一覧を正方形に切り抜く"
-internal const val FTUTTER_LEGACY_GALLERY_SQUARE_NOTE =
-    "原作の画像一覧は画像を切り抜かずに全体を出し、行の高さはその行で一番高い画像に合わせます。ONにすると今までの形（正方形に切り抜く）に戻します。"
 
 /** 画像の縦横比（幅÷高さ）。大きさが分からない時は1（正方形）。 */
 internal fun ftutterGalleryImageRatio(post: CompatPostSnapshot): Float {

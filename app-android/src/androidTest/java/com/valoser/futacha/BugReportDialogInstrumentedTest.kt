@@ -9,8 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.ClipboardManager
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.NativeClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.*
@@ -24,13 +26,18 @@ import org.junit.Assert.*
 /** In-memory clipboard and intercepted ACTION_SENDTO; no email client is opened. */
 class BugReportDialogInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    private class MemoryClipboard : ClipboardManager {
+    private class MemoryClipboard(override val nativeClipboard: NativeClipboard) : Clipboard {
         var copiedText: AnnotatedString? = null
-        override fun setText(annotatedString: AnnotatedString) { copiedText = annotatedString }
-        override fun getText() = copiedText
-        override fun hasText() = !copiedText?.text.isNullOrEmpty()
+        private var entry: ClipEntry? = null
+        override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+            entry = clipEntry
+            copiedText = clipEntry?.clipData?.getItemAt(0)?.text?.let { AnnotatedString(it.toString()) }
+        }
+        override suspend fun getClipEntry() = entry
     }
-    private val clipboard = MemoryClipboard()
+    private val clipboard by lazy {
+        MemoryClipboard(rule.activity.getSystemService(android.content.ClipboardManager::class.java))
+    }
     private val mail = mutableListOf<Intent>()
     private var dismissed = 0
     @After fun cleanup() { rule.runOnUiThread { rule.activity.setContent {} }; rule.waitForIdle() }
@@ -43,7 +50,7 @@ class BugReportDialogInstrumentedTest {
         }
         rule.setContent {
             var shown by remember { mutableStateOf(true) }
-            CompositionLocalProvider(LocalContext provides context, LocalClipboardManager provides clipboard) {
+            CompositionLocalProvider(LocalContext provides context, LocalClipboard provides clipboard) {
                 MaterialTheme { if (shown) BugReportDialog("13.1", "test", onDismiss = { dismissed++; shown = false }) }
             }
         }

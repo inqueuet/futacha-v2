@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.compat
 
+import com.valoser.futacha.shared.network.http.get
+import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
@@ -9,11 +11,9 @@ import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
-import io.ktor.client.HttpClient
-import io.ktor.client.request.prepareGet
-import io.ktor.http.HttpHeaders
-import io.ktor.http.Url
-import io.ktor.http.isSuccess
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.web.Url
 import kotlinx.coroutines.withContext
 
 private const val COMPAT_ARCHIVE_MAX_HTML_BYTES = 20 * 1024 * 1024
@@ -64,7 +64,7 @@ internal fun buildCompatArchiveThreadCandidates(sourceUrl: String): List<String>
  * download page and then points at cont/.../index.htm.
  */
 internal suspend fun fetchCompatArchiveThreadPage(
-    httpClient: HttpClient,
+    httpClient: FutachaHttp,
     archiveUrl: String
 ): ThreadPage {
     var currentUrl = archiveUrl
@@ -74,8 +74,8 @@ internal suspend fun fetchCompatArchiveThreadPage(
         val archiveResponse = withContext(AppDispatchers.io) {
             // Streamed: get() buffered the whole (up to tens of MiB) page before the
             // bounded reader could apply its size limit and read timeout.
-            val (bytes, contentType) = httpClient.prepareGet(currentUrl).execute { response ->
-                check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+            val (bytes, contentType) = httpClient.get(currentUrl) { response ->
+                check(response.isSuccess) { "HTTP ${response.status}" }
                 val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 require(contentLength == null || contentLength <= COMPAT_ARCHIVE_MAX_HTML_BYTES) {
                     "アーカイブ本文が大きすぎます"

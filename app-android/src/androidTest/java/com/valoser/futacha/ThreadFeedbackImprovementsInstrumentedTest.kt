@@ -1,6 +1,8 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -26,9 +28,6 @@ import com.valoser.futacha.shared.ui.compat.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.AndroidFileSystem
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.*
-import io.ktor.http.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
@@ -40,7 +39,7 @@ class ThreadFeedbackImprovementsInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
-    private val clients = mutableListOf<HttpClient>()
+    private val clients = mutableListOf<FakeHttp>()
     private val database = "thread_feedback_improvements_test.db"
     @Before fun prepare() {
         rule.activity.deleteDatabase(database)
@@ -80,10 +79,10 @@ class ThreadFeedbackImprovementsInstrumentedTest {
     }
 
     @Test fun normalCatalogSearchHistorySurvivesClosingAndCanBeDeleted() {
-        val client = HttpClient(MockEngine) { engine { addHandler { respond("{\"l\":[]}", HttpStatusCode.OK) } } }.also(clients::add)
+        val client = FakeHttp(HttpStack.OkHttp) { respond("{\"l\":[]}", status = 200) }.also(clients::add)
         val board = BoardSummary("feedback-catalog", "テスト", "test", "https://may.2chan.net/b/", "")
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            ProvideFutachaSharedFeatures(store, client, FakeBoardRepository(), null, null, "test") {
+            ProvideFutachaSharedFeatures(store, client?.http, FakeBoardRepository(), null, null, "test") {
                 FutachaCatalogFeatureHost(board, CatalogMode.Catalog, CatalogUiState.Loading, FakeBoardRepository(), {}, {}, {}, {}, {}, {}) {
                     val search = LocalFutachaCatalogTools.current.first { it.label == "過去スレ検索" }
                     TextButton(onClick = search.action) { Text("履歴テスト検索") }
@@ -117,15 +116,17 @@ class ThreadFeedbackImprovementsInstrumentedTest {
     }
 
     @Test fun archiveSearchShowsUnavailableSourceInsteadOfReportingNoMatch() {
-        val client = HttpClient(MockEngine) { engine { addHandler { request ->
-            if (request.url.host.endsWith("inqueuet.com")) respond("{\"results\":[]}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-            else respond("down", HttpStatusCode.ServiceUnavailable)
-        } } }.also(clients::add)
-        rule.setContent { MaterialTheme { CompatArchiveSearchDialog(httpClient = client, archiveScope = com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b"), onDismiss = {}, onSelected = {}) } }
+        val client = FakeHttp(HttpStack.OkHttp) { request ->
+            if (request.host.endsWith("inqueuet.com")) respond("{\"results\":[]}", status = 200, headers = mapOf("Content-Type" to "application/json"))
+            else respond("down", status = 503)
+        }.also(clients::add)
+        rule.setContent { MaterialTheme { CompatArchiveSearchDialog(httpClient = client?.http, archiveScope = com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b"), onDismiss = {}, onSelected = {}) } }
         rule.onNode(hasSetTextAction()).performTextInput("test")
         rule.onNodeWithText("検索", useUnmergedTree = true).performClick()
         rule.waitUntil(10000) { rule.onAllNodesWithTag("archive-search-source-failures").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("一部の検索先に接続できず、検索を完了できませんでした").assertIsDisplayed()
+        // The unreachable sources are named one per line (current wording); a failure is never shown as "no match".
+        rule.onNodeWithText("ふたポ：検索結果を取得できませんでした", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("ふたばフォレスト：検索結果を取得できませんでした", substring = true).assertIsDisplayed()
         rule.onNodeWithText("一致する過去スレが見つかりません").assertDoesNotExist()
         capture("archive-source-failure")
     }
@@ -189,14 +190,14 @@ class ThreadFeedbackImprovementsInstrumentedTest {
     @Test fun futaberSaveRespondsImmediatelyAndRejectsRepeatedRequestsUntilFailure() {
         val release = CompletableDeferred<Unit>()
         val count = AtomicInteger()
-        val client = HttpClient(MockEngine) { engine { addHandler {
-            count.incrementAndGet(); release.await(); respond("down", HttpStatusCode.ServiceUnavailable)
-        } } }.also(clients::add)
+        val client = FakeHttp(HttpStack.OkHttp) {
+            count.incrementAndGet(); release.await(); respond("down", status = 503)
+        }.also(clients::add)
         val preferences = mapOf("compat.storage.dummyDownloadDir" to rule.activity.filesDir.absolutePath + "/feedback-saves")
         runBlocking { store.savePreference("compat.storage.dummyDownloadDir", preferences.getValue("compat.storage.dummyDownloadDir")) }
         val post = CompatPostSnapshot(position = 0, postNo = "95", timestamp = "now", messageHtml = "本文", imageUrl = "https://media.example.test/test.png", thumbnailUrl = "https://media.example.test/thumb.png")
         rule.setContent { FutaberTheme(FutaberThemeMode.Light) { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            FutaberViewerScreen(listOf(post), 0, "test", "95", store, preferences, client, AndroidFileSystem(rule.activity), {}, {}, {}, onClose = {})
+            FutaberViewerScreen(listOf(post), 0, "test", "95", store, preferences, client?.http, AndroidFileSystem(rule.activity), {}, {}, {}, onClose = {})
         } } }
         rule.onNodeWithTag("futaber-viewer-save").performClick()
         if (rule.onAllNodesWithText("ファイルに保存").fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithText("ファイルに保存").performClick()

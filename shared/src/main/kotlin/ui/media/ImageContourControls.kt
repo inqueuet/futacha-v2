@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.media
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -34,11 +35,11 @@ internal fun ImageContourControls(region: EditRegion, enabled: Boolean, modelsAv
     if (tool != MosaicMaskTool.MOVE) {
         Text(if (tool == MosaicMaskTool.ADD) "枠の内側をなぞって隠す範囲を塗り足します。" else "枠の内側をなぞって隠す範囲を削ります。", style = MaterialTheme.typography.bodySmall)
         Text("輪郭の筆の太さ")
-        Slider(brush, onValueChange = onBrush, valueRange = .01f.. .2f, enabled = enabled, modifier = Modifier.testTag("image-contour-brush"))
+        ValueSlider(brush, onValueChange = onBrush, valueRange = .01f.. .2f, enabled = enabled, modifier = Modifier.testTag("image-contour-brush"))
     }
     if (region.contour != null) {
         Text("輪郭の余白：${(region.contourMargin * 100f / MosaicMask.EDGE).roundToInt()}％")
-        Slider(region.contourMargin.toFloat(), onValueChange = { onMargin(it.roundToInt()) },
+        ValueSlider(region.contourMargin.toFloat(), onValueChange = { onMargin(it.roundToInt()) },
             valueRange = 0f..MosaicMask.MAX_MARGIN.toFloat(), steps = MosaicMask.MAX_MARGIN - 1,
             onValueChangeFinished = onMarginFinished, enabled = enabled, modifier = Modifier.testTag("image-contour-margin"))
     }

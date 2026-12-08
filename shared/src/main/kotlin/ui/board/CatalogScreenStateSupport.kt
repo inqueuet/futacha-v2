@@ -5,6 +5,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -158,7 +159,8 @@ internal data class CatalogScreenMutableStateBundle(
     val debouncedSearchQuery: MutableState<String>,
     val overlayState: MutableState<CatalogOverlayState>,
     val createThreadDraft: MutableState<CreateThreadDraft>,
-    val createThreadImage: MutableState<ImageData?>,
+    val createThreadImage: MutableState<com.valoser.futacha.shared.util.SanitizedAttachment?>,
+    val createThreadPendingImage: MutableState<ImageData?>,
     val archiveSearchQuery: MutableState<String>,
     val catalogNgFilteringEnabled: MutableState<Boolean>,
     val pastSearchRuntimeState: MutableState<CatalogPastSearchRuntimeState>,
@@ -189,7 +191,8 @@ internal data class CatalogScreenSearchOverlayMutableStateRefs(
 
 internal data class CatalogScreenDraftDisplayMutableStateRefs(
     val createThreadDraft: MutableState<CreateThreadDraft>,
-    val createThreadImage: MutableState<ImageData?>,
+    val createThreadImage: MutableState<com.valoser.futacha.shared.util.SanitizedAttachment?>,
+    val createThreadPendingImage: MutableState<ImageData?>,
     val localCatalogDisplayStyle: MutableState<CatalogDisplayStyle>,
     val localCatalogGridColumns: MutableState<Int>
 )
@@ -241,6 +244,7 @@ internal fun resolveCatalogScreenMutableStateRefs(
         draftDisplay = CatalogScreenDraftDisplayMutableStateRefs(
             createThreadDraft = bundle.createThreadDraft,
             createThreadImage = bundle.createThreadImage,
+            createThreadPendingImage = bundle.createThreadPendingImage,
             localCatalogDisplayStyle = bundle.localCatalogDisplayStyle,
             localCatalogGridColumns = bundle.localCatalogGridColumns
         )
@@ -255,12 +259,14 @@ internal fun rememberCatalogScreenMutableStateBundle(
     initialDisplayStyle: CatalogDisplayStyle,
     initialGridColumns: Int
 ): CatalogScreenMutableStateBundle {
+    // The loaded content and its load bookkeeping live with the catalog's entry (11-5), the rest with the screen.
+    val runtime = rememberCatalogRuntimeViewModel(saveableKey)
     return CatalogScreenMutableStateBundle(
-        uiState = remember { mutableStateOf(CatalogUiState.Loading) },
+        uiState = runtime.uiState,
         catalogMode = rememberSaveable(saveableKey) { mutableStateOf(initialCatalogMode) },
-        isRefreshing = remember { mutableStateOf(false) },
-        catalogLoadJob = remember { mutableStateOf(null as Job?) },
-        catalogLoadGeneration = remember { mutableStateOf(0L) },
+        isRefreshing = runtime.isRefreshing,
+        catalogLoadJob = runtime.catalogLoadJob,
+        catalogLoadGeneration = runtime.catalogLoadGeneration,
         isHistoryRefreshing = remember { mutableStateOf(false) },
         isSearchActive = rememberSaveable(saveableKey) { mutableStateOf(false) },
         searchQuery = rememberSaveable(saveableKey) { mutableStateOf("") },
@@ -270,14 +276,15 @@ internal fun rememberCatalogScreenMutableStateBundle(
             saveableKey,
             stateSaver = CreateThreadDraftSaver
         ) { mutableStateOf(emptyCreateThreadDraft()) },
-        createThreadImage = remember(saveableKey) { mutableStateOf(null as ImageData?) },
+        createThreadImage = remember(saveableKey) { mutableStateOf(null as com.valoser.futacha.shared.util.SanitizedAttachment?) },
+        createThreadPendingImage = remember(saveableKey) { mutableStateOf(null as ImageData?) },
         archiveSearchQuery = rememberSaveable(saveableKey) { mutableStateOf("") },
         catalogNgFilteringEnabled = rememberSaveable(saveableKey) { mutableStateOf(true) },
         pastSearchRuntimeState = remember {
             mutableStateOf(resetCatalogPastSearchRuntimeState(initialArchiveSearchScope))
         },
-        lastCatalogItems = remember { mutableStateOf(emptyList()) },
+        lastCatalogItems = runtime.lastCatalogItems,
         localCatalogDisplayStyle = rememberSaveable(saveableKey) { mutableStateOf(initialDisplayStyle) },
-        localCatalogGridColumns = rememberSaveable(saveableKey) { mutableStateOf(initialGridColumns) }
+        localCatalogGridColumns = rememberSaveable(saveableKey) { mutableIntStateOf(initialGridColumns) }
     )
 }

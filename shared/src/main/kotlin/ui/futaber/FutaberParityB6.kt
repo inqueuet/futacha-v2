@@ -7,7 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -205,14 +205,14 @@ internal fun FutaberCustomFontDialog(
 /** The chosen shared custom font's name, or null. */
 @Composable
 internal fun rememberFutaberCustomFontName(store: CompatibilityStore): String? {
-    val preferences by store.preferences.collectAsState(emptyMap())
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
     return futaberCustomFontName(preferences)
 }
 
 /** The label of the preferred file manager row: the chosen app, or "未設定". */
 @Composable
 internal fun rememberFutaberPreferredFileManagerLabel(stateStore: AppStateStore): String {
-    val current by stateStore.getPreferredFileManager().collectAsState(null)
+    val current by stateStore.getPreferredFileManager().collectAsStateWithLifecycle(null)
     return current?.label?.takeIf { it.isNotBlank() } ?: "未設定"
 }
 
@@ -232,7 +232,7 @@ internal fun FutaberPreferredFileManagerDialog(
     onDismiss: () -> Unit
 ) {
     val colors = LocalFutaberColors.current
-    val current by stateStore.getPreferredFileManager().collectAsState(null)
+    val current by stateStore.getPreferredFileManager().collectAsStateWithLifecycle(null)
     var picking by remember { mutableStateOf(false) }
     fun write(packageName: String?, label: String?) {
         scope.launch {

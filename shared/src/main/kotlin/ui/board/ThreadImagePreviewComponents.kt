@@ -27,6 +27,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,11 +49,9 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Size
-import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.rememberViewerImagePainter
-import com.valoser.futacha.shared.ui.applyDesktopWheelZoom
-import com.valoser.futacha.shared.util.isDesktop
+import com.valoser.futacha.shared.ui.applyMouseWheelZoom
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 
 @Composable
@@ -72,14 +72,14 @@ internal fun ImagePreviewDialog(
      * "画像をコピー" (Desktop). A caller that turns pages passes one remembered above this dialog, so turning to a video
      * (which replaces this dialog) does not stop a copy in progress (re-audit M26).
      */
-    copyImage: (() -> Unit)? = com.valoser.futacha.shared.ui.image.rememberImageClipboardAction(
-        entry.url, LocalFutachaSharedFeatures.current?.httpClient
-    )
+    copyImage: (() -> Unit)? = null,
+    previousEntry: MediaPreviewEntry? = null,
+    nextEntry: MediaPreviewEntry? = null
 ) {
     val platformContext = LocalPlatformContext.current
     val imageLoader = LocalFutachaImageLoader.current
     val urlLauncher = rememberUrlLauncher()
-    var bottomActionsHeightPx by remember(entry.url) { mutableStateOf(0) }
+    var bottomActionsHeightPx by remember(entry.url) { mutableIntStateOf(0) }
     val navigationBottomPadding = with(LocalDensity.current) { bottomActionsHeightPx.toDp() } + 32.dp
     var isZoomed by remember { mutableStateOf(false) }
     LaunchedEffect(entry.url) { isZoomed = false }
@@ -93,6 +93,9 @@ internal fun ImagePreviewDialog(
         onDismiss = onDismiss,
         onNavigateNext = onNavigateNext,
         onNavigatePrevious = onNavigatePrevious,
+        canNavigate = totalCount > 1,
+        previousPreview = previousEntry?.let { neighbour -> { ThreadMediaNeighborPreview(neighbour) } },
+        nextPreview = nextEntry?.let { neighbour -> { ThreadMediaNeighborPreview(neighbour) } },
         isSwipeNavigationEnabled = !isZoomed,
         isTapNavigationEnabled = !isZoomed,
         navigationOverlayPadding = PaddingValues(start = 8.dp, top = 72.dp, end = 8.dp,
@@ -229,7 +232,6 @@ internal fun ImagePreviewDialog(
                         )
                     }
                     TextButton(onClick = {
-                        AnalyticsTracker.uiControl("image_preview_open_external", "画像をブラウザで開く")
                         urlLauncher(entry.url)
                     }) {
                         Text("ブラウザで開く")
@@ -270,7 +272,6 @@ internal fun ImagePreviewDialog(
                 if (onSave != null) {
                     FilledTonalButton(
                         onClick = {
-                            AnalyticsTracker.uiControl("image_preview_save", "プレビュー画像を保存")
                             onSave()
                         },
                         enabled = isSaveEnabled && !isSaveInProgress,
@@ -309,7 +310,7 @@ private fun ImagePreviewTransformSurface(
     onZoomedChanged: (Boolean) -> Unit,
     onOriginalResolutionNeeded: () -> Unit = {}
 ) {
-    var scale by remember(resetKey) { mutableStateOf(1f) }
+    var scale by remember(resetKey) { mutableFloatStateOf(1f) }
     var translation by remember(resetKey) { mutableStateOf(Offset.Zero) }
 
     Box(
@@ -374,42 +375,38 @@ private fun ImagePreviewTransformSurface(
                 }
             }
             .then(
-                if (isDesktop()) {
-                    // A mouse or trackpad has no two-finger pinch here: the wheel (with or
-                    // without Ctrl) zooms around the pointer. One-finger/drag panning while
-                    // zoomed is the gesture above.
-                    Modifier.pointerInput(resetKey, viewportSize) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type != PointerEventType.Scroll) continue
-                                val change = event.changes.firstOrNull() ?: continue
-                                val wheelResult = applyDesktopWheelZoom(
-                                    scale = scale,
-                                    translationX = translation.x,
-                                    translationY = translation.y,
-                                    scrollDeltaY = change.scrollDelta.y,
-                                    pointerX = change.position.x,
-                                    pointerY = change.position.y,
-                                    viewportWidthPx = viewportSize.width.toFloat(),
-                                    viewportHeightPx = viewportSize.height.toFloat(),
-                                    maxScale = IMAGE_PREVIEW_MAX_ZOOM,
-                                    fitThreshold = IMAGE_PREVIEW_ZOOM_THRESHOLD
-                                ) ?: continue
-                                val wasZoomed = scale > IMAGE_PREVIEW_ZOOM_THRESHOLD
-                                scale = wheelResult.scale
-                                translation = Offset(wheelResult.translationX, wheelResult.translationY)
-                                if (wheelResult.scale > IMAGE_PREVIEW_ORIGINAL_REQUEST_ZOOM) {
-                                    onOriginalResolutionNeeded()
-                                }
-                                val nowZoomed = wheelResult.scale > IMAGE_PREVIEW_ZOOM_THRESHOLD
-                                if (nowZoomed != wasZoomed) onZoomedChanged(nowZoomed)
-                                event.changes.forEach { it.consume() }
+                // A mouse wheel or trackpad scroll (tablets, Chromebooks; with or without Ctrl)
+                // zooms around the pointer. Touch never sends scroll events. One-finger/drag panning while
+                // zoomed is the gesture above.
+                Modifier.pointerInput(resetKey, viewportSize) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type != PointerEventType.Scroll) continue
+                            val change = event.changes.firstOrNull() ?: continue
+                            val wheelResult = applyMouseWheelZoom(
+                                scale = scale,
+                                translationX = translation.x,
+                                translationY = translation.y,
+                                scrollDeltaY = change.scrollDelta.y,
+                                pointerX = change.position.x,
+                                pointerY = change.position.y,
+                                viewportWidthPx = viewportSize.width.toFloat(),
+                                viewportHeightPx = viewportSize.height.toFloat(),
+                                maxScale = IMAGE_PREVIEW_MAX_ZOOM,
+                                fitThreshold = IMAGE_PREVIEW_ZOOM_THRESHOLD
+                            ) ?: continue
+                            val wasZoomed = scale > IMAGE_PREVIEW_ZOOM_THRESHOLD
+                            scale = wheelResult.scale
+                            translation = Offset(wheelResult.translationX, wheelResult.translationY)
+                            if (wheelResult.scale > IMAGE_PREVIEW_ORIGINAL_REQUEST_ZOOM) {
+                                onOriginalResolutionNeeded()
                             }
+                            val nowZoomed = wheelResult.scale > IMAGE_PREVIEW_ZOOM_THRESHOLD
+                            if (nowZoomed != wasZoomed) onZoomedChanged(nowZoomed)
+                            event.changes.forEach { it.consume() }
                         }
                     }
-                } else {
-                    Modifier
                 }
             )
     ) {

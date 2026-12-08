@@ -16,9 +16,9 @@ import com.valoser.futacha.shared.service.resolveThreadSavePostMedia
 import com.valoser.futacha.shared.ui.compat.resolveCompatCatalogPreviewUrl
 import com.valoser.futacha.shared.ui.ftutter.FtutterThumbnailSources
 import com.valoser.futacha.shared.ui.ftutter.ftutterThumbnailSources
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.respond
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.FakeRequest
+import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -79,9 +79,9 @@ class AimogeNewsPreviewTest {
     @Test fun aCachedNewsThreadCannotSupplyAnImageToAnotherBoard() = runTest {
         val newsBoard = "https://nijiurachan.net/b/news/"
         val otherBoard = "https://nijiurachan.net/b/aimg/"
-        val client = HttpClient(MockEngine { respond("""{"id":"$id","posts":[$post]}""") })
+        val client = FakeHttp(HttpStack.OkHttp) { respond("""{"id":"$id","posts":[$post]}""") }
         try {
-            val repository = AimogeBoardRepository(client, nowMillis = { 0L })
+            val repository = AimogeBoardRepository(client.http, nowMillis = { 0L })
             assertEquals(articleImage, repository.getThread(newsBoard, id).posts.single().imageUrl)
             assertEquals(articleImage, repository.fetchOpImageUrl(newsBoard, id))
             assertNull(repository.fetchOpImageUrl(otherBoard, id))
@@ -154,10 +154,10 @@ class AimogeNewsPreviewTest {
     }
 
     @Test fun newsMediaSaveUsesResponseFormat() {
-        fun resolve(url: String, type: io.ktor.http.ContentType) =
+        fun resolve(url: String, type: com.valoser.futacha.shared.network.web.ContentType) =
             com.valoser.futacha.shared.service.resolveNewsSavedMediaExtension(url, type)
-        assertEquals("jpg", resolve("https://publisher.example/image.php?id=1", io.ktor.http.ContentType.Image.JPEG))
-        assertNull(resolve("https://publisher.example/image.jpg", io.ktor.http.ContentType.Text.Html))
+        assertEquals("jpg", resolve("https://publisher.example/image.php?id=1", com.valoser.futacha.shared.network.web.ContentType.Image.JPEG))
+        assertNull(resolve("https://publisher.example/image.jpg", com.valoser.futacha.shared.network.web.ContentType.Text.Html))
     }
 
     private fun newsImage(url: String) = JsonObject(mapOf("imageUrl" to JsonPrimitive(url)))
