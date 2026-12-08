@@ -102,6 +102,8 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.coil3.video)
     implementation(libs.coil3.gif)
+    // ふたちゃ's image viewer: pinch/double-tap zoom with sub-sampled tiles for large images (2026-12-09).
+    implementation(libs.telephoto.zoomable.image.coil3)
     // Coil/ImageDecoder does not decode APNG. The compatibility mode
     // must keep the sample client's APNG support on API 26+.
     implementation(libs.penfeizhou.animation.apng)

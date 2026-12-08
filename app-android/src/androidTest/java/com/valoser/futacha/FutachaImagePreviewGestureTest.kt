@@ -32,14 +32,14 @@ class FutachaImagePreviewGestureTest {
 
     @After fun close() { loader?.shutdown() }
 
-    private fun open() {
+    private fun open(url: String = "https://image.invalid/green.png", fake: Boolean = true) {
         val imageLoader = ImageLoader.Builder(rule.activity).components {
-            add(Interceptor { chain -> SuccessResult(ColorImage(Color.GREEN, 256, 256), chain.request) })
+            if (fake) add(Interceptor { chain -> SuccessResult(ColorImage(Color.GREEN, 256, 256), chain.request) })
         }.build().also { loader = it }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    val entry = MediaPreviewEntry("https://image.invalid/green.png", MediaType.Image, "123", "ズーム検証")
+                    val entry = MediaPreviewEntry(url, MediaType.Image, "123", "ズーム検証")
                     ThreadMediaPreviewDialog(
                         state = ThreadMediaPreviewDialogState(entry, 0, 1, isSaveEnabled = false, isSaveInProgress = false),
                         entries = listOf(entry),
@@ -76,7 +76,7 @@ class FutachaImagePreviewGestureTest {
 
     @Test fun releaseAfterSmallPinchKeepsBitmapVisible() {
         open()
-        zoom(0.10f, 0.13f) // Does not cross the original-resolution request threshold.
+        zoom(0.10f, 0.13f) // A small zoom: still the screen-size frame, before full-quality tiles are drawn.
     }
 
     @Test fun zoomInPanAndZoomOutKeepBitmapVisibleAcrossOriginalReplacement() {
@@ -109,6 +109,37 @@ class FutachaImagePreviewGestureTest {
         rule.waitUntil(5_000) { pixelIsGreen(0.5f, 0.12f) }
         rule.onNodeWithContentDescription("プレビュー画像").performTouchInput { doubleClick(center) }
         rule.waitUntil(5_000) { !pixelIsGreen(0.5f, 0.12f) }
+        assertTrue(centerIsGreen())
+    }
+
+    /**
+     * Owner 2026-12-09 (Telephoto): a large photo (4000 x 6000) zooms in with a pinch, back out with a pinch, and in and
+     * out with double taps, without the page getting stuck zoomed. The photo is drawn from sub-sampled tiles.
+     */
+    @Test fun aLargePhotoZoomsInAndBackOut() {
+        val file = java.io.File(rule.activity.cacheDir, "viewer-large-green.jpg")
+        if (!file.exists()) {
+            val bitmap = android.graphics.Bitmap.createBitmap(4000, 6000, android.graphics.Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(Color.GREEN)
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+            bitmap.recycle()
+        }
+        open(url = file.toURI().toString(), fake = false)
+        assertTrue("Fitted, the tall photo leaves black above it", !pixelIsGreen(0.5f, 0.08f))
+        rule.onNodeWithContentDescription("プレビュー画像").performTouchInput {
+            pinch(center - Offset(width * 0.05f, 0f), center - Offset(width * 0.40f, 0f),
+                center + Offset(width * 0.05f, 0f), center + Offset(width * 0.40f, 0f), durationMillis = 400)
+        }
+        rule.waitUntil(5_000) { pixelIsGreen(0.5f, 0.08f) }
+        rule.onNodeWithContentDescription("プレビュー画像").performTouchInput {
+            pinch(center - Offset(width * 0.45f, 0f), center - Offset(width * 0.02f, 0f),
+                center + Offset(width * 0.45f, 0f), center + Offset(width * 0.02f, 0f), durationMillis = 400)
+        }
+        rule.waitUntil(5_000) { !pixelIsGreen(0.5f, 0.08f) }
+        rule.onNodeWithContentDescription("プレビュー画像").performTouchInput { doubleClick(center) }
+        rule.waitUntil(5_000) { pixelIsGreen(0.5f, 0.08f) }
+        rule.onNodeWithContentDescription("プレビュー画像").performTouchInput { doubleClick(center) }
+        rule.waitUntil(5_000) { !pixelIsGreen(0.5f, 0.08f) }
         assertTrue(centerIsGreen())
     }
 }

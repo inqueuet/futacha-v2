@@ -1270,6 +1270,11 @@ Copyright Coil Contributors
 Apache License 2.0
 https://github.com/coil-kt/coil
 
+Telephoto
+Copyright Saket Narayan
+Apache License 2.0
+https://github.com/saket/telephoto
+
 OkHttp / Okio
 Copyright Square, Inc. and contributors
 Apache License 2.0

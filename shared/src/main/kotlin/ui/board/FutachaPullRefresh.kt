@@ -37,13 +37,23 @@ import kotlin.math.abs
  */
 internal fun futachaPullRefreshTriggerPx(positionalThresholdPx: Float): Float = positionalThresholdPx * 2f
 
+/**
+ * How far the list moves with a pull: down by the top pull, up by the bottom pull, each up to [gapPx] (Material 3's
+ * positional threshold, where its indicator rests while refreshing), so the indicator always has a space to sit in.
+ */
+internal fun futachaPullRefreshContentOffsetPx(topFraction: Float, bottomFraction: Float, gapPx: Float): Float {
+    fun clamp(fraction: Float) = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+    return (clamp(topFraction) - clamp(bottomFraction)) * gapPx
+}
+
 /** Which way a touch went once it passed the touch slop; null while it has not. */
 internal fun futachaPullRefreshAxisIsHorizontal(dx: Float, dy: Float, slopPx: Float): Boolean? =
     if (abs(dx) <= slopPx && abs(dy) <= slopPx) null else abs(dx) > abs(dy)
 
 /**
  * ふたちゃ's list refresh (owner 2026-12-09: standard components). Pulling down at the top is Material 3's
- * PullToRefreshBox with its own indicator and threshold. Pulling up at the bottom (ふたば-style reload) has no Material
+ * PullToRefreshBox with its own indicator and threshold; the list follows the pull and leaves a space for the indicator
+ * (owner 2026-12-09: the space that opened before is wanted back). Pulling up at the bottom (ふたば-style reload) has no Material
  * component, so it stays here, with the same threshold and the same indicator turned upside down at the bottom.
  *
  * Both have an axis lock, as ふたばー風/としあき(仮)'s list does (CompatibilityCatalogScroll: "Without an axis lock, the
@@ -162,7 +172,20 @@ internal fun FutachaPullRefreshBox(
                 }
                 .nestedScroll(connection)
         ) {
-            content()
+            // The list moves with the pull, so a space opens at the edge and the indicator sits in it (as ふたちゃ's
+            // list did before 3ef07e12). It stays open while that edge's refresh runs, then springs back.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .testTag("futacha-pull-refresh-content")
+                    .graphicsLayer {
+                        translationY = futachaPullRefreshContentOffsetPx(
+                            topFraction = topState.distanceFraction,
+                            bottomFraction = bottomState.distanceFraction,
+                            gapPx = positionalThresholdPx
+                        )
+                    }
+            ) { content() }
             PullToRefreshDefaults.Indicator(
                 state = bottomState,
                 isRefreshing = isRefreshing && refreshFromBottom,

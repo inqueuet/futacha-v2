@@ -107,7 +107,7 @@ class CompatibilityInfoScreensTest {
             FUTACHA_LICENSE_ASSETS.map { it.id }
         )
         val allText = FUTACHA_LICENSE_ASSETS.joinToString("\n", transform = FutachaLicenseAsset::text)
-        listOf("Kotlin", "Compose Multiplatform", "AndroidX", "Ktor", "Coil", "OkHttp", "APNG4Android", "Protocol Buffers", "SLF4J", "Reactive Streams", "Dagger", "Error Prone", "OpenCV 5.1.0")
+        listOf("Kotlin", "Compose Multiplatform", "AndroidX", "Ktor", "Coil", "Telephoto", "OkHttp", "APNG4Android", "Protocol Buffers", "SLF4J", "Reactive Streams", "Dagger", "Error Prone", "OpenCV 5.1.0")
             .forEach { assertTrue(it in allText, "$it must be attributed") }
         listOf("FFmpeg", "Picasso", "DragSortListView", "TouchGallery", "Volley", "jsoup")
             .forEach { assertFalse(it in allText, "$it is not a Futacha dependency") }
