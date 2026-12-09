@@ -143,6 +143,8 @@ dependencies {
     testImplementation(libs.kotlinx.io.core)
     testImplementation(libs.okhttp.mockwebserver3)
     testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.junit)
     // Compose UI tests on Robolectric.
@@ -344,6 +346,52 @@ tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach
     inputs.property("futacha.recordHistoryOnTable", recordHistoryOnTable)
     systemProperty("futacha.recordHistoryOnTable", recordHistoryOnTable.get())
 }
+// Phase 14 stage 1 (design 3-1): whole-screen pictures. -Pfutacha.screenshots=record writes the baselines
+// (shared/src/test/screenshots), =verify compares with them and fails on a difference; without it the screenshot
+// tests draw their screens and write nothing (a plain unit-test run, and CI on Linux where text is drawn differently).
+val screenshots = providers.gradleProperty("futacha.screenshots").orElse("off")
+tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+    inputs.property("futacha.screenshots", screenshots)
+    when (screenshots.get()) {
+        "record" -> systemProperty("roborazzi.test.record", "true")
+        "verify" -> systemProperty("roborazzi.test.verify", "true")
+        "off" -> Unit
+        else -> throw GradleException("futacha.screenshots is record, verify or off")
+    }
+    if (screenshots.get() != "off") outputs.upToDateWhen { false }
+}
+// Phase 14 stage 1 (design 3-2): the records of fixed steps (shared/src/test/recompositions): recomposition counts, the
+// requests and SQL of としあき(仮)'s steps, and the gestures. They do not depend on how text is drawn, so every check
+// compares them. -Pfutacha.recompositions=record writes the records again.
+// They run in their own task, each class in a fresh JVM, as they were recorded: in the full unit run the classes that ran
+// before in the same JVM raised the counts (toshiaki's thread 482 -> 507, 2026-12-09), and the statement-log runs below
+// do not take them (their SQL timing is not fixed, as the request record notes).
+val recompositions = providers.gradleProperty("futacha.recompositions").orElse("verify")
+val recordedStepsPattern = "com.valoser.futacha.shared.ui.recomposition.*"
+tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+    filter { excludeTestsMatching(recordedStepsPattern) }
+}
+val recordedSteps = tasks.register<Test>("recordedSteps") {
+    group = "verification"
+    description = "The records of fixed steps (recompositions, requests and SQL, gestures), each class in a fresh JVM"
+    val unit = tasks.named<Test>("testDebugUnitTest").get()
+    testClassesDirs = unit.testClassesDirs
+    classpath = unit.classpath
+    systemProperties(unit.systemProperties)
+    jvmArgs(unit.jvmArgs.orEmpty())
+    jvmArgumentProviders.addAll(unit.jvmArgumentProviders)
+    maxHeapSize = unit.maxHeapSize
+    forkEvery = 1
+    filter { includeTestsMatching(recordedStepsPattern) }
+    inputs.property("futacha.recompositions", recompositions)
+    when (val mode = recompositions.get()) {
+        "record", "verify" -> systemProperty("futacha.recompositions", mode)
+        else -> throw GradleException("futacha.recompositions is record or verify")
+    }
+    inputs.dir("src/test/recompositions").optional().withPathSensitivity(PathSensitivity.RELATIVE)
+    if (recompositions.get() == "record") outputs.upToDateWhen { false }
+}
+tasks.named("check") { dependsOn(recordedSteps) }
 val kspAndroidTest = configurations.maybeCreate("kspAndroidTest")
 val kspTest = configurations.maybeCreate("kspTest")
 // 12-S0 (design 8-2): the unit tests declare their own small Room databases to check Room's behaviour.
@@ -397,6 +445,11 @@ listOf("compatSqlLogFramework" to "a", "compatSqlLogRoom" to "b").forEach { (tas
         jvmArgumentProviders.addAll(unit.jvmArgumentProviders)
         maxHeapSize = unit.maxHeapSize
         val output = compatSqlLogDir.get().dir(mode).asFile
+        // The step records and the whole-screen pictures are compared by their own files, not by a statement log.
+        filter {
+            excludeTestsMatching(recordedStepsPattern)
+            excludeTestsMatching("com.valoser.futacha.shared.ui.screenshot.*")
+        }
         systemProperty("futacha.compatSqlLog", mode)
         systemProperty("futacha.compatSqlLogDir", output.absolutePath)
         outputs.dir(output)

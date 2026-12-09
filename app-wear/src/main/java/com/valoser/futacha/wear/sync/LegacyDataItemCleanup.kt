@@ -4,6 +4,7 @@ import androidx.core.content.edit
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.Wearable
@@ -21,7 +22,6 @@ internal object LegacyDataItemCleanup {
     private const val TAG = "LegacyDataItemCleanup"
     private const val PREFS = "futacha_wear_migration"
     private const val KEY_DONE = "legacyDataItemsDeleted"
-    private const val TIMEOUT_SECONDS = 10L
     // Audit 82: one run per process at a time. An Activity re-created while the deletes wait does not start them again.
     private val single = SingleBackgroundRun { work -> Thread(work).apply { name = TAG }.start() }
 
@@ -32,16 +32,28 @@ internal object LegacyDataItemCleanup {
             val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (prefs.getBoolean(KEY_DONE, false)) return@run
             val client = Wearable.getDataClient(appContext)
-            val allDeleted = LEGACY_WATCH_DATA_ITEM_PATHS.all { path ->
-                runCatching {
-                    val uri = Uri.Builder().scheme("wear").path(path).build()
-                    Tasks.await(client.deleteDataItems(uri, DataClient.FILTER_LITERAL), TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
-                }.onFailure { Log.w(TAG, "Failed to delete the old $path items", it) }.isSuccess
-            }
+            val allDeleted = deleteLegacyDataItems({ path ->
+                client.deleteDataItems(Uri.Builder().scheme("wear").path(path).build(), DataClient.FILTER_LITERAL)
+            })
             if (allDeleted) prefs.edit { putBoolean(KEY_DONE, true) }
         }
     }
 }
+
+/** How long each old path's delete is waited for (Phase 14 3-5 pins it). */
+internal const val LEGACY_DATA_ITEM_DELETE_TIMEOUT_MILLIS = 10_000L
+
+/**
+ * Deletes the old items path by path, each waited for up to [timeoutMillis]. True only when every delete ended in time
+ * and succeeded; a failure or a timeout stops at that path (the later ones are not tried), so the done flag stays unset
+ * and the next start tries them all again. Blocks: runs on the cleanup's own thread.
+ */
+internal fun deleteLegacyDataItems(delete: (String) -> Task<Int>, timeoutMillis: Long = LEGACY_DATA_ITEM_DELETE_TIMEOUT_MILLIS): Boolean =
+    LEGACY_WATCH_DATA_ITEM_PATHS.all { path ->
+        runCatching { Tasks.await(delete(path), timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            .onFailure { Log.w("LegacyDataItemCleanup", "Failed to delete the old $path items", it) }
+            .isSuccess
+    }
 
 /**
  * Runs [run]'s work on [start] unless an earlier run is still going; that run is shared. Once a run ends (also by

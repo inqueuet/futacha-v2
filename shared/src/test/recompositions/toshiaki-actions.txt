@@ -1,0 +1,152 @@
+## boards
+SQL beginTransaction | 
+SQL delete | compat_toolbar | where surface=? | args [CATALOG]
+SQL delete | compat_toolbar | where surface=? | args [POST]
+SQL delete | compat_toolbar | where surface=? | args [THREAD]
+SQL delete | compat_toolbar | where surface=? | args [VIEWER]
+SQL endTransaction | 
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:bypass, position=Integer:12, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:bypass, position=Integer:7, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:check, position=Integer:14, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:check, position=Integer:8, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:close, position=Integer:15, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:model_info, position=Integer:6, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:network_info, position=Integer:5, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:privacy, position=Integer:10, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:privacy, position=Integer:6, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:reset, position=Integer:7, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:restoreclosed, position=Integer:19, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:screen, position=Integer:8, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:scroll, position=Integer:13, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:share, position=Integer:6, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:sio, position=Integer:3, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:0, command_key=String:voice_input, position=Integer:4, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:attach, position=Integer:1, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:autoscroll, position=Integer:18, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:back, position=Integer:2, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:board, position=Integer:4, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:bottom, position=Integer:7, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:discard, position=Integer:8, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:download, position=Integer:0, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:drawer, position=Integer:12, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:drawer, position=Integer:17, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:dropped, position=Integer:10, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:extract, position=Integer:11, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:gallery, position=Integer:3, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:gallery, position=Integer:8, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:info, position=Integer:7, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:left, position=Integer:4, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:page_down, position=Integer:6, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:page_up, position=Integer:5, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:pallete, position=Integer:2, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:post, position=Integer:0, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:post, position=Integer:0, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:privacy, position=Integer:9, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:quickng, position=Integer:11, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:quickng, position=Integer:16, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:reload, position=Integer:1, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:reload, position=Integer:1, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:right, position=Integer:5, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:search, position=Integer:1, surface=String:VIEWER | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:search, position=Integer:2, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:search, position=Integer:3, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:send, position=Integer:0, surface=String:POST | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:sort, position=Integer:3, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:tab, position=Integer:5, surface=String:CATALOG | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:tab, position=Integer:9, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:top, position=Integer:4, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:undo, position=Integer:2, surface=String:THREAD | extra [null]
+SQL insertOrThrow | compat_toolbar | values active=Integer:1, command_key=String:undo, position=Integer:9, surface=String:CATALOG | extra [null]
+SQL insertWithOnConflict | compat_preference | values key=String:compat.commonUsedVersion, value_json=String:test | conflict 5 | extra [null]
+SQL query | compat_build_draft | where attachment_uri IS NOT NULL | columns [attachment_uri] | extra [null, null, null]
+SQL query | compat_closed_batch | where length(batch_json)<=? | args [4194304] | columns [batch_json] | extra [null, null, expires_at DESC, 20]
+SQL query | compat_preference | where key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*') | args [300, 20000] | columns [key, value_json] | extra [null, null, rowid DESC, 2048]
+SQL query | compat_preference | where key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND NOT (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*') | args [300, 20000] | columns [key, value_json] | extra [null, null, key ASC, 4096]
+SQL query | compat_preference | where key=? | args [compat.commonUsedVersion] | columns [value_json] | extra [null, null, null]
+SQL query | compat_reply_draft | where attachment_uri IS NOT NULL | columns [attachment_uri] | extra [null, null, null]
+SQL query | compat_toolbar | where surface=? | args [CATALOG] | columns [command_key, position, active] | extra [null, null, position ASC]
+SQL query | compat_toolbar | where surface=? | args [POST] | columns [command_key, position, active] | extra [null, null, position ASC]
+SQL query | compat_toolbar | where surface=? | args [THREAD] | columns [command_key, position, active] | extra [null, null, position ASC]
+SQL query | compat_toolbar | where surface=? | args [VIEWER] | columns [command_key, position, active] | extra [null, null, position ASC]
+SQL setTransactionSuccessful | 
+## catalog
+REQUEST POST https://may.2chan.net/b/futaba.php?mode=catset [User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7, Cache-Control=max-age=0, Referer=https://may.2chan.net/b/futaba.php?mode=catset] type=application/x-www-form-urlencoded; charset=UTF-8 body=mode=catset&cx=12&cy=25&cl=256&cm=0&ci=0&vh=on
+REQUEST GET https://may.2chan.net/b/futaba.php?mode=cat [User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7, Cache-Control=no-cache, Pragma=no-cache, Referer=https://may.2chan.net/b/, Cookie=cxyl=12x25x256x0x1; posttime=<time>] type=null body=
+SQL beginTransaction | 
+SQL endTransaction | 
+SQL execSQL | DELETE FROM compat_catalog_snapshot
+                WHERE board_key=? AND mode=? AND revision NOT IN (
+                    SELECT revision FROM compat_catalog_snapshot
+                    WHERE board_key=? AND mode=? ORDER BY revision DESC LIMIT ?
+                ) | args [String:compat_board_093561aba2d78ad8, String:CATALOG, String:compat_board_093561aba2d78ad8, String:CATALOG, Integer:6]
+SQL execSQL | DELETE FROM compat_catalog_snapshot WHERE rowid IN (
+                    SELECT rowid FROM compat_catalog_snapshot ORDER BY fetched_at ASC, revision ASC
+                    LIMIT MAX(0, (SELECT COUNT(*) FROM compat_catalog_snapshot) - ?)
+                ) | args [Integer:180]
+SQL insertOrThrow | compat_catalog_item | values board_key=String:compat_board_093561aba2d78ad8, item_json=String:{"id":"1439323740","threadUrl":"https://may.2chan.net/b/res/1439323740.htm","title":"スレ本文","thumbnailUrl":"https://may.2chan.net/b/thumb/<time>s.jpg","fullImageUrl":"https://may.2chan.net/b/src/<time>.jpg","thumbnailWidth":50,"thumbnailHeight":38,"replyCount":1,"expiresAtEpochMillis":null,"createdAtEpochSeconds":1762743600}, mode=String:CATALOG, position=Integer:0, revision=Long:<time> | extra [null]
+SQL insertOrThrow | compat_catalog_snapshot | values board_key=String:compat_board_093561aba2d78ad8, fetched_at=Long:<time>, mode=String:CATALOG, revision=Long:<time> | extra [null]
+SQL insertWithOnConflict | compat_preference | values key=String:compat.catalog.lastFetchThreadCount.compat_board_093561aba2d78ad8.CATALOG, value_json=String:300 | conflict 5 | extra [null]
+SQL query | compat_board | columns [board_key, name, canonical_url, original_url, sort_order] | extra [null, null, sort_order ASC, board_key ASC, 20001]
+SQL query | compat_catalog_item | where board_key=? AND mode=? AND revision=? AND length(item_json)<=? | args [compat_board_093561aba2d78ad8, CATALOG, <time>, 65536] | columns [item_json] | extra [null, null, position ASC, 3000]
+SQL query | compat_catalog_preference | where board_key=? | args [compat_board_093561aba2d78ad8] | columns [sort_mode, layout_mode, reply_priority_enabled, show_non_priority, few_replies_delay] | extra [null, null, null]
+SQL query | compat_catalog_snapshot | where board_key=? AND mode=? | args [compat_board_093561aba2d78ad8, CATALOG] | columns [revision, fetched_at] | extra [null, null, revision DESC, 0,1]
+SQL query | compat_catalog_snapshot | where board_key=? AND mode=? | args [compat_board_093561aba2d78ad8, CATALOG] | columns [revision, fetched_at] | extra [null, null, revision DESC, 1]
+SQL query | compat_preference | where key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*') | args [300, 20000] | columns [key, value_json] | extra [null, null, rowid DESC, 2048]
+SQL query | compat_preference | where key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND NOT (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*') | args [300, 20000] | columns [key, value_json] | extra [null, null, key ASC, 4096]
+SQL query | compat_preference | where key=? | args [compat.catalog.lastFetchThreadCount.compat_board_093561aba2d78ad8.CATALOG] | columns [value_json] | extra [null, null, null]
+SQL query | compat_tab | columns [tab_key, canonical_url, original_url, board_key, board_name, thread_no, title, thumbnail_url, reply_count, checked_reply_count, is_dead, is_isolated, is_exploded, is_old, favorite, inserted_at, content_updated_at, scroll_anchor_json, snapshot_revision, is_deleted, refresh_on_activation] | extra [null, null, inserted_at DESC, tab_key ASC, 1000]
+SQL query | compat_tab_view | where EXISTS(SELECT 1 FROM compat_tab WHERE compat_tab.tab_key=compat_tab_view.tab_key) | columns [tab_key, profile, ordinal, added_at] | extra [null, null, profile ASC, ordinal ASC]
+SQL query | compat_workspace | where singleton_id=1 | columns [active_tab_key, catalog_host_board_key, main_selector_open, catalog_selector_open, thread_selector_open, selector_presentation, generation] | extra [null, null, null, 1]
+SQL rawQuery | SELECT COUNT(*) FROM compat_preference WHERE (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*')
+SQL setTransactionSuccessful | 
+SQL update | compat_workspace | where singleton_id=1 | values active_tab_key=null, catalog_host_board_key=String:compat_board_093561aba2d78ad8, catalog_selector_open=Integer:0, generation=<n>, main_selector_open=Integer:0, selector_presentation=String:ABOVE, singleton_id=Integer:1, thread_selector_open=Integer:0
+## thread
+REQUEST GET https://may.2chan.net/b/res/1439323740.htm [User-Agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36, Accept=text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8, Accept-Language=ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7, Cache-Control=no-cache, Pragma=no-cache, Referer=https://may.2chan.net/b/res/, Cookie=cxyl=12x25x256x0x1; posttime=<time>] type=null body=
+SQL beginTransaction | 
+SQL delete | compat_history_tombstone | where canonical_url=? | args [https://may.2chan.net/b/res/1439323740.htm]
+SQL delete | compat_post | where tab_key=? | args [compat_tab_198a20e9a8b73254]
+SQL endTransaction | 
+SQL insertOrThrow | compat_history | values board_key=String:compat_board_093561aba2d78ad8, board_name=String:二次元裏, canonical_url=String:https://may.2chan.net/b/res/1439323740.htm, content_updated_at=Long:<time>, last_visited_at=Long:<time>, original_url=String:https://may.2chan.net/b/res/1439323740.htm, reply_count=Integer:1, scroll_anchor_json=String:{}, thread_no=String:1439323740, thumbnail_url=String:https://may.2chan.net/b/thumb/<time>s.jpg, title=String:スレ本文 | extra [null]
+SQL insertOrThrow | compat_metadata | values key=String:thread_snapshot_access:compat_tab_198a20e9a8b73254, value=String:<time> | extra [null]
+SQL insertOrThrow | compat_post | values position=Integer:0, post_json=String:{"position":0,"postNo":"1439323740","author":"としあき","subject":"無念","timestamp":"25/11/10(月)12:00:00 ID:abc","posterId":"ID:abc","messageHtml":"スレ本文","imageUrl":"https://may.2chan.net/b/src/<time>.jpg","thumbnailUrl":"https://may.2chan.net/b/thumb/<time>s.jpg","thumbnailWidth":250,"thumbnailHeight":188,"quoteReferencesParsed":true}, revision=Long:<time>, tab_key=String:compat_tab_198a20e9a8b73254 | extra [null]
+SQL insertOrThrow | compat_post | values position=Integer:1, post_json=String:{"position":1,"postNo":"1439323741","author":"としあき","timestamp":"25/11/10(月)12:00:10","messageHtml":"レス","quoteReferencesParsed":true}, revision=Long:<time>, tab_key=String:compat_tab_198a20e9a8b73254 | extra [null]
+SQL insertOrThrow | compat_tab | values board_key=String:compat_board_093561aba2d78ad8, board_name=String:二次元裏, canonical_url=String:https://may.2chan.net/b/res/1439323740.htm, checked_reply_count=Integer:1, content_updated_at=Long:<time>, favorite=Integer:0, inserted_at=Long:<time>, is_dead=Integer:0, is_deleted=Integer:0, is_exploded=Integer:0, is_isolated=Integer:0, is_old=Integer:0, original_url=String:https://may.2chan.net/b/res/1439323740.htm, refresh_on_activation=Integer:0, reply_count=Integer:1, scroll_anchor_json=String:{}, snapshot_revision=Long:0, tab_key=String:compat_tab_198a20e9a8b73254, thread_no=String:1439323740, thumbnail_url=String:https://may.2chan.net/b/thumb/<time>s.jpg, title=String:スレ本文 | extra [null]
+SQL insertOrThrow | compat_thread_snapshot | values board_title=null, byte_count=Long:575, deleted_notice=null, expires_label=null, fetched_at=Long:<time>, revision=Long:<time>, tab_key=String:compat_tab_198a20e9a8b73254 | extra [null]
+SQL longForQuery | SELECT COALESCE(SUM(byte_count),0) FROM compat_thread_snapshot
+SQL query | compat_board | columns [board_key, name, canonical_url, original_url, sort_order] | extra [null, null, sort_order ASC, board_key ASC, 20001]
+SQL query | compat_build_draft | where attachment_uri IS NOT NULL | columns [attachment_uri] | extra [null, null, null]
+SQL query | compat_catalog_dropped | where board_key=? AND length(item_json)<=? | args [compat_board_093561aba2d78ad8, 65536] | columns [item_json, dropped_at, last_seen_at, drop_class] | extra [null, null, last_seen_at DESC, 200]
+SQL query | compat_closed_batch | where length(batch_json)<=? | args [4194304] | columns [batch_json] | extra [null, null, expires_at DESC, 20]
+SQL query | compat_history | columns [canonical_url, original_url, board_key, board_name, thread_no, title, thumbnail_url, reply_count, content_updated_at, scroll_anchor_json, last_visited_at] | extra [null, null, last_visited_at DESC, canonical_url ASC, 201]
+SQL query | compat_history_tombstone | where canonical_url=? | args [https://may.2chan.net/b/res/1439323740.htm] | columns [canonical_url] | extra [null, null, null, 1]
+SQL query | compat_metadata | where key=? | args [thread_snapshot_access:compat_tab_198a20e9a8b73254] | columns [value] | extra [null, null, null, 1]
+SQL query | compat_preference | where key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*') | args [300, 20000] | columns [key, value_json] | extra [null, null, rowid DESC, 2048]
+SQL query | compat_preference | where key GLOB 'compat.*' AND length(key) BETWEEN 1 AND ? AND length(value_json) <= ? AND NOT (key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*') | args [300, 20000] | columns [key, value_json] | extra [null, null, key ASC, 4096]
+SQL query | compat_preference | where key=? AND length(value_json)<=? | args [compat.storage.スレッドキャッシュ上限, 20000] | columns [value_json] | extra [null, null, null, 1]
+SQL query | compat_reply_draft | where attachment_uri IS NOT NULL | columns [attachment_uri] | extra [null, null, null]
+SQL query | compat_tab | columns [tab_key, canonical_url, original_url, board_key, board_name, thread_no, title, thumbnail_url, reply_count, checked_reply_count, is_dead, is_isolated, is_exploded, is_old, favorite, inserted_at, content_updated_at, scroll_anchor_json, snapshot_revision, is_deleted, refresh_on_activation] | extra [null, null, inserted_at DESC, tab_key ASC, 1000]
+SQL query | compat_tab | where tab_key=? | args [compat_tab_198a20e9a8b73254] | columns [tab_key, canonical_url, original_url, board_key, board_name, thread_no, title, thumbnail_url, reply_count, checked_reply_count, is_dead, is_isolated, is_exploded, is_old, favorite, inserted_at, content_updated_at, scroll_anchor_json, snapshot_revision, is_deleted, refresh_on_activation] | extra [null, null, null, 1]
+SQL query | compat_tab_view | where EXISTS(SELECT 1 FROM compat_tab WHERE compat_tab.tab_key=compat_tab_view.tab_key) | columns [tab_key, profile, ordinal, added_at] | extra [null, null, profile ASC, ordinal ASC]
+SQL query | compat_thread_snapshot | where tab_key=? | args [compat_tab_198a20e9a8b73254] | columns [revision, fetched_at, board_title, expires_label, deleted_notice] | extra [null, null, null, 1]
+SQL query | compat_thread_snapshot | where tab_key=? | args [compat_tab_198a20e9a8b73254] | columns [revision] | extra [null, null, null, 1]
+SQL query | compat_workspace | where singleton_id=1 | columns [active_tab_key, catalog_host_board_key, main_selector_open, catalog_selector_open, thread_selector_open, selector_presentation, generation] | extra [null, null, null, 1]
+SQL rawQuery | SELECT COUNT(*) FROM compat_history
+SQL setTransactionSuccessful | 
+SQL update | compat_history | where canonical_url=? | args [https://may.2chan.net/b/res/1439323740.htm] | values board_key=String:compat_board_093561aba2d78ad8, board_name=String:二次元裏, canonical_url=String:https://may.2chan.net/b/res/1439323740.htm, content_updated_at=Long:<time>, last_visited_at=Long:<time>, original_url=String:https://may.2chan.net/b/res/1439323740.htm, reply_count=Integer:1, scroll_anchor_json=String:{}, thread_no=String:1439323740, thumbnail_url=String:https://may.2chan.net/b/thumb/<time>s.jpg, title=String:スレ本文
+SQL update | compat_metadata | where key=? | args [thread_snapshot_access:compat_tab_198a20e9a8b73254] | values key=String:thread_snapshot_access:compat_tab_198a20e9a8b73254, value=String:<time>
+SQL update | compat_tab | where tab_key=? | args [compat_tab_198a20e9a8b73254] | values board_key=String:compat_board_093561aba2d78ad8, board_name=String:二次元裏, canonical_url=String:https://may.2chan.net/b/res/1439323740.htm, checked_reply_count=Integer:1, content_updated_at=Long:<time>, favorite=Integer:0, inserted_at=Long:<time>, is_dead=Integer:0, is_deleted=Integer:0, is_exploded=Integer:0, is_isolated=Integer:0, is_old=Integer:0, original_url=String:https://may.2chan.net/b/res/1439323740.htm, refresh_on_activation=Integer:0, reply_count=Integer:1, scroll_anchor_json=String:{}, snapshot_revision=Long:0, tab_key=String:compat_tab_198a20e9a8b73254, thread_no=String:1439323740, thumbnail_url=String:https://may.2chan.net/b/thumb/<time>s.jpg, title=String:スレ本文
+SQL update | compat_tab | where tab_key=? | args [compat_tab_198a20e9a8b73254] | values board_key=String:compat_board_093561aba2d78ad8, board_name=String:二次元裏, canonical_url=String:https://may.2chan.net/b/res/1439323740.htm, checked_reply_count=Integer:1, content_updated_at=Long:<time>, favorite=Integer:0, inserted_at=Long:<time>, is_dead=Integer:0, is_deleted=Integer:0, is_exploded=Integer:0, is_isolated=Integer:0, is_old=Integer:0, original_url=String:https://may.2chan.net/b/res/1439323740.htm, refresh_on_activation=Integer:0, reply_count=Integer:1, scroll_anchor_json=String:{}, snapshot_revision=Long:<time>, tab_key=String:compat_tab_198a20e9a8b73254, thread_no=String:1439323740, thumbnail_url=String:https://may.2chan.net/b/thumb/<time>s.jpg, title=String:スレ本文
+SQL update | compat_tab | where tab_key=? | args [compat_tab_198a20e9a8b73254] | values content_updated_at=Long:<time>, reply_count=Integer:2, snapshot_revision=Long:<time>
+SQL update | compat_thread_snapshot | where tab_key=? | args [compat_tab_198a20e9a8b73254] | values board_title=null, byte_count=Long:575, deleted_notice=null, expires_label=null, fetched_at=Long:<time>, revision=Long:<time>, tab_key=String:compat_tab_198a20e9a8b73254
+SQL update | compat_workspace | where singleton_id=1 | values active_tab_key=String:compat_tab_198a20e9a8b73254, catalog_host_board_key=String:compat_board_093561aba2d78ad8, catalog_selector_open=Integer:0, generation=<n>, main_selector_open=Integer:0, selector_presentation=String:ABOVE, singleton_id=Integer:1, thread_selector_open=Integer:0
+## back
+SQL beginTransaction | 
+SQL endTransaction | 
+SQL query | compat_catalog_item | where board_key=? AND mode=? AND revision=? AND length(item_json)<=? | args [compat_board_093561aba2d78ad8, CATALOG, <time>, 65536] | columns [item_json] | extra [null, null, position ASC, 3000]
+SQL query | compat_catalog_preference | where board_key=? | args [compat_board_093561aba2d78ad8] | columns [sort_mode, layout_mode, reply_priority_enabled, show_non_priority, few_replies_delay] | extra [null, null, null]
+SQL query | compat_catalog_snapshot | where board_key=? AND mode=? | args [compat_board_093561aba2d78ad8, CATALOG] | columns [revision, fetched_at] | extra [null, null, revision DESC, 0,1]
+SQL query | compat_preference | where key=? | args [compat.catalog.lastFetchThreadCount.compat_board_093561aba2d78ad8.CATALOG] | columns [value_json] | extra [null, null, null]
+SQL query | compat_tab | where tab_key=? | args [compat_tab_198a20e9a8b73254] | columns [canonical_url] | extra [null, null, null]
+SQL setTransactionSuccessful | 
+SQL update | compat_history | where canonical_url=? | args [https://may.2chan.net/b/res/1439323740.htm] | values scroll_anchor_json=String:{"postNo":"1439323740","snapshotRevision":<time>}
+SQL update | compat_tab | where tab_key=? | args [compat_tab_198a20e9a8b73254] | values scroll_anchor_json=String:{"postNo":"1439323740","snapshotRevision":<time>}

@@ -1,0 +1,34 @@
+catalog loads before the pulls: 1
+catalog pull down 40dp: no refresh
+catalog pull down 80dp: no refresh
+catalog pull down 120dp: no refresh
+catalog pull down 160dp: no refresh
+catalog pull down 200dp: no refresh
+catalog pull down 240dp: refreshed
+catalog pull down 300dp: refreshed
+catalog pull down 360dp: refreshed
+thread pull down 40dp: no refresh
+thread pull down 80dp: no refresh
+thread pull down 120dp: no refresh
+thread pull down 160dp: no refresh
+thread pull down 200dp: no refresh
+thread pull down 240dp: refreshed
+thread pull down 300dp: refreshed
+thread pull down 360dp: refreshed
+thread start: post 5000000 at 0dp
+long press on the body on 3: compat-post-menu; NG登録 / No.5000003 / del / web / ☆ レスをマーク / そうだね / クイック / コピー / マーク一覧 / 削除 / 抽出 / 返信
+  after back: closed
+long press on the header on 3: no popup
+thread fling up (50% in 120 ms): post 5000037 at 0dp
+thread slow drag up (50% in 1500 ms): post 5000045 at 0dp
+thread fling down (50% in 120 ms): post 5000007 at 0dp
+thread bottom: post 5000104 at 0dp
+thread pull up 40dp: no refresh
+thread pull up 80dp: no refresh
+thread pull up 120dp: no refresh
+thread pull up 160dp: no refresh
+thread pull up 200dp: no refresh
+thread pull up 240dp: refreshed
+thread pull up 300dp: refreshed
+thread pull up 360dp: refreshed
+edge swipe right: drawer open

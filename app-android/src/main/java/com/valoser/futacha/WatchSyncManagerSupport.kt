@@ -1,11 +1,24 @@
 package com.valoser.futacha
 
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.CapabilityInfo
+import com.google.android.gms.wearable.DataMap
+import com.valoser.futacha.shared.watch.WATCH_ALERT_KEY
 import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION
+import com.valoser.futacha.shared.watch.WATCH_UPDATED_AT_KEY
+import com.valoser.futacha.shared.watch.WatchAlert
 import com.valoser.futacha.shared.watch.WatchPhoneStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusUpdate
 import com.valoser.futacha.shared.watch.WatchSnapshot
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicLong
 
@@ -167,3 +180,59 @@ internal val watchSnapshotSequenceSource = WatchReadAloudSequenceSource(
 internal fun WatchSnapshot.withWatchSendOrder(
     sequenceSource: WatchReadAloudSequenceSource = watchSnapshotSequenceSource
 ): WatchSnapshot = copy(sessionId = sequenceSource.sessionId, sequence = sequenceSource.next())
+
+/** The largest watch alert message this phone sends; the watch drops a bigger one (its listener has the same cap). */
+internal const val WATCH_ALERT_PAYLOAD_MAX_BYTES = 8 * 1024
+
+/**
+ * The watch alert message: a DataMap with the alert's JSON and its time. Over [WATCH_ALERT_PAYLOAD_MAX_BYTES] the titles
+ * are cut, then matches dropped, instead of sending nothing (audit 08); null when even one shortened match is too large.
+ */
+internal fun fittedWatchAlertPayload(detected: WatchAlert, json: Json): ByteArray? {
+    fun payloadOf(alert: WatchAlert): ByteArray = DataMap().apply {
+        putString(WATCH_ALERT_KEY, json.encodeToString(WatchAlert.serializer(), alert))
+        putLong(WATCH_UPDATED_AT_KEY, alert.detectedAtMillis)
+    }.toByteArray()
+    val alert = com.valoser.futacha.shared.watch.fitWatchAlertWithinPayload(detected, WATCH_ALERT_PAYLOAD_MAX_BYTES) {
+        payloadOf(it).size
+    } ?: return null
+    return payloadOf(alert)
+}
+
+/** How long a send to the watch (snapshot, read-aloud status, alert) is waited for (Phase 14 3-5 pins it). */
+internal const val WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS = 10_000L
+
+/** How long the listener waits for the v2 watch capability lookup before serving the watch as before. */
+internal const val WATCH_CAPABILITY_LOOKUP_TIMEOUT_MILLIS = 3_000L
+
+/**
+ * The task's result, or null when it fails or does not end within [timeoutMillis] (at least 1 ms). A result that comes
+ * after the limit, or after the caller was cancelled, is dropped.
+ */
+internal suspend fun <T> Task<T>.awaitOrNull(timeoutMillis: Long): T? {
+    return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
+        suspendCancellableCoroutine { continuation ->
+            val continuationRef = AtomicReference<CancellableContinuation<T?>?>(continuation)
+            continuation.invokeOnCancellation {
+                continuationRef.set(null)
+            }
+            addOnCompleteListener { task ->
+                val activeContinuation = continuationRef.getAndSet(null) ?: return@addOnCompleteListener
+                if (!activeContinuation.isActive) return@addOnCompleteListener
+                activeContinuation.resume(
+                    if (task.isSuccessful) task.result else null
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The ids of the nodes in [lookup] (the v2 watch capability), or null when the lookup fails or does not end within
+ * [timeoutMillis]; a null set means "unknown", so a watch is then served as before (isOutdatedWatchRequest). Blocks:
+ * called on the listener's binder thread.
+ */
+internal fun v2WatchNodeIdsWithin(lookup: Task<CapabilityInfo>, timeoutMillis: Long = WATCH_CAPABILITY_LOOKUP_TIMEOUT_MILLIS): Set<String>? =
+    runCatching {
+        Tasks.await(lookup, timeoutMillis, TimeUnit.MILLISECONDS).nodes.mapTo(mutableSetOf()) { it.id }
+    }.getOrNull()

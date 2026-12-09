@@ -85,6 +85,8 @@ lifecycle = "2.11.1"
 androidxAnnotation = "1.11.0"
 androidxTestCore = "1.8.0-alpha04"
 robolectric = "4.18.1"
+# Phase 14 stage 1 (design 3-1): whole-screen pictures of the Robolectric Compose tests. Test code only.
+roborazzi = "1.81.0"
 androidxTestMonitor = "1.9.0-alpha05"
 playServicesTasks = "18.4.1"
 mlkitCommon = "18.11.0"
@@ -194,6 +196,8 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
+roborazzi-compose = { module = "io.github.takahirom.roborazzi:roborazzi-compose", version.ref = "roborazzi" }
 androidx-test-monitor = { module = "androidx.test:monitor", version.ref = "androidxTestMonitor" }
 play-services-tasks = { module = "com.google.android.gms:play-services-tasks", version.ref = "playServicesTasks" }
 firebase-common = { module = "com.google.firebase:firebase-common" }

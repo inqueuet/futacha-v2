@@ -195,11 +195,22 @@ class DeprecationReplacementParityInstrumentedTest {
     private fun assertSamePixels(what: String, expected: PixelMap, actual: PixelMap, channelTolerance: Int = 0) {
         assertEquals("$what: size", expected.width to expected.height, actual.width to actual.height)
         var differing = 0
+        // Phase 14 stage 1 (design 3-11): where the pixels differ and what they are goes into the failure message.
+        // The 12-shard run of 2026-12-09 failed here once with 141 pixels on the first frame and left nothing to look
+        // at: the two pictures below are in the app's files, which the sweep clears before anyone can pull them.
+        var left = Int.MAX_VALUE; var top = Int.MAX_VALUE; var right = -1; var bottom = -1
+        val samples = mutableListOf<String>()
         for (x in 0 until expected.width) for (y in 0 until expected.height) {
             val a = expected[x, y].toArgb()
             val b = actual[x, y].toArgb()
-            if ((0..24 step 8).any { shift -> kotlin.math.abs((a ushr shift and 255) - (b ushr shift and 255)) > channelTolerance }) differing++
+            if ((0..24 step 8).any { shift -> kotlin.math.abs((a ushr shift and 255) - (b ushr shift and 255)) > channelTolerance }) {
+                differing++
+                left = minOf(left, x); top = minOf(top, y); right = maxOf(right, x); bottom = maxOf(bottom, y)
+                if (samples.size < 6) samples += "($x,$y) old=%08x new=%08x".format(a, b)
+            }
         }
+        val where = if (differing == 0) "" else
+            " in x $left..$right, y $top..$bottom of ${expected.width}x${expected.height}; first: ${samples.joinToString()}"
         if (differing != 0) {
             // Both images, for a look at what differs.
             val folder = File(rule.activity.getExternalFilesDir("deprecation-parity"), "failures").apply { mkdirs() }
@@ -210,6 +221,6 @@ class DeprecationReplacementParityInstrumentedTest {
                 File(folder, "$name-$side.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
         }
-        assertEquals("$what: differing pixels", 0, differing)
+        assertEquals("$what: differing pixels$where", 0, differing)
     }
 }

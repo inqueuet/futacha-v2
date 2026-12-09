@@ -163,12 +163,15 @@ object CompatDatabaseRestore {
         }
         checkpoint(Point.CURRENT_SET_ASIDE)
 
-        check(temp.renameTo(database)) { "could not put the restored file in place" }
-        checkpoint(Point.PLACED)
         // Kept as it is when present (design 1-5). Written only when it was lost too, from the restored file's own
-        // record, so the opening finds the two numbers agreeing instead of stopping again.
+        // record, so the opening finds the two numbers agreeing instead of stopping again. Before the rename (Phase 14
+        // 3-4): written after it, a stop in between left the restored file without its number, and the next open stopped
+        // as before the restore. Here no database is in place, so a stop now is finished by the next open's
+        // finishInterruptedRestore with the number already agreeing.
         val restoredNumber = source.creationNumber
         if (numberFile != null && numberFile.read() == null && restoredNumber != null) numberFile.write(restoredNumber)
+        check(temp.renameTo(database)) { "could not put the restored file in place" }
+        checkpoint(Point.PLACED)
         // P12-15 / R-5: db-aside/ keeps its newest events, this one always.
         com.valoser.futacha.shared.state.room.pruneAsideGenerations(asideDirectory, keep = nowMillis)
         Logger.i(TAG, "Restored ${source.file.name} (${source.javaClass.simpleName}); the previous file is in ${asideDirectory.name}")

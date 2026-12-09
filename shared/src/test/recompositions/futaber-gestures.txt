@@ -1,0 +1,33 @@
+catalog loads before the pulls: 1
+catalog pull down 40dp: no refresh
+catalog pull down 80dp: no refresh
+catalog pull down 120dp: no refresh
+catalog pull down 160dp: no refresh
+catalog pull down 200dp: no refresh
+catalog pull down 240dp: no refresh
+catalog pull down 300dp: no refresh
+catalog pull down 360dp: no refresh
+thread pull down 40dp: no refresh
+thread pull down 80dp: no refresh
+thread pull down 120dp: no refresh
+thread pull down 160dp: no refresh
+thread pull down 200dp: no refresh
+thread pull down 240dp: no refresh
+thread pull down 300dp: no refresh
+thread pull down 360dp: no refresh
+thread start: post 0 at 28dp
+long press on post 3: in the same window: futaber-action-cancel / futaber-action-copy / futaber-action-delete-own / futaber-action-more / futaber-action-quote / futaber-action-quote-last / futaber-action-quote-number / futaber-action-report / futaber-action-saidane / futaber-action-scrim / futaber-post-actions / futaber-sheet-items
+  after back: closed
+thread fling up (50% in 120 ms): post 28 at 35dp
+thread slow drag up (50% in 1500 ms): post 34 at 54dp
+thread fling down (50% in 120 ms): post 5 at 0dp
+thread bottom: post 109 at 0dp
+thread pull up 40dp: no refresh
+thread pull up 80dp: refreshed
+thread pull up 120dp: refreshed
+thread pull up 160dp: refreshed
+thread pull up 200dp: refreshed
+thread pull up 240dp: refreshed
+thread pull up 300dp: refreshed
+thread pull up 360dp: refreshed
+edge swipe right: drawer open

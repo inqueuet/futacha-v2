@@ -400,7 +400,10 @@ class AndroidCompatibilityStore(
             if (closed) throw CancellationException("Compatibility store is closed")
             if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withLock null
             com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopiesLock {
-                com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.copy(opened.writeSql(), directory, nowMillis)
+                com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.copy(
+                    opened.writeSql(), directory, nowMillis,
+                    checkpoint = { com.valoser.futacha.shared.state.room.compat.CompatDatabases.backupCheckpointForTest(it) },
+                )
             }
         }
     }
@@ -2393,7 +2396,10 @@ class AndroidCompatibilityStore(
             // Not the store's clock: the mark's time is not one of the store's own values (a test's counting clock
             // would move by one more tick on Room than on today's helper).
             nowMillis = System.currentTimeMillis(),
-            checkpoint = watchResultImportCheckpointForTest,
+            checkpoint = { point, sql ->
+                watchResultImportCheckpointForTest(point, sql)
+                com.valoser.futacha.shared.state.room.compat.CompatDatabases.watchResultImportCheckpointForTest(point)
+            },
         )
         if (!onTable) {
             com.valoser.futacha.shared.state.room.rowset.RowSetImportStatus.setReset(

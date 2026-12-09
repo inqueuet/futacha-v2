@@ -475,6 +475,8 @@ dependencies {
     implementation(libs.firebase.performance)
     testImplementation(libs.junit)
     testImplementation(libs.konsist)
+    // DataMap (the watch alert message) needs the Android runtime (Phase 14, 3-5).
+    testImplementation(libs.robolectric)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.kotlinxCoroutines.get()}")
     testImplementation(libs.androidx.navigationevent)
     testImplementation(libs.okhttp.mockwebserver3)

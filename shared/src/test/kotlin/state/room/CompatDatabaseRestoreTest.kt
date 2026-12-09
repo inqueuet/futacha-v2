@@ -382,6 +382,33 @@ class CompatDatabaseRestoreTest {
         closeAll()
     }
 
+    /**
+     * Phase 14 stage 1 (design 3-4): the restore the stop screen offers when the number file was lost, stopped just after
+     * the restored file was put in place. The number file was written only after that rename, so the next open found a
+     * file that says its number is in the file, no file, and stopped again. It is written before the rename now.
+     */
+    @Test fun aRestoreStoppedRightAfterItsRenameOpensWithoutTheNumberFile() {
+        val name = "restore-stopped-after-rename.db"
+        val file = seeded(name)
+        val database = open(name)
+        backup(database, 1_000_000L)
+        val historyAtBackup = historyCount(file)
+        database.writeSql().execSQL("DELETE FROM compat_history")
+        closeAll()
+        val number = numberFile.read()!!
+        assertTrue(File(base, "room-migration.number").delete())
+        val source = CompatDatabaseRestore.candidate(backups, preRoom, numberFile)!!
+        val error = runCatching {
+            restore(source, file, now = 66L) { if (it == CompatDatabaseRestore.Point.PLACED) throw IllegalStateException("killed") }
+        }.exceptionOrNull()
+        assertEquals("killed", error?.message)
+
+        assertIs<CompatOpenedDatabase.OnRoom>(open(name))
+        assertEquals(historyAtBackup, historyCount(file), "the backup's history")
+        assertEquals(number, numberFile.read())
+        closeAll()
+    }
+
     /** Audit 2026-12-08 G02: without a number only the newest copy before Room was looked at; a damaged one hid a good one. */
     @Test fun aDamagedNewestCopyBeforeRoomDoesNotHideAGoodOlderOne() {
         val name = "restore-pre-room-damaged-newest.db"

@@ -4,8 +4,6 @@ import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.wearable.DataMap
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.PutDataMapRequest
@@ -23,7 +21,6 @@ import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.watch.WATCH_ALERT_KEY
 import com.valoser.futacha.shared.watch.WATCH_ALERT_PATH
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_KEY
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_PATH
@@ -48,7 +45,6 @@ import com.valoser.futacha.shared.watch.WatchThreadKey
 import com.valoser.futacha.shared.watch.WatchThreadSummary
 import com.valoser.futacha.shared.watch.ThreadReadAloudRemoteControl
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -70,14 +66,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import kotlin.coroutines.resume
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -876,19 +870,11 @@ class WatchSyncManager(
                 )
             }
         )
-        fun payloadOf(alert: WatchAlert): ByteArray = DataMap().apply {
-            putString(WATCH_ALERT_KEY, json.encodeToString(WatchAlert.serializer(), alert))
-            putLong(WATCH_UPDATED_AT_KEY, alert.detectedAtMillis)
-        }.toByteArray()
-        // Over 8 KiB the titles are cut, then matches dropped, instead of sending nothing (audit 08).
-        val alert = com.valoser.futacha.shared.watch.fitWatchAlertWithinPayload(detected, WATCH_ALERT_PAYLOAD_MAX_BYTES) {
-            payloadOf(it).size
-        }
-        if (alert == null) {
+        val payload = fittedWatchAlertPayload(detected, json)
+        if (payload == null) {
             Logger.w(TAG, "Skipped watch alert because even one shortened match is too large")
             return false
         }
-        val payload = payloadOf(alert)
         val appContext = context.applicationContext
         val nodes = v2WatchNodes()
         if (nodes.isEmpty()) return false
@@ -993,24 +979,6 @@ class WatchSyncManager(
         loadThreadMetadata(threadId, boardId).getOrNull()
     }
 
-    private suspend fun <T> Task<T>.awaitOrNull(timeoutMillis: Long): T? {
-        return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
-            suspendCancellableCoroutine { continuation ->
-                val continuationRef = AtomicReference<CancellableContinuation<T?>?>(continuation)
-                continuation.invokeOnCancellation {
-                    continuationRef.set(null)
-                }
-                addOnCompleteListener { task ->
-                    val activeContinuation = continuationRef.getAndSet(null) ?: return@addOnCompleteListener
-                    if (!activeContinuation.isActive) return@addOnCompleteListener
-                    activeContinuation.resume(
-                        if (task.isSuccessful) task.result else null
-                    )
-                }
-            }
-        }
-    }
-
     private data class WatchSnapshotInputs(
         val boards: List<BoardSummary>,
         val history: List<ThreadHistoryEntry>,
@@ -1043,14 +1011,12 @@ class WatchSyncManager(
         private const val WATCH_READ_ALOUD_STATUS_DEBOUNCE_MILLIS = 500L
         private const val WATCH_READ_ALOUD_STATUS_MIN_INTERVAL_MILLIS = 5_000L
         private const val WATCH_READ_ALOUD_STATUS_PAYLOAD_MAX_BYTES = 4 * 1024
-        private const val WATCH_ALERT_PAYLOAD_MAX_BYTES = 8 * 1024
         private const val WATCH_ALERT_MAX_MATCHES = 8
         private const val WATCH_SNAPSHOT_RETRY_BASE_DELAY_MILLIS = 1_000L
         private const val WATCH_SNAPSHOT_RETRY_MAX_DELAY_MILLIS = 60_000L
         private const val WATCH_SNAPSHOT_RETRY_MAX_SHIFT = 6
         private const val WATCH_SNAPSHOT_SEND_MAX_ATTEMPTS = 5
         private const val WATCH_SNAPSHOT_REQUEST_TIMEOUT_MILLIS = 10_000L
-        private const val WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS = 10_000L
         private const val WATCH_DATA_LAYER_CONNECTION_CHECK_TIMEOUT_MILLIS = 2_000L
         private const val WATCH_STOP_TIMEOUT_MILLIS = 5_000L
         private const val WATCH_METADATA_LOAD_TIMEOUT_MILLIS = 1_000L

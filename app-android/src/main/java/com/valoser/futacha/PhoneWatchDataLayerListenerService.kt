@@ -4,7 +4,6 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.MessageEvent
-import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.Wearable
@@ -20,7 +19,6 @@ import com.valoser.futacha.shared.watch.WATCH_WATCH_CAPABILITY
 import com.valoser.futacha.shared.watch.decodeWatchClockRequestPayload
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.TimeUnit
 
 // Hilt hands in the profile store and NetworkServices (10-11); a Data Layer cold start reaches here
 // after FutachaApplication.onCreate, so these are the objects it already started.
@@ -129,13 +127,9 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
         }
     }
 
-    private fun v2WatchNodeIdsOrNull(): Set<String>? = runCatching {
-        Tasks.await(
-            Wearable.getCapabilityClient(this).getCapability(WATCH_WATCH_CAPABILITY, CapabilityClient.FILTER_ALL),
-            WATCH_CAPABILITY_LOOKUP_TIMEOUT_MILLIS,
-            TimeUnit.MILLISECONDS
-        ).nodes.mapTo(mutableSetOf()) { it.id }
-    }.getOrNull()
+    private fun v2WatchNodeIdsOrNull(): Set<String>? = v2WatchNodeIdsWithin(
+        Wearable.getCapabilityClient(this).getCapability(WATCH_WATCH_CAPABILITY, CapabilityClient.FILTER_ALL)
+    )
 
     private fun isFutachaMode(): Boolean {
         return experienceProfileStoreProvider.get().readActiveProfile() == ExperienceProfile.FUTACHA
@@ -187,7 +181,6 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
         private const val WATCH_COMMAND_PAYLOAD_MAX_BYTES = 4 * 1024
         private const val WATCH_SNAPSHOT_ACK_DATA_ITEM_MAX_BYTES = 4 * 1024
         private const val WATCH_MANAGER_INIT_WAIT_MILLIS = 5_000L
-        private const val WATCH_CAPABILITY_LOOKUP_TIMEOUT_MILLIS = 3_000L
     }
 }
 

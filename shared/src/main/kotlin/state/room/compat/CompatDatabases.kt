@@ -262,7 +262,7 @@ object CompatDatabases {
             val outcome = kotlinx.coroutines.withContext(Dispatchers.IO) {
                 // Gemini 12-07 r2 R2-H6: under the copies' lock, as the erase (same order: lease, lock, connection).
                 withCopiesLock {
-                    PreRoomCleanup(preRoomDirectory(app), userDatabaseSources(app)).runAtStart(opened.database.openHelper.writableDatabase)
+                    PreRoomCleanup(preRoomDirectory(app), userDatabaseSources(app), checkpoint = { preRoomCleanupCheckpointForTest(it) }).runAtStart(opened.database.openHelper.writableDatabase)
                 }
             }
             Logger.i(TAG, "pre-room: $outcome")
@@ -340,6 +340,18 @@ object CompatDatabases {
 
     /** Tests: called at each point of [restore]. */
     @Volatile internal var restoreCheckpointForTest: (CompatDatabaseRestore.Point) -> Unit = {}
+
+    /** Tests (Phase 14 3-4, the debug kill switch): called at each point of the start-up backup ([CompatUserDataBackup.copy]). */
+    @Volatile internal var backupCheckpointForTest: (CompatUserDataBackup.Point) -> Unit = {}
+
+    /** Tests (Phase 14 3-4): called at each point of the cleanup of the copies before Room ([PreRoomCleanup]). */
+    @Volatile internal var preRoomCleanupCheckpointForTest: (PreRoomCleanup.Point) -> Unit = {}
+
+    /**
+     * Tests (Phase 14 3-4): called at each point of the watch results' import, for every store. The store's own hook
+     * is per instance, and stores are made after the debug kill switch's provider has run.
+     */
+    @Volatile internal var watchResultImportCheckpointForTest: (com.valoser.futacha.compat.CompatWatchResultRows.Point) -> Unit = {}
 
     /** Tests: called on the thread that writes the reset, right before it. */
     @Volatile internal var resetSchemaFailuresCheckpointForTest: () -> Unit = {}

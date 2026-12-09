@@ -1,0 +1,10 @@
+viewer opened: page at 0dp; 1/3 / 410000.jpg
+swipe left (60%): page at 0dp; 2/3 / 410002.jpg
+swipe left (60%) again: page at 0dp; 3/3 / 410004.jpg
+swipe right (60%): page at 0dp; 2/3 / 410002.jpg
+short swipe left (15%): page at 0dp; 2/3 / 410002.jpg
+double tap: page at 0dp; 2/3 / 410002.jpg
+swipe left (60%) after the double tap: page at 0dp; 3/3 / 410004.jpg
+swipe right (60%) back: page at 0dp; 2/3 / 410002.jpg
+pinch out: page at 0dp; 2/3 / 410002.jpg
+swipe left (60%) after the pinch: page at 0dp; 2/3 / 410002.jpg

@@ -40,6 +40,30 @@ class FtutterImgUpsInstrumentedTest {
         rule.waitForIdle()
     }
 
+    /**
+     * Opens the attach menu and waits until [item] is on screen (Phase 14 stage 1, design 3-11).
+     *
+     * The sheet focuses its comment field, so the keyboard is rising when the test taps. In the 12-shard run of
+     * 2026-12-09 the tap after it found no "ftutter-post-attach-one": the menu had not opened (the log shows the
+     * keyboard's show animation still running; the tap goes to where the button was measured). The menu is waited
+     * for; when it does not come, that tap opened nothing, so the button is tapped once more. A tap that did open
+     * the menu is never repeated (the item is looked for first), so the menu cannot be toggled shut.
+     */
+    private fun openAttachMenu(item: String) {
+        fun shown() = rule.onAllNodesWithTag(item).fetchSemanticsNodes().isNotEmpty()
+        repeat(2) {
+            if (shown()) return
+            rule.onNodeWithTag("ftutter-post-attach").performClick()
+            try {
+                rule.waitUntil(3_000) { shown() }
+                return
+            } catch (_: androidx.compose.ui.test.ComposeTimeoutException) {
+                rule.waitForIdle()
+            }
+        }
+        rule.waitUntil(3_000) { shown() }
+    }
+
     @Test fun theImgReplySheetOffersUpsWithoutTheFileAttachment() {
         show("https://img.2chan.net/b/", reply = true)
         rule.onNodeWithTag("ftutter-post-ups").assertExists()
@@ -55,7 +79,7 @@ class FtutterImgUpsInstrumentedTest {
     /** aimg seq41: the attach button offers the multiple pick right away, not three taps deep. */
     @Test fun theAttachButtonOffersOneOrSeveral() {
         show("https://may.2chan.net/b/", reply = true)
-        rule.onNodeWithTag("ftutter-post-attach").performClick()
+        openAttachMenu("ftutter-post-attach-one")
         rule.onNodeWithTag("ftutter-post-attach-one").assertExists()
         rule.onNodeWithTag("ftutter-post-attach-multi").assertExists()
         // may 1448778226: pictures come from the gallery and videos have their own item.
@@ -77,7 +101,7 @@ class FtutterImgUpsInstrumentedTest {
             val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             instrumentation.addMonitor(monitor)
             try {
-                rule.onNodeWithTag("ftutter-post-attach").performClick()
+                openAttachMenu(item)
                 rule.onNodeWithTag(item).performClick()
                 rule.waitUntil(5_000) { seen != null }
             } finally {

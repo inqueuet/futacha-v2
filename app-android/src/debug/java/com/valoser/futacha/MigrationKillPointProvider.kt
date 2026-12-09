@@ -26,7 +26,9 @@ import java.io.FileOutputStream
  *
  * The point is read from `noBackupFilesDir/`[FILE] (`opener.<CompatDatabaseOpener.Point>`, `history.<Point>`,
  * `saved.<Point>`, `ownpost.<Point>`, `ledger.<Point>`, `boards.<AppBoardsImporter.Point>` or
- * `compat_history.<HistoryRouteChoice.ImportPoint>`). The file is deleted before the kill, so the next start runs
+ * `compat_history.<HistoryRouteChoice.ImportPoint>`, and since Phase 14 3-4 `restore.<CompatDatabaseRestore.Point>`,
+ * `backup.<CompatUserDataBackup.Point>`, `cleanup.<PreRoomCleanup.Point>`, `watch_result.<CompatWatchResultRows.Point>`).
+ * The file is deleted before the kill, so the next start runs
  * the move normally; [MARKER] says where it died. Without the file nothing is hooked. Never in a release build.
  */
 class MigrationKillPointProvider : ContentProvider() {
@@ -52,6 +54,12 @@ class MigrationKillPointProvider : ContentProvider() {
         // Phase 13: the board import (12-S6) and としあき(仮)'s history import (12-S7 design 5's two points).
         BoardStoreChoice.checkpointForTest = { kill("boards.$it") }
         HistoryRouteChoice.checkpointForTest = { kill("compat_history.$it") }
+        // Phase 14 3-4 (design 3-4's table): the restore, the start-up backup, the cleanup of the copies before Room and
+        // the watch results' import.
+        CompatDatabases.restoreCheckpointForTest = { kill("restore.$it") }
+        CompatDatabases.backupCheckpointForTest = { kill("backup.$it") }
+        CompatDatabases.preRoomCleanupCheckpointForTest = { kill("cleanup.$it") }
+        CompatDatabases.watchResultImportCheckpointForTest = { kill("watch_result.$it") }
         return true
     }
 
@@ -75,6 +83,22 @@ class MigrationKillPointProvider : ContentProvider() {
             checkpoint = if (user) checkpoint else { _ -> },
             backupDirectory = if (user) CompatDatabases.backupDirectory(context) else null,
         )
+    }
+
+    /**
+     * `content call --method restore`: what the stop screen's 「控えから戻す」 does, for tools/dev/seed/kill-points.sh
+     * (its restore points): the candidate the stop screen would offer, restored. Only while the database is stopped.
+     * Returns "restored", "no-candidate" or "failed: <message>" in the bundle's "result".
+     */
+    override fun call(method: String, arg: String?, extras: android.os.Bundle?): android.os.Bundle? {
+        if (method != "restore") return null
+        val context = context?.applicationContext ?: return null
+        val result = runCatching {
+            val source = CompatDatabases.restoreCandidate(context) ?: return@runCatching "no-candidate"
+            CompatDatabases.restore(context, source)
+            "restored"
+        }.getOrElse { "failed: ${it.message}" }
+        return android.os.Bundle().apply { putString("result", result) }
     }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null

@@ -162,10 +162,30 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    // Phase 14 stage 1 (design 3-1): the watch's screens as pictures, as in shared.
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    // An app's unit tests read its merged debug manifest, so the test activity comes in as app-android has it.
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     debugImplementation(libs.androidx.wear.compose.ui.tooling)
     debugImplementation(libs.androidx.wear.tiles.renderer)
     debugImplementation(libs.androidx.wear.tiles.tooling)
+}
+
+// Phase 14 stage 1 (design 3-1): -Pfutacha.screenshots=record writes the watch's baselines (app-wear/src/test/screenshots),
+// =verify compares with them; without it the screenshot tests draw and write nothing (same switch as shared).
+val screenshots = providers.gradleProperty("futacha.screenshots").orElse("off")
+tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+    inputs.property("futacha.screenshots", screenshots)
+    when (screenshots.get()) {
+        "record" -> systemProperty("roborazzi.test.record", "true")
+        "verify" -> systemProperty("roborazzi.test.verify", "true")
+        "off" -> Unit
+        else -> throw GradleException("futacha.screenshots is record, verify or off")
+    }
+    if (screenshots.get() != "off") outputs.upToDateWhen { false }
 }
 
 // KSP 2.3.14 does not hook AGP 9's built-in Kotlin (same wiring as app-android): give each

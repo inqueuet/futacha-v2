@@ -155,6 +155,40 @@ class OwnPostImporterTest {
         assertTrue(marker.exists())
     }
 
+    // Phase 14 3-4 (kill-points.sh on the 269 data, boards.MOVED_ASIDE): the process ended after the copy was written and
+    // before the value was emptied. The next start wrote the same value again as a second copy
+    // (self_post_identifiers.json-<millis>). The copy already there holds exactly the value, so it is used.
+    @Test fun killedAfterTheCopyBeforeTheValueWasEmptiedKeepsOneCopy() = runBlocking {
+        value = stored
+        val dying = OwnPostSource(
+            readValue = { value },
+            writeValue = { throw CheckpointStop("killed before the value was emptied") },
+            dataDirectory = dataDirectory, preRoomDirectory = preRoom, movedMarker = marker,
+        )
+        assertFailsWith<CheckpointStop> { dying.moveAside("7") }
+        assertEquals(listOf(stored), kept().map { it.readText() }, "the copy was written")
+        source.moveAside("7")
+        assertEquals(listOf(stored), kept().map { it.readText() }, "kept once")
+        assertEquals(OwnPostSource.EMPTY, value)
+        assertTrue(marker.exists())
+    }
+
+    // A value that changed after the first copy (written again before the next start) is still kept beside it.
+    @Test fun aDifferentValueAfterAnUnfinishedMoveGetsItsOwnCopy() = runBlocking {
+        value = stored
+        val dying = OwnPostSource(
+            readValue = { value },
+            writeValue = { throw CheckpointStop("killed before the value was emptied") },
+            dataDirectory = dataDirectory, preRoomDirectory = preRoom, movedMarker = marker,
+        )
+        assertFailsWith<CheckpointStop> { dying.moveAside("7") }
+        val newer = RoomOwnPostStore.encode(map + ("may:b:400" to listOf("401")))
+        value = newer
+        source.moveAside("7")
+        assertEquals(setOf(stored, newer), kept().map { it.readText() }.toSet())
+        assertEquals(OwnPostSource.EMPTY, value)
+    }
+
     @Test fun tenFailuresStopTheAutomaticTries() = runBlocking {
         value = "{broken"
         repeat(OwnPostImporter.MAX_FAILURES) { assertIs<OwnPostImporter.Outcome.Failed>(importer().run()) }

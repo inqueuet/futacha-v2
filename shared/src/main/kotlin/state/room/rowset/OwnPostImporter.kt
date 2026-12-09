@@ -187,12 +187,18 @@ internal class OwnPostSource(
         // Gemini 12-07 r2 R2-H6: the files under pre-room/ move under the copies' lock, as the other sources' do, so
         // "clear all history" never runs in the middle (the value itself is read and emptied outside: it suspends).
         com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopiesLock {
-            var target = File(root, RELATIVE_COPY)
-            if (target.exists()) target = File(target.path + "-" + nowMillis())
+            val first = File(root, RELATIVE_COPY)
+            // Phase 14 3-4: cut short after the copy was written and before the value was emptied, the copy already
+            // there holds exactly the value; writing it again made a second copy (kill-points.sh, boards.MOVED_ASIDE).
+            val alreadyKept = !restored.exists() && !isEmpty(value) && first.isFile &&
+                runCatching { first.readText() }.getOrNull() == value
+            var target = first
+            if (target.exists() && !alreadyKept) target = File(target.path + "-" + nowMillis())
             val parent = checkNotNull(target.parentFile)
             check(parent.isDirectory || parent.mkdirs()) { "could not make $parent" }
             when {
                 restored.exists() -> check(restored.renameTo(target)) { "could not move ${restored.name} aside" }
+                alreadyKept -> Unit
                 // Cut short after the value was emptied: the copy is already there.
                 isEmpty(value) && root.walkTopDown().any { it.isFile } -> Unit
                 else -> {

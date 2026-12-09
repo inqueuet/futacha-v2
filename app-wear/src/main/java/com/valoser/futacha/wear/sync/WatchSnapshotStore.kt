@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMapItem
@@ -64,7 +65,6 @@ object WatchSnapshotStore {
     private val overlaySerializer = ListSerializer(WatchReadAloudStatus.serializer().nullable)
     private const val SNAPSHOT_PAYLOAD_MAX_BYTES = 128 * 1024
     private const val READ_ALOUD_STATUS_PAYLOAD_MAX_BYTES = 4 * 1024
-    private const val DATA_LAYER_LOAD_TIMEOUT_MILLIS = 3_000L
 
     private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
@@ -347,11 +347,9 @@ object WatchSnapshotStore {
             .build()
         return withContext(Dispatchers.IO) {
             runCatching {
-                val buffer = Tasks.await(
+                val buffer = awaitDataLayerRead(
                     Wearable.getDataClient(context.applicationContext)
-                        .getDataItems(uri, DataClient.FILTER_LITERAL),
-                    DATA_LAYER_LOAD_TIMEOUT_MILLIS,
-                    TimeUnit.MILLISECONDS
+                        .getDataItems(uri, DataClient.FILTER_LITERAL)
                 )
                 try {
                     var latestSnapshot: WatchSnapshot? = null
@@ -382,11 +380,8 @@ object WatchSnapshotStore {
                     }
                     latestVersion?.let { version ->
                         val connected = runCatching {
-                            Tasks.await(
-                                Wearable.getNodeClient(context.applicationContext).connectedNodes,
-                                DATA_LAYER_LOAD_TIMEOUT_MILLIS,
-                                TimeUnit.MILLISECONDS
-                            ).mapTo(mutableSetOf()) { it.id }
+                            awaitDataLayerRead(Wearable.getNodeClient(context.applicationContext).connectedNodes)
+                                .mapTo(mutableSetOf()) { it.id }
                         }.getOrNull()
                         WatchPhoneModeStore.recordReadBackPhoneProtocolVersion(version, latestSourceNodeId, connected)
                     }
@@ -450,3 +445,14 @@ object WatchSnapshotStore {
     private const val TAG = "WatchSnapshotStore"
     private const val TILE_UPDATE_REQUEST_MIN_INTERVAL_MILLIS = 60_000L
 }
+
+/** How long each Data Layer read at start-up (the stored snapshot, then the connected nodes) is waited for (Phase 14 3-5). */
+internal const val DATA_LAYER_LOAD_TIMEOUT_MILLIS = 3_000L
+
+/**
+ * The read's result; throws when it fails or does not end within [timeoutMillis]. The snapshot read-back catches that
+ * and reads nothing (no buffer was handed over, so there is none to release); the nodes read catches it and records the
+ * phone's version without a connected set. Blocks: called on Dispatchers.IO.
+ */
+internal fun <T> awaitDataLayerRead(read: Task<T>, timeoutMillis: Long = DATA_LAYER_LOAD_TIMEOUT_MILLIS): T =
+    Tasks.await(read, timeoutMillis, TimeUnit.MILLISECONDS)

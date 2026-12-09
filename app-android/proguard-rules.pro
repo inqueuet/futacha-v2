@@ -48,14 +48,9 @@
 # shrinking and optimisation still apply, so unused exceptions are removed.
 -keepnames class * extends java.lang.Throwable
 
-# R8 9.5.0-dev emits invalid register types when optimizing this large
-# Compose entry point (13.0/220: FutaberThreadRef used by and-int/lit8 at
-# dex PC 0xB2). Static merging also put it in Utf8$Processor's superclass,
-# so Firebase Performance serialization crashed even outside this mode.
-# Keep only this entry point and its holder out of optimization/merging;
-# names may still be obfuscated and other methods remain optimizable.
--keep,allowobfuscation class com.valoser.futacha.shared.ui.futaber.FutaberThreadKt {
-    public static void FutaberThreadScreen(...);
-}
+# Phase 14 (design 1-3, 2026-12-09): the keep for FutaberThreadKt.FutaberThreadScreen (R8 9.5.0-dev, 13.0/220:
+# invalid register types at dex PC 0xB2, and a static merge into Utf8$Processor's superclass) is gone. Without it,
+# release and benchmarkRelease built with R8 9.5.34 pass tools/verify-android-release.py, which initializes the
+# screen's owner and exercises protobuf's UTF-8 processor under -Xverify:all. That check stays on every release.
 # VOICEVOX's small JNI surface is resolved by the native exported method names.
 -keep class com.valoser.futacha.shared.audio.voicevox.VoicevoxNative { *; }
