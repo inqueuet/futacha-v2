@@ -642,6 +642,9 @@ class FtutterModeInstrumentedTest {
         waitForTag("ftutter-copy-dialog")
         rule.onNodeWithTag("ftutter-copy-No").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("をコピーしました", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // Owner 2026-12-09 (TalkBack only): the capsule notice is a polite live region, read when it appears.
+        assertEquals(androidx.compose.ui.semantics.LiveRegionMode.Polite, rule.onNodeWithTag("ftutter-notice").fetchSemanticsNode()
+            .config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.LiveRegion))
         // マークは他モードと共有の手動マーク（No.で保存）。
         longPressPost(1)
         rule.onNodeWithTag("ftutter-post-menu-mark").performClick()
@@ -880,6 +883,27 @@ class FtutterModeInstrumentedTest {
         val pinnedTop = popup.top
         assertTrue("$pinnedTop < $countTop", pinnedTop < countTop)
         saveShot("t-b2-popup")
+    }
+
+    /**
+     * Owner 2026-12-09 (TalkBack only, no look or touch change): the catalog cell and the popup's veil answer the screen
+     * reader's actions, which reach what a finger does.
+     */
+    @Test fun talkBackActionsOpenACellAndCloseAPopup() {
+        openTutorialCatalog()
+        val cell = rule.allTagged("ftutter-catalog-item")[0].fetchSemanticsNode().config
+        assertEquals(androidx.compose.ui.semantics.Role.Button, cell.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Role))
+        assertEquals("スレの操作を開く", cell.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnLongClick)?.label)
+        rule.allTagged("ftutter-catalog-item")[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        waitForTag("ftutter-thread")
+        waitForTag("ftutter-post")
+        rule.onNodeWithTag("ftutter-thread-list").performScrollToKey("p10")
+        waitForTag("ftutter-reply-count")
+        rule.allTagged("ftutter-reply-count")[0].performClick()
+        waitForTag("ftutter-popup")
+        rule.onNodeWithTag("ftutter-popup-scrim").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        rule.waitUntil(5_000) { rule.allTagged("ftutter-popup").fetchSemanticsNodes().isEmpty() }
+        assertTrue(rule.allTagged("ftutter-thread").fetchSemanticsNodes().isNotEmpty())
     }
 
     /** T-B1（M27）：設定トップは原作の名前と並びで、こちらだけの行はその後ろの「その他の機能」の節。 */

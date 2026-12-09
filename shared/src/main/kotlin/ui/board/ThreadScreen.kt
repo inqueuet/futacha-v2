@@ -1002,13 +1002,6 @@ private fun ThreadScreenContent(
             actualContentItemCount = threadContentItemCount
         )
     )
-    ThreadReadProgressObservationEffect(
-        threadId = threadId,
-        boardUrl = effectiveBoardUrl,
-        totalPostCount = currentSuccessState?.page?.posts?.size ?: 0,
-        lazyListState = lazyListState
-    )
-
     val overlayStateBindings = ThreadScreenOverlayStateBindings(
         currentModalOverlayState = { modalOverlayState },
         setModalOverlayState = { modalOverlayState = it },

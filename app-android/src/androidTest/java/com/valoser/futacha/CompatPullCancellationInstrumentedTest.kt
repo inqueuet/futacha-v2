@@ -39,4 +39,29 @@ class CompatPullCancellationInstrumentedTest {
         rule.onNodeWithText("画面を引っ張って…").assertExists()
         surface.performTouchInput { up() }
     }
+
+    // A3 (owner 2026-12-09): a load ending while the finger is down no longer restarts the gesture, so
+    // the pull made after it still refreshes at release (the lost gesture never reached its release).
+    @Test fun aPullContinuedAfterALoadEndsStillRefreshesAtRelease() {
+        val refreshing = mutableStateOf(true)
+        var refreshCalls = 0
+        rule.setContent {
+            FutachaTheme {
+                CompatBidirectionalPullRefresh(true, refreshing.value, { false }, { false }, { refreshCalls++ }, Modifier.fillMaxSize()) {
+                    Text("content")
+                }
+            }
+        }
+        val surface = rule.onNodeWithTag("compat-pull-refresh")
+        surface.performTouchInput { down(center); moveBy(Offset(0f, 40f), 50) }
+        rule.onNodeWithText("画面を引っ張って…").assertDoesNotExist()
+        rule.runOnUiThread { refreshing.value = false }
+        rule.waitForIdle()
+        surface.performTouchInput { repeat(8) { moveBy(Offset(0f, 120f), 30) } }
+        rule.waitForIdle()
+        rule.onNodeWithText("指を離して更新…").assertExists()
+        surface.performTouchInput { up() }
+        rule.waitUntil(5_000) { refreshCalls == 1 }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("指を離して更新…").fetchSemanticsNodes().isEmpty() }
+    }
 }

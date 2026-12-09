@@ -35,10 +35,14 @@ internal fun ftutterApuMedia(html: String, skipQuotes: Boolean = false): List<St
  */
 internal fun ftutterApuPreviewUrl(url: String): String = url
 
+// Built once, not for each call and line (A21).
+private val FTUTTER_BR_TAG = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+private val FTUTTER_ANY_TAG = Regex("<[^>]*>")
+
 /** M9：原作は引用行（`>fu1234567.jpg`）のあぷ小にはサムネイルを出さない。引用の行を除いた本文。 */
 internal fun ftutterWithoutQuoteLines(html: String): String =
-    html.split(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)).filterNot { line ->
-        val plain = line.replace(Regex("<[^>]*>"), "").replace("&gt;", ">").trimStart()
+    html.split(FTUTTER_BR_TAG).filterNot { line ->
+        val plain = line.replace(FTUTTER_ANY_TAG, "").replace("&gt;", ">").trimStart()
         plain.startsWith(">") || plain.startsWith("＞")
     }.joinToString("<br>")
 

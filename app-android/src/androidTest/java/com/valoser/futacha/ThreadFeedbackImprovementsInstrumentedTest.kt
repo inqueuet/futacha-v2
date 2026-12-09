@@ -6,6 +6,7 @@ import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -61,9 +62,13 @@ class ThreadFeedbackImprovementsInstrumentedTest {
         var clipboard: androidx.compose.ui.platform.ClipboardManager? = null
         rule.setContent { MaterialTheme {
             clipboard = LocalClipboardManager.current
-            ThreadMessageText(body, false, emptyList(), {}, {}, onPlainLongPress = { postActions++ }, quoteLongPressOpensMenu = true)
+            // As in the post card (owner 2026-12-09: standard parts): a long press on plain words is the enclosing
+            // combinedClickable's; the body keeps only the long press on its links.
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.combinedClickable(onClick = {}, onLongClick = { postActions++ })) {
+                ThreadMessageText(body, false, emptyList(), {}, {}, onPlainLongPress = { postActions++ }, quoteLongPressOpensMenu = true)
+            }
         } }
-        val node = rule.onNodeWithText(body)
+        val node = rule.onNodeWithText(body, useUnmergedTree = true)
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         node.performTouchInput { longClick(layouts.single().getBoundingBox(body.indexOf("two.example") + 2).center) }

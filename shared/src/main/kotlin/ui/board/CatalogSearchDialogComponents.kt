@@ -5,6 +5,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -152,8 +153,9 @@ internal fun PastThreadSearchNoticeDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable {
-                            doNotShowAgain = !doNotShowAgain
+                        // Owner 2026-12-09 (standard parts): the row is the checkbox for TalkBack too.
+                        .toggleable(value = doNotShowAgain, role = androidx.compose.ui.semantics.Role.Checkbox) {
+                            doNotShowAgain = it
                         }
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -161,9 +163,7 @@ internal fun PastThreadSearchNoticeDialog(
                 ) {
                     Checkbox(
                         checked = doNotShowAgain,
-                        onCheckedChange = {
-                            doNotShowAgain = it
-                        }
+                        onCheckedChange = null
                     )
                     Text(
                         text = "次回から表示しない",

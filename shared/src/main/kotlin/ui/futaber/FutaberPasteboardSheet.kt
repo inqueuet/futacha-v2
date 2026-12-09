@@ -41,7 +41,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -205,6 +207,14 @@ private fun PasteboardRow(
     val latestIds by rememberUpdatedState(levelIds)
     var dragY by remember { mutableFloatStateOf(0f) }
     var rowHeight by remember { mutableFloatStateOf(1f) }
+    fun gripMove(step: Int): Boolean {
+        val ids = latestIds
+        val from = ids.indexOf(item.id)
+        val next = futaberPasteboardMovedWithin(ids, from, from + step)
+        if (next == ids) return false
+        onReorder(next)
+        return true
+    }
     Column(
         Modifier.fillMaxWidth().offset { IntOffset(0, dragY.roundToInt()) }.background(colors.settingsRow)
             .onSizeChanged { if (it.height > 0) rowHeight = it.height.toFloat() }
@@ -252,7 +262,14 @@ private fun PasteboardRow(
             if (editing) {
                 // The grip: drag it up or down to move the row (one place each time it passes half a row).
                 Box(
-                    Modifier.size(44.dp).semantics { contentDescription = "並べ替え" }
+                    Modifier.size(44.dp).semantics {
+                        contentDescription = "並べ替え"
+                        // TalkBack (owner 2026-12-09): one place up or down, as the drag does.
+                        customActions = listOf(
+                            CustomAccessibilityAction("上へ") { gripMove(-1) },
+                            CustomAccessibilityAction("下へ") { gripMove(1) }
+                        )
+                    }
                         .pointerInput(item.id) {
                             // The order this drag has made so far: the next step is taken from it, not from the stored
                             // list that may not have come back yet (a fast drag skipped rows; audit B5).

@@ -64,6 +64,15 @@ class ThreadFeedbackReportNgTest {
         assertTrue(failedNg.contains("送信しました")); assertTrue(failedNg.contains("NGの登録に失敗"))
     }
 
+    /** Owner 2026-12-09: ふたちゃ shows only a full success as a snackbar; any failed part keeps the dialog. */
+    @Test fun onlyAFullSuccessCountsAsSucceeded() = runBlocking {
+        assertTrue(sendReportAndOptionalNgOutcome(true, {}, {}).succeeded)
+        assertTrue(sendReportAndOptionalNgOutcome(false, {}, { error("not asked") }).succeeded)
+        assertFalse(sendReportAndOptionalNgOutcome(true, { error("回線エラー") }, {}).succeeded)
+        assertFalse(sendReportAndOptionalNgOutcome(true, {}, { error("保存エラー") }).succeeded)
+        assertEquals(sendReportAndOptionalNg(true, {}, {}), sendReportAndOptionalNgOutcome(true, {}, {}).text)
+    }
+
     @Test fun cancellationDoesNotRegisterNg() = runBlocking {
         var registered = false
         assertFailsWith<CancellationException> {

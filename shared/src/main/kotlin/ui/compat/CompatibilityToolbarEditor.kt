@@ -83,7 +83,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.compat.CompatToolbarItem
@@ -216,6 +219,15 @@ fun CompatToolbarEditorScreen(
             store.saveToolbar(surface, normalized)
             operationError = null
         }
+    }
+
+    fun moveItemBy(key: String, delta: Int): Boolean {
+        if (draggedKey != null) return false
+        val from = items.indexOfFirst { it.key == key }
+        val to = from + delta
+        if (from < 0 || to !in items.indices) return false
+        persist(items.toMutableList().apply { add(to, removeAt(from)) })
+        return true
     }
 
     // Leaves once: a second back while the last write ends is taken here and ignored (L57: each press launched its
@@ -357,6 +369,13 @@ fun CompatToolbarEditorScreen(
                                 contentDescription = "${masterByKey[item.key]?.label ?: item.key}を並び替え",
                                 tint = palette.text.copy(alpha = 0.62f),
                                 modifier = Modifier.size(50.dp).testTag("compat-toolbar-handle-${item.key}")
+                                    // TalkBack (owner 2026-12-09): 上へ/下へ, one row at a time, saved as a finished drag is.
+                                    .semantics {
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("上へ") { moveItemBy(item.key, -1) },
+                                            CustomAccessibilityAction("下へ") { moveItemBy(item.key, 1) }
+                                        )
+                                    }
                                     .onGloballyPositioned { itemHandleTop = it.boundsInRoot().top }
                                     .pointerInput(item.key) {
                                         detectDragGestures(

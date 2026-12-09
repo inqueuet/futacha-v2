@@ -74,6 +74,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.alpha
@@ -1088,6 +1093,13 @@ private fun FtutterCatalogCell(
                         if (zooming) { zooming = false; currentOnZoom(null) }
                     }
                 )
+            }
+            // TalkBack only (owner 2026-12-09): the gestures above stay as they are, no ripple or haptics are added.
+            // One stop that reads the cell's title and counts, as a clickable would merge them.
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = "スレを開く") { currentOnOpen(currentItem); true }
+                onLongClick(label = "スレの操作を開く") { currentOnThumbMenu(currentItem); true }
             }
             .testTag("ftutter-catalog-item")
     ) {

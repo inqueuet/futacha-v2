@@ -349,13 +349,6 @@ private fun CatalogScreenContent(
     }
     val catalogDisplayStyle = displaySettings.displayStyle
     val catalogGridColumns = displaySettings.gridColumns
-    CatalogBrowseProgressObservationEffect(
-        board = board,
-        displayStyle = catalogDisplayStyle,
-        catalogItemCount = lastCatalogItems.size,
-        gridState = catalogGridState,
-        listState = catalogListState
-    )
     val interactionBindings = buildCatalogScreenInteractionBindingsBundle(
         mutationInputs = CatalogScreenMutationInputs(
             coroutineScope = coroutineScope,

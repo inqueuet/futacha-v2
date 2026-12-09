@@ -6,9 +6,11 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaDataSource
 import android.os.Build
 import android.os.SystemClock
+import com.valoser.futacha.shared.network.AmbiguousRequestUrlException
+import com.valoser.futacha.shared.network.isAmbiguousRequestUrl
+import com.valoser.futacha.shared.network.web.URLBuilder
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -25,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * The first frame of a remote video, read by [MediaMetadataRetriever] through a bounded random-access data source. The retriever reads only the
@@ -33,7 +37,8 @@ import kotlinx.coroutines.withContext
  */
 internal class AndroidRemoteVideoFrameFetcher(
     private val url: String,
-    private val options: Options
+    private val options: Options,
+    private val client: OkHttpClient,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult = remoteVideoFramePermits.withPermit {
         check(options.networkCachePolicy.readEnabled) { "Network access is disabled" }
@@ -41,17 +46,18 @@ internal class AndroidRemoteVideoFrameFetcher(
         try {
             val requestJob = currentCoroutineContext()[Job]
             val bitmap = withContext(Dispatchers.IO) {
-                readFirstFrame(url, options, requestJob).also { owned = it }
+                readFirstFrame(url, options, requestJob, client).also { owned = it }
             } ?: error("No frame could be read from $url")
             currentCoroutineContext().ensureActive()
             ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.NETWORK).also { owned = null }
         } finally { owned?.recycle() }
     }
 
-    class Factory : Fetcher.Factory<Uri> {
+    /** [client] is the app's image OkHttpClient: the URL guard, cookies, identity and the image policy on every hop. */
+    class Factory(private val client: OkHttpClient) : Fetcher.Factory<Uri> {
         override fun create(data: Uri, options: Options, imageLoader: ImageLoader): Fetcher? {
             val raw = data.toString()
-            return if (isRemoteVideoThumbnailUrl(raw)) AndroidRemoteVideoFrameFetcher(raw, options) else null
+            return if (isRemoteVideoThumbnailUrl(raw)) AndroidRemoteVideoFrameFetcher(raw, options, client) else null
         }
     }
 }
@@ -67,9 +73,9 @@ internal fun isRemoteVideoThumbnailUrl(raw: String): Boolean {
     return path.substringAfterLast('/').substringAfterLast('.', "") in REMOTE_VIDEO_EXTENSIONS
 }
 
-private fun readFirstFrame(url: String, options: Options, job: Job?): Bitmap? {
+private fun readFirstFrame(url: String, options: Options, job: Job?, client: OkHttpClient): Bitmap? {
     val retriever = MediaMetadataRetriever()
-    val source = RemoteVideoRangeSource(url, job)
+    val source = RemoteVideoRangeSource(url, job, client)
     var frame: Bitmap? = null
     try {
         retriever.setDataSource(source)
@@ -97,12 +103,16 @@ private fun readFirstFrame(url: String, options: Options, job: Job?): Bitmap? {
     }
 }
 
-/** Random-access ranges rather than a native URL connection: every network read has a deadline and byte budget. */
+/**
+ * Random-access ranges rather than a native URL connection: every network read has a deadline and byte budget. Each
+ * range is a GET through [client], the app's image OkHttpClient (2026-12-09: it was an HttpURLConnection before), so
+ * the URL guard, cookies, identity and the image request policy apply to the first request and to every redirect hop.
+ */
 internal class RemoteVideoRangeSource(
     private val url: String,
     private val job: Job?,
+    private val client: OkHttpClient,
     private val nowMillis: () -> Long = SystemClock::elapsedRealtime,
-    private val openConnection: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
 ) : MediaDataSource() {
     private val deadline = nowMillis() + 20_000
     private var totalRead = 0L
@@ -133,26 +143,33 @@ internal class RemoteVideoRangeSource(
     }
 
     private fun readRange(position: Long) {
-        val connection = openConnection(url)
-        try {
-            connection.connectTimeout = remainingMillis()
-            connection.readTimeout = remainingMillis()
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            connection.setRequestProperty("Range", "bytes=$position-${position + 262_143}")
-            val status = connection.responseCode
+        if (isAmbiguousRequestUrl(URLBuilder(url))) throw AmbiguousRequestUrlException("Refused an ambiguous request URL")
+        val request = try {
+            Request.Builder().url(url).get()
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=$position-${position + RANGE_BYTES - 1}")
+                .build()
+        } catch (e: IllegalArgumentException) {
+            throw IOException("Invalid video URL", e)
+        }
+        val call = client.newCall(request)
+        // The whole range (connect, redirect hops and body) ends within this read's share of the deadline.
+        call.timeout().timeout(remainingMillis().toLong(), TimeUnit.MILLISECONDS)
+        call.execute().use { response ->
+            val status = response.code
             if (status == 206) {
-                val match = Regex("""bytes (\d+)-(\d+)/(\d+)""").matchEntire(connection.getHeaderField("Content-Range").orEmpty())
+                val match = CONTENT_RANGE.matchEntire(response.header("Content-Range").orEmpty())
                     ?: throw IOException("Missing video content range")
                 if (match.groupValues[1].toLong() != position) throw IOException("Wrong video range")
                 length = match.groupValues[3].toLong()
             } else if (status == 200 && position == 0L) {
-                length = connection.contentLengthLong
+                length = response.body.contentLength()
             } else throw IOException("Video range unavailable")
-            val bytes = ByteArray(262_144)
+            val bytes = ByteArray(RANGE_BYTES)
             var used = 0
-            connection.inputStream.use { input ->
+            response.body.byteStream().use { input ->
                 while (used < bytes.size) {
-                    connection.readTimeout = remainingMillis()
+                    remainingMillis()
                     val read = input.read(bytes, used, minOf(8192, bytes.size - used))
                     if (read < 0) break
                     if (read == 0) continue
@@ -163,7 +180,7 @@ internal class RemoteVideoRangeSource(
             }
             cachedAt = position
             cached = bytes.copyOf(used)
-        } finally { connection.disconnect() }
+        }
     }
 
     @Synchronized
@@ -175,3 +192,6 @@ internal class RemoteVideoRangeSource(
     @Synchronized
     override fun close() { closed = true; cached = ByteArray(0) }
 }
+
+private const val RANGE_BYTES = 262_144
+private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+)""")

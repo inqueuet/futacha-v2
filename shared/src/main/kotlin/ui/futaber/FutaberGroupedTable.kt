@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +87,8 @@ internal fun FutaberTableScreen(
         modifier.fillMaxSize().background(colors.settingsPage)
             // A tap or drag on the page's empty parts ends here, not on the screen under it.
             .pointerInput(Unit) {}
+            // TalkBack (owner 2026-12-09): a pane over the whole screen, so the screen under it is not read through the gaps.
+            .semantics { paneTitle = title }
     ) {
         FutaberTableTopBar(title, leading = { FutaberTableDoneButton(doneLabel, doneTag, onDone) })
         Column(

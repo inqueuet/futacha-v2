@@ -308,17 +308,19 @@ internal fun CompatArchiveSearchDialog(
                         RadioButton(
                             selected = mode == CompatArchiveSearchMode.OR,
                             onClick = { mode = CompatArchiveSearchMode.OR },
-                            enabled = !loading
+                            enabled = !loading,
+                            modifier = Modifier.compatControlLabel("OR")
                         )
-                        Text("OR")
+                        Text("OR", Modifier.compatLabelReadByControl())
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
                             selected = mode == CompatArchiveSearchMode.AND,
                             onClick = { mode = CompatArchiveSearchMode.AND },
-                            enabled = !loading
+                            enabled = !loading,
+                            modifier = Modifier.compatControlLabel("AND")
                         )
-                        Text("AND")
+                        Text("AND", Modifier.compatLabelReadByControl())
                     }
                     TextButton(onClick = ::search, enabled = !loading) { Text("検索") }
                 }

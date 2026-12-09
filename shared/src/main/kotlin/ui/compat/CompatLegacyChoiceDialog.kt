@@ -16,6 +16,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -43,6 +45,7 @@ internal fun CompatLegacyChoiceDialog(
     footer: (@Composable () -> Unit)? = null
 ) {
     val palette = LocalCompatibilityPalette.current
+    val latestDismiss by rememberUpdatedState(onDismiss)
     FutachaAppLockAwareWindow { Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -54,8 +57,8 @@ internal fun CompatLegacyChoiceDialog(
                 // occupies the whole screen, so the platform has no outside
                 // region from which to invoke onDismissRequest. Treat the
                 // visible scrim as that region explicitly.
-                .pointerInput(onDismiss) {
-                    detectTapGestures(onTap = { onDismiss() })
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { latestDismiss() })
                 }
                 .padding(horizontal = 24.dp, vertical = 48.dp),
             contentAlignment = alignment

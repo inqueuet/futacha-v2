@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.selection.toggleable
 import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.util.Logger
@@ -159,8 +160,15 @@ internal fun FutachaArchiveReportSettingRow() {
             Switch(
                 checked = enabled,
                 enabled = !saving && stored.first && !readFailed,
-                modifier = Modifier.testTag("futacha-archive-report-switch"),
-                onCheckedChange = { next ->
+                onCheckedChange = null
+            )
+        },
+        // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+        modifier = Modifier.fillMaxWidth().testTag("futacha-archive-report-switch").toggleable(
+                value = enabled,
+                enabled = !saving && stored.first && !readFailed,
+                role = androidx.compose.ui.semantics.Role.Switch,
+                onValueChange = { next ->
                     saving = true
                     problem = null
                     scope.launch {
@@ -179,7 +187,5 @@ internal fun FutachaArchiveReportSettingRow() {
                     }
                 }
             )
-        },
-        modifier = Modifier.fillMaxWidth().testTag("futacha-archive-report-row")
     )
 }

@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -195,7 +196,9 @@ internal fun FutaberManagePanel(
 
     // The panel's own empty areas (header, gaps between icons, an empty list's message) take the touch themselves: a
     // node with a background but no pointer input lets the touch fall through to the catalog or thread under it.
-    Column(Modifier.fillMaxSize().background(colors.settingsPage).pointerInput(Unit) {}.testTag("futaber-manage-panel")) {
+    Column(Modifier.fillMaxSize().background(colors.settingsPage).pointerInput(Unit) {}
+        // TalkBack (owner 2026-12-09): a pane over the whole screen, so the screen under it is not read through the gaps.
+        .semantics { paneTitle = category.title }.testTag("futaber-manage-panel")) {
         FutaberManageHeaderBar(
             futaberManageHeader(category, editing, count),
             leftTag = if (category == FutaberManageCategory.Tabs) "futaber-tabs-clear" else "futaber-manage-clear",

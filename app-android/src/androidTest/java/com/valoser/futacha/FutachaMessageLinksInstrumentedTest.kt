@@ -61,6 +61,30 @@ class FutachaMessageLinksInstrumentedTest {
         }
     }
 
+    /**
+     * Owner 2026-12-09 (standard parts): the body still watches the long press on a link (its URL menu), while a long
+     * press on plain words is left to the enclosing clickable (the post card's combinedClickable).
+     */
+    @Test fun aLongPressOnTheUrlOpensItsMenuAndOneOnPlainWordsIsLeftToTheCard() {
+        var plainLongPresses = 0
+        rule.setContent { MaterialTheme {
+            ThreadMessageText(body, false, emptyList(), {}, { urls += it }, modifier = Modifier.fillMaxWidth(),
+                onPlainLongPress = { plainLongPresses++ })
+        } }
+        rule.waitForIdle()
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(body).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        rule.onNodeWithText(body).performTouchInput { longClick(layout.getBoundingBox(body.indexOf("二行目") + 1).center) }
+        rule.runOnIdle { assertEquals(0, plainLongPresses) }
+        rule.onNodeWithText(body).performTouchInput { longClick(layout.getBoundingBox(body.indexOf("one.example") + 2).center) }
+        rule.onNodeWithText("URLをコピー").assertExists()
+        rule.runOnIdle {
+            assertEquals(emptyList<String>(), urls)
+            assertEquals(0, plainLongPresses)
+        }
+    }
+
     @Test fun theUrlIsALinkInTheSemantics() {
         show()
         val text = rule.onNodeWithText(body).fetchSemanticsNode().config[SemanticsProperties.Text].single()

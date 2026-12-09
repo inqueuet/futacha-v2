@@ -76,6 +76,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -131,9 +137,13 @@ internal data class FtutterThreadRef(
     val catalogReplyCount: Int = 0
 )
 
+// Built once, not for each call (A21).
+private val FTUTTER_RES_NUMBER = Regex("/res/([0-9]+)\\.htm")
+private val FTUTTER_UPLOADER_FILE = Regex("(fu\\d{7,}|f\\d{6,})\\.(jpg|jpeg|png|webp|gif)")
+
 /** スレッドURLから番号を取る（`…/res/123.htm`）。 */
 internal fun ftutterThreadIdFromUrl(url: String): String? =
-    Regex("/res/([0-9]+)\\.htm").find(url)?.groupValues?.get(1)
+    FTUTTER_RES_NUMBER.find(url)?.groupValues?.get(1)
         ?: com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrl(url)
             ?.takeIf { it.site == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }?.threadId
 
@@ -150,7 +160,7 @@ internal fun ftutterMailTarget(mail: String): String? {
     val text = mail.trim()
     if (text.startsWith("http")) return text
     if (!text.startsWith("f")) return null
-    val match = Regex("(fu\\d{7,}|f\\d{6,})\\.(jpg|jpeg|png|webp|gif)").findAll(text).lastOrNull() ?: return null
+    val match = FTUTTER_UPLOADER_FILE.findAll(text).lastOrNull() ?: return null
     val name = match.value
     val dir = if (name.startsWith("fu")) "up2" else "up"
     return "https://dec.2chan.net/$dir/src/$name"
@@ -199,6 +209,8 @@ private class FtutterPostActions(
     val onHiddenTap: (index: Int, anchorTop: Float) -> Unit,
     /** 画像の長押し（拡張「画像の長押しメニュー」がONの時だけ何かする）。 */
     val onImageLongPress: (index: Int) -> Unit = {},
+    /** 画像の長押しが何かする時（読み上げに長押しを出すかどうか）。 */
+    val imageLongPressOn: Boolean = false,
     val onInlineImageTap: (index: Int, url: String) -> Unit = { _, _ -> },
     /** 手動で読み込んだあぷ小の URL（スレ単位。行が画面外へ出て作り直されても読み込み済みのまま。L24）。 */
     val apuLoaded: MutableSet<String> = androidx.compose.runtime.mutableStateSetOf()
@@ -830,6 +842,7 @@ internal fun FtutterThreadScreen(
             },
             onHiddenTap = { index, anchor -> pushLayer(FtutterPopupLayer(listOf(index to 0), anchorTop = anchor, forceShow = true)) },
             onImageLongPress = { index -> if (imageMenuOn) imageMenuFor = posts.getOrNull(index)?.id },
+            imageLongPressOn = imageMenuOn,
             onInlineImageTap = { index, url ->
                 val post = posts.getOrNull(index)
                 if (post != null) scope.launch {
@@ -1209,6 +1222,8 @@ internal fun FtutterThreadScreen(
             Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))
                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
+                    // TalkBack (owner 2026-12-09): the veil is read, and the thread under it is no longer reached.
+                    .semantics { contentDescription = "送信中" }
                     .testTag("ftutter-remote-busy"),
                 contentAlignment = Alignment.Center
             ) { androidx.compose.material3.CircularProgressIndicator(color = Color.White) }
@@ -1710,6 +1725,16 @@ private fun FtutterPostBody(
     )
 }
 
+/**
+ * TalkBack only (owner 2026-12-09): the picture's tap and long press, beside its unchanged gesture (no ripple or haptics).
+ * A stop of its own, as a clickable would be: inside the post's merged row its actions were the post's.
+ */
+private fun Modifier.ftutterImageSemantics(onTap: () -> Unit, onLongPress: (() -> Unit)?): Modifier = semantics(mergeDescendants = true) {
+    role = Role.Button
+    onClick(label = "画像を開く") { onTap(); true }
+    if (onLongPress != null) onLongClick(label = "画像の操作を開く") { onLongPress(); true }
+}
+
 /** 1レス目の画像（H7）：幅いっぱいに縦横比を保って出し、高さは「スレ画の最大高さ」まで（それを超える時は中央に寄せる）。 */
 @Composable
 private fun FtutterOpImage(post: Post, settings: FtutterThreadSettings, design: FtutterDesignSettings, actions: FtutterPostActions) {
@@ -1722,6 +1747,7 @@ private fun FtutterOpImage(post: Post, settings: FtutterThreadSettings, design: 
         Box(
             Modifier.size((height * box.aspect).dp, height.dp)
                 .pointerInput(0) { detectTapGestures(onTap = { currentImageActions.onImageTap(0) }, onLongPress = { currentImageActions.onImageLongPress(0) }) }
+                .ftutterImageSemantics({ currentImageActions.onImageTap(0) }, { currentImageActions.onImageLongPress(0) }.takeIf { actions.imageLongPressOn })
                 .testTag("ftutter-post-image")
         ) {
             FtutterThumbnail(
@@ -1758,6 +1784,7 @@ private fun FtutterPostImage(
     Box(
         Modifier.size(width.dp, height.dp)
             .pointerInput(index) { detectTapGestures(onTap = { currentImageActions.onImageTap(index) }, onLongPress = { currentImageActions.onImageLongPress(index) }) }
+            .ftutterImageSemantics({ currentImageActions.onImageTap(index) }, { currentImageActions.onImageLongPress(index) }.takeIf { actions.imageLongPressOn })
             .testTag("ftutter-post-image")
     ) {
         FtutterThumbnail(
@@ -1793,7 +1820,9 @@ private fun FtutterPopupStack(
             Box(
                 Modifier.fillMaxSize()
                     .background(Color.Black.copy(alpha = FTUTTER_POPUP_SCRIM_ALPHA)).testTag("ftutter-popup-scrim")
-                    .then(if (level == layers.lastIndex) Modifier.pointerInput(Unit) { detectTapGestures { onDismissTop() } } else Modifier)
+                    .then(if (level == layers.lastIndex) Modifier.pointerInput(Unit) { detectTapGestures { onDismissTop() } }
+                        // TalkBack (owner 2026-12-09): the top veil closes the popup, and the thread under it is no longer reached.
+                        .semantics { onClick(label = "ポップアップを閉じる") { onDismissTop(); true } } else Modifier)
             )
             Layout(
                 content = {

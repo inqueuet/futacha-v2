@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
 class CoilImageNetwork(
     val networkClient: NetworkClient,
     private val owned: AutoCloseable?,
+    /** The OkHttpClient behind [networkClient], for fetchers that read ranges themselves (a remote video's first frame). */
+    internal val okHttpClient: OkHttpClient? = null,
 ) : AutoCloseable {
     override fun close() { owned?.close() }
 }
@@ -26,11 +28,14 @@ class CoilImageNetwork(
  * [http] ([imageOnlyOkHttpClient]), as the loader made from the screens' client before.
  */
 fun coilImageNetwork(transport: FutachaImageTransport?, http: FutachaHttp?): CoilImageNetwork? =
-    transport?.let { CoilImageNetwork(it.okHttp.asNetworkClient(), null) }
-        ?: (http as? OkHttpFutachaHttp)?.let { CoilImageNetwork(imageOnlyOkHttpClient(it.client).asNetworkClient(), null) }
+    transport?.let { CoilImageNetwork(it.okHttp.asNetworkClient(), null, it.okHttp) }
+        ?: (http as? OkHttpFutachaHttp)?.let { imageOnlyOkHttpClient(it.client).let { client -> CoilImageNetwork(client.asNetworkClient(), null, client) } }
 
 /** Coil over the client behind [http] as it is (a host that gives no loader, e.g. tests); null without one. */
 fun coilNetworkClientOver(http: FutachaHttp): NetworkClient? = (http as? OkHttpFutachaHttp)?.client?.asNetworkClient()
+
+/** The image-only OkHttpClient over the client behind [http], for a remote video's first frame; null without one. */
+internal fun imageOkHttpClientOver(http: FutachaHttp): OkHttpClient? = (http as? OkHttpFutachaHttp)?.client?.let(::imageOnlyOkHttpClient)
 
 /**
  * 10-9: an image-only clone of a Futaba OkHttpClient for Coil when the host gives no image transport (the Ktor

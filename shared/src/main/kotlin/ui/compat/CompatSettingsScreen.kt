@@ -137,6 +137,8 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.testTag
@@ -896,19 +898,19 @@ private fun CompatSettingsScreenBody(
                 val key = if (viewer) COMPAT_HIDE_NG_MEDIA_KEY else COMPAT_DRAWER_RETURN_AT_BOTTOM_KEY
                 val label = if (viewer) "NGレスの画像を画像一覧・ビューアで隠す" else "ドロワーの戻るボタンを下に置く"
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f))
+                    Text(label, Modifier.weight(1f).compatLabelReadByControl())
                     androidx.compose.material3.Switch(preferences[key] == "ON", onCheckedChange = { enabled ->
                         launchSettingsSafely { store.savePreference(key, if (enabled) "ON" else "OFF") }
-                    })
+                    }, Modifier.compatControlLabel(label))
                 }
             }
             if (path == "control") item(key = "boards-from-bottom") {
                 val key = com.valoser.futacha.shared.ui.board.BOARDS_FROM_BOTTOM_KEY
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("板一覧を下寄せ", Modifier.weight(1f))
+                    Text("板一覧を下寄せ", Modifier.weight(1f).compatLabelReadByControl())
                     androidx.compose.material3.Switch(com.valoser.futacha.shared.ui.board.boardsFromBottom(preferences), onCheckedChange = { enabled ->
                         launchSettingsSafely { store.savePreference(key, enabled.toString()) }
-                    })
+                    }, Modifier.compatControlLabel("板一覧を下寄せ"))
                 }
                 Text(com.valoser.futacha.shared.ui.board.BOARDS_FROM_BOTTOM_NOTE, Modifier.padding(horizontal = 16.dp))
             }
@@ -917,12 +919,12 @@ private fun CompatSettingsScreenBody(
                 val stored = compatPreferenceStorageKey(path, key)
                 Row(Modifier.fillMaxWidth().padding(16.dp).testTag("compat-setting-scroll-indicator-$path"), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("スクロールバーを表示")
+                        Text("スクロールバーを表示", Modifier.compatLabelReadByControl())
                         Text("画面の右側に、今の位置を示す細いバーを出します（スクロール中と止まった少しの間）。出ている間は右端を縦に引くと、その位置へ移動します。高速スクロールバーがONの時はそちらを出します。")
                     }
                     androidx.compose.material3.Switch(preferences[stored] == "ON", onCheckedChange = { enabled ->
                         launchSettingsSafely { store.savePreference(stored, if (enabled) "ON" else "OFF") }
-                    })
+                    }, Modifier.compatControlLabel("スクロールバーを表示"))
                 }
             }
             if (path == "design") item(key = "settings-font-scale") {
@@ -938,10 +940,10 @@ private fun CompatSettingsScreenBody(
             if (path == "thread") item(key = "thread-opening-summary") {
                 val key = com.valoser.futacha.shared.ui.board.THREAD_OPEN_SUMMARY_KEY
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("開いた時の新着・自分への返信件数", Modifier.weight(1f))
+                    Text("開いた時の新着・自分への返信件数", Modifier.weight(1f).compatLabelReadByControl())
                     androidx.compose.material3.Switch(preferences[key] != "OFF", onCheckedChange = { enabled ->
                         launchSettingsSafely { store.savePreference(key, if (enabled) "ON" else "OFF") }
-                    })
+                    }, Modifier.compatControlLabel("開いた時の新着・自分への返信件数"))
                 }
             }
             if (path == "thread") item(key = "thread-settings-guide") {
@@ -2048,3 +2050,14 @@ internal object CompatSettingsWork {
     val cacheLocationChange = mutableStateOf(false)
     val archiveReportSetting = mutableStateOf(false)
 }
+
+/**
+ * TalkBack (owner 2026-12-09): a switch, check box or radio button reads its row's label with its state. Semantics only: the
+ * touch area, ripple and look stay as they are. (A merging row would not do it: the control is a merging node of its own.)
+ */
+internal fun Modifier.compatControlLabel(label: String): Modifier =
+    semantics { contentDescription = label }
+
+/** TalkBack: the label is read with its control ([compatControlLabel]), so it is not a stop of its own. */
+internal fun Modifier.compatLabelReadByControl(): Modifier =
+    semantics { hideFromAccessibility() }

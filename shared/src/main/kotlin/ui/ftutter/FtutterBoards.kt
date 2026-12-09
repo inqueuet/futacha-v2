@@ -113,11 +113,15 @@ internal fun ftutterOpenUrlBoard(url: String, existing: List<BoardSummary>): Str
     return (classifyFtutterBoardInput(base, existing) as? FtutterBoardInput.OneBoard)?.url
 }
 
+// Built once, not for each page (A21).
+private val FTUTTER_BOARD_TITLE = Regex("""id\s*=\s*["']?tit["']?[^>]*>(.*?)<""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val FTUTTER_BOARD_TITLE_TAG = Regex("<[^>]*>")
+
 /** 原作の板名の取り方：`#tit` の中身から「＠ふたば」を除き、「二次元裏」にはホストの先頭を添える。 */
 internal fun ftutterBoardNameFromPage(html: String, boardUrl: String): String? {
-    val match = Regex("""id\s*=\s*["']?tit["']?[^>]*>(.*?)<""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(html)
+    val match = FTUTTER_BOARD_TITLE.find(html)
         ?: return null
-    val name = match.groupValues[1].replace(Regex("<[^>]*>"), "").trim().removeSuffix("＠ふたば").trim()
+    val name = match.groupValues[1].replace(FTUTTER_BOARD_TITLE_TAG, "").trim().removeSuffix("＠ふたば").trim()
     if (name.isEmpty()) return null
     if (name == "二次元裏") {
         val host = boardUrl.substringAfter("://").substringBefore('.')

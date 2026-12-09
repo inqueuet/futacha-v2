@@ -32,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +54,10 @@ import com.valoser.futacha.shared.compat.CompatPostSnapshot
 import com.valoser.futacha.shared.compat.CompatibilityStore
 import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
 import com.valoser.futacha.shared.ui.compat.CompatViewerImagePage
-import com.valoser.futacha.shared.ui.compat.CompatViewerTransform
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.valoser.futacha.shared.ui.compat.CompatViewerReturnPosition
 import com.valoser.futacha.shared.ui.compat.compatMediaIdentity
 import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
@@ -158,7 +160,6 @@ internal fun FutaberViewerScreen(
     var chromeVisible by remember { mutableStateOf(true) }
     val longPressHaptic = rememberFutaberLongPressHaptic()
     var message by remember { mutableStateOf<String?>(null) }
-    val transforms = remember { mutableStateMapOf<String, CompatViewerTransform>() }
     // Saving and sharing go through the saver the thread's image menu shares (one at a time, the same destinations).
     val mediaSaver = rememberFutaberMediaSaver(store, preferences, httpClient, fileSystem, boardKey, threadKey) { message = it }
     val isSaving = mediaSaver.isSaving
@@ -232,9 +233,14 @@ internal fun FutaberViewerScreen(
         com.valoser.futacha.shared.ui.board.VideoPlaybackOptions(autoPlay = FutaberDisplaySettings.from(preferences).viewerAutoplay)
     }
     Box(Modifier.fillMaxSize().background(ViewerBackground).then(closeOnSwipe).then(moveTracker).testTag("futaber-viewer")) {
+        // A2 (owner 2026-12-09: standard parts): the pager is the only page turner. Its own fling turns a quick flick, and
+        // a slow drag released past a quarter of the page, as before; the image no longer turns the page a second time
+        // (which bounced a drag released between 25% and 50%). Zoomed, the image pans instead.
         HorizontalPager(
             state = pagerState,
             key = { keys[it] },
+            userScrollEnabled = !zoomed,
+            flingBehavior = PagerDefaults.flingBehavior(state = pagerState, snapPositionalThreshold = FUTABER_VIEWER_PAGE_TURN_FRACTION),
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val post = mediaPosts.getOrNull(page)
@@ -252,23 +258,11 @@ internal fun FutaberViewerScreen(
                         post = post,
                         mediaUrl = mediaUrl,
                         reloadSuffix = "",
-                        viewerTransform = mediaUrl?.let(transforms::get) ?: CompatViewerTransform(),
                         isCurrentPage = page == pagerState.currentPage,
                         resetKey = if (page == pagerState.currentPage) pagerState.currentPage else -1,
                         privacyEnabled = false,
                         privacyAlpha = 0f,
                         onZoomedChanged = { if (page == pagerState.currentPage) zoomed = it },
-                        onTransformChanged = { scale, translation ->
-                            mediaUrl?.let { transforms[it] = CompatViewerTransform(scale, translation) }
-                        },
-                        onHorizontalSwipe = { dragDistancePx, viewportWidthPx ->
-                            val target = when {
-                                dragDistancePx < -viewportWidthPx * 0.25f -> page + 1
-                                dragDistancePx > viewportWidthPx * 0.25f -> page - 1
-                                else -> page
-                            }.coerceIn(0, mediaPosts.size - 1)
-                            if (target != page) scope.launch { pagerState.animateScrollToPage(target) }
-                        },
                         onDimensionsKnown = { _, _ -> },
                         onClick = { chromeVisible = !chromeVisible },
                         // A long press on the image opens the share sheet at once, as in the original (where the finger stayed: G27).
@@ -401,7 +395,7 @@ internal fun FutaberViewerScreen(
                     .background(Color(0xCC000000)).padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(text, color = ViewerText, fontSize = 14.sp,
-                    modifier = Modifier.weight(1f).testTag("futaber-viewer-message"))
+                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.testTag("futaber-viewer-message"))
                 TextButton(onClick = { message = null }, modifier = Modifier.testTag("futaber-viewer-message-dismiss")) {
                     Text("閉じる", color = ViewerText)
                 }
@@ -423,3 +417,6 @@ private fun ViewerBarButton(
         FutaberIcon(icon, contentDescription = label, tint = ViewerText)
     }
 }
+
+/** A slow drag released past this much of the page turns it (the hand-made swipe's quarter, kept). */
+internal const val FUTABER_VIEWER_PAGE_TURN_FRACTION = 0.25f

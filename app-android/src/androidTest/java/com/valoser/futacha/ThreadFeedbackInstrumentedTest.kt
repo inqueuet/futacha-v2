@@ -96,7 +96,7 @@ class ThreadFeedbackInstrumentedTest {
         rule.onNodeWithContentDescription("添付画像").performScrollTo().performClick()
         rule.onNodeWithText("レスに戻る").performClick()
         rule.onNodeWithText("SOURCE BODY").assertIsDisplayed()
-        rule.onNodeWithText("SOURCE BODY").performTouchInput { longClick() }
+        rule.onNodeWithText("SOURCE BODY", useUnmergedTree = true).performTouchInput { longClick() }
         rule.onNodeWithText("☆ レスをマーク").performScrollTo().performClick()
         rule.waitUntil(5000) { runBlocking { decodeManualPostMarks(store.preferences.first()[MANUAL_POST_MARKS_KEY]).any { it.postNo == "96" } } }
         rule.onNodeWithText("マーク一覧").performClick()
@@ -264,15 +264,15 @@ class ThreadFeedbackInstrumentedTest {
                 }
             }
         } }
-        rule.onNodeWithText("BODY TARGET").performTouchInput { click() }
+        rule.onNodeWithText("BODY TARGET", useUnmergedTree = true).performTouchInput { click() }
         assertEquals(1, related)
-        rule.onNodeWithText("BODY TARGET").performTouchInput { longClick() }
+        rule.onNodeWithText("BODY TARGET", useUnmergedTree = true).performTouchInput { longClick() }
         assertEquals(1, menus)
-        rule.onNodeWithText("https://example.org/").performTouchInput { click() }
+        rule.onNodeWithText("https://example.org/", useUnmergedTree = true).performTouchInput { click() }
         assertEquals(1, links)
         assertEquals(1, related)
         rule.runOnIdle { preferences.value = mapOf("compat.control.controlPostTapBehavior" to "legacy") }
-        rule.onNodeWithText("BODY TARGET").performTouchInput { click() }
+        rule.onNodeWithText("BODY TARGET", useUnmergedTree = true).performTouchInput { click() }
         assertEquals(1, related)
     }
 

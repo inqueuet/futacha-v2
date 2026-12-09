@@ -66,6 +66,14 @@ internal class FutachaSharedFeatures(
     /** The host's sender of "閲覧スレ通知" (FutachaArchiveReport.kt); kept current by [ProvideFutachaSharedFeatures]. */
     val archiveReport: FutachaArchiveReportHost = FutachaArchiveReportHost()
 ) {
+    /**
+     * A copy's confirmation as the mode's notice, owner 2026-12-09 (standard parts): Android 13 and later show their own
+     * confirmation for every copy, so nothing is added there.
+     */
+    fun notifyCopied(text: String) {
+        if (android.os.Build.VERSION.SDK_INT < 33) notify(text)
+    }
+
     val catalogCache = FutachaCatalogMemoryCache()
     val closedTabsUndo = FutachaClosedTabsUndo()
     val preferences: Map<String, String> get() = preferencesState.value

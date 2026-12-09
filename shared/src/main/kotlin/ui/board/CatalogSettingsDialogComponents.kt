@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -340,22 +342,23 @@ internal fun DisplayStyleDialog(
         },
         title = { Text("表示スタイル") },
         text = {
-            Column {
+            // Owner 2026-12-09 (standard parts): each row is one radio button for TalkBack, in a group.
+            Column(Modifier.selectableGroup()) {
                 CatalogDisplayStyle.entries.forEach { style ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                onStyleSelected(style)
-                            }
+                            .selectable(
+                                selected = style == currentStyle,
+                                role = androidx.compose.ui.semantics.Role.RadioButton,
+                                onClick = { onStyleSelected(style) }
+                            )
                             .padding(vertical = 12.dp, horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
                             selected = style == currentStyle,
-                            onClick = {
-                                onStyleSelected(style)
-                            }
+                            onClick = null
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(

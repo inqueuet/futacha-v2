@@ -82,7 +82,11 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
 import com.valoser.futacha.shared.ui.compat.CompatViewerImagePage
-import com.valoser.futacha.shared.ui.compat.CompatViewerTransform
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
 import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
@@ -275,7 +279,8 @@ internal fun FtutterGalleryScreen(
         }
         message?.let {
             Text(it, color = colors.text, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)
-                .background(colors.popUp).padding(12.dp).testTag("ftutter-gallery-message"))
+                .background(colors.popUp).padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("ftutter-gallery-message"))
         }
     }
     if (confirm) {
@@ -358,7 +363,6 @@ internal fun FtutterViewerScreen(
     var searchDialog by remember { mutableStateOf(false) }
     val keys = remember(media) { compatUniqueMediaKeys(media) }
     val pager = rememberPagerState(initialPage = initialIndex.coerceIn(0, (media.size - 1).coerceAtLeast(0))) { media.size }
-    val transforms = remember { mutableStateMapOf<String, CompatViewerTransform>() }
     var zoomed by remember { mutableStateOf(false) }
     var conversation by remember { mutableStateOf<List<Pair<Int, Int>>?>(null) }
     val stripState = rememberLazyListState()
@@ -377,7 +381,9 @@ internal fun FtutterViewerScreen(
     // 動画の操作と重ならないよう、バーはいつも出す。
     var barsHidden by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).testTag("ftutter-viewer")) {
-        val heightPx = constraints.maxHeight.toFloat()
+        // A13: read when the swipe ends, so a new height or callback never needs a restart of the detector.
+        val heightPx by rememberUpdatedState(constraints.maxHeight.toFloat())
+        val latestClose by rememberUpdatedState(onClose)
         Column(Modifier.fillMaxSize()) {
             Box(
                 Modifier.weight(1f).fillMaxWidth().statusBarsPadding()
@@ -392,7 +398,7 @@ internal fun FtutterViewerScreen(
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                                 if (event.changes.size > 1) return@awaitEachGesture
                                 if (!change.pressed) {
-                                    if (ftutterViewerShouldClose(dy, dx, heightPx, change.uptimeMillis - down.uptimeMillis)) onClose()
+                                    if (ftutterViewerShouldClose(dy, dx, heightPx, change.uptimeMillis - down.uptimeMillis)) latestClose()
                                     return@awaitEachGesture
                                 }
                                 dx += change.positionChange().x
@@ -403,9 +409,17 @@ internal fun FtutterViewerScreen(
             ) {
                 // Pager's item provider can still enumerate the previous count while
                 // a smaller media list/key lambda is being applied (late NG results).
-                // Existing media retain their stable String key and URL transform;
+                // Existing media retain their stable String key (and their page);
                 // obsolete slots get a saveable Int key and empty content below.
-                HorizontalPager(state = pager, key = { page -> keys.getOrNull(page) ?: page }, userScrollEnabled = !zoomed, modifier = Modifier.fillMaxSize()) { page ->
+                // A2 (owner 2026-12-09: standard parts): the pager is the only page turner; a slow drag released past a
+                // quarter of the page turns it, as before, and the image no longer turns it a second time (that bounced).
+                HorizontalPager(
+                    state = pager,
+                    key = { page -> keys.getOrNull(page) ?: page },
+                    userScrollEnabled = !zoomed,
+                    flingBehavior = PagerDefaults.flingBehavior(state = pager, snapPositionalThreshold = FTUTTER_VIEWER_PAGE_TURN_FRACTION),
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
                     val post = media.getOrNull(page)
                     val url = post?.let(::resolveCompatViewerMediaUrl)
                     // Static images keep the legacy alpha. Native video uses a veil above its
@@ -433,21 +447,11 @@ internal fun FtutterViewerScreen(
                                 post = post,
                                 mediaUrl = url,
                                 reloadSuffix = "",
-                                viewerTransform = url?.let(transforms::get) ?: CompatViewerTransform(),
                                 isCurrentPage = page == pager.currentPage,
                                 resetKey = if (page == pager.currentPage) pager.currentPage else -1,
                                 privacyEnabled = false,
                                 privacyAlpha = 0f,
                                 onZoomedChanged = { if (page == pager.currentPage) zoomed = it },
-                                onTransformChanged = { scale, translation -> url?.let { transforms[it] = CompatViewerTransform(scale, translation) } },
-                                onHorizontalSwipe = { distance, width ->
-                                    val target = when {
-                                        distance < -width * 0.25f -> page + 1
-                                        distance > width * 0.25f -> page - 1
-                                        else -> page
-                                    }.coerceIn(0, media.size - 1)
-                                    if (target != page) scope.launch { pager.animateScrollToPage(target) }
-                                },
                                 onDimensionsKnown = { _, _ -> },
                                 // 原作は画像のタップに何も割り当てていない。ここではバーを隠す・出す（全画面表示）。
                                 onClick = { barsHidden = !barsHidden },
@@ -592,3 +596,6 @@ internal fun ftutterDestinationLabel(location: SaveLocation?): String = when (lo
 
 /** ビューアの下のバーを出すか：タップで隠した間は出さない。動画のページはいつも出す。 */
 internal fun ftutterViewerShowsBars(hiddenByTap: Boolean, isVideo: Boolean): Boolean = !hiddenByTap || isVideo
+
+/** A slow drag released past this much of the page turns it (the hand-made swipe's quarter, kept). */
+internal const val FTUTTER_VIEWER_PAGE_TURN_FRACTION = 0.25f

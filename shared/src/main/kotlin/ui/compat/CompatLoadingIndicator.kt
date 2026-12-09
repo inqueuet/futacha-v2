@@ -154,7 +154,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
@@ -512,6 +514,8 @@ internal fun CompatLoadingIndicator(
         modifier = modifier.semantics {
             contentDescription = "読み込み中"
             stateDescription = if (iconStyle) "アイコン" else "デフォルト"
+            // TalkBack (owner 2026-12-09): announced as a progress indicator of unknown length.
+            progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
         },
         contentAlignment = Alignment.Center
     ) {

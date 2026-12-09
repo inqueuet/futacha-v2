@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.ui.ftutter.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -89,5 +90,25 @@ class FtutterToolbarEditorInstrumentedTest {
         val flags = prefs[FtutterKeys.POST_MENU_ENABLED]!!.lines()
         assertEquals(listOf("repNo", "rep"), order.take(2))
         assertEquals("false", flags[order.indexOf("del")])
+    }
+
+    // A4 (owner 2026-12-09): a fast drag over several rows moves only the dragged item; the steps
+    // inside one frame used to work on the not-yet-recomposed order and moved another item.
+    @Test fun aFastDragOverSeveralRowsMovesOnlyTheDraggedItem() {
+        val original = FtutterPostMenuItem.entries.map { it.stored }
+        prefs[FtutterKeys.POST_MENU_ORDER] = original.joinToString("\n")
+        editor(FtutterOrderEditorKind.POST_MENU)
+        val rowPx = with(rule.density) { 56.dp.toPx() }
+        rule.onNodeWithTag("ftutter-order-handle-0").performTouchInput {
+            down(center)
+            repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, rowPx * 0.6f), 0) }
+            up()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("ftutter-order-save").performClick()
+        rule.waitForIdle()
+        val order = prefs[FtutterKeys.POST_MENU_ORDER]!!.lines()
+        assertTrue(order.toString(), order.indexOf(original[0]) >= 2)
+        assertEquals(original.drop(1), order.filter { it != original[0] })
     }
 }

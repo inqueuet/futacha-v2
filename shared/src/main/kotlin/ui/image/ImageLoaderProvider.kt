@@ -517,7 +517,7 @@ internal fun buildFutachaImageLoader(
         // video-frame fetcher for remote MP4/WebM thumbnails was never reached.
         // They only claim their own URLs (videos, local files, fixtures).
         add(TutorialImageFetcherFactory())
-        addPlatformImageComponents()
+        addPlatformImageComponents(imageHttpClient?.okHttpClient)
         // Use only the supplied app client, including Android's main-thread-safe
         // response cleanup for image requests cancelled by Compose.
         imageHttpClient?.let {

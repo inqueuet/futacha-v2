@@ -168,6 +168,9 @@ private fun <T> FtutterReorderList(
     val rowPx = with(LocalDensity.current) { FTUTTER_REORDER_ROW_HEIGHT.toPx() }
     var dragging by remember { mutableIntStateOf(-1) }
     var offset by remember { mutableFloatStateOf(0f) }
+    // The order the drag works on: `latest` catches up only at the next composition, so two
+    // row steps inside one frame moved the wrong item (A4, owner 2026-12-09).
+    var working by remember { mutableStateOf<List<FtutterToolbarEntry<T>>?>(null) }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
         entries.forEachIndexed { index, entry ->
             val name = label(entry.tool)
@@ -199,21 +202,24 @@ private fun <T> FtutterReorderList(
                     Box(
                         Modifier.size(48.dp).testTag("ftutter-order-handle-$index").pointerInput(index) {
                             detectDragGestures(
-                                onDragStart = { dragging = index; offset = 0f },
-                                onDragEnd = { dragging = -1; offset = 0f },
-                                onDragCancel = { dragging = -1; offset = 0f }
+                                onDragStart = { dragging = index; offset = 0f; working = latest },
+                                onDragEnd = { dragging = -1; offset = 0f; working = null },
+                                onDragCancel = { dragging = -1; offset = 0f; working = null }
                             ) { change, amount ->
                                 change.consume()
                                 offset += amount.y
                                 val from = dragging
                                 if (from < 0) return@detectDragGestures
+                                val order = working ?: latest
                                 val step = when {
-                                    offset > rowPx / 2 && from < latest.lastIndex -> 1
+                                    offset > rowPx / 2 && from < order.lastIndex -> 1
                                     offset < -rowPx / 2 && from > 0 -> -1
                                     else -> 0
                                 }
                                 if (step != 0) {
-                                    change(latest.ftutterMoved(from, from + step))
+                                    val moved = order.ftutterMoved(from, from + step)
+                                    working = moved
+                                    change(moved)
                                     dragging = from + step
                                     offset -= step * rowPx
                                 }

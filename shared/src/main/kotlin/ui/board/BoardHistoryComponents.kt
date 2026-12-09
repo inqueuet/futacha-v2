@@ -3,6 +3,10 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -275,6 +279,7 @@ internal fun HistoryDrawerContent(
     if (isExportSelectionVisible) {
         HistoryExportSelectionDialog(
             history = history,
+            standardRows = true,
             onDismiss = { isExportSelectionVisible = false },
             onExport = { selectedEntries ->
                 isExportSelectionVisible = false
@@ -301,6 +306,7 @@ internal fun HistoryDrawerContent(
         is HistoryImportSelectionState.Ready -> {
             HistoryImportSelectionDialog(
                 preview = state.preview,
+                standardRows = true,
                 onDismiss = { importSelectionState = HistoryImportSelectionState.Hidden },
                 onImport = { selectedSnapshotIds ->
                     importSelectionState = HistoryImportSelectionState.Hidden
@@ -319,6 +325,7 @@ internal fun HistoryDrawerContent(
             }
         }
         FutachaAppLockAwareWindow { HistoryFilterSheet(
+            standardRows = true,
             totalCount = history.size,
             filteredCount = filteredCount,
             settings = draftViewSettings,
@@ -479,13 +486,24 @@ private fun HistoryBottomIcon(
     showProgress: Boolean = false,
     displayLabel: String = label
 ) {
+    // Owner 2026-12-09 (standard parts): one button for TalkBack (its name is [label], the badge's count follows) and
+    // Material's BadgedBox/Badge for the count; the icon itself is not read.
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.heightIn(min = 48.dp).clickable(enabled = enabled) {
-            onClick()
-        }.padding(vertical = 4.dp)
+        modifier = modifier.heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.Button) { onClick() }
+            .semantics { contentDescription = label }
+            .padding(vertical = 4.dp)
     ) {
-        Box {
+        androidx.compose.material3.BadgedBox(
+            badge = {
+                if (badgeCount > 0) {
+                    androidx.compose.material3.Badge(
+                        modifier = Modifier.semantics { contentDescription = "${badgeCount}件" }
+                    ) { Text(badgeCount.toString()) }
+                }
+            }
+        ) {
             if (showProgress) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(24.dp),
@@ -495,29 +513,13 @@ private fun HistoryBottomIcon(
             } else {
                 Icon(
                     imageVector = icon,
-                    contentDescription = label,
+                    contentDescription = null,
                     tint = if (badgeCount > 0) {
                         MaterialTheme.colorScheme.tertiaryContainer
                     } else {
                         LocalContentColor.current
                     }
                 )
-            }
-            if (badgeCount > 0) {
-                Surface(
-                    color = MaterialTheme.colorScheme.error,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 8.dp, y = (-6).dp)
-                ) {
-                    Text(
-                        text = badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onError,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
-                }
             }
         }
         Text(
@@ -637,7 +639,9 @@ internal fun HistoryArchiveActionDialog(
 internal fun HistoryExportSelectionDialog(
     history: List<ThreadHistoryEntry>,
     onDismiss: () -> Unit,
-    onExport: (List<ThreadHistoryEntry>) -> Unit
+    onExport: (List<ThreadHistoryEntry>) -> Unit,
+    /** ふたちゃ's rows: each is one toggleable checkbox (owner 2026-12-09); the other modes keep theirs. */
+    standardRows: Boolean = false
 ) {
     // Keyed by thread identity and kept while the dialog is open: history
     // changes (visits, refreshes) shift indices and used to reset the choice.
@@ -683,7 +687,8 @@ internal fun HistoryExportSelectionDialog(
                             checked = key in selectedKeys,
                             onCheckedChange = { checked ->
                                 if (checked) selectedKeys[key] = true else selectedKeys.remove(key)
-                            }
+                            },
+                            standardRow = standardRows
                         )
                     }
                 }
@@ -716,20 +721,25 @@ internal fun HistoryExportSelectionDialog(
 private fun HistoryEntrySelectionRow(
     entry: ThreadHistoryEntry,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    standardRow: Boolean = false
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .clickable { onCheckedChange(!checked) }
+            .then(
+                // Owner 2026-12-09 (standard parts, ふたちゃ only): the row is one toggleable checkbox for TalkBack.
+                if (standardRow) Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+                else Modifier.clickable { onCheckedChange(!checked) }
+            )
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = if (standardRow) null else onCheckedChange
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -809,7 +819,9 @@ internal fun HistoryImportErrorDialog(
 internal fun HistoryImportSelectionDialog(
     preview: FutachaHistoryArchivePreview,
     onDismiss: () -> Unit,
-    onImport: (Set<String>) -> Unit
+    onImport: (Set<String>) -> Unit,
+    /** ふたちゃ's rows: each is one toggleable checkbox (owner 2026-12-09); the other modes keep theirs. */
+    standardRows: Boolean = false
 ) {
     var selectedSnapshotIds by remember(preview) {
         mutableStateOf(preview.entries.mapTo(linkedSetOf()) { it.snapshotId })
@@ -853,7 +865,8 @@ internal fun HistoryImportSelectionDialog(
                                 selectedSnapshotIds = selectedSnapshotIds.toMutableSet().also { ids ->
                                     if (checked) ids.add(entry.snapshotId) else ids.remove(entry.snapshotId)
                                 }.toCollection(linkedSetOf())
-                            }
+                            },
+                            standardRow = standardRows
                         )
                     }
                 }
@@ -883,21 +896,26 @@ internal fun HistoryImportSelectionDialog(
 private fun HistoryArchiveEntrySelectionRow(
     entry: FutachaHistoryArchivePreviewEntry,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    standardRow: Boolean = false
 ) {
     val historyEntry = entry.historyEntry
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
-            .clickable { onCheckedChange(!checked) }
+            .then(
+                // Owner 2026-12-09 (standard parts, ふたちゃ only): the row is one toggleable checkbox for TalkBack.
+                if (standardRow) Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+                else Modifier.clickable { onCheckedChange(!checked) }
+            )
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Checkbox(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = if (standardRow) null else onCheckedChange
         )
         Column(
             modifier = Modifier.weight(1f),

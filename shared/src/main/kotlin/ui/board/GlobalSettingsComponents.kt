@@ -816,12 +816,18 @@ internal fun GlobalSettingsBackgroundSection(
             trailingContent = {
                 Switch(
                     checked = isUpdateCheckEnabled,
-                    onCheckedChange = {
+                    onCheckedChange = null
+                )
+            },
+            // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(
+                    value = isUpdateCheckEnabled,
+                    role = Role.Switch,
+                    onValueChange = {
                         onUpdateCheckChanged(it)
                     }
                 )
-            },
-            modifier = Modifier.fillMaxWidth()
         )
         HorizontalDivider()
         ListItem(
@@ -836,12 +842,18 @@ internal fun GlobalSettingsBackgroundSection(
             trailingContent = {
                 Switch(
                     checked = isBackgroundRefreshEnabled,
-                    onCheckedChange = {
+                    onCheckedChange = null
+                )
+            },
+            // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(
+                    value = isBackgroundRefreshEnabled,
+                    role = Role.Switch,
+                    onValueChange = {
                         onBackgroundRefreshChanged(it)
                     }
                 )
-            },
-            modifier = Modifier.fillMaxWidth()
         )
         HorizontalDivider()
         ListItem(
@@ -856,12 +868,18 @@ internal fun GlobalSettingsBackgroundSection(
             trailingContent = {
                 Switch(
                     checked = isWatchAlertEnabled,
-                    onCheckedChange = {
+                    onCheckedChange = null
+                )
+            },
+            // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(
+                    value = isWatchAlertEnabled,
+                    role = Role.Switch,
+                    onValueChange = {
                         onWatchAlertChanged(it)
                     }
                 )
-            },
-            modifier = Modifier.fillMaxWidth()
         )
         HorizontalDivider()
         ListItem(
@@ -876,12 +894,18 @@ internal fun GlobalSettingsBackgroundSection(
             trailingContent = {
                 Switch(
                     checked = isLightweightModeEnabled,
-                    onCheckedChange = {
+                    onCheckedChange = null
+                )
+            },
+            // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(
+                    value = isLightweightModeEnabled,
+                    role = Role.Switch,
+                    onValueChange = {
                         onLightweightModeChanged(it)
                     }
                 )
-            },
-            modifier = Modifier.fillMaxWidth()
         )
         FutachaArchiveReportSettingRow()
     }
@@ -1374,14 +1398,21 @@ private fun GlobalSettingsAiControls(
             Switch(
                 checked = isAiCommandEnabled && ALPHA_AI_COMMAND_ENABLED,
                 enabled = ALPHA_AI_COMMAND_ENABLED,
-                onCheckedChange = {
+                onCheckedChange = null
+            )
+        },
+        // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+        modifier = Modifier.fillMaxWidth()
+            .toggleable(
+                value = isAiCommandEnabled && ALPHA_AI_COMMAND_ENABLED,
+                enabled = ALPHA_AI_COMMAND_ENABLED,
+                role = Role.Switch,
+                onValueChange = {
                     if (ALPHA_AI_COMMAND_ENABLED) {
                         onAiCommandChanged(it)
                     }
                 }
             )
-        },
-        modifier = Modifier.fillMaxWidth()
     )
     ListItem(
         headlineContent = { Text("スレ要約モード") },
@@ -1394,15 +1425,21 @@ private fun GlobalSettingsAiControls(
         },
         trailingContent = {
             Switch(
-                modifier = Modifier.testTag("ai-summary-enabled"),
                 checked = isThreadSummaryModeEnabled && summaryEnabled,
                 enabled = summaryEnabled,
-                onCheckedChange = {
+                onCheckedChange = null
+            )
+        },
+        // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+        modifier = Modifier.fillMaxWidth().testTag("ai-summary-enabled")
+            .toggleable(
+                value = isThreadSummaryModeEnabled && summaryEnabled,
+                enabled = summaryEnabled,
+                role = Role.Switch,
+                onValueChange = {
                     onThreadSummaryModeChanged(it)
                 }
             )
-        },
-        modifier = Modifier.fillMaxWidth()
     )
     ListItem(
         headlineContent = { Text("荒らし非表示（アルファ版）") },
@@ -1415,17 +1452,23 @@ private fun GlobalSettingsAiControls(
         },
         trailingContent = {
             Switch(
-                modifier = Modifier.testTag("ai-moderation-enabled"),
                 checked = isAiPostFilterEnabled && postFilterEnabled && ALPHA_AI_POST_FILTER_ENABLED,
                 enabled = postFilterEnabled && ALPHA_AI_POST_FILTER_ENABLED,
-                onCheckedChange = {
+                onCheckedChange = null
+            )
+        },
+        // Owner 2026-12-09 (standard parts): the whole row is the switch, for a tap on its words and for TalkBack.
+        modifier = Modifier.fillMaxWidth().testTag("ai-moderation-enabled")
+            .toggleable(
+                value = isAiPostFilterEnabled && postFilterEnabled && ALPHA_AI_POST_FILTER_ENABLED,
+                enabled = postFilterEnabled && ALPHA_AI_POST_FILTER_ENABLED,
+                role = Role.Switch,
+                onValueChange = {
                     if (ALPHA_AI_POST_FILTER_ENABLED) {
                         onAiPostFilterChanged(it)
                     }
                 }
             )
-        },
-        modifier = Modifier.fillMaxWidth()
     )
 }
 

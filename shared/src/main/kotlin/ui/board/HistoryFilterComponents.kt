@@ -1,6 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
@@ -43,8 +47,14 @@ internal fun HistoryFilterSheet(
     onApply: () -> Unit,
     onDismiss: () -> Unit,
     /** The sort choices offered; all by default. A mode without some of the dates leaves those out. */
-    sortOptions: List<HistorySortOption> = HistorySortOption.entries
+    sortOptions: List<HistorySortOption> = HistorySortOption.entries,
+    /**
+     * ふたちゃ's rows (owner 2026-12-09, standard parts): each row is one radio button or checkbox for TalkBack and the
+     * radio rows of a section form a group. The other modes keep theirs (false).
+     */
+    standardRows: Boolean = false
 ) {
+    val group = if (standardRows) Modifier.selectableGroup() else Modifier
     FutachaAppLockAwareWindow { ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -79,28 +89,34 @@ internal fun HistoryFilterSheet(
             ) {
                 item {
                     HistoryFilterSectionTitle("並び替え")
-                    sortOptions.forEach { option ->
-                        HistoryRadioRow(
-                            label = option.label,
-                            selected = settings.sortOption == option,
-                            onClick = { onSettingsChanged(settings.copy(sortOption = option)) }
-                        )
+                    Column(group) {
+                        sortOptions.forEach { option ->
+                            HistoryRadioRow(
+                                label = option.label,
+                                selected = settings.sortOption == option,
+                                onClick = { onSettingsChanged(settings.copy(sortOption = option)) },
+                                standard = standardRows
+                            )
+                        }
                     }
                 }
                 item {
                     HistoryFilterSectionTitle("並び順")
-                    HistorySortDirection.entries.forEach { direction ->
-                        val label = when {
-                            settings.sortOption == HistorySortOption.Title &&
-                                direction == HistorySortDirection.Ascending -> "昇順（あ→ん）"
-                            settings.sortOption == HistorySortOption.Title -> "降順（ん→あ）"
-                            else -> direction.label
+                    Column(group) {
+                        HistorySortDirection.entries.forEach { direction ->
+                            val label = when {
+                                settings.sortOption == HistorySortOption.Title &&
+                                    direction == HistorySortDirection.Ascending -> "昇順（あ→ん）"
+                                settings.sortOption == HistorySortOption.Title -> "降順（ん→あ）"
+                                else -> direction.label
+                            }
+                            HistoryRadioRow(
+                                label = label,
+                                selected = settings.sortDirection == direction,
+                                onClick = { onSettingsChanged(settings.copy(sortDirection = direction)) },
+                                standard = standardRows
+                            )
                         }
-                        HistoryRadioRow(
-                            label = label,
-                            selected = settings.sortDirection == direction,
-                            onClick = { onSettingsChanged(settings.copy(sortDirection = direction)) }
-                        )
                     }
                 }
                 item {
@@ -110,17 +126,21 @@ internal fun HistoryFilterSheet(
                         checked = settings.selfPostsOnly,
                         onCheckedChange = { checked ->
                             onSettingsChanged(settings.copy(selfPostsOnly = checked))
-                        }
+                        },
+                        standard = standardRows
                     )
                 }
                 item {
                     HistoryFilterSectionTitle("スレの確認状態")
-                    HistoryLifeFilter.entries.forEach { filter ->
-                        HistoryRadioRow(
-                            label = filter.label,
-                            selected = settings.lifeFilter == filter,
-                            onClick = { onSettingsChanged(settings.copy(lifeFilter = filter)) }
-                        )
+                    Column(group) {
+                        HistoryLifeFilter.entries.forEach { filter ->
+                            HistoryRadioRow(
+                                label = filter.label,
+                                selected = settings.lifeFilter == filter,
+                                onClick = { onSettingsChanged(settings.copy(lifeFilter = filter)) },
+                                standard = standardRows
+                            )
+                        }
                     }
                 }
                 item {
@@ -186,16 +206,20 @@ private fun HistoryFilterSectionTitle(title: String) {
 private fun HistoryRadioRow(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    standard: Boolean = false
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .then(
+                if (standard) Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                else Modifier.clickable(onClick = onClick)
+            )
             .padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = if (standard) null else onClick)
         Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
@@ -204,16 +228,20 @@ private fun HistoryRadioRow(
 private fun HistoryCheckboxRow(
     label: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    standard: Boolean = false
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .then(
+                if (standard) Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange)
+                else Modifier.clickable { onCheckedChange(!checked) }
+            )
             .padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Checkbox(checked = checked, onCheckedChange = if (standard) null else onCheckedChange)
         Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }

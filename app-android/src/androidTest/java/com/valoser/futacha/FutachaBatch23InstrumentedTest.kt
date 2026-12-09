@@ -113,7 +113,7 @@ class FutachaBatch23InstrumentedTest {
                 preferencesState = ScreenPreferencesState("test"), onBack = {})
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("POST-1-LINE-1", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        rule.onAllNodesWithText("POST-1-LINE-1", substring = true).onFirst().performTouchInput { longClick() }
+        rule.onAllNodesWithText("POST-1-LINE-1", substring = true, useUnmergedTree = true).onFirst().performTouchInput { longClick() }
         waitOrDump(5_000, "sheet") { rule.onAllNodesWithText("削除 (本人)").fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -121,9 +121,9 @@ class FutachaBatch23InstrumentedTest {
         var clipboard: androidx.compose.ui.platform.ClipboardManager? = null
         openThread { clipboard = it }
         listOf("引用", "そうだね", "削除 (本人)").forEach { rule.onNodeWithText(it).assertExists() }
-        val deleteTop = rule.onNodeWithText("削除 (本人)").fetchSemanticsNode().boundsInRoot.top
+        val deleteTop = rule.onNodeWithText("削除 (本人)").fetchSemanticsNode().positionInRoot.y
         listOf("クイック引用返信", "項目を選んでコピー", "語句を選んでGoogle検索").forEach { label ->
-            val top = rule.onNodeWithText(label).assertExists().fetchSemanticsNode().boundsInRoot.top
+            val top = rule.onNodeWithText(label).assertExists().fetchSemanticsNode().positionInRoot.y
             assertTrue("$label は「削除 (本人)」の後", top > deleteTop)
         }
         rule.onNodeWithText("項目を選んでコピー").performScrollTo().performClick()
@@ -132,10 +132,18 @@ class FutachaBatch23InstrumentedTest {
         rule.onNodeWithText("No: No.1001").assertExists()
         rule.onNodeWithText("クリップボードにコピー").assertIsEnabled().performClick()
         rule.runOnIdle { assertEquals("No.1001", clipboard?.getText()?.text) }
-        rule.onNodeWithText("クリップボードにコピーしました").assertIsDisplayed()
-        rule.onAllNodesWithText("閉じる").onLast().performClick()
+        // Owner 2026-12-09 (standard parts): below Android 13 the copy is confirmed by the mode's snackbar, not a dialog;
+        // on 13 and later the system shows its own confirmation, so the app shows none.
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            rule.onNodeWithText("クリップボードにコピーしました").assertIsDisplayed()
+            rule.onAllNodesWithText("閉じる").onLast().performClick()
+        } else {
+            rule.waitForIdle()
+            rule.onNodeWithText("クリップボードにコピーしました").assertDoesNotExist()
+        }
+        rule.onNode(isDialog()).assertDoesNotExist()
         // The search picker lists body words; cancelling does not open a browser.
-        rule.onAllNodesWithText("POST-1-LINE-1", substring = true).onFirst().performTouchInput { longClick() }
+        rule.onAllNodesWithText("POST-1-LINE-1", substring = true, useUnmergedTree = true).onFirst().performTouchInput { longClick() }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("語句を選んでGoogle検索").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("語句を選んでGoogle検索").performScrollTo().performClick()
         rule.onNodeWithText("No.1001 の語句で検索").assertIsDisplayed()

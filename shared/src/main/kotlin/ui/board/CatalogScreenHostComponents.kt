@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -206,22 +207,23 @@ internal fun CatalogScreenOverlayHost(
             },
             title = { Text("モード選択") },
             text = {
-                Column {
+                // Owner 2026-12-09 (standard parts): each row is one radio button for TalkBack, in a group.
+                Column(Modifier.selectableGroup()) {
                     CatalogMode.entries.forEach { mode ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    bindings.overlayBindings.modeDialogCallbacks.onModeSelected(mode)
-                                }
+                                .selectable(
+                                    selected = bindings.catalogMode == mode,
+                                    role = androidx.compose.ui.semantics.Role.RadioButton,
+                                    onClick = { bindings.overlayBindings.modeDialogCallbacks.onModeSelected(mode) }
+                                )
                                 .padding(vertical = 12.dp, horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
                                 selected = bindings.catalogMode == mode,
-                                onClick = {
-                                    bindings.overlayBindings.modeDialogCallbacks.onModeSelected(mode)
-                                }
+                                onClick = null
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(

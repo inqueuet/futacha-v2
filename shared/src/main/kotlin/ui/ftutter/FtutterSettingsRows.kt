@@ -17,7 +17,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -113,12 +118,16 @@ internal fun FtutterCheckSetting(
     val checked = preferences.ftutterBool(key, default)
     Column {
         Row(
-            Modifier.fillMaxWidth().clickable { save(key, (!checked).toString()) }.padding(horizontal = 8.dp).testTag("ftutter-setting-$key"),
+            Modifier.fillMaxWidth().clickable { save(key, (!checked).toString()) }
+                // TalkBack (owner 2026-12-09): the row is read as one check box with its state; the look and touch are unchanged.
+                .semantics { role = Role.Checkbox; toggleableState = ToggleableState(checked) }
+                .padding(horizontal = 8.dp).testTag("ftutter-setting-$key"),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // M78：原作は名前が左、チェックが右。
             Text(label, color = colors.text, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
-            Checkbox(checked = checked, onCheckedChange = { save(key, it.toString()) })
+            // Read with the row above, not as a second stop of its own.
+            Checkbox(checked = checked, onCheckedChange = { save(key, it.toString()) }, modifier = Modifier.semantics { hideFromAccessibility() })
         }
         FtutterRowNote(note)
     }

@@ -155,7 +155,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
@@ -551,6 +555,17 @@ internal fun CompatMainScreen(
         draggedBoardKey = null
         draggedBoardOffset = 0f
     }
+    // TalkBack (owner 2026-12-09): the handle's 上へ/下へ, one row at a time, saved as a finished drag is.
+    fun moveBoardBy(board: CompatBoard, delta: Int): Boolean {
+        val order = latestLocalBoards
+        val from = order.indexOfFirst { it.key == board.key }
+        val to = from + delta
+        if (from < 0 || to !in order.indices) return false
+        val moved = order.toMutableList().apply { add(to, removeAt(from)) }
+        localBoards = moved
+        latestBoardsReordered(moved)
+        return true
+    }
     fun dragCancel() {
         if (dragStartBoards.isNotEmpty()) localBoards = dragStartBoards
         dragStartBoards = emptyList()
@@ -598,6 +613,8 @@ internal fun CompatMainScreen(
                     Snackbar(
                         modifier = Modifier
                             .padding(16.dp)
+                            // TalkBack (owner 2026-12-09): read when it appears.
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag("compat-board-operation-toast")
                     ) { Text(message) }
                 }
@@ -720,6 +737,12 @@ internal fun CompatMainScreen(
                                             onDrag = { change, amount -> change.consume(); dragBy(board, amount.y, size.height.toFloat()) },
                                             onDragEnd = { dragEnd() },
                                             onDragCancel = { dragCancel() }
+                                        )
+                                    }
+                                    .semantics {
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("上へ") { moveBoardBy(board, -1) },
+                                            CustomAccessibilityAction("下へ") { moveBoardBy(board, 1) }
                                         )
                                     },
                                 contentAlignment = Alignment.Center

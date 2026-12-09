@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -45,18 +46,22 @@ fun MixEditDialog(
                 Text("板（${selected.size}/$MAX_MIX_MEMBERS）", modifier = Modifier.padding(top = 8.dp))
                 LazyColumn(Modifier.heightIn(max = 280.dp)) {
                     items(candidates, key = { it.first }) { (canonical, board) ->
+                        // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on the board's name and
+                        // for TalkBack.
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().testTag("mix-member-$canonical").toggleable(
+                                value = canonical in selected,
+                                role = androidx.compose.ui.semantics.Role.Checkbox
+                            ) { on ->
+                                selected = if (on) {
+                                    if (selected.size >= MAX_MIX_MEMBERS) { error = "板は${MAX_MIX_MEMBERS}個までです"; selected } else selected + canonical
+                                } else selected - canonical
+                            },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
-                                modifier = Modifier.testTag("mix-member-$canonical"),
                                 checked = canonical in selected,
-                                onCheckedChange = { on ->
-                                    selected = if (on) {
-                                        if (selected.size >= MAX_MIX_MEMBERS) { error = "板は${MAX_MIX_MEMBERS}個までです"; selected } else selected + canonical
-                                    } else selected - canonical
-                                }
+                                onCheckedChange = null
                             )
                             Text(board.name)
                         }

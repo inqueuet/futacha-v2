@@ -434,9 +434,11 @@ internal fun FutachaThreadFeatureHost(
                     setActionInProgress(true)
                     scope.launch {
                         try {
-                            message = sendReportAndOptionalNg(true,
+                            val outcome = sendReportAndOptionalNgOutcome(true,
                                 send = { repository.requestDeletion(effectiveBoardUrl, threadId, post.id, DEFAULT_DEL_REASON_CODE) },
                                 registerNg = { registerReportedPostNg(features.store, tabKey, post.id) })
+                            // Owner 2026-12-09 (standard parts): a success is a snackbar; a failure keeps its dialog.
+                            if (outcome.succeeded) features.notify(outcome.text) else message = outcome.text
                         } finally {
                             setActionInProgress(false)
                         }

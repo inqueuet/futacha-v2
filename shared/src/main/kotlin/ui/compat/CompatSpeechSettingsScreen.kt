@@ -84,8 +84,9 @@ internal fun CompatSpeechSettingsScreen(
             val selectedId = settings.voiceId.takeIf { id -> voices.any { it.id == id } }.orEmpty()
             choices.forEach { voice ->
                 Row {
-                    RadioButton(selected = selectedId == voice.id, onClick = { save(SPEECH_VOICE_KEY, voice.id) })
-                    TextButton(onClick = { save(SPEECH_VOICE_KEY, voice.id) }) { Text(voice.label) }
+                    RadioButton(selected = selectedId == voice.id, onClick = { save(SPEECH_VOICE_KEY, voice.id) },
+                        modifier = Modifier.compatControlLabel(voice.label))
+                    TextButton(onClick = { save(SPEECH_VOICE_KEY, voice.id) }, modifier = Modifier.compatLabelReadByControl()) { Text(voice.label) }
                 }
             }
             if (settings.voiceId.isNotBlank() && voices.none { it.id == settings.voiceId } && !loading) {
@@ -99,15 +100,15 @@ internal fun CompatSpeechSettingsScreen(
                 val readQuotes = com.valoser.futacha.shared.ui.board.futachaReadsQuotes(preferences)
                 Text("ふたちゃの引用文", style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("引用文（＞の行）も読み上げる", Modifier.weight(1f))
+                    Text("引用文（＞の行）も読み上げる", Modifier.weight(1f).compatLabelReadByControl())
                     Switch(readQuotes, { save(com.valoser.futacha.shared.ui.board.FUTACHA_SPEECH_READ_QUOTES_KEY, if (it) "ON" else "OFF") },
-                        Modifier.testTag("futacha-speech-read-quotes"))
+                        Modifier.testTag("futacha-speech-read-quotes").compatControlLabel("引用文（＞の行）も読み上げる"))
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("引用文を低い声で読む", Modifier.weight(1f))
+                    Text("引用文を低い声で読む", Modifier.weight(1f).compatLabelReadByControl())
                     Switch(com.valoser.futacha.shared.ui.board.futachaQuoteLowVoice(preferences),
                         { save(com.valoser.futacha.shared.ui.board.FUTACHA_SPEECH_QUOTE_LOW_VOICE_KEY, if (it) "ON" else "OFF") },
-                        Modifier.testTag("futacha-speech-quote-low-voice"), enabled = readQuotes)
+                        Modifier.testTag("futacha-speech-quote-low-voice").compatControlLabel("引用文を低い声で読む"), enabled = readQuotes)
                 }
                 Text("オフのときは、これまでどおり引用文を読みません。", style = MaterialTheme.typography.bodySmall)
             }

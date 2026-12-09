@@ -886,18 +886,23 @@ class CompatViewerGestureInstrumentedTest {
                 .fetchSemanticsNodes(atLeastOneRootRequired = false)
                 .isNotEmpty()
         }
-        check(interceptor.sourceSize == Size.ORIGINAL) {
-            "Viewer source request was not original-sized: ${interceptor.sourceSize}"
+        // Owner 2026-12-09: Telephoto asks for a frame about the viewer's size and reads tiles once zoomed, so the
+        // source is no longer decoded at Size.ORIGINAL (the full-size redraw that froze ふたちゃ's zoom).
+        check(interceptor.sourceSize != null && interceptor.sourceSize != Size.ORIGINAL) {
+            "Viewer source request should be viewer-sized, not original: ${interceptor.sourceSize}"
         }
     }
 
     @Test
     fun pinchZoomOwnsPanAndPreventsPagerOrDismissUntilReset() {
+        // Telephoto zooms a shown picture only (owner 2026-12-09), so the viewer gets real pictures here.
+        testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
                 CompatibilityApp(
                     store = store,
                     repository = null,
+                    imageLoader = testImageLoader,
                     initialThreadDeepLink = threadUrl,
                     onExitApplication = {}
                 )
@@ -934,9 +939,11 @@ class CompatViewerGestureInstrumentedTest {
     fun theDoubleTapZoomSettingZoomsWithOneFingerAndBack() {
         // 1447421636 / 1447426180 / 1447426705: off by default (the display mode cycle stays).
         runBlocking { store.savePreference("compat.control.controlViewerDoubleTapZoom", "ON") }
+        testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = store, repository = null, initialThreadDeepLink = threadUrl, onExitApplication = {})
+                CompatibilityApp(store = store, repository = null, imageLoader = testImageLoader,
+                    initialThreadDeepLink = threadUrl, onExitApplication = {})
             }
         }
         rule.waitUntil(10_000) {
@@ -965,11 +972,13 @@ class CompatViewerGestureInstrumentedTest {
 
     @Test
     fun viewerKeepsPannedTransformWhenTheViewerRecomposes() {
+        testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
                 CompatibilityApp(
                     store = store,
                     repository = null,
+                    imageLoader = testImageLoader,
                     initialThreadDeepLink = threadUrl,
                     onExitApplication = {}
                 )
@@ -999,7 +1008,8 @@ class CompatViewerGestureInstrumentedTest {
         check(afterPinchDescription.startsWith("拡大率 600%")) {
             "Pinch transform was not retained before pan: $afterPinchDescription"
         }
-        image.performTouchInput { swipeRight() }
+        // The left 24dp belong to the tab drawer's edge swipe (it consumes a rightward drag); the image pans from inside.
+        image.performTouchInput { swipeRight(startX = left + width * 0.1f) }
         rule.waitForIdle()
         val beforeDescription = image.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         check(beforeDescription.contains("位置 ")) { "Pan was not reported: $beforeDescription" }
@@ -1114,9 +1124,53 @@ class CompatViewerGestureInstrumentedTest {
         waitForViewerCounter("1/2")
         rule.onNodeWithContentDescription("No.1の画像").performTouchInput { swipeLeft() }
         waitForViewerCounter("2/2")
-        rule.onNodeWithContentDescription("No.2の画像").performTouchInput { swipeRight() }
+        // The pager pages (owner 2026-12-09); a swipe from the left 24dp is the tab drawer's edge swipe, so start inside.
+        rule.onNodeWithContentDescription("No.2の画像").performTouchInput { swipeRight(startX = left + width * 0.1f) }
         waitForViewerCounter("1/2")
     }
+
+    @Test
+    fun viewerPageFollowsASlowDragAndTheSwipeToCloseStillWorks() {
+        // Owner 2026-12-09 (C1c): the pager's own drag turns the page once released past a fifth of it; the default
+        // double tap still cycles fit / width / original without zooming; a vertical swipe closes the viewer.
+        testImageLoader = solidImageLoader()
+        rule.setContent {
+            MaterialTheme {
+                CompatibilityApp(store = store, repository = null, imageLoader = testImageLoader,
+                    initialThreadDeepLink = threadUrl, onExitApplication = {})
+            }
+        }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithContentDescription("No.1の画像").fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+        }
+        rule.onNodeWithContentDescription("No.1の画像").performClick()
+        waitForViewerCounter("1/2")
+        rule.onNodeWithTag("compat-viewer-image-page").performTouchInput {
+            down(center)
+            repeat(24) { moveBy(Offset(-width * 0.3f / 24, 0f), delayMillis = 50) }
+            up()
+        }
+        waitForViewerCounter("2/2")
+        val image = rule.onNodeWithContentDescription("No.2の画像")
+        image.performTouchInput { doubleClick(center) }
+        rule.waitForIdle()
+        image.assert(hasStateDescription("拡大率 100% 位置 0,0"))
+        image.performTouchInput { swipeUp() }
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("2/2").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty()
+        }
+    }
+
+    /** Every viewer request gets a 256x256 picture, so Telephoto has something to zoom. */
+    private fun solidImageLoader(): ImageLoader = ImageLoader.Builder(context).components {
+        add(Interceptor { chain ->
+            SuccessResult(
+                image = bitmap(android.graphics.Color.GREEN, 256, 256).asImage(),
+                request = chain.request,
+                dataSource = DataSource.MEMORY
+            )
+        })
+    }.build()
 
     private fun waitForViewerCounter(counter: String) {
         rule.waitUntil(10_000) {

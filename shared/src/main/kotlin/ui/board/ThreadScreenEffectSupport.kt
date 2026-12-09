@@ -520,28 +520,6 @@ internal fun ThreadScrollPersistenceEffect(
     }
 }
 
-/**
- * Captures meaningful reading progress rather than every pixel of a scroll. The
- * target is anonymous for the current process and the post text is never read.
- */
-@Composable
-internal fun ThreadReadProgressObservationEffect(
-    threadId: String,
-    boardUrl: String,
-    totalPostCount: Int,
-    lazyListState: LazyListState
-) {
-    LaunchedEffect(threadId, boardUrl, totalPostCount, lazyListState) {
-        snapshotFlow { lazyListState.firstVisibleItemIndex }
-            .map { index -> (index.coerceAtLeast(0) / THREAD_READ_PROGRESS_STEP) * THREAD_READ_PROGRESS_STEP }
-            .distinctUntilChanged()
-            .collect { startIndex ->
-            }
-    }
-}
-
-private const val THREAD_READ_PROGRESS_STEP = 20
-
 @Composable
 internal fun ThreadAutoSaveLaunchEffect(
     threadId: String,

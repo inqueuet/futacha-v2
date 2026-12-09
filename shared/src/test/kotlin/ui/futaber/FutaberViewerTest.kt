@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.compat.compatViewerDoubleTapTransform
+import com.valoser.futacha.shared.ui.compat.COMPAT_VIEWER_DOUBLE_TAP_ZOOM
+import com.valoser.futacha.shared.ui.compat.compatViewerIsZoomed
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -62,14 +63,11 @@ class FutaberViewerTest {
         assertFalse(futaberLongPressAllowed(40f, 8f))
     }
 
-    @Test fun aDoubleTapZoomsInOnTheTapAndOutAgainWhenZoomed() {
-        val (scale, x, y) = compatViewerDoubleTapTransform(1f, 100f, 100f, 400f, 800f)
-        assertEquals(2f, scale)
-        assertTrue(x != 0f || y != 0f, "the zoom is centred on the tap, not on the middle")
-        val (back, bx, by) = compatViewerDoubleTapTransform(2f, 100f, 100f, 400f, 800f)
-        assertEquals(1f, back)
-        assertEquals(0f, bx)
-        assertEquals(0f, by)
+    @Test fun aDoubleTapZoomsInTwiceAndCountsAsZoomed() {
+        // Telephoto zooms around the tapped point (owner 2026-12-09); what stays ours is the step and when it counts as zoomed.
+        assertEquals(2f, COMPAT_VIEWER_DOUBLE_TAP_ZOOM)
+        assertFalse(compatViewerIsZoomed(0f))
+        assertTrue(compatViewerIsZoomed(0.2f), "twice the fitted size (a fifth of the way to 6x) is zoomed")
     }
 
     @Test fun thePostComesBackFromTheViewerAsABubbleOverTheThread() {

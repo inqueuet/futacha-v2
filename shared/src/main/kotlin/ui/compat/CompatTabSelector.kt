@@ -159,7 +159,10 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
@@ -832,6 +835,13 @@ internal fun CompatTabSelector(
                         )
                     }
                     .clickable(enabled = !closing) { onSelect(tab) }
+                    // TalkBack (owner 2026-12-09): the long press and the drag to close, which only a finger could reach.
+                    .semantics {
+                        if (!closing) {
+                            onLongClick(label = longTapAction) { runLongTapAction(tab); true }
+                            customActions = listOf(CustomAccessibilityAction("スレを閉じる") { closingTabKey = tab.key; true })
+                        }
+                    }
                     .testTag("compat-selector-tab-${tab.key}")
             ) {
                 CompatTabSelectorCell(tab, tab.key == currentTabKey, threadContext, privacyAlpha)

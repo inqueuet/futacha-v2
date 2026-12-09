@@ -104,11 +104,12 @@ class FutaberViewerVideoRequestsInstrumentedTest {
         video("webm", false)
     }
 
-    @Test fun stillImagesKeepOriginalResolutionAndPinchZoom() {
+    // Owner 2026-12-09: Telephoto asks for a viewer-size frame and reads tiles once zoomed; nothing decodes Size.ORIGINAL.
+    @Test fun stillImagesLoadAtViewerSizeAndPinchZoom() {
         val url = "https://may.2chan.net/b/src/audit-m56.jpg"
         open(url)
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-viewer-source-ready", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(requests.any { it.url == url && it.size == Size.ORIGINAL })
+        assertTrue("$requests", requests.any { it.url == url } && requests.none { it.url == url && it.size == Size.ORIGINAL })
         val page = rule.onNodeWithTag("compat-viewer-image-page")
         page.performTouchInput {
             val c = center
@@ -121,7 +122,7 @@ class FutaberViewerVideoRequestsInstrumentedTest {
         failedSource = url
         open(url)
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-viewer-thumbnail-fallback", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-        assertTrue(requests.any { it.url == url && it.size == Size.ORIGINAL })
+        assertTrue("$requests", requests.any { it.url == url } && requests.none { it.url == url && it.size == Size.ORIGINAL })
         assertTrue(requests.any { it.url == thumbnail })
     }
 }

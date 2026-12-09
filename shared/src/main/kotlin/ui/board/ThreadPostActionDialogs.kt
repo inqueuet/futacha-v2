@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -157,8 +158,13 @@ internal fun ThreadPostActionSheet(
             text = {
                 Column {
                     Text(futachaReportConfirmationBody(post.id))
-                    if (delAndNg != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = alsoNg, onCheckedChange = { alsoNg = it })
+                    // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on its words and for TalkBack.
+                    if (delAndNg != null) Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(value = alsoNg, role = androidx.compose.ui.semantics.Role.Checkbox) { alsoNg = it },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = alsoNg, onCheckedChange = null)
                         Text("このレスをNGにも登録")
                     }
                 }
@@ -226,15 +232,16 @@ internal fun DeleteByUserDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on its words and for TalkBack.
                 Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(value = imageOnly, role = androidx.compose.ui.semantics.Role.Checkbox) { onImageOnlyChange(it) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Checkbox(
                         checked = imageOnly,
-                        onCheckedChange = {
-                            onImageOnlyChange(it)
-                        }
+                        onCheckedChange = null
                     )
                     Text("画像だけ消す")
                 }

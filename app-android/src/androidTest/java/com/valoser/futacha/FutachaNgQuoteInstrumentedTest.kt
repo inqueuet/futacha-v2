@@ -44,7 +44,7 @@ class FutachaNgQuoteInstrumentedTest {
     @Test fun hidingTheSourceExplainsWhyTheQuoteHasNoVisibleSource() {
         open("SOURCE_HIDDEN")
         android.os.SystemClock.sleep(300); rule.waitForIdle()
-        rule.onAllNodesWithText(">No.100", substring = true).onLast().performTouchInput { click(androidx.compose.ui.geometry.Offset(24f, 8f)) }
+        rule.onAllNodesWithText(">No.100", substring = true, useUnmergedTree = true).onLast().performTouchInput { click(androidx.compose.ui.geometry.Offset(24f, 8f)) }
         rule.waitForIdle()
         rule.onNodeWithText("引用元のレスは非表示か、取得できていません。NGや絞り込みの設定も確認してください。").assertIsDisplayed()
     }

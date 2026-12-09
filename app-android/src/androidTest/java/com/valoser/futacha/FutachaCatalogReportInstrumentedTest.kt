@@ -106,6 +106,8 @@ class FutachaCatalogReportInstrumentedTest {
         rule.onNodeWithText("DEL依頼を送信").assertDoesNotExist()
         release.complete(Unit)
         rule.onNodeWithText("DEL依頼を送信しました").assertIsDisplayed()
+        // Owner 2026-12-09 (standard parts): a success is the mode's snackbar, not a dialog.
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test fun configuredDirectDelRemainsImmediateButDoesNotSendTwiceWhilePending() {
@@ -117,6 +119,8 @@ class FutachaCatalogReportInstrumentedTest {
         rule.onNodeWithText("削除依頼 No.123456").assertDoesNotExist()
         release.complete(Unit)
         rule.onNodeWithText("DEL依頼を送信しました").assertIsDisplayed()
+        // Owner 2026-12-09 (standard parts): a success is the mode's snackbar, not a dialog.
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test fun aFailedRequestDoesNotRetryAutomaticallyAndAllowsAnExplicitRetry() {
@@ -128,6 +132,7 @@ class FutachaCatalogReportInstrumentedTest {
         awaitCalls(1)
         release.complete(Unit)
         rule.onNodeWithText("試験用の送信失敗").assertIsDisplayed()
+        rule.onNode(isDialog()).assertExists()
         assertEquals(1, calls.size)
         rule.onNodeWithText("閉じる").performClick()
         fail.set(false)
@@ -137,5 +142,7 @@ class FutachaCatalogReportInstrumentedTest {
         rule.onNodeWithText("通報する").performClick()
         awaitCalls(2)
         rule.onNodeWithText("DEL依頼を送信しました").assertIsDisplayed()
+        // Owner 2026-12-09 (standard parts): a success is the mode's snackbar, not a dialog.
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 }

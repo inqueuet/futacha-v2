@@ -157,6 +157,8 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
@@ -575,7 +577,8 @@ fun CompatDroppedCatalogScreen(
             )
         },
         snackbarHost = {
-            message?.let { text -> Snackbar { Text(text) } }
+            // TalkBack (owner 2026-12-09): read when it appears.
+            message?.let { text -> Snackbar(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Text(text) } }
         }
     ) { padding ->
         LazyColumn(

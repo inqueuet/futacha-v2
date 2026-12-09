@@ -65,6 +65,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
@@ -333,6 +335,8 @@ fun CompatPostDrawingScreen(
                     it,
                     color = Color.White,
                     modifier = Modifier.align(Alignment.BottomCenter).background(Color(0xFF646464)).padding(12.dp)
+                        // TalkBack (owner 2026-12-09): read when it appears.
+                        .semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
         }

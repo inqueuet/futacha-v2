@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.size
@@ -28,8 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -235,8 +237,7 @@ internal fun CatalogNavigationBar(
         ) {
             visibleEntries.forEach { entry ->
                 val meta = entry.id.toMeta()
-                NavigationBarItem(
-                    selected = false,
+                CatalogNavActionItem(
                     enabled = !(isRefreshing && entry.id == CatalogNavEntryId.RefreshCatalog),
                     onClick = {
                         onNavigate(entry.id)
@@ -258,7 +259,6 @@ internal fun CatalogNavigationBar(
                             )
                         }
                     },
-                    alwaysShowLabel = true,
                     label = {
                         Text(
                             text = if (isRefreshing && entry.id == CatalogNavEntryId.RefreshCatalog) {
@@ -277,15 +277,51 @@ internal fun CatalogNavigationBar(
                             modifier = if (compact) Modifier.testTag("catalog-nav-compact-label") else Modifier
                         )
                     },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = chromeColors.onBar,
-                        selectedTextColor = chromeColors.onBar,
-                        unselectedIconColor = chromeColors.onBar,
-                        unselectedTextColor = chromeColors.onBar,
-                        indicatorColor = chromeColors.onBar.copy(alpha = 0.14f)
-                    )
+                    contentColor = chromeColors.onBar
                 )
             }
+        }
+    }
+}
+
+/**
+ * One action of the catalog's bottom bar. Owner 2026-12-09 (standard parts): these were NavigationBarItems that are
+ * never selected, which TalkBack read as unselected tabs; they are buttons. The look is NavigationBarItem's: the icon
+ * in its 64x32dp pill (the press ripple is drawn there), the label 4dp below, the pair centred in the item.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.CatalogNavActionItem(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    label: @Composable () -> Unit,
+    contentColor: Color
+) {
+    val interactions = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val color = if (enabled) contentColor else contentColor.copy(alpha = 0.38f)
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clickable(
+                interactionSource = interactions,
+                indication = null,
+                enabled = enabled,
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = onClick
+            ),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides color) {
+            Box(
+                modifier = Modifier
+                    .size(width = 64.dp, height = 32.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .indication(interactions, androidx.compose.material3.ripple(color = contentColor)),
+                contentAlignment = androidx.compose.ui.Alignment.Center
+            ) { icon() }
+            Box(Modifier.padding(top = 4.dp)) { label() }
         }
     }
 }

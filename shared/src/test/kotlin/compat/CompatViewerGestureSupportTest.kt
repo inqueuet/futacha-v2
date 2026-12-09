@@ -36,41 +36,26 @@ class CompatViewerGestureSupportTest {
         assertEquals(-30f, dampCompatViewerVerticalDrag(-60f))
         assertEquals(30f, renderCompatViewerVerticalOffset(60f, dismissalAnimating = false))
         assertEquals(60f, renderCompatViewerVerticalOffset(60f, dismissalAnimating = true))
-        assertEquals(0f, clampCompatViewerZoomOffset(100f, 1_000f, 1f))
-        assertEquals(500f, clampCompatViewerZoomOffset(700f, 1_000f, 2f))
-        assertEquals(-500f, clampCompatViewerZoomOffset(-700f, 1_000f, 2f))
     }
 
     @Test
-    fun zoomTranslationKeepsExistingPanInTheNewScaleSpace() {
-        val centered = compatViewerZoomTranslation(
-            currentX = 100f,
-            currentY = -80f,
-            panX = 0f,
-            panY = 0f,
-            centroidX = 500f,
-            centroidY = 500f,
-            viewportWidthPx = 1_000f,
-            viewportHeightPx = 1_000f,
-            oldScale = 2f,
-            newScale = 3f
-        )
-        assertEquals(150f, centered.first)
-        assertEquals(-120f, centered.second)
+    fun telephotoZoomIsCountedOverTheLaidOutImageUpToSixTimes() {
+        // Telephoto counts its limit against the image's own pixels: six times the laid-out scale.
+        assertEquals(3f, compatViewerMaxZoomFactor(androidx.compose.ui.geometry.Size(2_000f, 1_000f), androidx.compose.ui.geometry.Size(1_000f, 500f)))
+        assertEquals(COMPAT_VIEWER_MAX_ZOOM, compatViewerMaxZoomFactor(androidx.compose.ui.geometry.Size.Unspecified, androidx.compose.ui.geometry.Size(1f, 1f)))
+        assertEquals(1f, compatViewerUserZoom(null))
+        assertEquals(1f, compatViewerUserZoom(0f))
+        assertEquals(COMPAT_VIEWER_MAX_ZOOM, compatViewerUserZoom(1f))
+        assertEquals(3.5f, compatViewerUserZoom(0.5f))
+        assertFalse(compatViewerIsZoomed(0f))
+        assertFalse(compatViewerIsZoomed(0.005f))
+        assertTrue(compatViewerIsZoomed(0.02f))
+    }
 
-        val zoomAtRight = compatViewerZoomTranslation(
-            currentX = 0f,
-            currentY = 0f,
-            panX = 0f,
-            panY = 0f,
-            centroidX = 750f,
-            centroidY = 250f,
-            viewportWidthPx = 1_000f,
-            viewportHeightPx = 1_000f,
-            oldScale = 1f,
-            newScale = 2f
-        )
-        assertEquals(-250f, zoomAtRight.first)
-        assertEquals(250f, zoomAtRight.second)
+    @Test
+    fun theOneFingerZoomGoesInWhenSlidingUp() {
+        assertTrue(compatViewerQuickScale(1f, -300f) > 2f)
+        assertEquals(1f, compatViewerQuickScale(1f, 300f))
+        assertEquals(COMPAT_VIEWER_MAX_ZOOM, compatViewerQuickScale(5f, -3_000f))
     }
 }

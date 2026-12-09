@@ -39,6 +39,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1338,6 +1341,8 @@ internal fun FtutterApp(
                         .background(if (newCount) androidx.compose.ui.graphics.Color(0xFF1A3A8F) else colors.popUp,
                             androidx.compose.foundation.shape.RoundedCornerShape(50))
                         .padding(horizontal = 20.dp, vertical = 8.dp).testTag("ftutter-notice")
+                        // A6: read out when it appears; the capsule looks the same.
+                        .semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
         }

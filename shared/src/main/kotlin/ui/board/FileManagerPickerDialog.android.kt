@@ -117,6 +117,8 @@ private fun FileManagerItem(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    // 2026-12-09: the icon is drawn at 48dp, so it is made at 48dp's pixels (it was 48px, blurred when scaled up).
+    val iconSizePx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.roundToPx() }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -124,11 +126,13 @@ private fun FileManagerItem(
     ) {
         val iconBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
             initialValue = null,
-            key1 = fileManager.packageName
+            key1 = fileManager.packageName,
+            key2 = iconSizePx
         ) {
             value = loadCachedFileManagerIcon(
                 packageManager = context.packageManager,
-                packageName = fileManager.packageName
+                packageName = fileManager.packageName,
+                sizePx = iconSizePx
             )
         }
         Row(
@@ -162,21 +166,23 @@ private fun FileManagerItem(
 
 private suspend fun loadCachedFileManagerIcon(
     packageManager: android.content.pm.PackageManager,
-    packageName: String
+    packageName: String,
+    sizePx: Int
 ): ImageBitmap? {
+    val cacheKey = "$packageName@$sizePx"
     synchronized(fileManagerIconCacheLock) {
-        fileManagerIconCache[packageName]?.let { return it }
+        fileManagerIconCache[cacheKey]?.let { return it }
     }
     val bitmap = withContext(Dispatchers.Default) {
         runCatching {
             packageManager
                 .getApplicationIcon(packageName)
-                .toBitmap(48, 48)
+                .toBitmap(sizePx.coerceAtLeast(1), sizePx.coerceAtLeast(1))
                 .asImageBitmap()
         }.getOrNull()
     } ?: return null
     synchronized(fileManagerIconCacheLock) {
-        fileManagerIconCache[packageName] = bitmap
+        fileManagerIconCache[cacheKey] = bitmap
         val keysToRemove = trimFileManagerIconCacheKeys(
             keysInAccessOrder = fileManagerIconCache.keys.toList(),
             maxEntries = FILE_MANAGER_ICON_CACHE_MAX_ENTRIES

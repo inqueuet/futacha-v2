@@ -31,4 +31,17 @@ class CompatOwnReplyIncreaseTest {
         val fetched = previous + post("3", "&gt;&gt;2 返信")
         assertTrue(compatOwnReplyIncreases(previous, fetched, setOf("1")).isEmpty())
     }
+
+    // A14 (owner 2026-12-09): the excerpt's 40-char cut never leaves half of a surrogate pair.
+    @Test
+    fun theExcerptCutKeepsAnEmojiWhole() {
+        val text = "あ".repeat(39) + "\uD83D\uDE00" + "い"
+        val previous = listOf(post("1", text))
+        val fetched = previous + post("2", "&gt;&gt;1 reply")
+        val excerpt = compatOwnReplyIncreases(previous, fetched, setOf("1")).single().excerpt
+        assertEquals("あ".repeat(39) + "…", excerpt)
+        val plain = "う".repeat(45)
+        val plainExcerpt = compatOwnReplyIncreases(listOf(post("1", plain)), listOf(post("1", plain), post("2", "&gt;&gt;1 x")), setOf("1")).single().excerpt
+        assertEquals("う".repeat(40) + "…", plainExcerpt)
+    }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
@@ -124,8 +125,12 @@ internal fun FutachaTabsDialog(
         AlertDialog(onDismissRequest = { running?.cancel(); running = null; selected = null }, title = { Text("タブを整理") }, text = {
             Column {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Row {
-                    Checkbox(checked = protect, onCheckedChange = { protect = it })
+                // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on its words and for TalkBack.
+                Row(
+                    Modifier.testTag("futacha-tabs-protect").toggleable(value = protect, role = androidx.compose.ui.semantics.Role.Checkbox) { protect = it },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = protect, onCheckedChange = null)
                     Text("お気に入りを保護")
                 }
                 listOf(

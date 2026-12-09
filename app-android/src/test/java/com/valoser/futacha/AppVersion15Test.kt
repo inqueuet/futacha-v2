@@ -22,7 +22,7 @@ class AppVersion15Test {
 
     @Test
     fun thePhoneAndTheWatchAre15() {
-        assertEquals(273L to "15.0", defaults("build.gradle.kts"))
+        assertEquals(275L to "15.0", defaults("build.gradle.kts")) // 273 → 274 → 275: the owner had the phone bundle rebuilt twice on 2026-12-09
         assertEquals(100_000_040L to "15.0", defaults("../app-wear/build.gradle.kts"))
     }
 

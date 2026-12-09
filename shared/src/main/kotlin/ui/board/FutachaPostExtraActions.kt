@@ -111,6 +111,13 @@ internal fun FutachaPostItemSelectionHost(
     val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = rememberUrlLauncher()
     var message by remember { mutableStateOf<String?>(null) }
+    val features = LocalFutachaSharedFeatures.current
+    // Owner 2026-12-09 (standard parts): the copy's confirmation is the mode's snackbar (none on Android 13+, which
+    // shows its own); the dialog stays only for a host without the shared features.
+    fun copied(text: String) {
+        if (features != null) features.notifyCopied(text)
+        else if (android.os.Build.VERSION.SDK_INT < 33) message = text
+    }
     selection?.let { current ->
         val isCopy = current.mode == FutachaPostItemSelectionMode.COPY
         FutachaAppLockAwareWindow { AlertDialog(
@@ -152,7 +159,7 @@ internal fun FutachaPostItemSelectionHost(
                     onClick = {
                         val text = futachaSelectedItemsText(current)
                         if (isCopy) {
-                            clipboard.setText(text) { message = "クリップボードにコピーしました" }
+                            clipboard.setText(text) { copied("クリップボードにコピーしました") }
                         } else {
                             futachaGoogleSearchUrl(text)?.let(openUrl)
                         }

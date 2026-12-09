@@ -37,9 +37,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,13 +155,14 @@ internal fun FutaberOperationMenu(
     val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp() }
     val bottom = if (imeBottom > barBottom) imeBottom else barBottom
     val top = with(density) { WindowInsets.statusBars.getTop(density).toDp() } + FUTABER_THREAD_TITLE_ROW_DP.dp
+    val latestDismiss = rememberUpdatedState(onDismiss)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // A sibling of the card, so a clickable parent does not merge the card's semantics. It covers the bar too.
         // A tap closes the menu; a swipe across the veil (the edge swipe of iOS, G34) does not.
         Box(
             Modifier.fillMaxSize()
                 .background(colors.scrim)
-                .futaberTapOnly(onDismiss)
+                .futaberTapOnly(latestDismiss)
                 .semantics { onClick(label = "操作メニューを閉じる") { onDismiss(); true } }
                 .testTag("futaber-menu-scrim")
         )
@@ -229,13 +232,13 @@ internal fun FutaberOperationMenu(
 }
 
 /** A tap (the finger lifted where it went down, within the touch slop) runs [onTap]; a drag does not. */
-private fun Modifier.futaberTapOnly(onTap: () -> Unit): Modifier = pointerInput(onTap) {
+private fun Modifier.futaberTapOnly(onTap: State<() -> Unit>): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         val down = awaitFirstDown()
         val up = waitForUpOrCancellation()
         if (up != null && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop) {
             up.consume()
-            onTap()
+            onTap.value()
         }
     }
 }

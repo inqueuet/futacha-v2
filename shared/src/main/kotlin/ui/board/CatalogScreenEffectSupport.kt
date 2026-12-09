@@ -2,18 +2,8 @@ package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.state.boardSetting
 import com.valoser.futacha.shared.state.boardSettingKeys
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.snapshotFlow
-import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.network.ArchiveSearchScope
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 internal data class CatalogPastSearchResetState(
     val runtimeState: CatalogPastSearchRuntimeState,
@@ -49,31 +39,3 @@ internal fun resolveCatalogSearchDebounceMillis(query: String): Long {
     return if (query.isEmpty()) 0L else 200L
 }
 
-/**
- * Records the range of catalog cards that became visible. It does not inspect
- * titles or URLs, and records only each 20-card boundary to avoid scroll spam.
- */
-@Composable
-internal fun CatalogBrowseProgressObservationEffect(
-    board: BoardSummary?,
-    displayStyle: CatalogDisplayStyle,
-    catalogItemCount: Int,
-    gridState: LazyGridState,
-    listState: LazyListState
-) {
-    val activeBoard = board ?: return
-    LaunchedEffect(activeBoard.id, activeBoard.url, displayStyle, catalogItemCount, gridState, listState) {
-        snapshotFlow {
-            when (displayStyle) {
-                CatalogDisplayStyle.Grid -> gridState.firstVisibleItemIndex
-                CatalogDisplayStyle.List -> listState.firstVisibleItemIndex
-            }
-        }
-            .map { index -> (index.coerceAtLeast(0) / CATALOG_BROWSE_PROGRESS_STEP) * CATALOG_BROWSE_PROGRESS_STEP }
-            .distinctUntilChanged()
-            .collect { startIndex ->
-            }
-    }
-}
-
-private const val CATALOG_BROWSE_PROGRESS_STEP = 20

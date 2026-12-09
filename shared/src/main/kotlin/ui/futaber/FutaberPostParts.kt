@@ -26,6 +26,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -378,6 +379,10 @@ internal fun FutaberHeaderRangeTargets(
 ) {
     if (end <= start || end > layout.layoutInput.text.length) return
     val density = LocalDensity.current
+    // Keyed on which actions exist; the lambdas are read at the gesture (A5).
+    val latestClick by rememberUpdatedState(onClick)
+    val latestLongClick by rememberUpdatedState(onLongClick)
+    val latestPassTap by rememberUpdatedState(onPassTap)
     val firstLine = layout.getLineForOffset(start)
     val lastLine = layout.getLineForOffset(end - 1)
     for (line in firstLine..lastLine) {
@@ -392,12 +397,13 @@ internal fun FutaberHeaderRangeTargets(
         Box(
             Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .size(with(density) { (right - left).coerceAtLeast(1f).toDp() }, with(density) { (bottom - top).toDp() })
-                .pointerInput(onClick, onLongClick, onPassTap) {
+                .pointerInput(left, top, onLongClick != null) {
                     detectTapGestures(
                         onTap = { position ->
-                            if (onClick != null) onClick() else onPassTap?.invoke(Offset(left + position.x, top + position.y))
+                            val click = latestClick
+                            if (click != null) click() else latestPassTap?.invoke(Offset(left + position.x, top + position.y))
                         },
-                        onLongPress = onLongClick?.let { long -> { long() } }
+                        onLongPress = if (onLongClick == null) null else { _ -> latestLongClick?.invoke() }
                     )
                 }
                 .then(
@@ -476,16 +482,19 @@ internal fun FutaberPostAttachment(
     // F-B4/F-B5 E4: the same sharper-original upgrade the other modes draw, laid over the thumbnail only once it has loaded
     // (the thumbnail is never hidden while the original is looked for).
     val quality = futaberHighQualityAttachment(post, thumbnail, size.width, size.height)
+    // Keyed on which actions exist; the lambdas are read at the gesture (A5).
+    val latestImageTap by rememberUpdatedState(onImageTap)
+    val latestImageLongPress by rememberUpdatedState(onImageLongPress)
     Box(
         modifier = Modifier.padding(top = 4.dp).width(size.width.dp).aspectRatio(size.width / size.height)
             .background(colors.fill)
             .then(
                 if (onImageTap == null && onImageLongPress == null) Modifier else Modifier
                     // Both actions belong to the picture; a scrolling drag cancels detection.
-                    .pointerInput(onImageTap, onImageLongPress) {
+                    .pointerInput(onImageTap != null, onImageLongPress != null) {
                         detectTapGestures(
-                            onTap = onImageTap?.let { callback -> { callback() } },
-                            onLongPress = onImageLongPress?.let { callback -> { callback() } }
+                            onTap = if (onImageTap == null) null else { _ -> latestImageTap?.invoke() },
+                            onLongPress = if (onImageLongPress == null) null else { _ -> latestImageLongPress?.invoke() }
                         )
                     }
                     .semantics {

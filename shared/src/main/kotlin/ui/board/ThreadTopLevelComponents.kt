@@ -47,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.graphics.Color
@@ -441,6 +442,7 @@ internal fun ThreadActionBar(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun ThreadActionBarButton(
     action: ThreadMenuEntryConfig,
@@ -463,17 +465,30 @@ private fun ThreadActionBarButton(
         androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified,
         androidx.compose.ui.platform.LocalViewConfiguration provides slotTouchConfiguration
     ) {
-        IconButton(
-            onClick = {
-                onAction(action.id)
-            },
-            modifier = modifier
-        ) {
-            Icon(
-                imageVector = meta.icon,
-                contentDescription = meta.label,
-                tint = LocalFutachaChromeColors.current.onBar
-            )
+        // Owner 2026-12-09 (standard parts): a long press shows the button's name in Material's plain tooltip.
+        // The slot (its weight or width) is the Box's: TooltipBox does not pass a Row weight on.
+        androidx.compose.foundation.layout.Box(modifier) {
+            androidx.compose.material3.TooltipBox(
+                positionProvider = androidx.compose.material3.TooltipDefaults.rememberTooltipPositionProvider(
+                    androidx.compose.material3.TooltipAnchorPosition.Above
+                ),
+                tooltip = { PlainTooltip { Text(meta.label) } },
+                state = androidx.compose.material3.rememberTooltipState(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(
+                    onClick = {
+                        onAction(action.id)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = meta.icon,
+                        contentDescription = meta.label,
+                        tint = LocalFutachaChromeColors.current.onBar
+                    )
+                }
+            }
         }
     }
 }

@@ -29,20 +29,28 @@ import com.valoser.futacha.shared.ui.image.rememberViewerImagePainter
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import me.saket.telephoto.zoomable.DoubleClickToZoomListener
+import me.saket.telephoto.zoomable.HardwareShortcutsSpec
+import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.rememberZoomableState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateCentroid
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -144,9 +152,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -170,7 +176,6 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
-import coil3.size.Size
 import coil3.request.crossfade
 import com.valoser.futacha.shared.compat.CompatBoard
 import com.valoser.futacha.shared.compat.CompatCatalogPreference
@@ -251,7 +256,6 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.ui.applyMouseWheelZoom
 import com.valoser.futacha.shared.util.rememberUrlLauncher
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.delay
@@ -353,10 +357,7 @@ internal fun CompatViewerScreen(
     // distance before dismissing.
     var verticalRawOffset by remember { mutableFloatStateOf(0f) }
     var verticalDismissAnimating by remember { mutableStateOf(false) }
-    // Keep one transform per media URL at the viewer level. Pager children may
-    // be disposed/recreated while the source image changes; page-local zoom
-    // state then looks like a snap back to the centre.
-    val viewerTransforms = remember(tabKey) { mutableStateMapOf<String, CompatViewerTransform>() }
+    // The current page's zoom (Telephoto's, kept in the page): the pager stops paging and the swipe to close is off.
     var isZoomed by remember { mutableStateOf(false) }
     var viewerReloadTokens by remember(tabKey) { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var verticalResetJob by remember { mutableStateOf<Job?>(null) }
@@ -531,28 +532,31 @@ internal fun CompatViewerScreen(
         }
     }
     val canDismissVertically = verticalSwipeCloseEnabled && !isZoomed
+    // Read inside the gesture detectors, so a new list or callback never restarts them mid-drag (A11, A12).
+    val latestOnBack by rememberUpdatedState(onBack)
+    val latestPageCount by rememberUpdatedState(posts.size)
     ApplyCompatViewerSystemBars(hidden = !chromeVisible)
     BackHandler(enabled = !chromeVisible) { chromeVisible = true }
     LaunchedEffect(pagerState.currentPage) {
-        val currentMediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
-        isZoomed = currentMediaUrl?.let { viewerTransforms[it]?.scale ?: 1f }
-            ?.let { it > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD }
-            ?: false
+        // A new current image page reports its own zoom right after this; a video page is never zoomed here.
+        isZoomed = false
         verticalRawOffset = 0f
         verticalDismissAnimating = false
     }
     val imagePrefetcher = remember(imageLoader) { com.valoser.futacha.shared.ui.image.ImagePrefetcher(imageLoader) }
     DisposableEffect(imagePrefetcher) { onDispose { imagePrefetcher.close() } }
-    LaunchedEffect(pagerState.currentPage, viewerPreloadMode, wifiConnected, upsThumbnailMethod, posts) {
+    // Telephoto asks for a frame about the screen's size (and reads tiles from the disk cache once zoomed), so the
+    // neighbours are warmed at the screen's size too, not at Size.ORIGINAL.
+    val prefetchSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    LaunchedEffect(pagerState.currentPage, viewerPreloadMode, wifiConnected, upsThumbnailMethod, posts, prefetchSize) {
         val currentUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
         val requests = if (!shouldPreloadCompatViewer(viewerPreloadMode, wifiConnected)) emptyList() else {
             listOf(pagerState.currentPage - 1, pagerState.currentPage + 1)
                 .mapNotNull(posts::getOrNull)
                 .mapNotNull { post ->
-                    // Respect the preview setting, but warm exactly the source
-                    // request the page decodes (same URL, Size.ORIGINAL). A
-                    // 1024px decode of the preview URL never produced a memory
-                    // cache hit for the viewer page.
+                    // Respect the preview setting, but warm the source URL the
+                    // page decodes. A 1024px decode of the preview URL never
+                    // produced a cache hit for the viewer page.
                     resolveCompatPostPreviewUrl(post, upsThumbnailMethod, wifiConnected)
                         ?: return@mapNotNull null
                     val url = resolveCompatViewerMediaUrl(post) ?: return@mapNotNull null
@@ -561,7 +565,7 @@ internal fun CompatViewerScreen(
                         .data(url)
                         .compatImageFallbackPolicy()
                         .crossfade(false)
-                        .size(Size.ORIGINAL)
+                        .size(prefetchSize.width.coerceAtLeast(1), prefetchSize.height.coerceAtLeast(1))
                         .build()
                 }
         }
@@ -980,12 +984,15 @@ internal fun CompatViewerScreen(
         HorizontalPager(
             state = pagerState,
             key = { page -> pagerKeys.getOrNull(page) ?: page },
-            // Horizontal navigation is owned by the viewer surface below.
-            // The stock pager recognizer can lose the reverse (right) swipe
-            // when the current page replaces its thumbnail with the full
-            // image.  Keeping the pager programmatic here makes both
-            // directions deterministic while retaining pager animation.
-            userScrollEnabled = false,
+            // Owner 2026-12-09 (standard parts): the page follows the finger with the pager's own drag and fling, and
+            // turns past COMPAT_VIEWER_PAGE_SWIPE_FRACTION of the page as the hand-made swipe did. The image is one
+            // Telephoto node from the first frame (no thumbnail-to-original swap that used to drop a reverse swipe).
+            // Zoomed, the image pans instead. A video page keeps its own swipe below (the player eats touches).
+            userScrollEnabled = !isZoomed,
+            flingBehavior = PagerDefaults.flingBehavior(
+                state = pagerState,
+                snapPositionalThreshold = COMPAT_VIEWER_PAGE_SWIPE_FRACTION
+            ),
             modifier = Modifier.fillMaxSize().padding(padding).graphicsLayer {
                 // Read the drag offset only in the layer block: reading it in
                 // the screen body recomposed the whole viewer on every frame
@@ -996,7 +1003,7 @@ internal fun CompatViewerScreen(
                 )
                 translationY = renderedVerticalOffset
                 alpha = (1f - abs(renderedVerticalOffset) / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            }.pointerInput(posts, canDismissVertically) {
+            }.pointerInput(canDismissVertically) {
                 if (canDismissVertically) {
                     // A list change restarts this detector mid-drag without
                     // onDragEnd/onDragCancel; the page then stayed offset and
@@ -1030,7 +1037,7 @@ internal fun CompatViewerScreen(
                                         ) { verticalRawOffset = value }
                                         // The reference app's dismiss callback runs after the
                                         // dismissal animation reaches the outside.
-                                        onBack()
+                                        latestOnBack()
                                     }
                                 } else {
                                     val startOffset = verticalRawOffset
@@ -1072,8 +1079,9 @@ internal fun CompatViewerScreen(
                     // Native player controls own consumed gestures. Observe at Final
                     // so seeking never becomes a page swipe on release; unconsumed
                     // background drags may still move mixed image/video attachments.
-                    // Restart when a composed adjacent page becomes current.
-                    .pointerInput(mediaUrl, page, posts.size, pagerState.currentPage) {
+                    // Restart when a composed adjacent page becomes current; the
+                    // page count is read when the swipe ends (not a key).
+                    .pointerInput(mediaUrl, page, page == pagerState.currentPage) {
                         if (mediaUrl == null || !isCompatVideoMediaUrl(mediaUrl) ||
                             page != pagerState.currentPage
                         ) {
@@ -1105,14 +1113,17 @@ internal fun CompatViewerScreen(
                                 verticalDragDistance += pan.y
                             } while (event.changes.any { it.pressed })
 
-                            if (!cancelled &&
+                            // Only when the pager did not take the drag itself (it
+                            // follows the finger where the player leaves a touch).
+                            if (!cancelled && !pagerState.isScrollInProgress &&
+                                pagerState.currentPageOffsetFraction == 0f &&
                                 kotlin.math.abs(horizontalDragDistance) > kotlin.math.abs(verticalDragDistance)
                             ) {
                                 val target = compatViewerSwipeTarget(
                                     currentPage = pagerState.currentPage,
                                     dragDistancePx = horizontalDragDistance,
                                     viewportWidthPx = size.width.toFloat(),
-                                    pageCount = posts.size
+                                    pageCount = latestPageCount
                                 ) ?: return@awaitEachGesture
                                 launchScreenAction { pagerState.animateScrollToPage(target) }
                             }
@@ -1173,7 +1184,9 @@ internal fun CompatViewerScreen(
                             viewerBehaviour.videoOptions,
                             com.valoser.futacha.shared.ui.board.LocalVideoPageSwipe provides { forward ->
                             val target = pagerState.currentPage + if (forward) 1 else -1
-                            if (target in posts.indices) launchScreenAction { pagerState.animateScrollToPage(target) }
+                            if (target in posts.indices && !pagerState.isScrollInProgress) {
+                                launchScreenAction { pagerState.animateScrollToPage(target) }
+                            }
                         }) { PlatformVideoPlayer(
                             videoUrl = playingUrl + reloadSuffix,
                             isActive = page == pagerState.currentPage,
@@ -1283,26 +1296,12 @@ internal fun CompatViewerScreen(
                         post = post,
                         mediaUrl = mediaUrl,
                         reloadSuffix = reloadSuffix,
-                        viewerTransform = mediaUrl?.let(viewerTransforms::get)
-                            ?: CompatViewerTransform(),
                         isCurrentPage = page == pagerState.currentPage,
                         resetKey = if (page == pagerState.currentPage) pagerState.currentPage else -1,
                         privacyEnabled = threadPrivacyEnabled,
                         privacyAlpha = threadPrivacyAlpha,
                         onZoomedChanged = { zoomed ->
                             if (page == pagerState.currentPage) isZoomed = zoomed
-                        },
-                        onTransformChanged = { scale, translation ->
-                            mediaUrl?.let { viewerTransforms[it] = CompatViewerTransform(scale, translation) }
-                        },
-                        onHorizontalSwipe = { dragDistancePx, viewportWidthPx ->
-                            val target = compatViewerSwipeTarget(
-                                currentPage = pagerState.currentPage,
-                                dragDistancePx = dragDistancePx,
-                                viewportWidthPx = viewportWidthPx,
-                                pageCount = posts.size
-                            ) ?: return@CompatViewerImagePage
-                            launchScreenAction { pagerState.animateScrollToPage(target) }
                         },
                         onDimensionsKnown = { width, height ->
                             if (mediaUrl != null) {
@@ -1431,23 +1430,26 @@ internal fun CompatViewerScreen(
 }
 
 /**
- * Image content for one viewer page.  Zoom state intentionally lives here,
- * instead of in CompatViewerScreen: a pointer event must update only the
- * image layer, not the whole Scaffold and HorizontalPager.
+ * Image content for one viewer page (としあき, ふたばー風 and ふたったー風 share it). Owner 2026-12-09 (standard parts or
+ * well-known OSS): the image is Telephoto's ZoomableAsyncImage, as in ふたちゃ's viewer. It decodes a screen-size frame
+ * and, once zoomed, only the tiles in view at the resolution needed (sub-sampling), so a large image is never decoded and
+ * redrawn whole (the old Size.ORIGINAL request is gone). Pinch, pan with a fling, the edges, and a mouse wheel are
+ * Telephoto's; the zoom state lives in this page, so a pointer event never recomposes the Scaffold or the pager.
+ * - Unzoomed, a one-finger drag is left to the pager (turn the page) and to the swipe to close.
+ * - A double tap cycles fit / width / original, or with [onDoubleTapZoom] zooms in around the tapped point and back.
+ * - With [onDoubleTapZoom], tap then touch again and slide up (zoom in) or down (zoom out) with one finger; without
+ *   it, Telephoto's own one-finger zoom (slide down zooms in) is there.
  */
 @Composable
 internal fun CompatViewerImagePage(
     post: CompatPostSnapshot?,
     mediaUrl: String?,
     reloadSuffix: String,
-    viewerTransform: CompatViewerTransform,
     isCurrentPage: Boolean,
     resetKey: Int,
     privacyEnabled: Boolean,
     privacyAlpha: Float,
     onZoomedChanged: (Boolean) -> Unit,
-    onTransformChanged: (Float, Offset) -> Unit,
-    onHorizontalSwipe: (Float, Float) -> Unit,
     onDimensionsKnown: (Int, Int) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1459,27 +1461,15 @@ internal fun CompatViewerImagePage(
 ) {
     val platformContext = LocalPlatformContext.current
     val imageLoader = LocalFutachaImageLoader.current
-    var lastDownPosition by remember(mediaUrl) { mutableStateOf(Offset.Zero) }
-    var localTransform by remember(mediaUrl) { mutableStateOf(viewerTransform) }
-    var gestureActive by remember(mediaUrl) { mutableStateOf(false) }
-    // Read localTransform only in the layer, gesture and semantics blocks:
-    // a composition read recomposed this whole page for every pinch (E-11).
     var displayMode by remember(mediaUrl) { mutableIntStateOf(0) }
     val thumbnailUrl = compatViewerThumbnailFallbackUrl(post?.thumbnailUrl, mediaUrl)
     LaunchedEffect(resetKey, mediaUrl) {
         displayMode = 0
     }
-    LaunchedEffect(viewerTransform, mediaUrl) {
-        if (!gestureActive) {
-            localTransform = viewerTransform
-        }
-    }
 
-    // Use the layout constraints as the decode bound. Updating a State from
-    // onSizeChanged during HorizontalPager measurement can race Pager's own
-    // snapshot and crash with "Unsupported concurrent change during
-    // composition" on real images. BoxWithConstraints provides the same
-    // viewport size without a write from the layout phase.
+    // BoxWithConstraints gives the viewport size without a State write from
+    // the layout phase (an onSizeChanged write during HorizontalPager
+    // measurement crashed with "Unsupported concurrent change").
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val viewportSize = with(density) {
@@ -1488,39 +1478,33 @@ internal fun CompatViewerImagePage(
                 maxHeight.roundToPx().coerceAtLeast(1)
             )
         }
-        val requestSize = viewportSize
-        val thumbnailRequest = remember(platformContext, mediaUrl, thumbnailUrl, requestSize, reloadSuffix) {
+        val thumbnailRequest = remember(platformContext, mediaUrl, thumbnailUrl, viewportSize, reloadSuffix) {
             val url = thumbnailUrl?.plus(reloadSuffix)
             url?.let {
                 ImageRequest.Builder(platformContext)
                     .data(it)
                     .compatImageFallbackPolicy()
                     .crossfade(false)
-                    .size(requestSize.width, requestSize.height)
-                .build()
+                    .size(viewportSize.width, viewportSize.height)
+                    .build()
             }
         }
-        // The reference app passes the source URL to its viewer and lets the
-        // image loader decode that source without a thumbnail-sized request.
-        // Do the same here.  A thumbnail is retained only as an error
-        // fallback; it must never be the normal first frame of the viewer.
-        val sourceRequest = remember(
-            platformContext,
-            mediaUrl,
-            reloadSuffix
-        ) {
-            if (mediaUrl == null) {
-                null
-            } else {
+        // The reference app decodes the source URL itself; a thumbnail is
+        // only an error fallback and never the normal first frame.
+        var sourceLoad by remember(mediaUrl, reloadSuffix) {
+            mutableStateOf<CompatViewerSourceLoad>(CompatViewerSourceLoad.Loading)
+        }
+        val sourceRequest = remember(platformContext, mediaUrl, reloadSuffix) {
+            mediaUrl?.let { url ->
                 ImageRequest.Builder(platformContext)
-                    .data(mediaUrl + reloadSuffix)
+                    .data(url + reloadSuffix)
                     .compatImageFallbackPolicy()
                     .crossfade(false)
-                    // Size.ORIGINAL is intentional.  A viewport-sized decode
-                    // is visibly soft after the first zoom and was the reason
-                    // the old implementation appeared to become sharp only
-                    // after a gesture caused another request.
-                    .size(Size.ORIGINAL)
+                    .listener(
+                        onStart = { sourceLoad = CompatViewerSourceLoad.Loading },
+                        onError = { _, result -> sourceLoad = CompatViewerSourceLoad.Failed(result.throwable) },
+                        onSuccess = { _, result -> sourceLoad = CompatViewerSourceLoad.Loaded(result) }
+                    )
                     .build()
             }
         }
@@ -1528,21 +1512,16 @@ internal fun CompatViewerImagePage(
             request = thumbnailRequest,
             imageLoader = imageLoader
         )
-        val sourceImage = rememberViewerImagePainter(
-            request = sourceRequest,
-            imageLoader = imageLoader,
-            animate = isCurrentPage
-        )
         val thumbnailPainter = thumbnailImage.painter
-        val sourcePainter = sourceImage.painter
         val thumbnailState = thumbnailImage.state
-        val sourceState = sourceImage.state
-        val promptMetadata = rememberGenerationMetadata(mediaUrl, sourceState, visible = !privacyEnabled)
-        val sourceReady = sourceState is coil3.compose.AsyncImagePainter.State.Success
-        val sourceFailed = sourceState is coil3.compose.AsyncImagePainter.State.Error
-        val sourceFailureDetail = formatMediaLoadFailure(
-            (sourceState as? coil3.compose.AsyncImagePainter.State.Error)?.result?.throwable
-        )
+        val loadedSource = (sourceLoad as? CompatViewerSourceLoad.Loaded)?.result
+        val sourcePainterState = loadedSource?.let {
+            coil3.compose.AsyncImagePainter.State.Success(ColorPainter(Color.Transparent), it)
+        }
+        val promptMetadata = rememberGenerationMetadata(mediaUrl, sourcePainterState, visible = !privacyEnabled)
+        val sourceReady = loadedSource != null
+        val sourceFailed = sourceLoad is CompatViewerSourceLoad.Failed
+        val sourceFailureDetail = formatMediaLoadFailure((sourceLoad as? CompatViewerSourceLoad.Failed)?.throwable)
         val thumbnailFallbackReady = thumbnailState is coil3.compose.AsyncImagePainter.State.Success
         val loadPresentation = resolveCompatViewerLoadPresentation(
             hasSource = sourceRequest != null,
@@ -1556,281 +1535,175 @@ internal fun CompatViewerImagePage(
             loadPresentation == CompatViewerLoadPresentation.THUMBNAIL_FALLBACK
         val isLoading = loadPresentation == CompatViewerLoadPresentation.LOADING
 
-        LaunchedEffect(sourceState, thumbnailState, mediaUrl) {
-            val painter = if (sourceReady) sourcePainter else thumbnailPainter
-            val size = painter.intrinsicSize
-            if (mediaUrl != null && size.width.isFinite() && size.height.isFinite() &&
+        val zoomableState = key(mediaUrl) {
+            rememberZoomableState(
+                zoomSpec = CompatViewerZoomSpec,
+                hardwareShortcutsSpec = HardwareShortcutsSpec(shortcutDetector = CompatViewerShortcutDetector)
+            )
+        }
+        val imageState = rememberZoomableImageState(zoomableState)
+        val latestZoomedChanged by rememberUpdatedState(onZoomedChanged)
+        // Restarted when the page becomes current, so the screen learns this page's zoom at once. A page that is no
+        // longer current goes back to the whole picture.
+        LaunchedEffect(zoomableState, isCurrentPage) {
+            if (!isCurrentPage) {
+                zoomableState.resetZoom(animationSpec = snap())
+                return@LaunchedEffect
+            }
+            snapshotFlow { compatViewerIsZoomed(zoomableState.zoomFraction) }
+                .collect { latestZoomedChanged(it) }
+        }
+        // The info dialog's resolution: the image's own size, which Telephoto knows even when it shows a smaller frame.
+        val latestDimensionsKnown by rememberUpdatedState(onDimensionsKnown)
+        LaunchedEffect(zoomableState, mediaUrl) {
+            if (mediaUrl == null) return@LaunchedEffect
+            snapshotFlow { compatViewerContentSize(zoomableState) }
+                .collect { size -> if (size != null) latestDimensionsKnown(size.width, size.height) }
+        }
+        LaunchedEffect(showingThumbnailFallback, thumbnailState, mediaUrl) {
+            val size = thumbnailPainter.intrinsicSize
+            if (showingThumbnailFallback && mediaUrl != null && size.width.isFinite() && size.height.isFinite() &&
                 size.width > 0f && size.height > 0f
             ) {
-                // Parent metadata is a non-rendering cache. Keep the callback
-                // outside the image draw path so the Pager can continue to own
-                // gesture and page composition.
-                onDimensionsKnown(size.width.toInt(), size.height.toInt())
+                latestDimensionsKnown(size.width.toInt(), size.height.toInt())
             }
         }
 
-        // Render the active bitmap through exactly one transform. Keeping one
-        // Image node avoids replacing a transformed thumbnail with a second
-        // transformed node when the original finishes loading.
-        @Composable
-        fun imageRenderModifier(alpha: Float = 1f): Modifier = Modifier
-            .fillMaxSize()
-            .compatPrivacyImageEffect(compatPrivacyRenderAlpha(privacyEnabled, privacyAlpha))
-            .graphicsLayer {
-                // graphicsLayer's lambda is snapshot-aware and updates the
-                // render layer without recomposing the pager for every move.
-                if (isCurrentPage) {
-                    val transform = localTransform
-                    scaleX = transform.scale
-                    scaleY = transform.scale
-                    translationX = transform.translation.x
-                    translationY = transform.translation.y
-                }
-                this.alpha = alpha
-            }
-
-        val imageInteractionModifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (isCurrentPage) Modifier.testTag("compat-viewer-image-page") else Modifier
-            )
-            .pointerInput(mediaUrl, isCurrentPage, resetKey) {
-                if (isCurrentPage) {
-                    awaitEachGesture {
-                        lastDownPosition = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                        ).position
-                        // Keep a gesture-local copy as well as the screen-owned
-                        // state. The parent callback may recompose the Pager
-                        // only after the current pointer batch has completed;
-                        // rereading the captured value for every event would
-                        // otherwise apply every pinch delta to scale=1 and
-                        // lose the transform before the next frame.
-                        var gestureTransform = localTransform
-                        gestureActive = true
-                        var ownsGesture = gestureTransform.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                        var lastWasZoomed = gestureTransform.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                        var horizontalDragDistance = 0f
-                        var verticalDragDistance = 0f
-                        do {
-                            val event = awaitPointerEvent(
-                                pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                            )
-                            val pointerCount = event.changes.count { it.pressed }
-                            // The final up event has no valid centroid. Do
-                            // not feed it through the transform calculation;
-                            // doing so turns an otherwise valid translation
-                            // into Offset.Zero just before the gesture ends.
-                            if (pointerCount == 0) break
-                            if (pointerCount >= 2) {
-                                ownsGesture = true
-                            }
-                            if (ownsGesture) {
-                                val gestureZoom = if (pointerCount >= 2) event.calculateZoom() else 1f
-                                val pan = if (pointerCount >= 2) {
-                                    event.calculatePan()
-                                } else {
-                                    event.changes
-                                        .firstOrNull { it.pressed }
-                                        ?.positionChangeIgnoreConsumed()
-                                        ?: Offset.Zero
-                                }
-                                val currentTransform = gestureTransform
-                                val oldScale = currentTransform.scale
-                                val updatedScale =
-                                    (oldScale * gestureZoom).coerceIn(1f, COMPAT_VIEWER_MAX_ZOOM)
-                                val centroid = event.calculateCentroid(useCurrent = true)
-                                val updatedTranslation = if (updatedScale <= COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD) {
-                                    Offset.Zero
-                                } else {
-                                    val translation = compatViewerZoomTranslation(
-                                        currentX = currentTransform.translation.x,
-                                        currentY = currentTransform.translation.y,
-                                        panX = pan.x,
-                                        panY = pan.y,
-                                        centroidX = centroid.x,
-                                        centroidY = centroid.y,
-                                        viewportWidthPx = viewportSize.width.toFloat(),
-                                        viewportHeightPx = viewportSize.height.toFloat(),
-                                        oldScale = oldScale,
-                                        newScale = updatedScale
-                                    )
-                                    Offset(translation.first, translation.second)
-                                }
-                                gestureTransform = CompatViewerTransform(updatedScale, updatedTranslation)
-                                // Keep the rendered transform local to the
-                                // page for the duration of the gesture. A
-                                // parent Pager recomposition for every move
-                                // can otherwise race measure/layout and paint
-                                // the old centred transform for a frame.
-                                localTransform = gestureTransform
-                                val nowZoomed = updatedScale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                if (nowZoomed != lastWasZoomed) {
-                                    lastWasZoomed = nowZoomed
-                                    onZoomedChanged(nowZoomed)
-                                }
-                                // With the double-tap zoom (ふたばー風), a still finger is a tap, not a pan: leave it
-                                // unconsumed so the double tap that zooms back out reaches the click detector.
-                                if (onDoubleTapZoom == null || pointerCount >= 2 || pan != Offset.Zero) {
-                                    event.changes.forEach { it.consume() }
-                                }
-                            } else {
-                                val pan = event.calculatePan()
-                                horizontalDragDistance += pan.x
-                                verticalDragDistance += pan.y
-                            }
-                        } while (event.changes.any { it.pressed })
-                        gestureActive = false
-                        if (ownsGesture) {
-                            onTransformChanged(gestureTransform.scale, gestureTransform.translation)
-                        }
-                        if (!ownsGesture &&
-                            kotlin.math.abs(horizontalDragDistance) > kotlin.math.abs(verticalDragDistance) &&
-                            viewportSize.width > 0
-                        ) {
-                            onHorizontalSwipe(horizontalDragDistance, viewportSize.width.toFloat())
-                        }
-                    }
-                }
-            }
-            .then(
-                // A mouse wheel or trackpad scroll (tablets, Chromebooks; with or without Ctrl)
-                // zooms around the pointer. Touch never sends scroll events, so pinch is unaffected. Dragging while zoomed pans and the
-                // double click still cycles fit / width / original (those are unchanged).
-                Modifier.pointerInput(mediaUrl, isCurrentPage, resetKey) {
-                    if (isCurrentPage) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type != PointerEventType.Scroll) continue
-                                val change = event.changes.firstOrNull() ?: continue
-                                val before = localTransform
-                                val wheelResult = applyMouseWheelZoom(
-                                    scale = before.scale,
-                                    translationX = before.translation.x,
-                                    translationY = before.translation.y,
-                                    scrollDeltaY = change.scrollDelta.y,
-                                    pointerX = change.position.x,
-                                    pointerY = change.position.y,
-                                    viewportWidthPx = viewportSize.width.toFloat(),
-                                    viewportHeightPx = viewportSize.height.toFloat(),
-                                    maxScale = COMPAT_VIEWER_MAX_ZOOM,
-                                    fitThreshold = COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                ) ?: continue
-                                val updated = CompatViewerTransform(
-                                    wheelResult.scale,
-                                    Offset(wheelResult.translationX, wheelResult.translationY)
-                                )
-                                localTransform = updated
-                                val wasZoomed = before.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                val nowZoomed = updated.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD
-                                if (nowZoomed != wasZoomed) onZoomedChanged(nowZoomed)
-                                // A wheel step is a complete gesture: persist it like a pinch's end.
-                                onTransformChanged(updated.scale, updated.translation)
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    }
-                }
-            )
-            // With the double-tap zoom: tap, then touch again and slide up (zoom in) or down (zoom out) with
-            // one finger (1447426705). Read on the Initial pass so the double click below does not fire too.
-            .then(if (onDoubleTapZoom != null && isCurrentPage) Modifier.pointerInput(mediaUrl, resetKey, "quick-scale") {
-                var lastUpTime = -1L
-                var lastUpPosition = Offset.Zero
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    val secondTap = lastUpTime >= 0 && down.uptimeMillis - lastUpTime <= viewConfiguration.doubleTapTimeoutMillis &&
-                        (down.position - lastUpPosition).getDistance() <= viewConfiguration.touchSlop * 4
-                    lastUpTime = -1L
-                    var moved = false
-                    var dragging = false
-                    var current = localTransform
-                    val startScale = current.scale
-                    var single = true
-                    while (true) {
-                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                        if (event.changes.size > 1) single = false
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        val dy = change.position.y - down.position.y
-                        if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                        if (secondTap && single && !dragging && kotlin.math.abs(dy) > viewConfiguration.touchSlop) dragging = true
-                        if (dragging) {
-                            val scale = compatViewerQuickScale(startScale, dy)
-                            val translation = if (scale <= COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD) Offset.Zero else compatViewerZoomTranslation(
-                                currentX = current.translation.x, currentY = current.translation.y, panX = 0f, panY = 0f,
-                                centroidX = down.position.x, centroidY = down.position.y,
-                                viewportWidthPx = viewportSize.width.toFloat(), viewportHeightPx = viewportSize.height.toFloat(),
-                                oldScale = current.scale, newScale = scale
-                            ).let { Offset(it.first, it.second) }
-                            current = CompatViewerTransform(scale, translation)
-                            localTransform = current
-                            change.consume()
-                        }
-                        if (!change.pressed) {
-                            if (!secondTap && !moved && single) { lastUpTime = change.uptimeMillis; lastUpPosition = change.position }
-                            break
-                        }
-                    }
-                    if (dragging) {
-                        onZoomedChanged(current.scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD)
-                        onTransformChanged(current.scale, current.translation)
-                    }
-                }
-            } else Modifier)
-            .combinedClickable(
-                onClick = onClick,
-                onDoubleClick = {
-                    if (onDoubleTapZoom != null) {
-                        val (scale, x, y) = compatViewerDoubleTapTransform(
-                            localTransform.scale, lastDownPosition.x, lastDownPosition.y,
-                            viewportSize.width.toFloat(), viewportSize.height.toFloat()
-                        )
-                        val updated = CompatViewerTransform(scale, Offset(x, y))
-                        localTransform = updated
-                        onZoomedChanged(scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD)
-                        onTransformChanged(updated.scale, updated.translation)
-                        onDoubleTapZoom(scale > COMPAT_VIEWER_ZOOM_GESTURE_THRESHOLD)
-                        return@combinedClickable
-                    }
+        val latestDoubleTapZoom by rememberUpdatedState(onDoubleTapZoom)
+        val doubleTap = remember(mediaUrl) {
+            DoubleClickToZoomListener { state, centroid ->
+                val zoomToggle = latestDoubleTapZoom
+                if (zoomToggle == null) {
+                    // Double-tap changes the reference app-compatible display mode; a zoom stays as it is.
                     displayMode = (displayMode + 1) % 3
-                    // Double-tap changes the reference app-compatible display mode.
-                    // Do not reset the independent pinch transform here: the
-                    // old reset sent a panned image back to the centre every
-                    // time the user switched between fit/width/original.
-                },
-                onLongClick = onLongClick
-            )
-            .compatViewerZoomSemantics(isCurrentPage) { localTransform }
+                    return@DoubleClickToZoomListener
+                }
+                val base = compatViewerBaseScale(state)
+                val zoomIn = base != null && !compatViewerIsZoomed(state.zoomFraction)
+                zoomToggle(zoomIn)
+                if (base != null && zoomIn) {
+                    state.zoomTo(zoomFactor = base * COMPAT_VIEWER_DOUBLE_TAP_ZOOM, centroid = centroid)
+                } else {
+                    state.resetZoom()
+                }
+            }
+        }
 
-        // Keep pointer handling on one transparent parent. The active painter
-        // below changes from preview to original without changing this node,
-        // so gestures and the translation survive image replacement.
-        Box(modifier = imageInteractionModifier) {
+        // The double-tap zoom's one-finger zoom: tap, then touch again and slide up (zoom in) or down (zoom out)
+        // (1447426705). Telephoto's own one-finger zoom goes the other way (down zooms in) and cannot be turned off, so
+        // this reads the Initial pass and takes the slide at half Telephoto's touch slop: consumed, it is never seen by
+        // Telephoto (its slide and its double tap give up), the pager or the swipe to close. Keyed only on the zoom
+        // state; the rest is read through rememberUpdatedState so a recomposition never restarts it mid-gesture.
+        val quickScaleEnabled by rememberUpdatedState(onDoubleTapZoom != null && isCurrentPage)
+        val gestureScope = rememberCoroutineScope()
+        val quickScale = Modifier.pointerInput(zoomableState) {
+            var lastUpTime = -1L
+            var lastUpPosition = Offset.Zero
+            awaitEachGesture {
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                )
+                if (!quickScaleEnabled) {
+                    lastUpTime = -1L
+                    return@awaitEachGesture
+                }
+                val secondTap = lastUpTime >= 0 &&
+                    down.uptimeMillis - lastUpTime <= viewConfiguration.doubleTapTimeoutMillis &&
+                    (down.position - lastUpPosition).getDistance() <= viewConfiguration.touchSlop * 4
+                lastUpTime = -1L
+                val startZoom = compatViewerUserZoom(zoomableState.zoomFraction)
+                val baseScale = compatViewerBaseScale(zoomableState)
+                var moved = false
+                var dragging = false
+                var single = true
+                while (true) {
+                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (event.changes.size > 1) single = false
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val dy = change.position.y - down.position.y
+                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                    if (secondTap && single && !dragging && baseScale != null &&
+                        kotlin.math.abs(dy) > viewConfiguration.touchSlop / 2f
+                    ) {
+                        dragging = true
+                    }
+                    if (dragging && baseScale != null) {
+                        val target = baseScale * compatViewerQuickScale(startZoom, dy)
+                        gestureScope.launch {
+                            zoomableState.zoomTo(zoomFactor = target, centroid = down.position, animationSpec = snap())
+                        }
+                        change.consume()
+                    }
+                    if (!change.pressed) {
+                        if (!secondTap && !moved && single) {
+                            lastUpTime = change.uptimeMillis
+                            lastUpPosition = change.position
+                        }
+                        break
+                    }
+                }
+            }
+        }
+
+        // One accessibility node for the page, as the clickable one before: the image's description merged with the
+        // zoom state. The inner node keeps the load state's tag.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (isCurrentPage) Modifier.testTag("compat-viewer-image-page") else Modifier)
+                .semantics(mergeDescendants = true) {}
+                .compatViewerZoomSemantics(isCurrentPage) { compatViewerTelephotoTransform(zoomableState, viewportSize) }
+                .then(quickScale)
+        ) {
             val contentScale = when (displayMode) {
                 1 -> ContentScale.FillWidth
                 2 -> ContentScale.None
                 else -> ContentScale.Fit
             }
-            // Do not paint the thumbnail while the source request is merely
-            // loading.  It is the exact visual failure reported on AQUOS:
-            // opening the viewer showed a small bitmap, then a pinch caused
-            // the source to be decoded and suddenly looked sharp.  The source
-            // is the only normal painter; the thumbnail is an error fallback.
-            val activePainter = if (showingThumbnailFallback) thumbnailPainter else sourcePainter
-            Image(
-                painter = activePainter,
-                contentDescription = post?.let { "No.${it.postNo}の画像" },
-                contentScale = contentScale,
-                modifier = imageRenderModifier().testTag(
-                    when {
-                        sourceReady -> "compat-viewer-source-ready"
-                        showingThumbnailFallback -> "compat-viewer-thumbnail-fallback"
-                        else -> "compat-viewer-source-loading"
-                    }
-                )
-            )
+            val imageDescription = post?.let { "No.${it.postNo}の画像" }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { if (imageDescription != null) contentDescription = imageDescription }
+                    .testTag(
+                        when {
+                            sourceReady -> "compat-viewer-source-ready"
+                            showingThumbnailFallback -> "compat-viewer-thumbnail-fallback"
+                            else -> "compat-viewer-source-loading"
+                        }
+                    )
+            ) {
+                // Do not paint the thumbnail while the source is merely loading
+                // (AQUOS: a small bitmap first, then suddenly sharp). It is an
+                // error fallback only.
+                if (showingThumbnailFallback) {
+                    Image(
+                        painter = thumbnailPainter,
+                        contentDescription = null,
+                        contentScale = contentScale,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .compatPrivacyImageEffect(compatPrivacyRenderAlpha(privacyEnabled, privacyAlpha))
+                    )
+                }
+                if (sourceRequest != null) {
+                    ZoomableAsyncImage(
+                        model = sourceRequest,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .compatPrivacyImageEffect(compatPrivacyRenderAlpha(privacyEnabled, privacyAlpha)),
+                        state = imageState,
+                        imageLoader = imageLoader,
+                        alpha = if (showingThumbnailFallback) 0f else 1f,
+                        contentScale = contentScale,
+                        onClick = { onClick() },
+                        onLongClick = { onLongClick() },
+                        onDoubleClick = doubleTap
+                    )
+                }
+            }
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.align(Alignment.Center),
@@ -1863,6 +1736,13 @@ internal fun CompatViewerImagePage(
             PromptInfoAction(promptMetadata, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 72.dp))
         }
     }
+}
+
+/** The viewer source request's progress, from its listener (Telephoto runs the request). */
+private sealed interface CompatViewerSourceLoad {
+    data object Loading : CompatViewerSourceLoad
+    data class Loaded(val result: coil3.request.SuccessResult) : CompatViewerSourceLoad
+    data class Failed(val throwable: Throwable?) : CompatViewerSourceLoad
 }
 
 @Composable

@@ -264,15 +264,17 @@ internal fun CompatCatalogCacheSearchDialog(
                     RadioButton(
                         enabled = !loading,
                         selected = mode == CompatCatalogCacheSearchMode.OR,
-                        onClick = { applyMode(CompatCatalogCacheSearchMode.OR) }
+                        onClick = { applyMode(CompatCatalogCacheSearchMode.OR) },
+                        modifier = Modifier.compatControlLabel(compatCatalogCacheSearchModeLabel(CompatCatalogCacheSearchMode.OR))
                     )
-                    Text(compatCatalogCacheSearchModeLabel(CompatCatalogCacheSearchMode.OR))
+                    Text(compatCatalogCacheSearchModeLabel(CompatCatalogCacheSearchMode.OR), Modifier.compatLabelReadByControl())
                     RadioButton(
                         enabled = !loading,
                         selected = mode == CompatCatalogCacheSearchMode.AND,
-                        onClick = { applyMode(CompatCatalogCacheSearchMode.AND) }
+                        onClick = { applyMode(CompatCatalogCacheSearchMode.AND) },
+                        modifier = Modifier.compatControlLabel(compatCatalogCacheSearchModeLabel(CompatCatalogCacheSearchMode.AND))
                     )
-                    Text(compatCatalogCacheSearchModeLabel(CompatCatalogCacheSearchMode.AND))
+                    Text(compatCatalogCacheSearchModeLabel(CompatCatalogCacheSearchMode.AND), Modifier.compatLabelReadByControl())
                 }
                 if (loading) {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))

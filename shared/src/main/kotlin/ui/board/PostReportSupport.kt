@@ -36,14 +36,23 @@ internal suspend fun sendReportAndOptionalNg(
     alsoNg: Boolean,
     send: suspend () -> Unit,
     registerNg: suspend () -> Unit
-): String {
+): String = sendReportAndOptionalNgOutcome(alsoNg, send, registerNg).text
+
+/** The report's words, and whether everything asked for succeeded (ふたちゃ shows a success as a snackbar). */
+internal class ReportOutcome(val text: String, val succeeded: Boolean)
+
+internal suspend fun sendReportAndOptionalNgOutcome(
+    alsoNg: Boolean,
+    send: suspend () -> Unit,
+    registerNg: suspend () -> Unit
+): ReportOutcome {
     suspend fun result(block: suspend () -> Unit): Throwable? = try { block(); null }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { error }
     val sendError = result(send)
     val registered = if (alsoNg) result(registerNg) == null else false
     val sendLabel = "削除依頼"
-    return buildString {
+    return ReportOutcome(succeeded = sendError == null && (!alsoNg || registered), text = buildString {
         if (sendError == null) {
             append("${sendLabel}を送信しました。")
         } else {
@@ -53,7 +62,7 @@ internal suspend fun sendReportAndOptionalNg(
             append(if (reason == base) "$base。" else "$base（$reason）。")
         }
         if (alsoNg) append(if (registered) "\nこのレスをNGに登録しました。" else "\nNGの登録に失敗しました。")
-    }
+    })
 }
 
 /** The DEL confirmation's body. */

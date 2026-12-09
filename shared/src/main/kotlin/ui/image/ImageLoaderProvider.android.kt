@@ -20,14 +20,18 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import java.io.File
 
-fun ComponentRegistry.Builder.addPlatformImageComponents() {
+/**
+ * [videoClient] is the image OkHttpClient a remote video's first frame is read through (the URL guard, cookies, identity
+ * and the image policy on every redirect hop); without one, no remote video frame is read here.
+ */
+fun ComponentRegistry.Builder.addPlatformImageComponents(videoClient: okhttp3.OkHttpClient? = null) {
     add(CompatFixtureUriFetcher.Factory())
     add(CompatApngDecoder.Factory())
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
         add(CompatAwebpDecoder.Factory())
     }
     // A remote video gives its first frame without downloading the whole file (audit 2026-11-17 M4).
-    add(AndroidRemoteVideoFrameFetcher.Factory())
+    videoClient?.let { add(AndroidRemoteVideoFrameFetcher.Factory(it)) }
     add(VideoFrameDecoder.Factory())
     add(CompatFallbackGifDecoder.Factory())
     // Coil's ImageDecoder-backed factory handles animated WebP on API 28+

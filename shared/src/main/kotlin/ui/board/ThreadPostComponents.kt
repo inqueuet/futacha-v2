@@ -1,7 +1,5 @@
 package com.valoser.futacha.shared.ui.board
 
-import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.semantics
 import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
@@ -20,7 +18,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -108,7 +104,9 @@ internal fun ThreadPostCard(
     onAiHideAgain: (() -> Unit)? = null,
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     postImageSize: ThreadPostImageSize = ThreadPostImageSize.Small,
-    compactHeader: Boolean = false
+    compactHeader: Boolean = false,
+    /** The card's press interactions; tests pass one to watch the pressed state. */
+    pressInteractionSource: androidx.compose.foundation.interaction.MutableInteractionSource? = null
 ) {
     val platformContext = LocalPlatformContext.current
     val density = LocalDensity.current
@@ -130,20 +128,20 @@ internal fun ThreadPostCard(
     val onPostTap = if (relatedTap) onRelatedClick else LocalFutachaPostTap.current ?: LocalFutachaTouchScrollTap.current
     val latestLongPress = androidx.compose.runtime.rememberUpdatedState(onLongPress)
     val latestPostTap = androidx.compose.runtime.rememberUpdatedState(onPostTap)
+    // Owner 2026-12-09 (standard parts): the post is a combinedClickable. Its pressed state waits for the tap timeout
+    // inside the scrolling list, so a scroll that starts on a post no longer flashes it; the long click gives the
+    // haptic and TalkBack's action for the post's menu (THREAD_POST_MENU_ACTION_LABEL). Presses on the body's links
+    // stay the links' (ThreadMessageText watches their long press).
+    val pressColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+    val pressInteractions = pressInteractionSource
+        ?: remember(post.id) { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val cardModifier = if (onLongPress != null || onPostTap != null) {
-        modifier.pointerInput(post.id, onLongPress != null, onPostTap != null) {
-            detectTapGestures(onLongPress = onLongPress?.let { { _: androidx.compose.ui.geometry.Offset -> latestLongPress.value?.invoke() } },
-                onTap = onPostTap?.let { { _: androidx.compose.ui.geometry.Offset -> latestPostTap.value?.invoke() } })
-        }.then(
-            // External review 12-07: the long press was raw pointer input only, so TalkBack offered no action for the
-            // post's menu. The same menu as an accessibility action; nothing changes on screen.
-            if (onLongPress != null) {
-                Modifier.semantics {
-                    onLongClick(label = THREAD_POST_MENU_ACTION_LABEL) { latestLongPress.value?.invoke(); latestLongPress.value != null }
-                }
-            } else {
-                Modifier
-            }
+        modifier.combinedClickable(
+            interactionSource = pressInteractions,
+            indication = androidx.compose.material3.ripple(color = pressColor),
+            onLongClickLabel = if (onLongPress != null) THREAD_POST_MENU_ACTION_LABEL else null,
+            onLongClick = if (onLongPress != null) { { latestLongPress.value?.invoke() } } else null,
+            onClick = { latestPostTap.value?.invoke() }
         )
     } else {
         modifier
@@ -155,7 +153,6 @@ internal fun ThreadPostCard(
             .fillMaxWidth()
             .background(backgroundColor)
             .then(if (LocalJumpHighlightedPostId.current == post.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier)
-            .postPressFeedback(post.id, MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
             .padding(
                 horizontal = if (compactHeader) 8.dp else 12.dp,
                 vertical = LocalFutachaSharedFeatures.current?.intValue("thread", "threadPostSpacing", 0..20)?.dp
@@ -380,8 +377,7 @@ internal fun ThreadPostCard(
                 highlightRanges = highlightRanges,
                 bodyTextSize = bodyTextSize,
                 quoteLongPressOpensMenu = relatedTap,
-                onPlainLongPress = onLongPress?.let { { latestLongPress.value?.invoke() } },
-                onPlainTap = onPostTap?.let { { latestPostTap.value?.invoke() } }
+                onPlainLongPress = onLongPress?.let { { latestLongPress.value?.invoke() } }
             )
         }
         deletionSummary?.let { summary ->

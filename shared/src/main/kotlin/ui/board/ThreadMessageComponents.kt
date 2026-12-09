@@ -13,8 +13,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -139,9 +141,9 @@ internal fun ThreadMessageText(
     modifier: Modifier = Modifier,
     highlightRanges: List<IntRange> = emptyList(),
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
-    // The body's tap detector consumes every down, so the post card's own
-    // detector never sees presses over the text. Presses that don't land on a
-    // link or quote are handed back through these instead.
+    // A link takes its touch-down, so the enclosing clickable never sees a press on one: a long press on a link that
+    // is neither a URL nor an opening quote (a spoiler, or a quote under 関連レス) is handed back through this. Presses
+    // off the links reach the enclosing clickable (the post card) unless [onPlainTap] installs a tap detector here.
     onPlainLongPress: (() -> Unit)? = null,
     quoteLongPressOpensMenu: Boolean = false,
     onPlainTap: (() -> Unit)? = null
@@ -201,6 +203,7 @@ internal fun ThreadMessageText(
     val showUrlMenu = com.valoser.futacha.shared.ui.rememberBodyUrlMenu(onUrlClick)
     val latestUrlClick = rememberUpdatedState(onUrlClick)
     val latestQuoteClick = rememberUpdatedState(onQuoteClick)
+    val haptic = LocalHapticFeedback.current
     val latestRevealed = rememberUpdatedState(revealedSpoilers)
     // Owner 2026-12-09 (standard components): URLs, quotes and spoilers are LinkAnnotations, so a tap opens one only on
     // its own characters (not in the blank space beside its line) and TalkBack lists each link.
@@ -214,9 +217,11 @@ internal fun ThreadMessageText(
     }
     Text(
         modifier = modifier
-            .pointerInput(annotated, quoteReferences, quoteLongPressOpensMenu) {
-                // The long press is watched before the links (they take the touch-down, and LinkAnnotation has no long
-                // press), so a long press on a URL still opens its menu and one on a quote still opens the quote.
+            .pointerInput(annotated, linked, quoteReferences, quoteLongPressOpensMenu) {
+                // The long press on a link is watched before the links (they take the touch-down, and LinkAnnotation has
+                // no long press), so a long press on a URL still opens its menu and one on a quote still opens the quote.
+                // Off the links the touch is the enclosing clickable's (the post card's combinedClickable, owner
+                // 2026-12-09: standard parts), which gives its own long click, haptic and pressed state.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -231,15 +236,20 @@ internal fun ThreadMessageText(
                         }
                     }
                     if (endedEarly != null) return@awaitEachGesture
-                    val offset = textLayoutResult.value?.threadMessageCharacterOffsetAt(down.position)
-                    val bodyUrl = offset?.let { annotated.getStringAnnotations(URL_ANNOTATION_TAG, it, it).firstOrNull()?.item }
-                    val quote = offset?.let {
-                        annotated.getStringAnnotations(QUOTE_ANNOTATION_TAG, it, it).firstOrNull()?.item?.toIntOrNull()
-                    }?.let { index -> quoteReferences.getOrNull(index) }?.takeIf { it.targetPostIds.isNotEmpty() }
-                    when {
-                        bodyUrl != null -> showUrlMenu(bodyUrl)
-                        quote != null && !quoteLongPressOpensMenu -> onQuoteClick(quote)
-                        else -> latestPlainLongPress.value?.invoke()
+                    val offset = textLayoutResult.value?.threadMessageLinkOffsetAt(linked, down.position)
+                        ?: return@awaitEachGesture
+                    val bodyUrl = annotated.getStringAnnotations(URL_ANNOTATION_TAG, offset, offset).firstOrNull()?.item
+                    val quote = annotated.getStringAnnotations(QUOTE_ANNOTATION_TAG, offset, offset).firstOrNull()?.item
+                        ?.toIntOrNull()?.let { index -> quoteReferences.getOrNull(index) }?.takeIf { it.targetPostIds.isNotEmpty() }
+                    val action: (() -> Unit)? = when {
+                        bodyUrl != null -> { { showUrlMenu(bodyUrl) } }
+                        quote != null && !quoteLongPressOpensMenu -> { { latestQuoteClick.value(quote) } }
+                        else -> latestPlainLongPress.value
+                    }
+                    if (action != null) {
+                        // Owner 2026-12-09 (standard parts): a long press is felt, as a clickable's long click is.
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        action()
                     }
                     // The release belongs to the long press: neither a link nor the plain tap takes it.
                     while (true) {
@@ -249,11 +259,16 @@ internal fun ThreadMessageText(
                     }
                 }
             }
-            .pointerInput(Unit) {
-                // A tap off the links: the post's own tap (the links take theirs first). This also keeps the post card's
-                // detector from seeing presses over the text.
-                detectTapGestures(onTap = { latestPlainTap.value?.invoke() })
-            },
+            .then(
+                if (onPlainTap != null) {
+                    Modifier.pointerInput(Unit) {
+                        // A tap off the links for a caller without an enclosing clickable (the links take theirs first).
+                        detectTapGestures(onTap = { latestPlainTap.value?.invoke() })
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         text = linked,
         style = baseTextStyle.copy(
             color = textColor,
@@ -270,6 +285,19 @@ internal fun TextLayoutResult.threadMessageCharacterOffsetAt(position: androidx.
     val line = getLineForVerticalPosition(position.y)
     if (position.x < getLineLeft(line) || position.x > getLineRight(line)) return null
     return getOffsetForPosition(position)
+}
+
+/**
+ * The character of a link in [linked] under [position], or null when the touch is not on a link's own characters (a
+ * nearest-offset hit beside the glyph does not count, so a press off the link stays the enclosing clickable's).
+ */
+internal fun TextLayoutResult.threadMessageLinkOffsetAt(linked: AnnotatedString, position: androidx.compose.ui.geometry.Offset): Int? {
+    val offset = threadMessageCharacterOffsetAt(position) ?: return null
+    return listOf(offset, offset - 1).firstOrNull { candidate ->
+        candidate in 0 until linked.length &&
+            linked.getLinkAnnotations(candidate, candidate + 1).isNotEmpty() &&
+            getBoundingBox(candidate).contains(position)
+    }
 }
 
 /**

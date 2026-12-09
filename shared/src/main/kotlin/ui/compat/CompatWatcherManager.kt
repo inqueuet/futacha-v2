@@ -77,13 +77,15 @@ internal fun CompatWatcherManager(
                 Text("1. キーワードと板を選んで追加　2. 今すぐ巡回　3. ${resultsLocation ?: "ドロワーの巡回"}で結果を確認")
                 Row {
                     Checkbox(preferences[COMPAT_WATCH_ENABLED_KEY] != "OFF", enabled = !busy,
-                        onCheckedChange = { runAction { store.savePreference(COMPAT_WATCH_ENABLED_KEY, if (it) "ON" else "OFF") } })
-                    Text("自動巡回")
+                        onCheckedChange = { runAction { store.savePreference(COMPAT_WATCH_ENABLED_KEY, if (it) "ON" else "OFF") } },
+                        modifier = Modifier.compatControlLabel("自動巡回"))
+                    Text("自動巡回", Modifier.compatLabelReadByControl())
                 }
                 Row {
                     Checkbox(preferences[COMPAT_WATCH_WIFI_KEY] == "ON", enabled = !busy,
-                        onCheckedChange = { runAction { store.savePreference(COMPAT_WATCH_WIFI_KEY, if (it) "ON" else "OFF") } })
-                    Text("自動巡回は従量制でない回線のみ")
+                        onCheckedChange = { runAction { store.savePreference(COMPAT_WATCH_WIFI_KEY, if (it) "ON" else "OFF") } },
+                        modifier = Modifier.compatControlLabel("自動巡回は従量制でない回線のみ"))
+                    Text("自動巡回は従量制でない回線のみ", Modifier.compatLabelReadByControl())
                 }
                 if (preferences[COMPAT_WATCH_WIFI_KEY] == "ON") {
                     Text("回線を判別できない場合は自動巡回しません。", style = MaterialTheme.typography.bodySmall)
@@ -91,8 +93,9 @@ internal fun CompatWatcherManager(
                 TextField(word, { word = it.take(100) }, label = { Text("キーワード") }, singleLine = true)
                 Row {
                     Checkbox(preferences[COMPAT_WATCH_NOTIFY_KEY] != "OFF", enabled = !busy,
-                        onCheckedChange = { if (it) requestNotificationPermission() else runAction { store.savePreference(COMPAT_WATCH_NOTIFY_KEY, "OFF") } })
-                    Text("バックグラウンド巡回の新着を通知")
+                        onCheckedChange = { if (it) requestNotificationPermission() else runAction { store.savePreference(COMPAT_WATCH_NOTIFY_KEY, "OFF") } },
+                        modifier = Modifier.compatControlLabel("バックグラウンド巡回の新着を通知"))
+                    Text("バックグラウンド巡回の新着を通知", Modifier.compatLabelReadByControl())
                 }
                 TextButton(enabled = !busy, onClick = requestNotificationPermission) { Text("端末の通知を許可") }
                 TextButton(onClick = { openNotificationSettings().onFailure { message = it.message } }) { Text("通知音・振動（端末の設定）") }
@@ -124,12 +127,13 @@ internal fun CompatWatcherManager(
                 Column(Modifier.fillMaxWidth()) {
                     HorizontalDivider()
                     Row {
+                        val ruleBoard = if (rule.boardKey == null) "すべての板" else boards.firstOrNull { it.key == rule.boardKey }?.name ?: "削除された板"
                         Checkbox(rule.enabled, enabled = !busy, onCheckedChange = { enabled ->
                             runAction { watcher.saveRules(rules.toMutableList().also { it[index] = rule.copy(enabled = enabled) }) }
-                        })
+                        }, modifier = Modifier.compatControlLabel("${rule.word}、$ruleBoard"))
                         Column {
-                            Text(rule.word)
-                            Text(if (rule.boardKey == null) "すべての板" else boards.firstOrNull { it.key == rule.boardKey }?.name ?: "削除された板")
+                            Text(rule.word, Modifier.compatLabelReadByControl())
+                            Text(ruleBoard, Modifier.compatLabelReadByControl())
                         }
                     }
                     Row {
@@ -159,8 +163,8 @@ internal fun CompatWatcherManager(
                     Row {
                         Checkbox(preferences[COMPAT_WATCH_EXTERNAL_KEY] == "ON", enabled = !busy, onCheckedChange = {
                             runAction { store.savePreference(COMPAT_WATCH_EXTERNAL_KEY, if (it) "ON" else "OFF"); onResultsChanged() }
-                        })
-                        Text("外部にじろぐの結果を表示（Android）")
+                        }, modifier = Modifier.compatControlLabel("外部にじろぐの結果を表示（Android）"))
+                        Text("外部にじろぐの結果を表示（Android）", Modifier.compatLabelReadByControl())
                     }
                     Text("この画面の設定と「今すぐ巡回」はアプリ内巡回用です。外部の巡回は、にじろぐ側で設定・開始してください。")
                     TextButton(onClick = { onOpenExternal().onFailure { message = it.message } }) { Text("外部にじろぐを開く") }

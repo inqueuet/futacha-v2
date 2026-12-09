@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.ui.platform.testTag
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -139,17 +139,17 @@ internal fun QuoteSelectionDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(MaterialTheme.shapes.small)
-                                    .clickable {
-                                        updateSelection(item.id, !selectedIds.contains(item.id))
-                                    }
+                                    // Owner 2026-12-09 (standard parts): the row is the checkbox for TalkBack too.
+                                    .toggleable(
+                                        value = selectedIds.contains(item.id),
+                                        role = androidx.compose.ui.semantics.Role.Checkbox
+                                    ) { checked -> updateSelection(item.id, checked) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(
                                     checked = selectedIds.contains(item.id),
-                                    onCheckedChange = { checked ->
-                                        updateSelection(item.id, checked)
-                                    }
+                                    onCheckedChange = null
                                 )
                                 Column(
                                     modifier = Modifier.padding(start = 8.dp),

@@ -399,7 +399,7 @@ internal class FutaberMediaSaver {
                 ).onSuccess { saved ->
                     if (export) {
                         val path = fs.resolveSavedFile(location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), saved.relativePath).getOrThrow()
-                        this@FutaberMediaSaver.export(path, saved.fileName) { ok -> onMessage(if (ok) "保存しました" else "保存先に書き込めませんでした") }
+                        this@FutaberMediaSaver.export(path, saved.fileName) { ok -> onMessage(futaberExportResultMessage(ok)) }
                     } else if (shareAfterSave && screenGone) {
                         // The viewer that asked has closed: its share sheet is gone with it, the file is kept.
                         onMessage("画像を保存しました（画面を閉じたため共有はしていません）")
@@ -467,7 +467,8 @@ internal fun rememberFutaberMediaSaver(
         onDispose { holder.screenGone = true }
     }
     val share = rememberCompatShareLauncher()
-    val exportFile = rememberFutaberFileExporter()
+    // A15: a copy the picker returns to after the activity was made again reports through the saver, as a first one does.
+    val exportFile = rememberFutaberFileExporter { ok -> holder.onMessage(futaberExportResultMessage(ok)) }
     val saver = remember(httpClient, fileSystem) {
         if (httpClient != null && fileSystem != null) SingleMediaSaveService(httpClient, fileSystem) else null
     }
@@ -492,6 +493,9 @@ internal fun rememberFutaberMediaSaver(
     holder.announceStart = announceStart
     return holder
 }
+
+/** What a copy to the document picker ends with. */
+internal fun futaberExportResultMessage(ok: Boolean): String = if (ok) "保存しました" else "保存先に書き込めませんでした"
 
 /** The picture saver of the thread (the image menu extension); null while that is off or without the shared services. */
 @Composable

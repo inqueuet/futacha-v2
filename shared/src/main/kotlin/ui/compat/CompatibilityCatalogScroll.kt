@@ -330,6 +330,11 @@ internal fun CompatBidirectionalPullRefresh(
             // of the refresh is the authoritative reset for both directions.
             settleJob?.cancel()
             resetPullState()
+        } else if (!pullRefreshActive) {
+            // A load that starts during a pull clears the pull's hint, as the
+            // restarted gesture used to (A3 keeps the gesture itself running).
+            settleJob?.cancel()
+            resetPullState()
         }
     }
 
@@ -408,7 +413,10 @@ internal fun CompatBidirectionalPullRefresh(
             .clipToBounds()
             .testTag(testTag)
             .nestedScroll(connection)
-            .pointerInput(enabled, refreshing) {
+            // Keyed on Unit: the block reads latestEnabled/latestRefreshing. A restart on a
+            // refreshing flip lost the finger's gesture, so a pull made after a load ended
+            // never reached finishGesture and did not refresh (A3, owner 2026-12-09).
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     var gestureFinished = false
                     try {

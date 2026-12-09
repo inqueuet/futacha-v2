@@ -550,7 +550,7 @@ internal fun compatOwnReplyIncreases(
     return fetched.filter { it.postNo in counts }.map { own ->
         val excerpt = own.messageHtml.toCompatPlainTextCached().lineSequence()
             .map(String::trim).firstOrNull { it.isNotEmpty() && !it.startsWith(">") }
-            .orEmpty().let { if (it.length > 40) it.take(40) + "…" else it }
+            .orEmpty().let { if (it.length > 40) it.compatTakeChars(40) + "…" else it } // A14: never half an emoji
         CompatOwnReplyIncrease(own.postNo, counts.getValue(own.postNo), excerpt)
     }
 }

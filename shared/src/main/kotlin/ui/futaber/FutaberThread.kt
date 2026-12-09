@@ -1531,6 +1531,9 @@ internal fun FutaberPostRow(
     val bodyUrlMenu = com.valoser.futacha.shared.ui.rememberBodyUrlMenu(bodyUrlLauncher)
     // Where the post is, for a tap of the tap scroll (only measured while that is on).
     val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    // The gesture is keyed on which actions exist, not on the lambdas (a new lambda each composition restarted it).
+    val latestLongPress by rememberUpdatedState(onLongPress)
+    val latestTap by rememberUpdatedState(onTap)
     Column(
         Modifier.fillMaxWidth()
             // The post being read aloud: a thin bar at its start (a tinted ground would take the grey text under 4.5:1).
@@ -1542,11 +1545,11 @@ internal fun FutaberPostRow(
                     .then(if (onTap == null) Modifier else Modifier.onPlaced { placed[0] = it })
                     // A long press (and the tap scroll's tap when it is on) is all that is taken here, so taps on quotes
                     // and counters still reach them.
-                    .pointerInput(onLongPress, onTap) {
+                    .pointerInput(onTap != null) {
                         detectTapGestures(
-                            onLongPress = { onLongPress() },
-                            onTap = onTap?.let { tap ->
-                                { position -> placed[0]?.takeIf { it.isAttached }?.let { tap(it.localToRoot(position)) } }
+                            onLongPress = { latestLongPress?.invoke() },
+                            onTap = if (onTap == null) null else { position ->
+                                placed[0]?.takeIf { it.isAttached }?.let { latestTap?.invoke(it.localToRoot(position)) }
                             }
                         )
                     }

@@ -217,6 +217,9 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
                 }
                 rule.onNodeWithText(text, substring = true).assertIsDisplayed()
             }
+            // Owner 2026-12-09 (TalkBack only): the notice is a polite live region, read when it appears.
+            rule.onNodeWithTag("compat-app-notice").assert(SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.LiveRegion, androidx.compose.ui.semantics.LiveRegionMode.Polite))
             rule.onNodeWithTag("compat-app-notice").performClick()
             rule.onNodeWithText(text, substring = true).assertDoesNotExist()
         }

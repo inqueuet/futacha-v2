@@ -186,6 +186,8 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
@@ -633,7 +635,7 @@ fun CompatibilityApp(
         ImageLoader.Builder(platformContext)
             .serviceLoaderEnabled(false)
             .components {
-                addPlatformImageComponents()
+                addPlatformImageComponents(httpClient?.let { com.valoser.futacha.shared.network.imageOkHttpClientOver(it) })
                 httpClient?.let { com.valoser.futacha.shared.network.coilNetworkClientOver(it) }?.let { client -> add(coil3.network.NetworkFetcher.Factory(networkClient = { com.valoser.futacha.shared.ui.image.CacheOnlyAwareNetworkClient(client) })) }
             }
             .build()
@@ -3637,7 +3639,8 @@ private fun CompatibilityAppContent(
                 // Material3 versions it can move the action to the start when
                 // the message is long, which makes the two strings overlap.
                 Surface(
-                    modifier = Modifier.width(320.dp),
+                    // TalkBack (owner 2026-12-09): read when it appears; the toast looks the same.
+                    modifier = Modifier.width(320.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     shape = RoundedCornerShape(4.dp),
                     color = Color(0xFF323232),
                     contentColor = Color.White,
@@ -3679,6 +3682,7 @@ private fun CompatibilityAppContent(
                 modifier = Modifier
                     .padding(bottom = 48.dp)
                     .navigationBarsPadding()
+                    .semantics { liveRegion = LiveRegionMode.Polite }
                     .testTag("compat-board-update-toast"),
                 shape = RoundedCornerShape(4.dp),
                 color = Color(0xFF323232),
@@ -3800,7 +3804,7 @@ private fun CompatibilityAppContent(
             properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false, clippingEnabled = false)
         ) {
             Surface(
-                modifier = Modifier.width(320.dp).clickable(onClick = dismissNotice).testTag("compat-app-notice"),
+                modifier = Modifier.width(320.dp).clickable(onClick = dismissNotice).semantics { liveRegion = LiveRegionMode.Polite }.testTag("compat-app-notice"),
                 shape = RoundedCornerShape(4.dp),
                 color = Color(0xFF323232),
                 contentColor = Color.White,
@@ -5275,9 +5279,10 @@ private fun CompatCatalogScreen(
                 progressState = catalogImageNgProgressState,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
-            error?.let { Text(it, modifier = Modifier.align(Alignment.Center).background(Color(0xFF646464), RoundedCornerShape(22.dp)).padding(12.dp), color = Color.White) }
+            // TalkBack (owner 2026-12-09): both are read when they appear.
+            error?.let { Text(it, modifier = Modifier.align(Alignment.Center).background(Color(0xFF646464), RoundedCornerShape(22.dp)).padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Color.White) }
             transientMessage?.let {
-                Text(it, modifier = Modifier.align(Alignment.Center).background(Color(0xFF646464), RoundedCornerShape(22.dp)).padding(12.dp), color = Color.White)
+                Text(it, modifier = Modifier.align(Alignment.Center).background(Color(0xFF646464), RoundedCornerShape(22.dp)).padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Color.White)
             }
             if (pendingDroppedUndoIds.isNotEmpty()) {
                 Snackbar(

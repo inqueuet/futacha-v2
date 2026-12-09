@@ -104,7 +104,15 @@ class FutachaBatch1InstrumentedTest {
         rule.onNodeWithText("ブラウザで開く").assertExists()
         rule.onNodeWithText("URLをコピー").performClick()
         rule.runOnIdle { assertEquals("https://may.2chan.net/b/res/123456.htm", clipboard?.getText()?.text) }
-        rule.onNodeWithText("URLをコピーしました").assertIsDisplayed()
+        // Owner 2026-12-09 (standard parts): below Android 13 the copy is confirmed by the mode's snackbar, not a dialog;
+        // on 13 and later the system shows its own confirmation, so the app shows none.
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            rule.onNodeWithText("URLをコピーしました").assertIsDisplayed()
+        } else {
+            rule.waitForIdle()
+            rule.onNodeWithText("URLをコピーしました").assertDoesNotExist()
+        }
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 
     private fun galleryColumns(vararg saved: Pair<String, String>): Int {

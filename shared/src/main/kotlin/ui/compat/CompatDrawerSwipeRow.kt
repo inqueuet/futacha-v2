@@ -140,9 +140,11 @@ internal fun CompatDismissibleDrawerRow(
         .fillMaxWidth()
         .onSizeChanged { size ->
             if (size.width > 0) rowWidthPx = size.width.toFloat()
-            if (rowHeightPx <= 0f && size.height > 0) rowHeightPx = size.height.toFloat()
+            // A16: kept current while the row is not collapsing (it was recorded once, so a row whose text
+            // grew or shrank collapsed from its first height); the collapse reads it when it starts.
+            if (collapseFraction >= 1f && size.height > 0) rowHeightPx = size.height.toFloat()
         }
-        .compatDrawerAnimatedHeight(rowHeightPx, collapseFraction)
+        .compatDrawerAnimatedHeight(collapseFraction)
         .clipToBounds()
         .pointerInput(itemKey, rowWidthPx) {
             detectCompatDrawerHorizontalDragGestures(
@@ -283,13 +285,12 @@ private suspend fun PointerInputScope.detectCompatDrawerHorizontalDragGestures(
 }
 
 private fun Modifier.compatDrawerAnimatedHeight(
-    originalHeightPx: Float,
     collapseFraction: Float
 ): Modifier = this.then(
     Modifier.layout { measurable, constraints ->
+        // The row's own height of this pass: a row that is not collapsing keeps its measured height.
         val placeable = measurable.measure(constraints)
-        val baseHeight = originalHeightPx.roundToInt().takeIf { it > 0 } ?: placeable.height
-        val targetHeight = (baseHeight * collapseFraction).roundToInt().coerceIn(0, placeable.height)
+        val targetHeight = (placeable.height * collapseFraction).roundToInt().coerceIn(0, placeable.height)
         layout(placeable.width, targetHeight) {
             placeable.placeRelative(0, 0)
         }

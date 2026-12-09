@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -215,7 +216,9 @@ internal fun FutaberSettingsScreen(
     // fall through to the catalog's top bar (the "＋" and the gear) under it.
     // L-B8 (S16): 「書き込み設定」 is futaber's full-screen table over this screen, so the two are drawn in one box.
     Box(Modifier.fillMaxSize()) {
-    Column(Modifier.fillMaxSize().background(LocalFutaberColors.current.settingsPage).pointerInput(Unit) {}.testTag("futaber-settings")) {
+    Column(Modifier.fillMaxSize().background(LocalFutaberColors.current.settingsPage).pointerInput(Unit) {}
+        // TalkBack (owner 2026-12-09): a pane over the whole screen, so the catalog under it is not read through the gaps.
+        .semantics { paneTitle = "設定" }.testTag("futaber-settings")) {
         FutaberSettingsTopBar(
             title = if (route == FutaberSettingsRoute.NgList) ngKind.title else route.title,
             atHome = route == home,

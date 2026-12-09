@@ -255,7 +255,7 @@ internal fun FutachaCatalogFeatureHost(
         action {
             try {
                 requestFutachaCatalogDeletion(repository, boardUrl, item)
-                message = "DEL依頼を送信しました"
+                features.notify("DEL依頼を送信しました")
             } finally {
                 reporting = false
             }
@@ -453,7 +453,7 @@ internal fun FutachaCatalogFeatureHost(
             }
             TextButton(onClick = {
                 selected = null
-                clipboard.setText(futachaCatalogThreadUrl(boardUrl, item)) { message = "URLをコピーしました" }
+                clipboard.setText(futachaCatalogThreadUrl(boardUrl, item)) { features.notifyCopied("URLをコピーしました") }
             }) { Text("URLをコピー") }
             TextButton(onClick = {
                 openUrl(futachaCatalogThreadUrl(boardUrl, item))
@@ -481,7 +481,7 @@ internal fun FutachaCatalogFeatureHost(
                         is FutachaTitleNgResult.Added -> {
                             store.setCatalogNgWords(result.words)
                             titleNgItem = null
-                            message = "NGワード「${word.trim()}」を登録しました"
+                            features.notify("NGワード「${word.trim()}」を登録しました")
                         }
                     }
                 }

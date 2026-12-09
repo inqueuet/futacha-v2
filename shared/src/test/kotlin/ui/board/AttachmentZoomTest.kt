@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,11 +10,13 @@ class AttachmentZoomTest {
     private val box = IntSize(400, 800)
 
     @Test
-    fun aDoubleTapZoomsInAndASecondOneGoesBack() {
-        val zoomed = AttachmentZoom().doubleTapped(Offset(200f, 400f), box)
-        assertEquals(ATTACHMENT_PREVIEW_DOUBLE_TAP_SCALE, zoomed.scale)
-        assertEquals(Offset.Zero, zoomed.offset)
-        assertEquals(AttachmentZoom(), zoomed.doubleTapped(Offset(10f, 10f), box))
+    fun thePreviewZoomsUpToFiveTimesTheFittedPictureAndATapClosesOnlyUnzoomed() {
+        // Telephoto zooms the preview (owner 2026-12-09); the limit counts against the picture's own pixels.
+        assertEquals(ATTACHMENT_PREVIEW_MAX_SCALE * 0.5f, attachmentPreviewMaxZoomFactor(Size(800f, 400f), Size(400f, 200f)))
+        assertEquals(ATTACHMENT_PREVIEW_MAX_SCALE, attachmentPreviewMaxZoomFactor(Size.Unspecified, Size(400f, 200f)))
+        assertEquals(false, attachmentPreviewIsZoomed(null))
+        assertEquals(false, attachmentPreviewIsZoomed(0f))
+        assertEquals(true, attachmentPreviewIsZoomed(0.3f))
     }
 
     @Test
