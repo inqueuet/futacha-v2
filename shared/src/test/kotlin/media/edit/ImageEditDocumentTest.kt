@@ -94,4 +94,16 @@ class ImageEditDocumentTest {
         assertContentEquals(image.bytes, fs.readBytes(target, saved).getOrThrow())
         assertEquals("edited_images/edited-123-abc.jpg", saved)
     }
+
+    /** A failed save removes only what it wrote: a file of the same name that is there stays. */
+    @Test
+    fun aFailedEditSaveLeavesAFileOfTheSameNameAlone() = runBlocking {
+        val fs = InMemoryFileSystem(); val target = SaveLocation.Path("editor")
+        fs.writeBytes(target, "edited_images/edited-123-abc.jpg", byteArrayOf(7)).getOrThrow()
+        val image = ImageData(byteArrayOf(-1, -40, -1, -39), "edited-123-abc.jpg")
+        var checks = 0
+        assertFailsWith<IllegalStateException> { saveEditedImage(fs, target, image) { if (++checks == 2) error("OFF") } }
+        assertContentEquals(byteArrayOf(7), fs.readBytes(target, "edited_images/edited-123-abc.jpg").getOrThrow())
+        assertEquals(listOf("edited-123-abc.jpg"), fs.listFiles(target, "edited_images").map { it.substringAfterLast('/') })
+    }
 }

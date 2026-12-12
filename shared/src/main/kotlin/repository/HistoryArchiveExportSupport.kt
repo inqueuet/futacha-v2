@@ -74,6 +74,11 @@ suspend fun exportHistoryArchive(
             "History archive already exists: $archiveId"
         }
         fileSystem.createDirectory(archiveDirectory).getOrThrow()
+        // A folder that holds files is another export's (a lookup that said "not there", or two exports of the same
+        // moment): it is never taken, since a failure removes the folder it worked in.
+        require(fileSystem.listFiles(archiveDirectory).isEmpty()) {
+            "History archive already exists: $archiveId"
+        }
         incompleteArchiveDirectory = archiveDirectory
 
         val exportedEntries = mutableListOf<HistoryArchiveEntry>()

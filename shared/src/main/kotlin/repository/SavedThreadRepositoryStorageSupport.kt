@@ -96,7 +96,15 @@ internal suspend fun SavedThreadRepository.writeStringAt(
     relativePath: String,
     content: String
 ): Result<Unit> {
-    return if (useSaveLocationApi) {
+    return if (useSaveLocationApi && !fileSystem.supportsAtomicReplace(resolvedSaveLocation)) {
+        // A chosen folder writes in place, so a failed write cut the earlier index backup or thread record. Written
+        // beside it and swapped in only once whole.
+        val bytes = content.encodeToByteArray()
+        fileSystem.writeByteStreamReplacing(resolvedSaveLocation, relativePath) { sink -> sink.write(bytes, 0, bytes.size) }
+            .mapCatching { written ->
+                if (written != relativePath) throw java.io.IOException("保存先のファイル名を変えられませんでした（$written に残しました）")
+            }
+    } else if (useSaveLocationApi) {
         fileSystem.writeString(resolvedSaveLocation, relativePath, content)
     } else {
         fileSystem.writeString(buildStoragePath(relativePath), content)

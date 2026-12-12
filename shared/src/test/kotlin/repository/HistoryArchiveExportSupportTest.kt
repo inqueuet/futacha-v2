@@ -58,6 +58,29 @@ class HistoryArchiveExportSupportTest {
         )
     }
 
+    /** A lookup that wrongly says an earlier archive of the same name is not there: the export never takes it. */
+    @Test
+    fun exportHistoryArchive_neverTakesAnEarlierArchiveOfTheSameName() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val sourceRepository = seedSavedThread(fileSystem)
+        fileSystem.writeString("history_archives/archive-same/manifest.json", "earlier").getOrThrow()
+        val blind = object : com.valoser.futacha.shared.util.FileSystem by fileSystem {
+            override suspend fun exists(path: String): Boolean =
+                if (path == "history_archives/archive-same") false else fileSystem.exists(path)
+        }
+        val result = exportHistoryArchive(
+            fileSystem = blind,
+            sourceRepositories = listOf(sourceRepository),
+            request = HistoryArchiveExportRequest(
+                archiveId = "archive-same",
+                historyEntries = listOf(historyEntry("123")),
+                exportedAtEpochMillis = 1_779_753_600_000L
+            )
+        )
+        assertTrue(result.isFailure)
+        assertEquals("earlier", fileSystem.readString("history_archives/archive-same/manifest.json").getOrThrow())
+    }
+
     @Test
     fun exportHistoryArchive_exportsOnlySelectedHistoryEntries() = runBlocking {
         val fileSystem = InMemoryFileSystem()
