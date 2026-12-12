@@ -12,7 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.room.DatabaseFingerprint
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseOpener
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseRestore

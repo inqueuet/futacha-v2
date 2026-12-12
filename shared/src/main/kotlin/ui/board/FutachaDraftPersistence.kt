@@ -7,12 +7,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import com.valoser.futacha.shared.compat.CompatBuildDraft
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.ui.compat.deleteCompatPostAttachment
-import com.valoser.futacha.shared.ui.compat.loadCompatPostAttachment
-import com.valoser.futacha.shared.ui.compat.persistCompatPostAttachment
+import com.valoser.futacha.shared.classic.ClassicBuildDraft
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.state.classicstore.deleteCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.loadCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
@@ -119,7 +119,7 @@ private data class StoredFutachaDraft(
     val attachmentUri: String?, val attachmentIsHandwriting: Boolean, val deleteKey: String
 )
 
-private suspend fun readStoredDraft(store: CompatibilityStore, owner: FutachaDraftOwner): StoredFutachaDraft? = when (owner) {
+private suspend fun readStoredDraft(store: ClassicStore, owner: FutachaDraftOwner): StoredFutachaDraft? = when (owner) {
     is FutachaDraftOwner.Reply -> store.loadDraft(owner.key)?.let {
         StoredFutachaDraft(it.name, it.email, it.subject, it.comment, it.attachmentUri, it.attachmentIsHandwriting, it.deleteKey)
     }
@@ -130,7 +130,7 @@ private suspend fun readStoredDraft(store: CompatibilityStore, owner: FutachaDra
 
 /** Reads the stored draft (and its attachment) into [session]; null when nothing worth restoring is stored. */
 internal suspend fun loadFutachaDraft(
-    store: CompatibilityStore,
+    store: ClassicStore,
     fileSystem: FileSystem?,
     owner: FutachaDraftOwner,
     session: FutachaDraftSession
@@ -147,7 +147,7 @@ internal suspend fun loadFutachaDraft(
     return if (fields.hasDraftContent() || lost) FutachaDraftRestore(fields, lost) else null
 }
 
-private suspend fun ownerExists(store: CompatibilityStore, owner: FutachaDraftOwner): Boolean = when (owner) {
+private suspend fun ownerExists(store: ClassicStore, owner: FutachaDraftOwner): Boolean = when (owner) {
     is FutachaDraftOwner.Reply -> store.tabs.first().any { it.key == owner.key }
     is FutachaDraftOwner.Build -> store.boards.first().any { it.key == owner.key }
 }
@@ -165,7 +165,7 @@ private suspend fun deleteAttachmentFile(fileSystem: FileSystem?, locator: Strin
  * written once per picture. The old file goes after the record no longer points at it.
  */
 internal suspend fun persistFutachaDraft(
-    store: CompatibilityStore,
+    store: ClassicStore,
     fileSystem: FileSystem?,
     owner: FutachaDraftOwner,
     fields: FutachaDraftFields,
@@ -207,7 +207,7 @@ internal suspend fun persistFutachaDraft(
     try {
         when (owner) {
             is FutachaDraftOwner.Reply -> store.saveDraft(
-                CompatReplyDraft(
+                ClassicReplyDraft(
                     tabKey = owner.key, name = fields.name, email = fields.email, subject = fields.subject,
                     comment = fields.comment, attachmentUri = locator,
                     attachmentIsHandwriting = locator != null && image?.isHandwriting == true,
@@ -215,7 +215,7 @@ internal suspend fun persistFutachaDraft(
                 )
             )
             is FutachaDraftOwner.Build -> store.saveBuildDraft(
-                CompatBuildDraft(
+                ClassicBuildDraft(
                     boardKey = owner.key, name = fields.name, email = fields.email, subject = fields.subject,
                     comment = fields.comment, attachmentUri = locator,
                     attachmentIsHandwriting = locator != null && image?.isHandwriting == true,
@@ -268,7 +268,7 @@ internal suspend fun writeEnqueuedFutachaDraft(
  */
 @Suppress("TooGenericExceptionCaught") // any read or write failure is told; a cancellation is rethrown
 internal suspend fun writeFutachaDraftTypedWhileLoading(
-    store: CompatibilityStore,
+    store: ClassicStore,
     fileSystem: FileSystem?,
     owner: FutachaDraftOwner,
     session: FutachaDraftSession,
@@ -410,7 +410,7 @@ internal fun futachaCreateThreadDraftFormBinding(
  */
 @Composable
 internal fun FutachaDraftPersistenceEffect(
-    store: CompatibilityStore,
+    store: ClassicStore,
     fileSystem: FileSystem?,
     owner: FutachaDraftOwner,
     enabled: Boolean,

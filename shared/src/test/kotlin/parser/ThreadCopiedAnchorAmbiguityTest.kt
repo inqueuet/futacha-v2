@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.parser
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.ThreadOpeningSummaryTracker
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

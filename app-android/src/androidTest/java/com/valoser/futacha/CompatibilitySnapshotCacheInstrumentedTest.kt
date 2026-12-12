@@ -8,22 +8,22 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatCatalogSnapshot
-import com.valoser.futacha.shared.compat.CompatCatalogSort
-import com.valoser.futacha.shared.compat.CompatCatalogDroppedClass
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.ScrollAnchor
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.MAX_COMPAT_THREAD_SNAPSHOT_POSTS
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
-import com.valoser.futacha.shared.compat.compatImagePhashCachePreferenceKey
-import com.valoser.futacha.shared.compat.isCompatImagePhashCacheKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicCatalogSnapshot
+import com.valoser.futacha.shared.classic.ClassicCatalogSort
+import com.valoser.futacha.shared.classic.ClassicCatalogDroppedClass
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ScrollAnchor
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.MAX_COMPAT_THREAD_SNAPSHOT_POSTS
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey
+import com.valoser.futacha.shared.classic.isCompatImagePhashCacheKey
 import com.valoser.futacha.shared.model.CatalogItem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -67,7 +67,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         store.updateTab(initial)
         store.updateScrollAnchor(initial.key, initial.scrollAnchor)
         val history = store.history.first()
-        val snapshot = CompatCatalogSnapshot(initial.boardKey, CompatCatalogSort.CATALOG, 1, 200,
+        val snapshot = ClassicCatalogSnapshot(initial.boardKey, ClassicCatalogSort.CATALOG, 1, 200,
             listOf(CatalogItem("90", initial.canonicalUrl, "title", null, null, replyCount = 15), catalogItem("91")))
         assertTrue(store.saveCatalogSnapshot(snapshot))
         val after = store.tabs.first().single()
@@ -88,16 +88,16 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val boardKeys = (0 until 31).map { index ->
             val url = "https://may.2chan.net/b$index/"
             val key = compatBoardKey(url)
-            store.upsertBoard(CompatBoard(key, "b$index", url, url, index))
+            store.upsertBoard(ClassicBoard(key, "b$index", url, url, index))
             key
         }
         boardKeys.forEachIndexed { boardIndex, boardKey ->
             (1..6).forEach { revision ->
                 assertTrue(
                     store.saveCatalogSnapshot(
-                        CompatCatalogSnapshot(
+                        ClassicCatalogSnapshot(
                             boardKey = boardKey,
-                            sort = CompatCatalogSort.CATALOG,
+                            sort = ClassicCatalogSort.CATALOG,
                             revision = revision.toLong(),
                             // Later boards are fetched later; every generation of one board is older
                             // than the first generation of the next one.
@@ -119,9 +119,9 @@ class CompatibilitySnapshotCacheInstrumentedTest {
             )
         }
         // The six generations dropped belong to the board fetched first; the newest board is whole.
-        assertNull(store.loadCatalogSnapshot(boardKeys.first(), CompatCatalogSort.CATALOG))
-        assertEquals(6L, store.loadCatalogSnapshot(boardKeys.last(), CompatCatalogSort.CATALOG)?.revision)
-        assertEquals(1L, store.loadCatalogSnapshot(boardKeys.last(), CompatCatalogSort.CATALOG, 5)?.revision)
+        assertNull(store.loadCatalogSnapshot(boardKeys.first(), ClassicCatalogSort.CATALOG))
+        assertEquals(6L, store.loadCatalogSnapshot(boardKeys.last(), ClassicCatalogSort.CATALOG)?.revision)
+        assertEquals(1L, store.loadCatalogSnapshot(boardKeys.last(), ClassicCatalogSort.CATALOG, 5)?.revision)
     }
 
     @Test
@@ -132,9 +132,9 @@ class CompatibilitySnapshotCacheInstrumentedTest {
             val revision = (offset + 1).toLong()
             assertTrue(
                 store.saveCatalogSnapshot(
-                    CompatCatalogSnapshot(
+                    ClassicCatalogSnapshot(
                         boardKey = tab.boardKey,
-                        sort = CompatCatalogSort.CATALOG,
+                        sort = ClassicCatalogSort.CATALOG,
                         revision = revision,
                         fetchedAtEpochMillis = 10_000L + revision,
                         items = listOf(catalogItem("${revision}01"), catalogItem("${revision}02"))
@@ -144,37 +144,37 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         }
         assertFalse(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     tab.boardKey,
-                    CompatCatalogSort.CATALOG,
+                    ClassicCatalogSort.CATALOG,
                     revision = 7L,
                     fetchedAtEpochMillis = 99_999L,
                     items = listOf(catalogItem("stale"))
                 )
             )
         )
-        val latest = store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG)
+        val latest = store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG)
         assertEquals(7L, latest?.revision)
         assertEquals(10_007L, latest?.fetchedAtEpochMillis)
         assertEquals(listOf("701", "702"), latest?.items?.map { it.id })
-        assertEquals(6L, store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 1)?.revision)
-        assertEquals(3L, store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 4)?.revision)
-        assertEquals(2L, store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 5)?.revision)
-        assertNull(store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, -1))
-        assertNull(store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 6))
+        assertEquals(6L, store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 1)?.revision)
+        assertEquals(3L, store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 4)?.revision)
+        assertEquals(2L, store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 5)?.revision)
+        assertNull(store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, -1))
+        assertNull(store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 6))
 
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     tab.boardKey,
-                    CompatCatalogSort.NEW,
+                    ClassicCatalogSort.NEW,
                     revision = 1L,
                     fetchedAtEpochMillis = 20_001L,
                     items = listOf(catalogItem("new-sort"))
                 )
             )
         )
-        assertEquals("new-sort", store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.NEW)?.items?.single()?.id)
+        assertEquals("new-sort", store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.NEW)?.items?.single()?.id)
         writableDatabase(readOnly = true).use { db ->
             assertEquals(
                 6,
@@ -202,9 +202,9 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         assertNotNull(
             runCatching {
                 store.saveCatalogSnapshot(
-                    CompatCatalogSnapshot(
+                    ClassicCatalogSnapshot(
                         tab.boardKey,
-                        CompatCatalogSort.CATALOG,
+                        ClassicCatalogSort.CATALOG,
                         revision = 8L,
                         fetchedAtEpochMillis = 10_008L,
                         items = listOf(catalogItem("801"), catalogItem("802"))
@@ -212,7 +212,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                 )
             }.exceptionOrNull()
         )
-        assertEquals(7L, store.loadCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG)?.revision)
+        assertEquals(7L, store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG)?.revision)
     }
 
     @Test
@@ -222,15 +222,15 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val original = (1..250).map { catalogItem(it.toString().padStart(3, '0')) }
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 1L, 1_000L, original),
+                ClassicCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 1L, 1_000L, original),
                 trackDropped = true
             )
         )
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     tab.boardKey,
-                    CompatCatalogSort.CATALOG,
+                    ClassicCatalogSort.CATALOG,
                     2L,
                     2_000L,
                     listOf(catalogItem("999"))
@@ -246,9 +246,9 @@ class CompatibilitySnapshotCacheInstrumentedTest {
 
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     tab.boardKey,
-                    CompatCatalogSort.CATALOG,
+                    ClassicCatalogSort.CATALOG,
                     3L,
                     3_000L,
                     listOf(catalogItem("250"))
@@ -264,9 +264,9 @@ class CompatibilitySnapshotCacheInstrumentedTest {
 
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     tab.boardKey,
-                    CompatCatalogSort.NEW,
+                    ClassicCatalogSort.NEW,
                     1L,
                     4_000L,
                     listOf(catalogItem("untracked"))
@@ -285,14 +285,14 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val current = (100..1_000 step 100).map { catalogItem(it.toString()) }.reversed()
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 1L, 10_000L, previous),
+                ClassicCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 1L, 10_000L, previous),
                 trackDropped = true,
                 requestedThreadCount = 10
             )
         )
         assertTrue(
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(tab.boardKey, CompatCatalogSort.CATALOG, 2L, 20_000L, current),
+                ClassicCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 2L, 20_000L, current),
                 trackDropped = true,
                 requestedThreadCount = 10,
                 activeDroppedThreadIds = setOf("950")
@@ -300,12 +300,12 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         )
 
         val dropped = store.loadDroppedCatalogItems(tab.boardKey).associateBy { it.item.id }
-        assertEquals(CompatCatalogDroppedClass.ISOLATED, dropped.getValue("950").classification)
-        assertEquals(CompatCatalogDroppedClass.DELETED, dropped.getValue("850").classification)
-        assertEquals(CompatCatalogDroppedClass.DIE, dropped.getValue("150").classification)
+        assertEquals(ClassicCatalogDroppedClass.ISOLATED, dropped.getValue("950").classification)
+        assertEquals(ClassicCatalogDroppedClass.DELETED, dropped.getValue("850").classification)
+        assertEquals(ClassicCatalogDroppedClass.DIE, dropped.getValue("150").classification)
         assertEquals(10_000L, dropped.getValue("950").lastSeenAtEpochMillis)
 
-        assertEquals(1, store.deleteDroppedCatalogItems(tab.boardKey, CompatCatalogDroppedClass.DIE))
+        assertEquals(1, store.deleteDroppedCatalogItems(tab.boardKey, ClassicCatalogDroppedClass.DIE))
         val remaining = store.loadDroppedCatalogItems(tab.boardKey)
         assertEquals(setOf("950", "850"), remaining.mapTo(mutableSetOf()) { it.item.id })
     }
@@ -430,7 +430,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                 arrayOf("{broken-json", tab.key)
             )
             val stale = Json.encodeToString(
-                CompatPostSnapshot.serializer(),
+                ClassicPostSnapshot.serializer(),
                 post(position = 99, suffix = "stale")
             )
             db.execSQL(
@@ -473,7 +473,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val tabs = (1..4).map { createBoardAndTab(store, it) }
         store.updateTab(tabs[1].copy(favorite = true))
         store.selectTab(tabs[3].key)
-        store.saveDraft(CompatReplyDraft(tabKey = tabs[0].key, comment = "draft", updatedAtEpochMillis = 1L))
+        store.saveDraft(ClassicReplyDraft(tabKey = tabs[0].key, comment = "draft", updatedAtEpochMillis = 1L))
 
         tabs.forEachIndexed { index, tab ->
             assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = (index + 1).toLong(), postCount = 1, messageSize = 3_500)))
@@ -518,7 +518,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     fun threadCacheCleanServiceForceClearRemovesOnlyBodiesAndReportsLogicalBytes() = runBlocking {
         val store = newStore(quotaProvider = { null })
         val tab = createBoardAndTab(store, 21)
-        store.saveDraft(CompatReplyDraft(tabKey = tab.key, comment = "keep", updatedAtEpochMillis = 1L))
+        store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "keep", updatedAtEpochMillis = 1L))
         assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = 7L, postCount = 3, messageSize = 50)))
         val usage = store.threadSnapshotCacheUsageBytes()
         assertTrue(usage > 0L)
@@ -536,7 +536,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     fun oneHundredTabsByMaximumPostsWorkloadTrimsMetadataAndBoundsBodies() = runBlocking {
         val store = newStore()
         val startedAt = SystemClock.elapsedRealtime()
-        val payloadReferences = mutableListOf<WeakReference<CompatThreadSnapshot>>()
+        val payloadReferences = mutableListOf<WeakReference<ClassicThreadSnapshot>>()
         repeat(100) { index ->
             val tab = createBoardAndTab(store, 1_000 + index)
             val payload = snapshot(
@@ -613,7 +613,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
 
         store.deleteHistory(tab.canonicalUrl)
 
-        assertEquals(emptyList<CompatHistoryEntry>(), store.history.first())
+        assertEquals(emptyList<ClassicHistoryEntry>(), store.history.first())
         assertEquals(listOf(tab.key), store.tabs.first().map { it.key })
         assertNotNull(store.loadThreadSnapshot(tab.key))
         writableDatabase(readOnly = true).use { db ->
@@ -674,7 +674,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         var store = newStore()
         val tab = createBoardAndTab(store, 5)
         val original = snapshot(tab, revision = 9L, postCount = 3)
-        store.saveDraft(CompatReplyDraft(tabKey = tab.key, comment = "discard", updatedAtEpochMillis = 1L))
+        store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "discard", updatedAtEpochMillis = 1L))
         assertTrue(store.saveThreadSnapshot(original))
         val closeTime = System.currentTimeMillis() + 60_000L
         val finalAnchor = ScrollAnchor(
@@ -692,7 +692,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         assertEquals(finalAnchor, store.history.first().single().scrollAnchor)
         assertNull(batch?.tabs?.single()?.snapshot)
         assertNull(batch?.tabs?.single()?.draft)
-        assertEquals(emptyList<CompatTab>(), store.tabs.first())
+        assertEquals(emptyList<ClassicTab>(), store.tabs.first())
         assertEquals(listOf(tab.canonicalUrl), store.history.first().map { it.canonicalUrl })
         assertEquals(original, store.loadThreadSnapshot(tab.key))
         assertNull(store.loadDraft(tab.key))
@@ -726,7 +726,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     fun sharedThreadSnapshotCanBeLoadedByCanonicalUrlAcrossModes() = runBlocking {
         val store = newStore()
         val url = "https://may.2chan.net/b/res/777.htm"
-        val snapshot = CompatThreadSnapshot(
+        val snapshot = ClassicThreadSnapshot(
             tabKey = compatTabKey(url),
             revision = 12L,
             fetchedAtEpochMillis = 120L,
@@ -764,21 +764,21 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         store.deleteHistory(tab.canonicalUrl)
         store.upsertHistory(stale.copy(replyCount = 999))
 
-        assertEquals(emptyList<CompatHistoryEntry>(), store.history.first())
+        assertEquals(emptyList<ClassicHistoryEntry>(), store.history.first())
         assertEquals(listOf(tab.key), store.tabs.first().map { it.key })
 
         store.openTab(tab, stale)
         assertEquals(listOf(tab.canonicalUrl), store.history.first().map { it.canonicalUrl })
     }
 
-    private suspend fun createBoardAndTab(store: AndroidCompatibilityStore, number: Int): CompatTab {
+    private suspend fun createBoardAndTab(store: AndroidCompatibilityStore, number: Int): ClassicTab {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         if (store.boards.first().none { it.key == boardKey }) {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val url = "${boardUrl}res/$number.htm"
-        val tab = CompatTab(
+        val tab = ClassicTab(
             key = compatTabKey(url),
             canonicalUrl = url,
             originalUrl = url,
@@ -791,7 +791,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         )
         store.openTab(
             tab,
-            CompatHistoryEntry(
+            ClassicHistoryEntry(
                 canonicalUrl = url,
                 originalUrl = url,
                 boardKey = boardKey,
@@ -805,11 +805,11 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     }
 
     private fun snapshot(
-        tab: CompatTab,
+        tab: ClassicTab,
         revision: Long,
         postCount: Int,
         messageSize: Int = 8
-    ): CompatThreadSnapshot = CompatThreadSnapshot(
+    ): ClassicThreadSnapshot = ClassicThreadSnapshot(
         tabKey = tab.key,
         revision = revision,
         fetchedAtEpochMillis = 10_000L + revision,
@@ -819,7 +819,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         }
     )
 
-    private fun post(position: Int, suffix: String): CompatPostSnapshot = CompatPostSnapshot(
+    private fun post(position: Int, suffix: String): ClassicPostSnapshot = ClassicPostSnapshot(
         position = position,
         postNo = (position + 1).toString(),
         timestamp = "now",
@@ -841,7 +841,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         // As an older version left it: more hash rows than the 4096-row read
         // limit, and a real setting whose key sorts after them.
         val legacy = (0 until 4_200).associate {
-            compatImagePhashCachePreferenceKey("https://img/$it.jpg") to "0123456789abcdef"
+            classicImagePhashCachePreferenceKey("https://img/$it.jpg") to "0123456789abcdef"
         }
         first.savePreferences(legacy + ("compat.thread.threadExtractSoudaneNum" to "5"))
         first.closeForTest()
@@ -851,7 +851,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val preferences = reopened.preferences.first()
         assertEquals("5", preferences["compat.thread.threadExtractSoudaneNum"])
         assertTrue(preferences.keys.none(::isCompatImagePhashCacheKey))
-        val key = compatImagePhashCachePreferenceKey("https://img/7.jpg")
+        val key = classicImagePhashCachePreferenceKey("https://img/7.jpg")
         assertEquals(mapOf(key to "0123456789abcdef"), reopened.loadImagePhashes(listOf(key)))
     }
 
@@ -873,7 +873,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         store.ensureInitialized()
         assertTrue(store.isLoaded.value)
         assertEquals("5", store.preferences.first()["compat.thread.threadExtractSoudaneNum"])
-        assertEquals(emptyList<CompatBoard>(), store.boards.first())
+        assertEquals(emptyList<ClassicBoard>(), store.boards.first())
     }
 
     @Test

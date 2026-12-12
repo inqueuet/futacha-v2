@@ -13,12 +13,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import coil3.PlatformContext
 import com.valoser.futacha.shared.ui.futaber.FutaberAiInbox
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
-import com.valoser.futacha.shared.compat.COMPAT_IMAGE_CACHE_LOCATION_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.COMPAT_IMAGE_CACHE_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.COMPAT_IMAGE_PARALLEL_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.parseCompatImageCacheQuotaBytes
-import com.valoser.futacha.shared.compat.parseCompatImageParallelism
+import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_CACHE_LOCATION_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_CACHE_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_PARALLEL_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.parseCompatImageCacheQuotaBytes
+import com.valoser.futacha.shared.classic.parseCompatImageParallelism
 import com.valoser.futacha.shared.media.MediaFeatureGate
 import com.valoser.futacha.shared.media.MediaFeatureSettings
 import com.valoser.futacha.shared.media.analysis.ModelStore
@@ -26,7 +26,7 @@ import com.valoser.futacha.shared.media.prompt.PromptMediaSource
 import com.valoser.futacha.shared.media.source.OriginalMediaSession
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.network.FutachaImageTransport
+import com.valoser.futacha.shared.media.transport.FutachaImageTransport
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -79,7 +79,7 @@ internal fun FtutterRuntimeHost(
     fileSystem: com.valoser.futacha.shared.util.FileSystem?,
     cookieRepository: CookieRepository?,
     autoSavedThreadRepository: SavedThreadRepository?,
-    compatibilityStore: CompatibilityStore?,
+    compatibilityStore: ClassicStore?,
     promptMediaSource: PromptMediaSource?,
     mediaFeatureSettings: MediaFeatureSettings,
     mediaFeatureGate: MediaFeatureGate,
@@ -151,11 +151,11 @@ internal fun FtutterRuntimeHost(
     )
 
     // The image cache settings are shared by every mode.
-    val sharedImageCacheBytes = preferences[COMPAT_IMAGE_CACHE_PREFERENCE_KEY]
+    val sharedImageCacheBytes = preferences[CLASSIC_IMAGE_CACHE_PREFERENCE_KEY]
         ?.let(::parseCompatImageCacheQuotaBytes)
         ?: if (shouldUseLightweightMode) FTUTTER_LIGHTWEIGHT_IMAGE_CACHE_BYTES else parseCompatImageCacheQuotaBytes(null)
-    val cacheLocation = parseCompatCacheLocation(preferences[COMPAT_IMAGE_CACHE_LOCATION_PREFERENCE_KEY])
-    val imageParallelism = parseCompatImageParallelism(preferences[COMPAT_IMAGE_PARALLEL_PREFERENCE_KEY])
+    val cacheLocation = parseCompatCacheLocation(preferences[CLASSIC_IMAGE_CACHE_LOCATION_PREFERENCE_KEY])
+    val imageParallelism = parseCompatImageParallelism(preferences[CLASSIC_IMAGE_PARALLEL_PREFERENCE_KEY])
     val diskBudget = splitImageDiskBudget(sharedImageCacheBytes)
     ConfigureOriginalMediaCache(originalMediaSession, platformContext, diskBudget.originals, cacheLocation)
     val imageLoader = rememberFutachaImageLoader(
@@ -212,48 +212,54 @@ internal fun FtutterRuntimeHost(
     ) {
         val app: @Composable () -> Unit = {
             FtutterApp(
-                boards = boards,
-                history = currentHistory,
-                repository = coreRuntimeState.repositoryHolder.repository,
-                stateStore = stateStore,
-                preferences = preferences,
-                ngRules = ngRules,
-                mediaServices = mediaServices,
-                autoSavedThreadRepository = coreRuntimeState.effectiveAutoSavedThreadRepository,
-                appVersion = appVersion,
-                initialThreadDeepLink = initialThreadDeepLink,
-                onThreadDeepLinkConsumed = onThreadDeepLinkConsumed,
-                initialBoardDeepLink = initialBoardDeepLink,
-                onBoardDeepLinkConsumed = onBoardDeepLinkConsumed,
-                onWatchAlertSettingChangeRequested = onWatchAlertSettingChangeRequested,
-                externalNotice = externalNotice,
-                onExternalNoticeShown = onExternalNoticeShown,
-                onArchiveReportEnqueued = onArchiveReportEnqueued,
-                onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
-                aiInbox = aiInbox,
-                // The image / video editors (opened from the operation menu or the settings) go inside the mode's theme.
-                mediaHost = { content -> DeviceImageEditingHost(fileSystem, stateStore, content) },
-                // The history refresh ふたちゃ runs from its drawer (no analytics here), bounded the same way.
-                onRefreshHistory = {
-                    val completed = kotlinx.coroutines.withTimeoutOrNull(FTUTTER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
-                        coreRuntimeState.historyRefresher.refresh(
-                            boardsSnapshot = boards,
-                            historySnapshot = currentHistory,
-                            autoSaveBudgetMillis = 0L,
-                            maxThreadsPerRun = FTUTTER_HISTORY_REFRESH_MAX_THREADS,
-                            maxAutoSavesPerRun = 0,
-                            threadFetchTimeoutMillisOverride = FTUTTER_HISTORY_REFRESH_THREAD_TIMEOUT_MILLIS
-                        )
+                data = FtutterAppData(
+                    boards = boards,
+                    history = currentHistory,
+                    preferences = preferences,
+                    ngRules = ngRules,
+                    appVersion = appVersion,
+                    initialThreadDeepLink = initialThreadDeepLink,
+                    initialBoardDeepLink = initialBoardDeepLink,
+                    externalNotice = externalNotice,
+                ),
+                parts = FtutterAppParts(
+                    repository = coreRuntimeState.repositoryHolder.repository,
+                    stateStore = stateStore,
+                    mediaServices = mediaServices,
+                    autoSavedThreadRepository = coreRuntimeState.effectiveAutoSavedThreadRepository,
+                    aiInbox = aiInbox,
+                    // The image / video editors (opened from the operation menu or the settings) go inside the mode's theme.
+                    mediaHost = { content -> DeviceImageEditingHost(fileSystem, stateStore, content) },
+                ),
+                actions = FtutterAppActions(
+                    onThreadDeepLinkConsumed = onThreadDeepLinkConsumed,
+                    onBoardDeepLinkConsumed = onBoardDeepLinkConsumed,
+                    onWatchAlertSettingChangeRequested = onWatchAlertSettingChangeRequested,
+                    onExternalNoticeShown = onExternalNoticeShown,
+                    onArchiveReportEnqueued = onArchiveReportEnqueued,
+                    onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
+                    // The history refresh ふたちゃ runs from its drawer (no analytics here), bounded the same way.
+                    onRefreshHistory = {
+                        val completed = kotlinx.coroutines.withTimeoutOrNull(FTUTTER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+                            coreRuntimeState.historyRefresher.refresh(
+                                boardsSnapshot = boards,
+                                historySnapshot = currentHistory,
+                                autoSaveBudgetMillis = 0L,
+                                maxThreadsPerRun = FTUTTER_HISTORY_REFRESH_MAX_THREADS,
+                                maxAutoSavesPerRun = 0,
+                                threadFetchTimeoutMillisOverride = FTUTTER_HISTORY_REFRESH_THREAD_TIMEOUT_MILLIS
+                            )
+                        }
+                        if (completed == null) throw IllegalStateException("時間内に終わりませんでした")
+                    },
+                    savePreference = preferenceWriter::save,
+                    editPreference = preferenceWriter::edit,
+                    importPreferences = { edits ->
+                        preferenceWriter.editAllNow(edits) { values ->
+                            currentStore?.savePreferences(values) ?: values.forEach { (k, v) -> preferenceWriter.save(k, v) }
+                        }
                     }
-                    if (completed == null) throw IllegalStateException("時間内に終わりませんでした")
-                },
-                savePreference = preferenceWriter::save,
-                editPreference = preferenceWriter::edit,
-                importPreferences = { edits ->
-                    preferenceWriter.editAllNow(edits) { values ->
-                        currentStore?.savePreferences(values) ?: values.forEach { (k, v) -> preferenceWriter.save(k, v) }
-                    }
-                }
+                ),
             )
         }
         // The privacy display (dim / mesh) the settings page offers. It draws only while the user has turned it on

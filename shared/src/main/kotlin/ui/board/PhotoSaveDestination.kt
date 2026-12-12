@@ -11,6 +11,9 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.*
 import kotlin.uuid.Uuid
+import com.valoser.futacha.shared.ui.picker.photoLibrarySaveAvailable
+import com.valoser.futacha.shared.ui.picker.requestPhotoLibraryAddPermission
+import com.valoser.futacha.shared.ui.picker.saveFileToPhotoLibrary
 
 /** A shared destination choice for both modes; Files remains the normal Android action. */
 @Composable
@@ -62,7 +65,7 @@ internal suspend fun saveMediaToPhotos(
     try {
         val saved = SingleMediaSaveService(client, fs).saveMedia(
             url, "photos", "export", baseDirectory = temporaryDirectory,
-            outputFileNameOverride = if (com.valoser.futacha.shared.ui.image.isTutorialImageUrl(url)) "tutorial.png" else null
+            outputFileNameOverride = if (com.valoser.futacha.shared.util.isTutorialImageUrl(url)) "tutorial.png" else null
         ).getOrThrow()
         val path = fs.resolveSavedFile(SaveLocation.Path(temporaryDirectory), saved.relativePath).getOrThrow()
         // The gallery copy (MediaStore insert) reads the file; finish it even if the screen closes, then delete it.

@@ -23,7 +23,7 @@ import com.valoser.futacha.shared.state.room.savedthread.SavedThreadSkippedEntit
  * 12-S1 (design part 2, 1-1): the one Room database over classic_tabs_compat.db, version 17 (15 and 16 frozen; 16
  * adds 12-S6's board columns, 17 12-S7's history columns). It never creates the file: the compatibility helper makes or
  * upgrades it to 14, [CompatSchema15] takes it to 17 on a plain connection, Room's migrations take a file at 15 or 16 to 17, and Room
- * only opens it (design 1-2). The compatibility store writes through its open helper (CompatSql); the
+ * only opens it (design 1-2). The compatibility store writes through its open helper (ClassicSql); the
  * history tables of 12-S3 (design 3-2) through [historyDao] and the auto-save index tables of 12-S2 (design 4-2)
  * through [savedThreadDao], outside the compatibility store's Mutex (design 1-7). The row sets of 12-S4 (design 5)
  * through [rowSetDao]; watch_result by the compatibility store itself, inside its Mutex (its preference rows' place).

@@ -6,15 +6,15 @@ import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatSettingsBackup
-import com.valoser.futacha.shared.compat.CompatWorkspaceRecord
-import com.valoser.futacha.shared.compat.MAX_COMPAT_NG_RULES
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.encodeCompatSettingsBackup
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicSettingsBackup
+import com.valoser.futacha.shared.classic.ClassicWorkspaceRecord
+import com.valoser.futacha.shared.classic.MAX_COMPAT_NG_RULES
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.classic.encodeCompatSettingsBackup
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -39,8 +39,8 @@ class CompatNgRuleLimitInstrumentedTest {
     @Before fun prepare() = runBlocking {
         store = AndroidCompatibilityStore(context, databaseName = databaseName)
         store.initialize()
-        store.upsertBoard(CompatBoard(boardKey, "may", boardUrl, boardUrl, 0))
-        store.upsertBoard(CompatBoard(otherKey, "img", otherUrl, otherUrl, 1))
+        store.upsertBoard(ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(otherKey, "img", otherUrl, otherUrl, 1))
     }
 
     @After fun cleanUp() {
@@ -86,9 +86,9 @@ class CompatNgRuleLimitInstrumentedTest {
 
     @Test fun aRestorePastTheLimitKeepsTheRulesThatApplyAndLeavesRoomToAddAgain() = runBlocking {
         insertRows(List(MAX_COMPAT_NG_RULES) { Triple("held-$it", "THREAD_WORD", otherKey) }) { 1_000_000L + it }
-        val restored = List(50) { CompatNgRule("restored-$it", CompatNgKind.CATALOG_WORD, boardKey, "r$it", 1L + it) }
+        val restored = List(50) { ClassicNgRule("restored-$it", ClassicNgKind.CATALOG_WORD, boardKey, "r$it", 1L + it) }
         val report = store.importSettingsBackup(
-            encodeCompatSettingsBackup(CompatSettingsBackup(exportedAtEpochMillis = 1, ngRules = restored, workspace = null)),
+            encodeCompatSettingsBackup(ClassicSettingsBackup(exportedAtEpochMillis = 1, ngRules = restored, workspace = null)),
             restoreUserSettings = false,
             restoreNgRules = true
         )
@@ -98,7 +98,7 @@ class CompatNgRuleLimitInstrumentedTest {
         assertEquals("The report counts what was kept", 0, report.ngRulesImported)
         // A rule taken off makes room for a new one, as it does below the limit.
         store.deleteNgRule("held-0")
-        assertTrue(store.upsertNgRule(CompatNgRule("new", CompatNgKind.CATALOG_WORD, boardKey, "new", 2_000_000L)))
+        assertTrue(store.upsertNgRule(ClassicNgRule("new", ClassicNgKind.CATALOG_WORD, boardKey, "new", 2_000_000L)))
     }
 
     @Test fun rulesPastTheLimitLeftByAnEarlierRestoreAreRemovedAtStart() = runBlocking {
@@ -114,10 +114,10 @@ class CompatNgRuleLimitInstrumentedTest {
     }
 
     @Test fun deletingTheBoardTheCatalogIsShownForClearsItFromTheWorkspace() = runBlocking {
-        store.updateWorkspace(CompatWorkspaceRecord(catalogHostBoardKey = boardKey))
+        store.updateWorkspace(ClassicWorkspaceRecord(catalogHostBoardKey = boardKey))
         store.deleteBoard(boardKey)
         assertNull(store.workspace.first().catalogHostBoardKey)
-        store.updateWorkspace(CompatWorkspaceRecord(catalogHostBoardKey = otherKey))
+        store.updateWorkspace(ClassicWorkspaceRecord(catalogHostBoardKey = otherKey))
         store.deleteBoard(boardKey)
         assertEquals("Another board's is kept", otherKey, store.workspace.first().catalogHostBoardKey)
     }
@@ -132,7 +132,7 @@ class CompatNgRuleLimitInstrumentedTest {
         store = AndroidCompatibilityStore(context, databaseName = databaseName)
         store.initialize()
         assertEquals("https://may.2chan.net/b/", store.boards.first().single { it.key == boardKey }.originalUrl)
-        store.upsertBoard(CompatBoard(otherKey, "img", otherUrl, "http://img.2chan.net/b/", 1))
+        store.upsertBoard(ClassicBoard(otherKey, "img", otherUrl, "http://img.2chan.net/b/", 1))
         assertEquals("https://img.2chan.net/b/", store.boards.first().single { it.key == otherKey }.originalUrl)
     }
 }

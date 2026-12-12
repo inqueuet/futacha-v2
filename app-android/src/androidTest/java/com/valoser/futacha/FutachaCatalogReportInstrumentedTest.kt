@@ -11,8 +11,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
@@ -29,6 +29,9 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.ui.board.catalog.CatalogUiState
+import com.valoser.futacha.shared.ui.board.catalog.FutachaCatalogFeatureHost
+import com.valoser.futacha.shared.ui.board.catalog.LocalFutachaCatalogLongPress
 
 class FutachaCatalogReportInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -66,7 +69,7 @@ class FutachaCatalogReportInstrumentedTest {
     }
 
     private fun host(direct: Boolean = false) {
-        if (direct) runBlocking { store.savePreference(compatPreferenceStorageKey("control", "controlCatalogLongTap"), "del") }
+        if (direct) runBlocking { store.savePreference(classicPreferenceStorageKey("control", "controlCatalogLongTap"), "del") }
         rule.setContent {
             FutachaTheme(ThemeMode.Light, ThemePalette.Current) {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader) {

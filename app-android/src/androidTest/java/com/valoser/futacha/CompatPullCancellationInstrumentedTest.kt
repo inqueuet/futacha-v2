@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.ui.compat.CompatBidirectionalPullRefresh
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiBidirectionalPullRefresh
 import com.valoser.futacha.shared.ui.theme.FutachaTheme
 import org.junit.Rule
 import org.junit.Test
@@ -20,7 +20,7 @@ class CompatPullCancellationInstrumentedTest {
         val refreshing = mutableStateOf(false)
         rule.setContent {
             FutachaTheme {
-                CompatBidirectionalPullRefresh(true, refreshing.value, { false }, { false }, {}, Modifier.fillMaxSize()) {
+                ToshiakiBidirectionalPullRefresh(true, refreshing.value, { false }, { false }, {}, Modifier.fillMaxSize()) {
                     Text("content")
                 }
             }
@@ -47,7 +47,7 @@ class CompatPullCancellationInstrumentedTest {
         var refreshCalls = 0
         rule.setContent {
             FutachaTheme {
-                CompatBidirectionalPullRefresh(true, refreshing.value, { false }, { false }, { refreshCalls++ }, Modifier.fillMaxSize()) {
+                ToshiakiBidirectionalPullRefresh(true, refreshing.value, { false }, { false }, { refreshCalls++ }, Modifier.fillMaxSize()) {
                     Text("content")
                 }
             }

@@ -38,9 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatWatchResult
-import com.valoser.futacha.shared.compat.CompatWatcherRepository
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicWatchResult
+import com.valoser.futacha.shared.classic.ClassicWatcherRepository
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.network.ArchiveSearchItem
@@ -51,15 +51,15 @@ import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 import com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchEmptyMessage
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchErrorMessage
-import com.valoser.futacha.shared.ui.compat.CompatAppStateSetting
-import com.valoser.futacha.shared.ui.compat.CompatAppStateSettingDialogs
-import com.valoser.futacha.shared.ui.compat.CompatWatcherManager
-import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
-import com.valoser.futacha.shared.ui.compat.rememberCompatAppStateSettings
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAppStateSetting
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAppStateSettingDialogs
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiWatcherManager
+import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.rememberCompatAppStateSettings
 import com.valoser.futacha.shared.ui.futaber.futaberArchiveItemKey
 import com.valoser.futacha.shared.ui.futaber.futaberArchiveItemLine
 import com.valoser.futacha.shared.ui.futaber.futaberArchiveNotice
-import com.valoser.futacha.shared.ui.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 import com.valoser.futacha.shared.ui.futaber.futaberDistinctArchiveItems
 import com.valoser.futacha.shared.ui.futaber.futaberNotificationsStatus
 import com.valoser.futacha.shared.ui.futaber.futaberWatchResultSlots
@@ -69,6 +69,7 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /**
  * 拡張機能（原作に無く、ほかの3モードにある機能）。履歴の道具だけ既定ON。他は既定OFF。
@@ -141,24 +142,24 @@ internal fun FtutterExtrasSettingsPage(
     onOpenSharedAi: () -> Unit,
     onBack: () -> Unit,
     onOpenSharedSpeech: () -> Unit = {},
-    compatStore: CompatibilityStore? = null
+    compatStore: ClassicStore? = null
 ) {
     val colors = LocalFtutterColors.current
     val extensions = remember(preferences) { parseFtutterExtensions(preferences) }
     val appState = rememberCompatAppStateSettings(stateStore)
-    var appStateDialog by remember { mutableStateOf<CompatAppStateSetting?>(null) }
+    var appStateDialog by remember { mutableStateOf<ToshiakiAppStateSetting?>(null) }
     var postMenuHideOpen by remember { mutableStateOf(false) }
     FtutterSettingsPage("拡張機能", "ftutter-settings-page-extras", onBack) {
         item(key = "intro") {
             Text(FTUTTER_EXTRAS_INTRO, color = colors.text, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         }
         item(key = "boards-from-bottom") {
-            FtutterCheckSetting("板一覧を下寄せ", com.valoser.futacha.shared.ui.board.BOARDS_FROM_BOTTOM_KEY,
-                false, preferences, save, note = com.valoser.futacha.shared.ui.board.BOARDS_FROM_BOTTOM_NOTE)
+            FtutterCheckSetting("板一覧を下寄せ", com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_KEY,
+                false, preferences, save, note = com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_NOTE)
         }
         item(key = "settings-font-scale") {
-            com.valoser.futacha.shared.ui.board.SettingsFontScaleSetting(preferences, colors.text) {
-                save(com.valoser.futacha.shared.ui.board.SETTINGS_FONT_SCALE_KEY, it)
+            com.valoser.futacha.shared.ui.board.settings.SettingsFontScaleSetting(preferences, colors.text) {
+                save(com.valoser.futacha.shared.ui.board.settings.SETTINGS_FONT_SCALE_KEY, it)
             }
         }
         item(key = "dice-color") {
@@ -197,11 +198,11 @@ internal fun FtutterExtrasSettingsPage(
                             FtutterNavRow("　AI・補助機能の設定（共有）", "ftutter-ext-open-ai", onClick = onOpenSharedAi)
                         }
                         FtutterExtension.APP_LOCK -> {
-                            FtutterNavRow("　起動ロック", "ftutter-ext-app-lock", detail = appState.summary(CompatAppStateSetting.AppLock)) {
-                                appStateDialog = CompatAppStateSetting.AppLock
+                            FtutterNavRow("　起動ロック", "ftutter-ext-app-lock", detail = appState.summary(ToshiakiAppStateSetting.AppLock)) {
+                                appStateDialog = ToshiakiAppStateSetting.AppLock
                             }
-                            FtutterNavRow("　アプリアイコン", "ftutter-ext-app-icon", detail = appState.summary(CompatAppStateSetting.AppIcon)) {
-                                appStateDialog = CompatAppStateSetting.AppIcon
+                            FtutterNavRow("　アプリアイコン", "ftutter-ext-app-icon", detail = appState.summary(ToshiakiAppStateSetting.AppIcon)) {
+                                appStateDialog = ToshiakiAppStateSetting.AppIcon
                             }
                         }
                         else -> Unit
@@ -216,7 +217,7 @@ internal fun FtutterExtrasSettingsPage(
             HorizontalDivider(color = colors.outline)
         }
     }
-    CompatAppStateSettingDialogs(stateStore, appStateDialog, appState) { appStateDialog = null }
+    ToshiakiAppStateSettingDialogs(stateStore, appStateDialog, appState) { appStateDialog = null }
     if (postMenuHideOpen) {
         FtutterOrderEditorDialog(
             title = FTUTTER_POST_MENU_HIDE_LABEL, entries = parseFtutterPostMenu(preferences), label = { it.label },
@@ -236,7 +237,7 @@ internal const val FTUTTER_POST_MENU_HIDE_LABEL = "レス長押しメニュー�
 // ---- キーワード巡回の結果 ----
 
 /** 巡回の結果の行の板（共有の板キーで探す）。登録していなければ null。 */
-internal fun ftutterBoardForWatchResult(result: CompatWatchResult, boards: List<BoardSummary>): BoardSummary? =
+internal fun ftutterBoardForWatchResult(result: ClassicWatchResult, boards: List<BoardSummary>): BoardSummary? =
     boards.firstOrNull { futaberCompatBoardKey(it) == result.history.boardKey }
 
 /**
@@ -245,7 +246,7 @@ internal fun ftutterBoardForWatchResult(result: CompatWatchResult, boards: List<
  */
 @Composable
 internal fun FtutterWatcherScreen(
-    store: CompatibilityStore,
+    store: ClassicStore,
     repository: BoardRepository,
     boards: List<BoardSummary>,
     onOpen: (BoardSummary, threadId: String, title: String) -> Unit,
@@ -253,10 +254,10 @@ internal fun FtutterWatcherScreen(
 ) {
     val colors = LocalFtutterColors.current
     val scope = rememberCoroutineScope()
-    val watcher = remember(store) { CompatWatcherRepository(store) }
+    val watcher = remember(store) { ClassicWatcherRepository(store) }
     val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
     val slots = remember(preferences) { futaberWatchResultSlots(preferences) }
-    var results by remember { mutableStateOf<List<CompatWatchResult>?>(null) }
+    var results by remember { mutableStateOf<List<ClassicWatchResult>?>(null) }
     var managerOpen by remember { mutableStateOf(false) }
     // 「すべて削除」は確認してから（監査L15）。
     var clearAllOpen by remember { mutableStateOf(false) }
@@ -320,7 +321,7 @@ internal fun FtutterWatcherScreen(
         // 巡回は共有ストアの板を調べるので、このモードの板を取り込んでおく（ふたばー風と同じ）。
         LaunchedEffect(boards) { val _ = runCatching { store.importModernBoards(boards) } }
         androidx.compose.runtime.CompositionLocalProvider(LocalCompatibilityPalette provides ftutterMediaPalette(colors)) {
-            CompatWatcherManager(
+            ToshiakiWatcherManager(
                 store = store,
                 repository = repository,
                 onDismiss = { managerOpen = false },
@@ -433,7 +434,7 @@ internal fun FtutterArchiveSearchSheet(
                                 CatalogPreviewImage(
                                     thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
                                     contentDescription = "", modifier = Modifier.size(46.dp), fallbackTint = colors.headerText,
-                                    rewriteThumbnailPath = !com.valoser.futacha.shared.compat.isAimogeNewsBoard(item.htmlUrl)
+                                    rewriteThumbnailPath = !com.valoser.futacha.shared.site.isAimogeNewsBoard(item.htmlUrl)
                                 )
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(
@@ -543,23 +544,23 @@ internal fun ftutterAiItemKeys(rows: List<FtutterRow>, posts: List<com.valoser.f
 
 /** Plan B9: the shared tab limit; lowering it says how many tabs would close and asks first. */
 @Composable
-private fun FtutterTabLimitSetting(store: CompatibilityStore, preferences: Map<String, String>, save: (String, String) -> Unit) {
+private fun FtutterTabLimitSetting(store: ClassicStore, preferences: Map<String, String>, save: (String, String) -> Unit) {
     val tabs by store.tabs.collectAsStateWithLifecycle(emptyList())
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
-    val workspace by store.workspace.collectAsStateWithLifecycle(com.valoser.futacha.shared.compat.CompatWorkspaceRecord())
+    val workspace by store.workspace.collectAsStateWithLifecycle(com.valoser.futacha.shared.classic.ClassicWorkspaceRecord())
     val views by store.tabViews.collectAsStateWithLifecycle(emptyList())
-    val current = com.valoser.futacha.shared.compat.compatSharedTabLimit(preferences)
-    val floor = com.valoser.futacha.shared.compat.compatTabLimitFloor(tabs)
+    val current = com.valoser.futacha.shared.classic.classicSharedTabLimit(preferences)
+    val floor = com.valoser.futacha.shared.classic.classicTabLimitFloor(tabs)
     FtutterSliderSetting(
-        "タブの上限（4モード共通）", com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_KEY,
-        minOf(floor, current).toDouble(), com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_MAX.toDouble(), 1.0,
-        maxOf(com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_DEFAULT, floor).toDouble(), preferences, save,
-        note = com.valoser.futacha.shared.compat.COMPAT_TAB_LIMIT_NOTE,
+        "タブの上限（4モード共通）", com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_KEY,
+        minOf(floor, current).toDouble(), com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_MAX.toDouble(), 1.0,
+        maxOf(com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_DEFAULT, floor).toDouble(), preferences, save,
+        note = com.valoser.futacha.shared.classic.CLASSIC_TAB_LIMIT_NOTE,
         confirm = { value ->
             val limit = value.toInt()
             if (limit >= current) null
-            else com.valoser.futacha.shared.compat.compatTabLimitQuestion(limit,
-                com.valoser.futacha.shared.compat.compatTabLimitTrimCount(tabs, limit, workspace.activeTabKey, preferences, boards, views))
+            else com.valoser.futacha.shared.classic.classicTabLimitQuestion(limit,
+                com.valoser.futacha.shared.classic.classicTabLimitTrimCount(tabs, limit, workspace.activeTabKey, preferences, boards, views))
         },
         own = true
     )

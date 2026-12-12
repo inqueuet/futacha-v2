@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchTarget
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.Job
@@ -12,22 +12,24 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.thread.searchThreadImage
+import com.valoser.futacha.shared.ui.board.thread.threadImageSearchTargets
 
 class ThreadImageSearchTest {
     private val imageUrl = "https://may.2chan.net/b/src/a b.png"
 
     @Test fun searchesOriginalUrlAndExcludesLocalFilesVideosAndAscii2dGif() = runBlocking<Unit> {
-        val result = searchThreadImage(null, imageUrl, CompatImageSearchTarget.LENS_URL).getOrThrow()
+        val result = searchThreadImage(null, imageUrl, ToshiakiImageSearchTarget.LENS_URL).getOrThrow()
         assertEquals(
             "https://lens.google.com/uploadbyurl?url=https%3A%2F%2Fmay.2chan.net%2Fb%2Fsrc%2Fa%20b.png",
-            assertIs<CompatImageSearchResult.RemoteUrl>(result).url
+            assertIs<ToshiakiImageSearchResult.RemoteUrl>(result).url
         )
         assertEquals(13, threadImageSearchTargets(imageUrl).size)
         listOf("file:///private/photo.png", "content://photos/1.png", "https://may.2chan.net/b/src/1.webm").forEach {
             assertTrue(threadImageSearchTargets(it).isEmpty())
-            assertTrue(searchThreadImage(null, it, CompatImageSearchTarget.LENS_URL).isFailure)
+            assertTrue(searchThreadImage(null, it, ToshiakiImageSearchTarget.LENS_URL).isFailure)
         }
-        assertFalse(CompatImageSearchTarget.ASCII2D_URL in threadImageSearchTargets("https://may.2chan.net/b/src/1.gif"))
+        assertFalse(ToshiakiImageSearchTarget.ASCII2D_URL in threadImageSearchTargets("https://may.2chan.net/b/src/1.gif"))
     }
 
     @Test fun fileAndAscii2dSearchUseExistingProvidersAndReturnInlineOrRemoteResults() = runBlocking<Unit> {
@@ -43,11 +45,11 @@ class ThreadImageSearchTest {
             }
         }
         try {
-            assertIs<CompatImageSearchResult.InlineHtml>(
-                searchThreadImage(client.http, imageUrl, CompatImageSearchTarget.IQDB_FILE).getOrThrow()
+            assertIs<ToshiakiImageSearchResult.InlineHtml>(
+                searchThreadImage(client.http, imageUrl, ToshiakiImageSearchTarget.IQDB_FILE).getOrThrow()
             )
-            assertEquals("https://ascii2d.net/search/abc123", assertIs<CompatImageSearchResult.RemoteUrl>(
-                searchThreadImage(client.http, imageUrl, CompatImageSearchTarget.ASCII2D_URL).getOrThrow()
+            assertEquals("https://ascii2d.net/search/abc123", assertIs<ToshiakiImageSearchResult.RemoteUrl>(
+                searchThreadImage(client.http, imageUrl, ToshiakiImageSearchTarget.ASCII2D_URL).getOrThrow()
             ).url)
             assertEquals(listOf("may.2chan.net", "iqdb.org", "ascii2d.net"), hosts)
         } finally { client.close() }
@@ -62,12 +64,12 @@ class ThreadImageSearchTest {
         lateinit var caller: Job
         val cancelled = FakeHttp(HttpStack.OkHttp) { caller.cancel(CancellationException("closed")); respond("closed") }
         try {
-            assertTrue(searchThreadImage(failed.http, imageUrl, CompatImageSearchTarget.LENS_FILE).isFailure)
+            assertTrue(searchThreadImage(failed.http, imageUrl, ToshiakiImageSearchTarget.LENS_FILE).isFailure)
             assertEquals(1, requests)
             assertFailsWith<CancellationException> {
                 coroutineScope {
                     caller = coroutineContext.job
-                    searchThreadImage(cancelled.http, imageUrl, CompatImageSearchTarget.LENS_FILE)
+                    searchThreadImage(cancelled.http, imageUrl, ToshiakiImageSearchTarget.LENS_FILE)
                 }
             }
         } finally { failed.close(); cancelled.close() }
@@ -82,7 +84,7 @@ class ThreadImageSearchTest {
                 block: suspend (com.valoser.futacha.shared.network.http.HttpResponseView) -> T,
             ): T = withTimeout(1) { delay(100); error("unreachable") }
         }
-        val error = searchThreadImage(client, imageUrl, CompatImageSearchTarget.LENS_FILE).exceptionOrNull()
+        val error = searchThreadImage(client, imageUrl, ToshiakiImageSearchTarget.LENS_FILE).exceptionOrNull()
         // The provider now reports its own timeout; either message must surface instead of a pending search.
         assertTrue(error?.message.orEmpty().contains("タイムアウトしました"), error?.message)
     }

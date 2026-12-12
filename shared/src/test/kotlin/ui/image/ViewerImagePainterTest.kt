@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.BroadcastFrameClock
@@ -21,8 +21,8 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.Size
-import com.valoser.futacha.shared.ui.compat.CompatViewerLoadPresentation
-import com.valoser.futacha.shared.ui.compat.resolveCompatViewerLoadPresentation
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerLoadPresentation
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerLoadPresentation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,7 +59,7 @@ class ViewerImagePainterTest {
             override fun onClear() {}
         }, recomposer)
         var request by mutableStateOf<ImageRequest?>(null)
-        data class Frame(val data: Any?, val state: AsyncImagePainter.State, val presentation: CompatViewerLoadPresentation)
+        data class Frame(val data: Any?, val state: AsyncImagePainter.State, val presentation: ToshiakiViewerLoadPresentation)
         val frames = mutableListOf<Frame>()
         fun requestFor(data: String) = ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication())
             .data(data).size(Size.ORIGINAL).build()
@@ -92,7 +92,7 @@ class ViewerImagePainterTest {
             awaitFrame { it.data == "first" && it.state is AsyncImagePainter.State.Success }
             request = requestFor("failed")
             awaitFrame { it.data == "failed" && it.state is AsyncImagePainter.State.Error }
-            assertEquals(CompatViewerLoadPresentation.ERROR, frames.last().presentation)
+            assertEquals(ToshiakiViewerLoadPresentation.ERROR, frames.last().presentation)
 
             request = requestFor("recovered")
             awaitFrame { it.data == "recovered" && it.state is AsyncImagePainter.State.Success }
@@ -102,7 +102,7 @@ class ViewerImagePainterTest {
             awaitFrame { it.data == "final" && it.state is AsyncImagePainter.State.Success }
 
             assertFalse(frames.any { it.data != "failed" && it.state is AsyncImagePainter.State.Error })
-            assertFalse(frames.any { it.data != "failed" && it.presentation == CompatViewerLoadPresentation.ERROR })
+            assertFalse(frames.any { it.data != "failed" && it.presentation == ToshiakiViewerLoadPresentation.ERROR })
             assertEquals(listOf("first", "failed", "recovered", "final"), requests)
         } finally {
             composition.dispose()

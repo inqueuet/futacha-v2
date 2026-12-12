@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.resolveAiHiddenPostState
+import com.valoser.futacha.shared.ui.board.thread.resolveAiHiddenPostState
 import kotlin.test.*
 
 class CopyPasteModerationTest {

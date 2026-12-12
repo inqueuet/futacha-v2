@@ -11,10 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.futaber.futaberPhashHiddenIds
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.flow.first
@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
 import java.io.ByteArrayOutputStream
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** Actual registration dialog, Android bitmap hash, SQLite rule/hash persistence and catalog predicate. No live GET. */
 class CatalogImageNgRecoveryInstrumentedTest {
@@ -41,7 +42,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
             store.initialize()
-            store.upsertBoard(CompatBoard(boardKey, "fixture", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0))
+            store.upsertBoard(ClassicBoard(boardKey, "fixture", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0))
         }
         loader = ImageLoader.Builder(rule.activity).components { add(TutorialImageFetcherFactory()) }.build()
         val image = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
@@ -69,14 +70,14 @@ class CatalogImageNgRecoveryInstrumentedTest {
         val features = FutachaSharedFeatures(store, mutableStateOf(emptyMap()), client?.http, null, null, null, "test", {})
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                if (!finished) FutachaImageNgRegistration(features, boardKey, CompatImageNgSource.CATALOG,
+                if (!finished) FutachaImageNgRegistration(features, boardKey, ClassicImageNgSource.CATALOG,
                     guessed, "fixture", { finished = true }, resolveMissingImageUrl = { resolved }, previewImageUrl = thumbnail)
             }
         } }
         rule.onNodeWithText("登録する").performClick()
         rule.waitUntil(10_000) { finished }
         val rules = runBlocking { store.ngRules.first { it.isNotEmpty() } }
-        assertEquals(CompatNgKind.CATALOG_IMAGE_PHASH, rules.single().kind)
+        assertEquals(ClassicNgKind.CATALOG_IMAGE_PHASH, rules.single().kind)
         assertEquals(thumbnail, rules.single().imageUrl)
         val query = "$guessed?catalog=reopened"
         val hashes = mutableMapOf<String, String>()
@@ -84,7 +85,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
             collectCompatImagePhashesConcurrently(client.http, listOf("123" to query),
                 resolveMissingUrl = { resolved }, fallbackImageUrl = { thumbnail }, onComputed = { id, hash ->
                     hashes[id] = hash
-                    store.saveImagePhashes(mapOf(compatImagePhashCachePreferenceKey(query) to hash))
+                    store.saveImagePhashes(mapOf(classicImagePhashCachePreferenceKey(query) to hash))
                 }, onPublish = {})
         }
         assertEquals(setOf("123"), futaberPhashHiddenIds(hashes, rules, 0))
@@ -94,7 +95,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
         runBlocking {
             store.initialize()
             val loadedRules = store.ngRules.first { it.isNotEmpty() }
-            val loadedHash = store.loadImagePhashes(listOf(compatImagePhashCachePreferenceKey(query))).getValue(compatImagePhashCachePreferenceKey(query))
+            val loadedHash = store.loadImagePhashes(listOf(classicImagePhashCachePreferenceKey(query))).getValue(classicImagePhashCachePreferenceKey(query))
             assertEquals(setOf("123"), futaberPhashHiddenIds(mapOf("123" to loadedHash), loadedRules, 0))
         }
     }

@@ -12,10 +12,10 @@ import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
 import com.valoser.futacha.shared.network.http.createRootOkHttpClient
 import com.valoser.futacha.shared.network.http.futabaUse
-import com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES
-import com.valoser.futacha.shared.ui.compat.prepareCompatUpsUpload
-import com.valoser.futacha.shared.ui.compat.uploadCompatUps
-import com.valoser.futacha.shared.util.readImageDataFromUri
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES
+import com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsUpload
+import com.valoser.futacha.shared.ui.toshiaki.uploadCompatUps
+import com.valoser.futacha.shared.ui.picker.readImageDataFromUri
 import java.io.File
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
@@ -46,7 +46,7 @@ class UpchibiLiveUploadInstrumentedTest {
         val client = OkHttpFutachaHttp(okHttp)
         try {
             assertTrue("photo is ${file.length()}", file.length() > 9_000_000)
-            val picked = requireNotNull(readImageDataFromUri(context, Uri.fromFile(file), COMPAT_UPS_PICKER_MAX_BYTES))
+            val picked = requireNotNull(readImageDataFromUri(context, Uri.fromFile(file), TOSHIAKI_UPS_PICKER_MAX_BYTES))
             val prepared = prepareCompatUpsUpload(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(picked)).getOrThrow()
             assertTrue(prepared.shrunk && prepared.image.bytes.size <= 3_000_000)
             val key = (1..8).map { "abcdefghjkmnpqrstuvwxyz23456789"[random.nextInt(31)] }.joinToString("")

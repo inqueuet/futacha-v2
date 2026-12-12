@@ -2,10 +2,11 @@ package com.valoser.futacha.shared.ui.futaber
 
 import kotlinx.coroutines.async
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.messageHtmlToLines
+import com.valoser.futacha.shared.parser.messageHtmlToLines
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 /** What a posting screen is writing: a reply to the open thread, or a new thread on a board. */
 internal sealed interface FutaberPostTarget {
@@ -38,7 +39,7 @@ internal fun futaberPostTargetFromStrings(parts: List<String>): FutaberPostTarge
 /**
  * The text of an unsent post. The bytes of an attachment never go into the settings storage: with the extension
  * "下書きに添付も残す" on, the file is kept in the app's private storage and only its place ([attachmentLocator]) is noted
- * here (FutaberParityB3.kt). Both fields have defaults that are not written, so a draft without a file reads and writes
+ * here (FutaberStoredState.kt). Both fields have defaults that are not written, so a draft without a file reads and writes
  * exactly as before, and an older app reads a newer value (it ignores the unknown fields).
  */
 @Serializable
@@ -73,14 +74,27 @@ internal fun String.futaberTakeChars(limit: Int): String {
 internal fun encodeFutaberDrafts(drafts: List<FutaberDraft>): String =
     draftJson.encodeToString(ListSerializer(FutaberDraft.serializer()), drafts)
 
-/** A damaged or unknown stored value reads as no drafts rather than failing. */
+/**
+ * A damaged or unknown stored value reads as no drafts rather than failing. Each draft is read on its own: one that does
+ * not read is left out and the others kept (one bad entry used to read as no drafts, and the next save wrote that over
+ * every draft).
+ */
 internal fun decodeFutaberDrafts(stored: String?): List<FutaberDraft> {
     if (stored.isNullOrBlank()) return emptyList()
-    return runCatching { draftJson.decodeFromString(ListSerializer(FutaberDraft.serializer()), stored) }
-        .getOrDefault(emptyList())
+    val root = runCatching { draftJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
+        ?: return emptyList()
+    return root.mapNotNull { runCatching { draftJson.decodeFromJsonElement(FutaberDraft.serializer(), it) }.getOrNull() }
         .filter { it.key.isNotBlank() }
         .distinctBy { it.key }
         .take(FUTABER_DRAFT_MAX_COUNT)
+}
+
+/** Whether every stored draft reads (nothing stored reads whole too). */
+internal fun futaberDraftsReadWhole(stored: String?): Boolean {
+    if (stored.isNullOrBlank()) return true
+    val root = runCatching { draftJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
+        ?: return false
+    return root.all { runCatching { draftJson.decodeFromJsonElement(FutaberDraft.serializer(), it) }.isSuccess }
 }
 
 /**
@@ -188,7 +202,11 @@ internal suspend fun <T> futaberSendOutlivingScreen(
     onSentAway: (T) -> Unit,
     onFailedAway: (Throwable) -> Unit
 ): Result<T> {
-    val sending = scope.async {
+    // Phase 14 7-6 (12-C2): the あいもげ 2nd and 3rd pictures the form fixed when it sent (withAimogeExtras) ride in
+    // this coroutine's context; the send in [scope] takes them along, as the repository no longer looks elsewhere.
+    val extras = kotlinx.coroutines.currentCoroutineContext()[com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures]
+        ?: kotlin.coroutines.EmptyCoroutineContext
+    val sending = scope.async(extras) {
         val result = try {
             send()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

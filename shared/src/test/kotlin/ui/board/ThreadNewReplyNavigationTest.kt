@@ -5,6 +5,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadDisplayedPostsLayout
+import com.valoser.futacha.shared.ui.board.thread.ThreadNewPostTracker
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadBottomScrollTarget
 
 class ThreadNewReplyNavigationTest {
     @Test fun firstVisitHasNoMarkerAndRefreshFindsNewRepliesByIdentity() {

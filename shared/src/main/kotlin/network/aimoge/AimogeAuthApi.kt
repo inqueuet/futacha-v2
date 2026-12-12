@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.util.readResponseBody
-import com.valoser.futacha.shared.compat.AIMOGE_HOST
+import com.valoser.futacha.shared.site.AIMOGE_HOST
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpResponseView
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject

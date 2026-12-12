@@ -6,6 +6,7 @@ import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.board.formatSize
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 
 /** What the saved-thread (保存箱) list shows: the rows, or why there are none. */
 internal data class FutaberSavedBoxState(

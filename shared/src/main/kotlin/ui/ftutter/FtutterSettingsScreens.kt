@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /**
  * 二画面（原作 CatalogOrTablet）：見出し・本文・下部バーを同じ比率で左右に並べる。既定は左がカタログ、右がスレッド。

@@ -4,8 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.state.AppStateStore
@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.stateIn
  */
 internal class ModeStoresViewModel(
     stateStore: AppStateStore,
-    compatibilityStore: CompatibilityStore?
+    compatibilityStore: ClassicStore?
 ) : ViewModel() {
     val preferences: StateFlow<Map<String, String>?> = flow {
         if (compatibilityStore == null) {
@@ -48,12 +48,12 @@ internal class ModeStoresViewModel(
         .map<List<ThreadHistoryEntry>, List<ThreadHistoryEntry>?> { it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    val ngRules: StateFlow<List<CompatNgRule>> = (compatibilityStore?.ngRules ?: flowOf(emptyList()))
+    val ngRules: StateFlow<List<ClassicNgRule>> = (compatibilityStore?.ngRules ?: flowOf(emptyList()))
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     companion object {
         /** A test that hosts a mode twice with other stores must not get the first stores' model. */
-        fun key(mode: String, stateStore: AppStateStore, compatibilityStore: CompatibilityStore?): String =
+        fun key(mode: String, stateStore: AppStateStore, compatibilityStore: ClassicStore?): String =
             "ModeStores:$mode:${System.identityHashCode(stateStore)}:${System.identityHashCode(compatibilityStore)}"
     }
 }
@@ -62,7 +62,7 @@ internal class ModeStoresViewModel(
 internal fun rememberModeStoresViewModel(
     mode: String,
     stateStore: AppStateStore,
-    compatibilityStore: CompatibilityStore?
+    compatibilityStore: ClassicStore?
 ): ModeStoresViewModel =
     viewModel(key = ModeStoresViewModel.key(mode, stateStore, compatibilityStore)) {
         ModeStoresViewModel(stateStore, compatibilityStore)

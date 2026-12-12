@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterMediaSupportTest {
     private fun post(id: String, image: Boolean = true, deleted: Boolean = false) = Post(

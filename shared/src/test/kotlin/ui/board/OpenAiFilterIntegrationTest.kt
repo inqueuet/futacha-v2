@@ -3,6 +3,9 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.ai.OpenAiModerationScores
 import com.valoser.futacha.shared.model.Post
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.thread.AiPostModerationUiState
+import com.valoser.futacha.shared.ui.board.thread.buildAiHiddenPostResolutionContext
+import com.valoser.futacha.shared.ui.board.thread.resolveAiHiddenPostState
 
 class OpenAiFilterIntegrationTest {
     @Test fun thresholdAndAutoHideDetermineVisiblePostsWhileKeepingCandidateCounts() {

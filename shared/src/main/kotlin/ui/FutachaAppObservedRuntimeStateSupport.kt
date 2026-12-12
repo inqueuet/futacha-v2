@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -32,7 +33,7 @@ import com.valoser.futacha.shared.util.PreferredFileManager
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import com.valoser.futacha.shared.version.VersionChecker
 import androidx.compose.runtime.remember as composeRemember
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.ai.AiAvailability
 import com.valoser.futacha.shared.ui.board.rememberSelectedAiService
 import com.valoser.futacha.shared.ui.board.ALPHA_AI_COMMAND_ENABLED
@@ -113,13 +114,18 @@ internal fun rememberFutachaObservedRuntimeState(
             }
         }
     }
+    // Phase 14 7-4: the display-only settings below (menus, gallery, theme, icon, thread display, catalog rows,
+    // attachment picker, save folder choice, file manager) are read with the lifecycle; a change made while the app
+    // is in the background shows on return (FutachaObservedRuntimeStateLifecycleTest). Boards, history, the update
+    // check, background refresh, watch alert, AI switches, app lock and the save folder stay collectAsState: effects
+    // (the workers, notifications, the lock, the folder check) read them while the screen is not shown.
     val observedBoards by stateStore.observedBoards.collectAsState<List<BoardSummary>, List<BoardSummary>?>(initial = null)
     val observedHistory by stateStore.observedHistory.collectAsState<List<ThreadHistoryEntry>, List<ThreadHistoryEntry>?>(initial = null)
     val persistedBoards = observedBoards ?: boardList
     val persistedHistory = observedHistory ?: history
     val arePersistedListsLoaded = observedBoards != null && observedHistory != null
-    val threadMenuEntries by stateStore.threadMenuEntries.collectAsState(initial = defaultThreadMenuEntries())
-    val catalogNavEntries by stateStore.catalogNavEntries.collectAsState(initial = defaultCatalogNavEntries())
+    val threadMenuEntries by stateStore.threadMenuEntries.collectAsStateWithLifecycle(initialValue = defaultThreadMenuEntries())
+    val catalogNavEntries by stateStore.catalogNavEntries.collectAsStateWithLifecycle(initialValue = defaultCatalogNavEntries())
     val isUpdateCheckEnabled by stateStore.isUpdateCheckEnabled.collectAsState(initial = true)
     val isBackgroundRefreshEnabled by stateStore.isBackgroundRefreshEnabled.collectAsState(initial = false)
     val isWatchAlertEnabled by stateStore.isWatchAlertEnabled.collectAsState(initial = false)
@@ -207,44 +213,44 @@ internal fun rememberFutachaObservedRuntimeState(
             )
         )
     }
-    val attachmentPickerPreference by stateStore.attachmentPickerPreference.collectAsState(
-        initial = AttachmentPickerPreference.MEDIA
+    val attachmentPickerPreference by stateStore.attachmentPickerPreference.collectAsStateWithLifecycle(
+        initialValue = AttachmentPickerPreference.MEDIA
     )
-    val saveDirectorySelection by stateStore.saveDirectorySelection.collectAsState(
-        initial = SaveDirectorySelection.MANUAL_INPUT
+    val saveDirectorySelection by stateStore.saveDirectorySelection.collectAsStateWithLifecycle(
+        initialValue = SaveDirectorySelection.MANUAL_INPUT
     )
-    val threadGalleryTapAction by stateStore.threadGalleryTapAction.collectAsState(
-        initial = ThreadGalleryTapAction.OpenMedia
+    val threadGalleryTapAction by stateStore.threadGalleryTapAction.collectAsStateWithLifecycle(
+        initialValue = ThreadGalleryTapAction.OpenMedia
     )
-    val threadGalleryThumbnailMode by stateStore.threadGalleryThumbnailMode.collectAsState(
-        initial = ThreadGalleryThumbnailMode.CropSquare
+    val threadGalleryThumbnailMode by stateStore.threadGalleryThumbnailMode.collectAsStateWithLifecycle(
+        initialValue = ThreadGalleryThumbnailMode.CropSquare
     )
-    val themeMode by stateStore.themeMode.collectAsState(
-        initial = initialThemeMode
+    val themeMode by stateStore.themeMode.collectAsStateWithLifecycle(
+        initialValue = initialThemeMode
     )
-    val themePalette by stateStore.themePalette.collectAsState(
-        initial = initialThemePalette
+    val themePalette by stateStore.themePalette.collectAsStateWithLifecycle(
+        initialValue = initialThemePalette
     )
-    val appIconVariant by stateStore.appIconVariant.collectAsState(
-        initial = AppIconVariant.Current
+    val appIconVariant by stateStore.appIconVariant.collectAsStateWithLifecycle(
+        initialValue = AppIconVariant.Current
     )
-    val threadDisplayMode by stateStore.threadDisplayMode.collectAsState(
-        initial = ThreadDisplayMode.Flat
+    val threadDisplayMode by stateStore.threadDisplayMode.collectAsStateWithLifecycle(
+        initialValue = ThreadDisplayMode.Flat
     )
-    val threadBodyTextSize by stateStore.threadBodyTextSize.collectAsState(
-        initial = ThreadBodyTextSize.Standard
+    val threadBodyTextSize by stateStore.threadBodyTextSize.collectAsStateWithLifecycle(
+        initialValue = ThreadBodyTextSize.Standard
     )
-    val threadPostImageSize by stateStore.threadPostImageSize.collectAsState(
-        initial = ThreadPostImageSize.Small
+    val threadPostImageSize by stateStore.threadPostImageSize.collectAsStateWithLifecycle(
+        initialValue = ThreadPostImageSize.Small
     )
-    val isCompactThreadHeaderEnabled by stateStore.isCompactThreadHeaderEnabled.collectAsState(
-        initial = false
+    val isCompactThreadHeaderEnabled by stateStore.isCompactThreadHeaderEnabled.collectAsStateWithLifecycle(
+        initialValue = false
     )
-    val catalogFetchRows by stateStore.catalogFetchRows.collectAsState(
-        initial = DEFAULT_CATALOG_FETCH_ROWS
+    val catalogFetchRows by stateStore.catalogFetchRows.collectAsStateWithLifecycle(
+        initialValue = DEFAULT_CATALOG_FETCH_ROWS
     )
     val preferredFileManagerFlow = remember(stateStore) { stateStore.getPreferredFileManager() }
-    val preferredFileManager by preferredFileManagerFlow.collectAsState(initial = null)
+    val preferredFileManager by preferredFileManagerFlow.collectAsStateWithLifecycle(initialValue = null)
     val appVersion = remember(versionChecker) {
         versionChecker?.getCurrentVersion() ?: "1.0"
     }

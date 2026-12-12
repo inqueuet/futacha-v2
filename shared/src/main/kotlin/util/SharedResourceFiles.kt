@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * The files bundled with the shared module (licenses, the tutorial image), packaged as Android assets under
- * [ASSET_ROOT]. Replaces Compose Multiplatform's `Res.readBytes` (Phase 2, docs/v2-phase2-plan.md); the paths are
+ * [ASSET_ROOT]. Replaces Compose Multiplatform's `Res.readBytes` (Phase 2, docs/archive/v2-phase2-plan.md); the paths are
  * the same ("files/…").
  */
 object SharedResourceFiles {

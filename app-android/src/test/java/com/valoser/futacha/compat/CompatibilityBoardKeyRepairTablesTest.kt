@@ -2,6 +2,7 @@ package com.valoser.futacha.compat
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.valoser.futacha.shared.state.classicstore.ClassicDatabaseSchema
 
 class CompatibilityBoardKeyRepairTablesTest {
     /**
@@ -14,11 +15,11 @@ class CompatibilityBoardKeyRepairTablesTest {
     fun boardKeyRepairMovesEveryBoardKeyedTable() {
         val createTable = Regex("""^CREATE TABLE(?: IF NOT EXISTS)? (\w+)\((.*)\)$""")
         val boardKeyColumn = Regex("""(?:^|,)\s*board_key\s""")
-        val boardKeyed = CompatibilityDatabaseSchema.createStatements.mapNotNull { statement ->
+        val boardKeyed = ClassicDatabaseSchema.createStatements.mapNotNull { statement ->
             val match = createTable.find(statement.trim()) ?: return@mapNotNull null
             match.groupValues[1].takeIf { boardKeyColumn.containsMatchIn(match.groupValues[2]) }
         }.filterNot { it == "compat_board" }.toSet()
 
-        assertEquals(boardKeyed, CompatibilityDatabaseSchema.boardKeyTables.toSet())
+        assertEquals(boardKeyed, ClassicDatabaseSchema.boardKeyTables.toSet())
     }
 }

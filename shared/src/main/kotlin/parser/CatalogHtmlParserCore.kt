@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.model.PageParseWarning
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
-import com.valoser.futacha.shared.media.FUTABA_COMPAT_MEDIA_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSIONS
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 

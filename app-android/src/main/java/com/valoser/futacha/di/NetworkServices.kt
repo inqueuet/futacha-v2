@@ -2,12 +2,12 @@ package com.valoser.futacha.di
 
 import android.content.Context
 import com.valoser.futacha.WatchSyncManager
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.media.source.bindOriginalMediaSource
 import com.valoser.futacha.shared.model.CatalogFetchSettings
-import com.valoser.futacha.shared.network.FutachaImageTransport
+import com.valoser.futacha.shared.media.transport.FutachaImageTransport
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.network.createFutabaHttpClients
 import com.valoser.futacha.shared.parser.createHtmlParser
@@ -159,7 +159,7 @@ class NetworkServices @Inject constructor(
                 // interceptor does the per-hop work (10-9: OkHttp only).
                 val root = rootOkHttpClientProvider.get()
                 val futaba = createFutabaHttpClients(context, cookieStorage, root)
-                val images = com.valoser.futacha.shared.network.createAndroidImageTransport(cookieStorage, root)
+                val images = com.valoser.futacha.shared.media.transport.createAndroidImageTransport(cookieStorage, root)
                     .also { initializingImages = it }
                 com.valoser.futacha.shared.ui.image.initializeOriginalMediaCache(
                     images.originalMediaSession,

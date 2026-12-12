@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import com.valoser.futacha.shared.network.http.HttpResponseView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable

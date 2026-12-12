@@ -16,7 +16,7 @@ import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Tab
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.messageHtmlToLines
+import com.valoser.futacha.shared.parser.messageHtmlToLines
 
 // ---- L-B6 (M20): the operation menu's eleven slots of the original, then this app's own items and the extensions ----
 

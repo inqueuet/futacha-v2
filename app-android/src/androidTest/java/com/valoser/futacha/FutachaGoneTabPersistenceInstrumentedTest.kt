@@ -11,8 +11,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
@@ -25,6 +25,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.ui.board.thread.FutachaThreadFeatureHost
+import com.valoser.futacha.shared.ui.board.thread.LocalFutachaThreadTools
+import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
 
 /** Actual feature host and local SQLite store; only its atomic death-state write is fault-injected. */
 class FutachaGoneTabPersistenceInstrumentedTest {
@@ -32,13 +37,13 @@ class FutachaGoneTabPersistenceInstrumentedTest {
     private val db = "audit_m50_gone_tab.db"
     private val board = BoardSummary("gone", "test board", "test", "https://may.2chan.net/b/", "")
     private val url = "${board.url}res/100.htm"
-    private val tab = CompatTab(compatTabKey(url), url, url, compatBoardKey(board.url), board.name, "100", "retained tab",
+    private val tab = ClassicTab(compatTabKey(url), url, url, compatBoardKey(board.url), board.name, "100", "retained tab",
         replyCount = 10, checkedReplyCount = 3, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private val otherUrl = "${board.url}res/200.htm"
     private val other = tab.copy(key = compatTabKey(otherUrl), canonicalUrl = otherUrl, originalUrl = otherUrl,
         threadNo = "200", title = "other tab")
     private lateinit var store: AndroidCompatibilityStore
-    private lateinit var failing: CompatibilityStore
+    private lateinit var failing: ClassicStore
     private lateinit var loader: ImageLoader
     private val repository = FakeBoardRepository()
     private val fail = AtomicBoolean(false)
@@ -52,11 +57,11 @@ class FutachaGoneTabPersistenceInstrumentedTest {
         runBlocking {
             store.initialize(); store.importModernBoards(listOf(board)); store.openTab(tab); store.openTab(other)
             store.savePreferences(mapOf("compat.background.backgroundThreadUpdateCheck" to "none",
-                "compat.background.backgroundThreadExistCheck" to "none", COMPAT_WATCH_ENABLED_KEY to "OFF"))
+                "compat.background.backgroundThreadExistCheck" to "none", CLASSIC_WATCH_ENABLED_KEY to "OFF"))
         }
         loader = ImageLoader.Builder(rule.activity).build()
-        failing = object : CompatibilityStore by store {
-            override suspend fun updateTabIfPresent(tabKey: String, transform: (CompatTab) -> CompatTab?): Boolean {
+        failing = object : ClassicStore by store {
+            override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean {
                 // Since D-B0 the accepted page is also written to its tab through here (it rolled back a ★ and brought a
                 // closed tab back as a whole-tab write); only the death write (isDead and nothing else) is counted and failed.
                 val probe = tab.copy(isDead = false)

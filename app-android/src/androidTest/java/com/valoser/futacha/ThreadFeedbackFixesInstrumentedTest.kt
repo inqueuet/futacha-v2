@@ -19,12 +19,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.ThreadPostMetadata
-import com.valoser.futacha.shared.ui.board.ThreadScrollbar
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostMetadata
+import com.valoser.futacha.shared.ui.board.thread.ThreadScrollbar
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.ftutter.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -38,8 +38,8 @@ class ThreadFeedbackFixesInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val databaseName = "feedback-${System.nanoTime()}.db"
     private lateinit var store: AndroidCompatibilityStore
-    private val board = CompatBoard("board", "虹裏", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
-    private val tab = CompatTab("tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm",
+    private val board = ClassicBoard("board", "虹裏", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
+    private val tab = ClassicTab("tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm",
         "board", "虹裏", "123", "文字サイズの確認", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
 
     @Before fun prepare() {
@@ -55,7 +55,7 @@ class ThreadFeedbackFixesInstrumentedTest {
     @Test fun replyTitleFollowsTheThreadTitleSizeSetting() {
         var size by mutableStateOf("12")
         rule.setContent { MaterialTheme {
-            CompatPostScreen(tab, board, repository = null, store = store,
+            ToshiakiPostScreen(tab, board, repository = null, store = store,
                 preferences = mapOf("compat.thread.threadTitleFontSize" to size), appVersion = "14.3",
                 fileSystem = null, onToolbarEdit = {}, onBack = {})
         } }

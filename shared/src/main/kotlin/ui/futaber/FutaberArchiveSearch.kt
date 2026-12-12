@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.isAimogeNewsBoard
+import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable

@@ -19,15 +19,17 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.util.ScrollableToolbarRow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Product thread toolbar and shared scroll row geometry; isolated snapshot, no network/audio actions. */
 class CompactThreadToolbarInstrumentedTest {
@@ -36,7 +38,7 @@ class CompactThreadToolbarInstrumentedTest {
     private val database = "compact_thread_toolbar_test.db"
     private val logicalWidthState = mutableFloatStateOf(375f)
     private val fontScale = mutableFloatStateOf(1f)
-    private var savedItems: List<CompatToolbarItem> = emptyList()
+    private var savedItems: List<ClassicToolbarItem> = emptyList()
     private val threadBar = hasTestTag("compat-main-bottom-bar") and
         hasAnyDescendant(hasTestTag("compat-toolbar-command-other"))
 
@@ -52,26 +54,26 @@ class CompactThreadToolbarInstrumentedTest {
         val threadUrl = "${boardUrl}res/811.htm"
         val boardKey = compatBoardKey(boardUrl)
         val tabKey = compatTabKey(threadUrl)
-        val master = compatToolbarMaster(CompatToolbarSurface.THREAD)
+        val master = classicToolbarMaster(ClassicToolbarSurface.THREAD)
         val ordered = if (order == null) master else master.sortedBy { order.indexOf(it.key).takeIf { it >= 0 } ?: (order.size + master.indexOf(it)) }
         savedItems = ordered.mapIndexed { index, item ->
-            CompatToolbarItem(item.key, index, if (order != null) item.key in order else allOn || item.defaultActive)
+            ClassicToolbarItem(item.key, index, if (order != null) item.key in order else allOn || item.defaultActive)
         }
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(boardKey, "テスト", boardUrl, boardUrl, 0))
-            storage.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "テスト", "811", "toolbar",
+            storage.upsertBoard(ClassicBoard(boardKey, "テスト", boardUrl, boardUrl, 0))
+            storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "テスト", "811", "toolbar",
                 insertedAtEpochMillis = 811, contentUpdatedAtEpochMillis = 811, snapshotRevision = 811))
-            storage.saveThreadSnapshot(CompatThreadSnapshot(tabKey, 811, 811,
-                posts = listOf(CompatPostSnapshot(0, "811", timestamp = "", messageHtml = "TOOLBAR FIXTURE"))))
-            storage.saveToolbar(CompatToolbarSurface.THREAD, savedItems)
+            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 811, 811,
+                posts = listOf(ClassicPostSnapshot(0, "811", timestamp = "", messageHtml = "TOOLBAR FIXTURE"))))
+            storage.saveToolbar(ClassicToolbarSurface.THREAD, savedItems)
         }
         rule.setContent { MaterialTheme {
             // These are logical layout widths; a 411dp case also fits the emulator's physical screen.
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale.floatValue)) {
                 Box(Modifier.width(logicalWidthState.floatValue.dp).fillMaxHeight()) {
-                    CompatibilityApp(store = storage, repository = null, initialThreadDeepLink = threadUrl, onExitApplication = {})
+                    ToshiakiApp(store = storage, repository = null, initialThreadDeepLink = threadUrl, onExitApplication = {})
                 }
             }
         } }
@@ -181,6 +183,6 @@ class CompactThreadToolbarInstrumentedTest {
     }
 
     private fun assertStoredItemsUnchanged() = runBlocking {
-        assertEquals(savedItems, checkNotNull(store).loadToolbar(CompatToolbarSurface.THREAD))
+        assertEquals(savedItems, checkNotNull(store).loadToolbar(ClassicToolbarSurface.THREAD))
     }
 }

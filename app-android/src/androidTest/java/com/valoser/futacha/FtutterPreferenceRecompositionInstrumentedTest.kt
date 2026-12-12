@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.*
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** Counts committed compositions, with a remembered content lambda and stable child arguments. */
 class FtutterPreferenceRecompositionInstrumentedTest {

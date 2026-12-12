@@ -4,6 +4,8 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.parser.createHtmlParser
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
@@ -115,10 +117,35 @@ internal object FutaberMhtThreadHtml {
     /** True for a page written by [build]. */
     fun isOurs(html: String): Boolean = html.contains(MARKER_ATTR)
 
-    private val attributeRegex = Regex("([a-z-]+)=\"([^\"]*)\"")
+    /**
+     * The `name="value"` pairs of a tag, as the pattern `([a-z-]+)="([^"]*)"` found them, read once from the left: a
+     * long run of letters that is not a name followed by `="` is passed over as a whole (the pattern tried it again
+     * from each of its letters, so a broken tag of 16,000 letters took half a second).
+     */
+    private fun attributesOf(text: String): Map<String, String> {
+        val found = LinkedHashMap<String, String>()
+        var at = 0
+        while (at < text.length) {
+            if (!text[at].isAttributeNameChar()) {
+                at++
+                continue
+            }
+            val nameStart = at
+            while (at < text.length && text[at].isAttributeNameChar()) at++
+            if (at + 1 < text.length && text[at] == '=' && text[at + 1] == '"') {
+                val valueStart = at + 2
+                val valueEnd = text.indexOf('"', valueStart)
+                if (valueEnd < 0) break
+                // As associate does: a later pair of the same name wins.
+                found[text.substring(nameStart, at)] = unescape(text.substring(valueStart, valueEnd))
+                at = valueEnd + 1
+            }
+        }
+        return found
+    }
 
-    private fun attributesOf(text: String): Map<String, String> =
-        attributeRegex.findAll(text).associate { it.groupValues[1] to unescape(it.groupValues[2]) }
+    private fun Char.isAttributeNameChar(): Boolean = this in 'a'..'z' || this == '-'
+
 
     fun title(html: String): String? {
         val open = html.indexOf("<title>")
@@ -146,12 +173,16 @@ internal object FutaberMhtThreadHtml {
 
     /**
      * The posts of a page written by [build], in order. The page is walked once by position (no pattern that can
-     * run through the whole page from every start), and more than a thread can have is refused.
+     * run through the whole page from every start), and more than a thread can have is refused. A post's body is
+     * looked for inside its own article only: a post without the body's markers does not send the search on through
+     * the rest of the page. [ensureActive] is called every [PARSE_CHECK_EVERY] posts (the reader stops there when it
+     * is cancelled).
      */
-    fun parse(html: String): List<Post> {
+    fun parse(html: String, ensureActive: () -> Unit = {}): List<Post> {
         val posts = ArrayList<Post>()
         var from = 0
         while (true) {
+            if (posts.size % PARSE_CHECK_EVERY == 0) ensureActive()
             val open = html.indexOf(ARTICLE_OPEN, from)
             if (open < 0) break
             val attributesStart = open + ARTICLE_OPEN.length
@@ -163,8 +194,8 @@ internal object FutaberMhtThreadHtml {
             val attributes = attributesOf(html.substring(attributesStart, tagEnd))
             val id = attributes["data-no"] ?: continue
             if (posts.size >= MAX_POSTS) throw FutaberMhtFormatException("レスが多すぎて読めません")
-            val messageStart = html.indexOf(MESSAGE_OPEN, tagEnd).takeIf { it in 0 until close }
-            val messageEnd = messageStart?.let { html.indexOf(MESSAGE_CLOSE, it + MESSAGE_OPEN.length).takeIf { end -> end in 0 until close } }
+            val messageStart = html.indexWithin(MESSAGE_OPEN, tagEnd, close)
+            val messageEnd = messageStart?.let { html.indexWithin(MESSAGE_CLOSE, it + MESSAGE_OPEN.length, close) }
             val messageHtml = if (messageStart != null && messageEnd != null) {
                 html.substring(messageStart + MESSAGE_OPEN.length, messageEnd).removePrefix("<div class=\"msg\">").removeSuffix("</div>")
             } else ""
@@ -193,6 +224,19 @@ internal object FutaberMhtThreadHtml {
         }
         return posts
     }
+}
+
+private const val PARSE_CHECK_EVERY = 256
+
+/** Where [needle] starts between [from] and [until] (the whole of it before [until]), or null; reads nothing past [until]. */
+private fun String.indexWithin(needle: String, from: Int, until: Int): Int? {
+    val last = until - needle.length
+    var at = from
+    while (at <= last) {
+        if (this[at] == needle[0] && regionMatches(at, needle, 0, needle.length)) return at
+        at++
+    }
+    return null
 }
 
 /** What reading an MHT file gives: the thread, and where each picture of it is (by its original address). */
@@ -237,7 +281,7 @@ internal object FutaberMhtThreadReader {
         val title: String
         val pageTemplate: ThreadPage
         if (ours) {
-            posts = FutaberMhtThreadHtml.parse(html)
+            posts = currentCoroutineContext().let { context -> FutaberMhtThreadHtml.parse(html) { context.ensureActive() } }
             threadId = document.custom("thread") ?: posts.firstOrNull()?.id.orEmpty()
             title = document.subject ?: FutaberMhtThreadHtml.title(html) ?: "(無題)"
             val info = FutaberMhtThreadHtml.pageInfo(html)

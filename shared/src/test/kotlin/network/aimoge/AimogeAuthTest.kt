@@ -58,7 +58,7 @@ class AimogeAuthTest {
     private fun auth(storage: MemorySecrets? = MemorySecrets(), persist: Boolean = true) =
         AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = persist, nowMillis = { now })
 
-    private fun stateOf(url: String) = com.valoser.futacha.shared.network.web.Url(url).parameters["state"]
+    private fun stateOf(url: String) = com.valoser.futacha.shared.network.url.Url(url).parameters["state"]
     private fun returnUrl(state: String, code: String = "A".repeat(43)) = "$AIMOGE_REDIRECT_URI?state=$state&code=$code"
 
     private suspend fun beginAndState(auth: AimogeAuth, storage: MemorySecrets?): String {

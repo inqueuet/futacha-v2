@@ -5,6 +5,14 @@ import kotlin.test.assertSame
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.boards.HistoryDrawerSnapshotHolder
+import com.valoser.futacha.shared.ui.board.boards.HistoryDrawerViewCache
+import com.valoser.futacha.shared.ui.board.boards.buildHistoryDrawerGrowthWarningBody
+import com.valoser.futacha.shared.ui.board.boards.buildHistoryDrawerGrowthWarningTitle
+import com.valoser.futacha.shared.ui.board.boards.buildHistoryDrawerView
+import com.valoser.futacha.shared.ui.board.boards.buildHistoryExportSelectionKey
+import com.valoser.futacha.shared.ui.board.boards.resolveHistoryDrawerView
+import com.valoser.futacha.shared.ui.board.boards.shouldShowHistoryDrawerGrowthWarning
 
 class BoardHistoryComponentsTest {
     @Test

@@ -24,6 +24,13 @@ internal const val FUTABER_MHT_MAX_READ_BYTES = MAX_FILE_SYSTEM_FILE_SIZE
 
 internal const val FUTABER_MHT_TOO_LARGE_MESSAGE = "ファイルが大きすぎます（100MBまで）"
 
+/**
+ * The page (the first HTML part) as it stands in the file, before it is decoded. A thread's page is a few MB; a file
+ * whose page is bigger than this is refused before the page is decoded (the pictures have their own handling).
+ */
+internal const val FUTABER_MHT_MAX_PAGE_SOURCE_BYTES = 32 * 1024 * 1024
+internal const val FUTABER_MHT_PAGE_TOO_LARGE_MESSAGE = "ページが大きすぎます（32MBまで）"
+
 /** The header block of the message (the list reads only this much of a file), and of one part. */
 private const val MAX_MESSAGE_HEADER_BYTES = 192 * 1024
 private const val MAX_PART_HEADER_BYTES = 64 * 1024
@@ -58,6 +65,9 @@ internal class FutaberMhtPart private constructor(
      * Throws [FutaberMhtFormatException] when the part cannot be decoded.
      */
     val body: ByteArray get() = eagerBody ?: FutaberMhtReader.decodeBody(source!!, sourceStart, sourceEnd, encoding)
+
+    /** At least the size of [body] (a part taken out of a file decodes to no more than its encoded bytes). */
+    val bodySizeAtMost: Long get() = eagerBody?.size?.toLong() ?: (sourceEnd - sourceStart).toLong()
 
     /** [body], or null when this part is broken (one bad picture does not spoil the file). */
     fun bodyOrNull(): ByteArray? = try {
@@ -161,6 +171,12 @@ internal object FutaberMhtWriter {
         if (location != null) append("Content-Location: ").append(location.replace("\r", "").replace("\n", "")).append("\r\n")
         append("\r\n")
     }.encodeToByteArray()
+
+    /**
+     * Whether a page of [htmlSize] bytes, written by [writeBody], is read back: the reader refuses a page whose
+     * written body is over [FUTABER_MHT_MAX_PAGE_SOURCE_BYTES] (base64 makes 24 MiB of page into over 32 MiB).
+     */
+    fun pageIsReadBack(htmlSize: Int): Boolean = bodySize(htmlSize) <= FUTABER_MHT_MAX_PAGE_SOURCE_BYTES
 
     /** How many bytes the body of [bodySize] bytes takes once written by [writeBody]: its base64 lines and the closing blank line. */
     fun bodySize(bodySize: Int): Long {
@@ -300,6 +316,10 @@ internal object FutaberMhtReader {
         state.parts += if (isPage) {
             // The page is what a file is for: it is decoded now, and a file whose page cannot be read is refused.
             state.htmlSeen = true
+            val source = bodyEnd - start
+            if (source > FUTABER_MHT_MAX_PAGE_SOURCE_BYTES) throw FutaberMhtFormatException(FUTABER_MHT_PAGE_TOO_LARGE_MESSAGE)
+            // The decoded page, and its text later at up to two bytes a character: asked before either is made.
+            com.valoser.futacha.shared.util.HeapHeadroom.require(source.toLong() * 3)
             val body = try {
                 decodeBody(bytes, start, bodyEnd, encoding)
             } catch (_: FutaberMhtFormatException) {
@@ -423,7 +443,10 @@ internal object FutaberMhtReader {
         when (encoding.trim().lowercase()) {
             "base64" -> decodeBase64Range(bytes, start, end)
             "quoted-printable" -> decodeQuotedPrintableRange(bytes, start, end)
-            else -> bytes.copyOfRange(start, end)
+            else -> {
+                com.valoser.futacha.shared.util.HeapHeadroom.require((end - start).toLong())
+                bytes.copyOfRange(start, end)
+            }
         }
 
     /**
@@ -443,7 +466,9 @@ internal object FutaberMhtReader {
             i++
         }
         if (count % 4 == 1) throw FutaberMhtFormatException("画像のデータを読めません")
-        val out = ByteArray(count / 4 * 3 + when (count % 4) { 2 -> 1; 3 -> 2; else -> 0 })
+        val size = count / 4 * 3 + when (count % 4) { 2 -> 1; 3 -> 2; else -> 0 }
+        com.valoser.futacha.shared.util.HeapHeadroom.require(size.toLong())
+        val out = ByteArray(size)
         var accumulated = 0
         var bits = 0
         var written = 0
@@ -469,9 +494,21 @@ internal object FutaberMhtReader {
 
     internal fun decodeQuotedPrintable(raw: ByteArray): ByteArray = decodeQuotedPrintableRange(raw, 0, raw.size)
 
-    /** Quoted-printable over a range of bytes, into one array that is never larger than the range. */
+    /**
+     * Quoted-printable over a range of bytes, into one array of exactly the decoded size: the size is counted first and
+     * asked of [com.valoser.futacha.shared.util.HeapHeadroom] (an array as large as the range, then a trimmed copy, held
+     * nearly twice the picture at once and could run a small heap out after the check of the range had passed).
+     */
     internal fun decodeQuotedPrintableRange(raw: ByteArray, start: Int, end: Int): ByteArray {
-        val out = ByteArray((end - start).coerceAtLeast(0))
+        val size = quotedPrintableStep(raw, start, end, null)
+        com.valoser.futacha.shared.util.HeapHeadroom.require(size.toLong())
+        val out = ByteArray(size)
+        val _ = quotedPrintableStep(raw, start, end, out)
+        return out
+    }
+
+    /** Walks `raw[start, end)` as quoted-printable, writing into [out] when given; returns the decoded size. */
+    private fun quotedPrintableStep(raw: ByteArray, start: Int, end: Int, out: ByteArray?): Int {
         var written = 0
         var i = start
         while (i < end) {
@@ -487,16 +524,18 @@ internal object FutaberMhtReader {
                     val hi = hexValue(raw[i + 1])
                     val lo = hexValue(raw[i + 2])
                     if (hi >= 0 && lo >= 0) {
-                        out[written++] = ((hi shl 4) or lo).toByte()
+                        if (out != null) out[written] = ((hi shl 4) or lo).toByte()
+                        written++
                         i += 3
                         continue
                     }
                 }
             }
-            out[written++] = b
+            if (out != null) out[written] = b
+            written++
             i++
         }
-        return if (written == out.size) out else out.copyOf(written)
+        return written
     }
 
     private fun hexValue(b: Byte): Int = when (val c = b.toInt().toChar()) {

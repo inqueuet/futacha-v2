@@ -84,7 +84,7 @@
 ├── core-wearable/   スマートフォンと時計で共有する同期の形式
 ├── feature_ai/      AI の編集機能の実行部（Play では必要な時に取得、GitHub の 参考アプリ では同梱）
 ├── baselineprofile/ 起動最適化プロファイルの生成・性能計測
-├── buildSrc/        文字選択の補強などのビルド処理
+├── build-logic/     ビルドの約束（convention plugin）・品質の検査・文字選択の補強
 ├── shared/          画面、状態、通信、解析、保存（Android ライブラリ）
 └── tools/           ネイティブ依存の準備、配布物の検証スクリプト
 ```

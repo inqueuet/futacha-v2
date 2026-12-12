@@ -22,7 +22,7 @@ class ActivityResultProfileGateRegistryTest {
 
         assertEquals(
             "Every Activity Result entry must use the profile/generation-gated wrapper",
-            setOf("shared/src/main/kotlin/compat/ExperienceProfileActivityResultLauncher.android.kt"),
+            setOf("shared/src/main/kotlin/mode/ExperienceProfileActivityResultLauncher.kt"),
             rawComposeLaunchers
         )
 
@@ -53,13 +53,16 @@ class ActivityResultProfileGateRegistryTest {
     fun gatedLauncherCapturesConsumesAndClearsSessionAuthority() {
         val helper = File(
             findProjectRoot(),
-            "shared/src/main/kotlin/compat/ExperienceProfileActivityResultLauncher.android.kt"
+            "shared/src/main/kotlin/mode/ExperienceProfileActivityResultLauncher.kt"
         ).readText()
 
-        assertTrue("markLaunched(controllerState.value)" in helper)
+        // The launch goes through launchThroughResultGate, which marks the gate with the current controller and
+        // clears it again when the launch throws.
+        assertTrue("launchThroughResultGate(resultGate, controllerState.value)" in helper)
+        assertTrue("gate.markLaunched(controller)" in helper)
         assertTrue("consumeIfCurrent(controllerState.value)" in helper)
         assertTrue("onDispose { resultGate.clear() }" in helper)
-        assertTrue("catch (error: Throwable)" in helper && "resultGate.clear()" in helper)
+        assertTrue("catch (error: Throwable) {\n        gate.clear()\n        throw error" in helper)
     }
 
     private fun findProjectRoot(): File {

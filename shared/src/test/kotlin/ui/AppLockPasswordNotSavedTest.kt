@@ -1,0 +1,43 @@
+package com.valoser.futacha.shared.ui
+
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * futacha's start-up lock: a password the store did not save reaches the lock settings as "not saved", so they say so
+ * instead of leaving the person to think the new password (or no lock) is in place.
+ */
+class AppLockPasswordNotSavedTest {
+    private fun callbacks(scope: kotlinx.coroutines.CoroutineScope, saved: Boolean, asked: MutableList<String>) =
+        buildFutachaPreferenceMutationCallbacks(
+            coroutineScope = scope,
+            inputs = FutachaPreferenceMutationInputs(
+                setBackgroundRefreshEnabled = {},
+                setLightweightModeEnabled = {},
+                setAppLockPassword = { password -> asked += "set:$password"; saved },
+                clearAppLockPassword = { asked += "clear"; saved },
+                setManualSaveDirectory = {},
+                setAttachmentPickerPreference = {},
+                setSaveDirectorySelection = {},
+                setManualSaveLocation = {},
+                setPreferredFileManager = { _, _ -> },
+                setThreadMenuEntries = {},
+                setCatalogNavEntries = {}
+            )
+        )
+
+    @Test
+    fun aPasswordThatWasNotSavedIsToldAsNotSaved() = runTest {
+        val asked = mutableListOf<String>()
+        val notSaved = callbacks(this, saved = false, asked)
+        assertFalse(notSaved.onAppLockPasswordChanged("abcd"))
+        assertFalse(notSaved.onAppLockCleared())
+        val saved = callbacks(this, saved = true, asked)
+        assertTrue(saved.onAppLockPasswordChanged("abcd"))
+        assertTrue(saved.onAppLockCleared())
+        assertEquals(listOf("set:abcd", "clear", "set:abcd", "clear"), asked)
+    }
+}

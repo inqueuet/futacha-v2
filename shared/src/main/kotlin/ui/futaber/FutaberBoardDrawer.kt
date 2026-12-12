@@ -1,23 +1,17 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.zIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -56,8 +50,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.board.distinctBoardsById
+import com.valoser.futacha.shared.ui.board.boards.distinctBoardsById
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.valoser.futacha.shared.util.movedByKey
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * The board list shown behind the pushed-aside screen (V14). The round 「編集」 at the lower left switches it to futaber's
@@ -180,8 +178,8 @@ private fun FutaberDrawerBackdrop() {
 }
 
 /**
- * The boards. While editing, each row has the red − and the handle; dragging the handle moves the board, row by row
- * ([futaberDragTargetIndex]), and the move is stored when the finger is lifted. The rows also offer 「上へ移動」／「下へ移動」
+ * The boards. While editing, each row has the red − and the handle; dragging the handle moves the board (Reorderable,
+ * Phase 14 stage 4, 11-4), and the move is stored when the finger is lifted. The rows also offer 「上へ移動」／「下へ移動」
  * to the screen reader (the arrows of before).
  */
 @Composable
@@ -204,15 +202,16 @@ private fun FutaberDrawerBoardList(
     var order by remember(shownBoards) { mutableStateOf(shownBoards) }
     var dragId by remember { mutableStateOf<String?>(null) }
     var dragFrom by remember { mutableIntStateOf(0) }
-    var dragDy by remember { mutableFloatStateOf(0f) }
-    var rowPx by remember { mutableFloatStateOf(0f) }
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        order = order.movedByKey(from.key, to.key) { it.id }
+    }
     fun finishDrag() {
         val id = dragId ?: return
         val board = shownBoards.firstOrNull { it.id == id }
         val to = order.indexOfFirst { it.id == id }
         val from = dragFrom
         dragId = null
-        dragDy = 0f
         if (board == null || to < 0 || to == from) return
         if (onReorderBoards != null) onReorderBoards(order.map(BoardSummary::id))
         else repeat(kotlin.math.abs(to - from)) { onMoveBoard(board, to < from) }
@@ -220,14 +219,15 @@ private fun FutaberDrawerBoardList(
     // The edit row below keeps the bottom inset; the list only avoids a side navigation bar (L28: both took the
     // bottom inset, leaving a gap the height of the navigation bar under the boards).
     LazyColumn(
-        modifier
+        state = listState,
+        modifier = modifier
             .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars.only(
                 androidx.compose.foundation.layout.WindowInsetsSides.Horizontal))
             .testTag("futaber-board-list"),
         verticalArrangement = if (boardsFromBottom) androidx.compose.foundation.layout.Arrangement.Bottom else androidx.compose.foundation.layout.Arrangement.Top
     ) {
         itemsIndexed(order, key = { _, item -> item.id }) { index, item ->
-            val dragging = dragId == item.id
+          ReorderableItem(reorderState, key = item.id, enabled = editing) { _ ->
             FutaberDrawerBoardRow(
                 item = item,
                 selected = item.id == selectedBoardId,
@@ -238,22 +238,13 @@ private fun FutaberDrawerBoardList(
                 onAskDelete = { onAskDelete(item) },
                 onTogglePin = onTogglePin?.let { toggle -> { toggle(item) } },
                 onMove = { up -> onMoveBoard(item, up) },
-                dragOffset = if (dragging) dragDy else 0f,
-                onRowHeight = { rowPx = it },
-                onDragStart = { dragId = item.id; dragFrom = shownBoards.indexOfFirst { it.id == item.id }; dragDy = 0f },
-                onDrag = { delta ->
-                    if (dragId == item.id) {
-                        dragDy += delta
-                        val now = order.indexOfFirst { it.id == item.id }
-                        val target = futaberDragTargetIndex(now, dragDy, rowPx, order.size)
-                        if (target != now && now >= 0) {
-                            order = order.toMutableList().apply { add(target, removeAt(now)) }
-                            dragDy -= (target - now) * rowPx
-                        }
-                    }
-                },
-                onDragEnd = ::finishDrag
+                // The handle ≡: a drag moves the board at once, as futaber's reorder control does.
+                handleModifier = Modifier.draggableHandle(
+                    onDragStarted = { dragId = item.id; dragFrom = shownBoards.indexOfFirst { it.id == item.id } },
+                    onDragStopped = ::finishDrag
+                )
             )
+          }
         }
         if (onOpenMix != null && !editing) {
             item(key = "mix-catalog") {
@@ -289,18 +280,11 @@ private fun FutaberDrawerBoardRow(
     onAskDelete: () -> Unit,
     onTogglePin: (() -> Unit)?,
     onMove: (up: Boolean) -> Unit,
-    dragOffset: Float,
-    onRowHeight: (Float) -> Unit,
-    onDragStart: () -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit
+    handleModifier: Modifier
 ) {
     val colors = LocalFutaberColors.current
     Row(
         Modifier.fillMaxWidth()
-            .zIndex(if (dragOffset != 0f) 1f else 0f)
-            .graphicsLayer { translationY = dragOffset }
-            .onSizeChanged { onRowHeight(it.height.toFloat()) }
             .heightIn(min = 56.dp)
             // S04: a row's tap does nothing while editing (futaber's); otherwise it opens the board.
             .clickable(enabled = !editing, onClickLabel = "${item.name}を開く", onClick = onSelect)
@@ -350,22 +334,11 @@ private fun FutaberDrawerBoardRow(
             }
         }
         if (editing) {
-            // The handle ≡: a drag moves the board (it starts at once, as futaber's reorder control does).
-            // The gesture outlives a recomposition: it calls the newest callbacks, which see the order after the last
-            // drag was stored (it kept the first ones, so a second drag moved an old list and nothing on screen; audit B3).
-            val latestStart by androidx.compose.runtime.rememberUpdatedState(onDragStart)
-            val latestDrag by androidx.compose.runtime.rememberUpdatedState(onDrag)
-            val latestEnd by androidx.compose.runtime.rememberUpdatedState(onDragEnd)
+            // The handle ≡ ([handleModifier]: Reorderable's handle, which calls the newest callbacks after a
+            // recomposition; audit B3: a second drag must move the stored order).
             Box(
                 Modifier.size(44.dp)
-                    .pointerInput(item.id) {
-                        detectVerticalDragGestures(
-                            onDragStart = { latestStart() },
-                            onDragEnd = { latestEnd() },
-                            onDragCancel = { latestEnd() },
-                            onVerticalDrag = { change, delta -> change.consume(); latestDrag(delta) }
-                        )
-                    }
+                    .then(handleModifier)
                     .semantics(mergeDescendants = true) {}
                     .testTag("futaber-board-handle"),
                 contentAlignment = Alignment.Center
@@ -436,7 +409,7 @@ internal fun FutaberAddBoardAlert(existing: List<BoardSummary>, onAddBoard: (nam
     var reason by remember { mutableStateOf<String?>(null) }
     val aimogeAdder = com.valoser.futacha.shared.ui.aimoge.rememberAimogeBoardUrlAdder(
         onAdd = { name, boardUrl -> onDismiss(); onAddBoard(name, boardUrl) },
-        registeredUrls = existing.mapNotNull { com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf(it.url) }.toSet(),
+        registeredUrls = existing.mapNotNull { com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) }.toSet(),
         loadBoards = loadAimogeBoards
     )
     FutaberAlert(

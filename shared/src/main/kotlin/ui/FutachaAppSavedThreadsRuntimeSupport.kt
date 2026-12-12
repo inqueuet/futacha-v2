@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 

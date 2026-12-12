@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** レスのレイアウトの6つ（行の値の名前・ダイアログの名前・保存の鍵・既定）。 */
 internal data class FtutterPostLayoutRow(val rowLabel: String, val dialogLabel: String, val key: String, val default: Int)

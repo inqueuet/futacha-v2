@@ -20,7 +20,7 @@ import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
+import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import java.io.ByteArrayOutputStream

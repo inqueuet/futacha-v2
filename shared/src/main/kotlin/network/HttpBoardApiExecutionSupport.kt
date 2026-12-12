@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpResponseView
 import com.valoser.futacha.shared.network.http.RetryOwner
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException

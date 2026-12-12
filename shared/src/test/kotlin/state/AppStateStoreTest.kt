@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadGalleryThumbnailMode
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.PreferredFileManager
@@ -549,6 +549,41 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
 
         assertEquals(initialBoards, store.boards.first())
         assertEquals("updateBoards", store.lastStorageError.value?.operation)
+    }
+
+    /** A caller that reports "added" must learn that the boards were not saved: the save says so instead of throwing. */
+    @Test
+    fun boardSavesSayWhetherTheyWereSavedOnEveryRoute() = runBlocking {
+        val board = BoardSummary(id = "c", name = "Board C", category = "cat", url = "https://may.2chan.net/c/", description = "desc")
+        // The DataStore route.
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        assertTrue(store.setBoards(emptyList()))
+        assertTrue(store.updateBoards { it + board })
+        assertTrue(store.updateBoards { it }, "nothing to change is not a failure")
+        storage.failBoardsUpdate = true
+        assertFalse(store.updateBoards { it.filterNot { b -> b.id == "c" } })
+        assertFalse(store.setBoards(emptyList()))
+        // The table route, whose writes throw.
+        val failingTable = object : AppStateBoardTable {
+            override val boards = kotlinx.coroutines.flow.flowOf(listOf(board))
+            override val explicitlyEmpty = kotlinx.coroutines.flow.flowOf(false)
+            override val writeFailures = kotlinx.coroutines.flow.emptyFlow<Throwable>()
+            override suspend fun set(boards: List<BoardSummary>) = error("table write failed")
+            override suspend fun update(transform: (List<BoardSummary>) -> List<BoardSummary>) = error("table write failed")
+            override suspend fun seed(defaults: List<BoardSummary>, repair: (List<BoardSummary>) -> List<BoardSummary>) = Unit
+        }
+        fun storeOn(route: AppStateBoardRoute) = AppStateStore(FakePlatformStateStorage(), boardStore = object : AppStateBoardStore {
+            override fun start(scope: kotlinx.coroutines.CoroutineScope) = Unit
+            override suspend fun route() = route
+        })
+        val onTable = storeOn(AppStateBoardRoute.Table(failingTable))
+        assertFalse(onTable.updateBoards { it + board })
+        assertFalse(onTable.setBoards(listOf(board)))
+        // The route that has no board list this start.
+        val unavailable = storeOn(AppStateBoardRoute.Unavailable(IllegalStateException("not this start")))
+        assertFalse(unavailable.updateBoards { it + board })
+        assertFalse(unavailable.setBoards(listOf(board)))
     }
 
     @Test

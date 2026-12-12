@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.util
 
-import com.valoser.futacha.shared.ui.compat.CompatLocationNotRemovedException
-import com.valoser.futacha.shared.ui.compat.compatLocationLeft
-import com.valoser.futacha.shared.ui.compat.compressCompatPostImage
-import com.valoser.futacha.shared.ui.compat.stripCompatLocationChecked
-import com.valoser.futacha.shared.ui.compat.stripCompatPickedPicture
-import com.valoser.futacha.shared.ui.compat.stripCompatVideoChecked
+import com.valoser.futacha.shared.util.CompatLocationNotRemovedException
+import com.valoser.futacha.shared.util.compatLocationLeft
+import com.valoser.futacha.shared.util.compressCompatPostImage
+import com.valoser.futacha.shared.util.stripCompatLocationChecked
+import com.valoser.futacha.shared.util.stripCompatPickedPicture
+import com.valoser.futacha.shared.util.stripCompatVideoChecked
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -22,7 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * SanitizedAttachment step 4 (docs/v2-phase13-design-SanitizedAttachment.md 7-4): each factory gives the bytes, name and
+ * SanitizedAttachment step 4 (docs/archive/v2-phase13-design-SanitizedAttachment.md 7-4): each factory gives the bytes, name and
  * handwriting flag of the strip it wraps (after step 2), equality follows the picture and the policy, and a failure comes
  * back as the same failure.
  */

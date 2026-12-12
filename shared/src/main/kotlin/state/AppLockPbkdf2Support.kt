@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.lowerHex
 import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -75,7 +76,7 @@ private fun String.decodeLowerHex(byteCount: Int): ByteArray? {
     return ByteArray(byteCount) { index -> substring(index * 2, index * 2 + 2).toInt(16).toByte() }
 }
 
-private fun ByteArray.toLowerHex(): String = joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+private fun ByteArray.toLowerHex(): String = lowerHex()
 
 private const val APP_LOCK_PBKDF2_TARGET_MILLIS = 200L
 private const val APP_LOCK_PBKDF2_PROBE_ITERATIONS = 20_000

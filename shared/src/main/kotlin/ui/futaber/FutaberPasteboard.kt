@@ -40,10 +40,15 @@ internal const val FUTABER_PASTEBOARD_MAX_TEXT_CHARS = 2_000
 private const val FUTABER_PASTEBOARD_STORE_MAX_CHARS = 18_000
 private val pasteboardJson = Json { ignoreUnknownKeys = true }
 
+/**
+ * Each row is read on its own: one that does not read is left out and the others kept (one bad row used to read as an
+ * empty list, and the next change wrote that over every row). [futaberPasteboardReadsWhole] tells whether any was left.
+ */
 internal fun decodeFutaberPasteboard(stored: String?): List<FutaberPasteItem> {
     if (stored.isNullOrBlank()) return emptyList()
-    return runCatching { pasteboardJson.decodeFromString(ListSerializer(FutaberPasteItem.serializer()), stored) }
-        .getOrDefault(emptyList())
+    val rows = runCatching { pasteboardJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
+        ?: return emptyList()
+    return rows.mapNotNull { runCatching { pasteboardJson.decodeFromJsonElement(FutaberPasteItem.serializer(), it) }.getOrNull() }
         .filter { item ->
             item.id.isNotBlank() &&
                 (!item.folderName.isNullOrBlank() || item.text.isNotEmpty() || futaberOwnsPasteboardFile(item.imageLocator))
@@ -55,6 +60,16 @@ internal fun decodeFutaberPasteboard(stored: String?): List<FutaberPasteItem> {
             val folders = kept.filter { it.isFolder }.map { it.id }.toSet()
             kept.map { item -> if (item.folder != null && (item.isFolder || item.folder !in folders)) item.copy(folder = null) else item }
         }
+}
+
+/** Whether every stored row reads (nothing stored reads whole too). */
+internal fun futaberPasteboardReadsWhole(stored: String?): Boolean {
+    if (stored.isNullOrBlank()) return true
+    val rows = runCatching { pasteboardJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
+        ?: return false
+    return rows.all { row ->
+        runCatching { pasteboardJson.decodeFromJsonElement(FutaberPasteItem.serializer(), row) }.getOrNull()?.id?.isNotBlank() == true
+    }
 }
 
 /** The newest first; the oldest go when the list would not fit the stored value (the files they name are returned). */
@@ -129,19 +144,7 @@ internal fun futaberPasteboardReordered(items: List<FutaberPasteItem>, orderedId
 internal fun futaberPasteboardDragLevel(rows: List<FutaberPasteItem>, item: FutaberPasteItem): List<String> =
     rows.filter { it.isFolder == item.isFolder }.map { it.id }
 
-/** One look at a grip drag: the order after it and the step taken (0 = not past half a row, or at an end). */
-internal fun futaberPasteboardGripStep(ids: List<String>, id: String, dragY: Float, rowHeight: Float): Pair<List<String>, Int> {
-    val from = ids.indexOf(id)
-    val step = when {
-        from < 0 -> 0
-        dragY > rowHeight / 2 && from < ids.lastIndex -> 1
-        dragY < -rowHeight / 2 && from > 0 -> -1
-        else -> 0
-    }
-    return if (step == 0) ids to 0 else futaberPasteboardMovedWithin(ids, from, from + step) to step
-}
-
-/** The row at [from] of a level moved to [to] (a drag on the grip, one place at a time). */
+/** The row at [from] of a level moved to [to] (TalkBack's 上へ／下へ on the grip, one place at a time). */
 internal fun futaberPasteboardMovedWithin(levelIds: List<String>, from: Int, to: Int): List<String> {
     if (from !in levelIds.indices || to !in levelIds.indices || from == to) return levelIds
     return levelIds.toMutableList().apply { add(to, removeAt(from)) }

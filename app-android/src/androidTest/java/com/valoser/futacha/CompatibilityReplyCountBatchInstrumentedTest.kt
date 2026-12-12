@@ -3,13 +3,13 @@ package com.valoser.futacha
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatCatalogReplyCountUpdate
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.applyCatalogReplyCountsOneByOne
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicCatalogReplyCountUpdate
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.applyCatalogReplyCountsOneByOne
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -36,16 +36,16 @@ class CompatibilityReplyCountBatchInstrumentedTest {
     }
 
     private fun threadUrl(no: Int) = "${boardUrl}res/$no.htm"
-    private fun tab(no: Int, count: Int) = CompatTab(
+    private fun tab(no: Int, count: Int) = ClassicTab(
         compatTabKey(threadUrl(no)), threadUrl(no), threadUrl(no), compatBoardKey(boardUrl), "板", "$no", "スレ$no",
         replyCount = count, insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L
     )
-    private fun entry(no: Int, count: Int) = CompatHistoryEntry(
+    private fun entry(no: Int, count: Int) = ClassicHistoryEntry(
         canonicalUrl = threadUrl(no), originalUrl = threadUrl(no), boardKey = compatBoardKey(boardUrl),
         boardName = "板", threadNo = "$no", title = "スレ$no", replyCount = count, contentUpdatedAtEpochMillis = 1L
     )
     private fun update(no: Int, count: Int) =
-        CompatCatalogReplyCountUpdate(compatTabKey(threadUrl(no)), threadUrl(no), count)
+        ClassicCatalogReplyCountUpdate(compatTabKey(threadUrl(no)), threadUrl(no), count)
 
     private suspend fun seededStore(): AndroidCompatibilityStore {
         val name = "compat_reply_batch_${System.nanoTime()}.db".also(databaseNames::add)

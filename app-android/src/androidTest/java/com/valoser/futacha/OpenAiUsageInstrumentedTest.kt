@@ -16,7 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.valoser.futacha.shared.ai.*
 import com.valoser.futacha.shared.ui.board.OpenAiLimitNotice
 import com.valoser.futacha.shared.ui.board.OpenAiUsageControls
-import com.valoser.futacha.shared.network.web.headersOf
+import com.valoser.futacha.shared.network.http.headersOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test

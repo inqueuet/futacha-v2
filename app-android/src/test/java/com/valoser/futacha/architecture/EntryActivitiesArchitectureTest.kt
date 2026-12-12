@@ -13,7 +13,7 @@ import org.junit.Test
  */
 class EntryActivitiesArchitectureTest {
     private val main = Konsist.scopeFromProduction(moduleName = "app-android")
-    private val stores = listOf("compatibilityStore", "AndroidCompatibilityStore", "CompatibilityStore", "CompatDatabases.acquire", "StoreFactory")
+    private val stores = listOf("compatibilityStore", "AndroidCompatibilityStore", "ClassicStore", "CompatDatabases.acquire", "StoreFactory")
 
     @Test fun everyActivityButMainNeverOpensAStore() {
         val activities = main.classes().withParentNamed("Activity", "ComponentActivity", "FragmentActivity", "AppCompatActivity")

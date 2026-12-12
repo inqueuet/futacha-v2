@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 import com.valoser.futacha.shared.ui.board.formatSize
 import kotlin.io.encoding.Base64
 import kotlin.concurrent.atomics.AtomicInt

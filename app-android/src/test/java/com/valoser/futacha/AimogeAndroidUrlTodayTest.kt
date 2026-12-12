@@ -44,7 +44,7 @@ class AimogeAndroidUrlTodayTest {
     fun theWorkersBoardAddressCutsAtRes() {
         val source = java.io.File("src/main/java/com/valoser/futacha/HistoryRefreshWorker.kt").readText()
         // AM-B7: the worker reads the board through watchMatchBoardUrlOf (Futaba still cuts at /res/).
-        assertTrue(source.contains("boardUrl = com.valoser.futacha.shared.compat.watchMatchBoardUrlOf(history.originalUrl)"))
-        assertEquals("https://may.2chan.net/b", com.valoser.futacha.shared.compat.watchMatchBoardUrlOf("https://may.2chan.net/b/res/1.htm"))
+        assertTrue(source.contains("boardUrl = com.valoser.futacha.shared.classic.watchMatchBoardUrlOf(history.originalUrl)"))
+        assertEquals("https://may.2chan.net/b", com.valoser.futacha.shared.classic.watchMatchBoardUrlOf("https://may.2chan.net/b/res/1.htm"))
     }
 }

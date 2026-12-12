@@ -18,12 +18,12 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.futaber.*
 import kotlinx.coroutines.runBlocking
@@ -31,6 +31,14 @@ import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_KEY
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementBoardList
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementBoardListCallbacks
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
+import com.valoser.futacha.shared.ui.board.boards.boardsFromBottom
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostDerivedData
+import com.valoser.futacha.shared.ui.board.thread.buildThreadTreeNodes
 
 class ThreadFeedbackStuInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -54,8 +62,8 @@ class ThreadFeedbackStuInstrumentedTest {
                         "futacha" -> BoardManagementBoardList(shown, false, false,
                             BoardManagementBoardListCallbacks({}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }),
                             modifier = Modifier.fillMaxSize().navigationBarsPadding().testTag("board-list"), bottomAligned = bottom)
-                        "toshiaki" -> CompatibilityProfileTheme(null) {
-                            CompatMainScreen(shown.map { CompatBoard(compatBoardKey(it.url), it.name, it.url, it.url, 0) },
+                        "toshiaki" -> ToshiakiProfileTheme(null) {
+                            ToshiakiMainScreen(shown.map { ClassicBoard(compatBoardKey(it.url), it.name, it.url, it.url, 0) },
                                 onOpenDrawer = {}, onCloseDrawer = {}, onOpenSettings = {}, onOpenHelp = {}, onOpenSavedThreads = {},
                                 onUpdateBoards = {}, onBoardSelected = {}, onBoardUpsert = {}, onBoardDelete = {}, onBoardsReordered = {},
                                 boardsFromBottom = bottom)
@@ -64,7 +72,7 @@ class ThreadFeedbackStuInstrumentedTest {
                             FutaberBoardDrawer(shown, null, Modifier.fillMaxSize(), {}, { _, _ -> }, {}, { _, _ -> }, boardsFromBottom = bottom)
                         }
                         else -> FtutterTheme(null, FtutterBrightness.LIGHT) {
-                            FtutterBoardListScreen(shown, null, {}, {}, {}, null, {}, {}, boardsFromBottom = bottom)
+                            FtutterBoardListScreen(shown, null, {}, {}, {}, { _, _ -> }, null, {}, {}, boardsFromBottom = bottom)
                         }
                     }
                 } }
@@ -150,9 +158,9 @@ class ThreadFeedbackStuInstrumentedTest {
             post("101", ">元の本文<br>返信本文"), post("102", ">No.101<br>>>No.100<br>>>元の本文<br>>返信本文")))
         val snapshot = posts[2].toCompatPostSnapshot(2)
         var clicked: String? = null
-        rule.setContent { MaterialTheme { CompatibilityProfileTheme(null) {
+        rule.setContent { MaterialTheme { ToshiakiProfileTheme(null) {
             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            CompatPostRow(snapshot, ownPostNos = setOf("101"), fontSize = 18, thumbnailSize = 64,
+            ToshiakiPostRow(snapshot, ownPostNos = setOf("101"), fontSize = 18, thumbnailSize = 64,
                 onQuoteClick = { clicked = it })
             }
         } } }
@@ -177,10 +185,10 @@ class ThreadFeedbackStuInstrumentedTest {
         val posts = ThreadHtmlParserCore.rebuildReferences(listOf(post("100", "元の本文"),
             post("101", ">元の本文<br>返信本文"), post("102", ">No.101<br>>>No.100<br>>>元の本文<br>>返信本文")))
         val snapshots = posts.mapIndexed { i, p -> p.toCompatPostSnapshot(i) }
-        assertTrue(compatPostQuotesOwnPost(snapshots[2], setOf("101")))
-        assertFalse(compatPostQuotesOwnPost(snapshots[2], setOf("100")))
-        assertEquals("no:101", compatQuoteQueryForPostLine(snapshots[2], ">>元の本文"))
-        assertEquals("no:100", compatQuoteQueryForPostLine(snapshots[2], ">>No.100"))
+        assertTrue(toshiakiPostQuotesOwnPost(snapshots[2], setOf("101")))
+        assertFalse(toshiakiPostQuotesOwnPost(snapshots[2], setOf("100")))
+        assertEquals("no:101", classicQuoteQueryForPostLine(snapshots[2], ">>元の本文"))
+        assertEquals("no:100", classicQuoteQueryForPostLine(snapshots[2], ">>No.100"))
         assertEquals(listOf("102"), futaberReplyIndex(posts)["101"]?.map { it.id })
         assertEquals(listOf("101"), futaberReplyIndex(posts)["100"]?.map { it.id })
         assertEquals(FtutterPostMark.REPLY_TO_SELF, ftutterPostMark(posts[2], setOf("101"), 0))

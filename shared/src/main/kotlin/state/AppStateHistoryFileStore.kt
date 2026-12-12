@@ -1,7 +1,10 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.HeapHeadroom
+import com.valoser.futacha.shared.util.fnv1a64
+import com.valoser.futacha.shared.util.hex16
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.service.AutoSaveHistoryRegistry
+import com.valoser.futacha.shared.repository.AutoSaveHistoryRegistry
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -191,15 +194,21 @@ internal class AppStateHistoryFileStore(
                 )
             val rows = manifest.orderedEntries.mapNotNull { entry -> cachedEntriesByKey[entry.key]?.let { entry.identity to it } }
             var unreadable = unreadableEntries.size
+            var keptTotal = 0L
             val skipped = manifest.orderedEntries
                 .filter { it.key !in cachedEntriesByKey && it.key !in unreadableEntries }
                 .mapNotNull { entry ->
                     val path = historyEntryPath(entry.key)
                     if (!fileSystem.exists(path)) return@mapNotNull HistoryImportSkip(entry.key, "missing", ByteArray(0))
+                    // Every skipped file is kept whole until it is stored, all of them at once: the check counts the
+                    // ones already kept with this one (each checked alone, many files just under the limit added up
+                    // past it), and a set that would not fit is refused with a message instead of running out of memory.
+                    HeapHeadroom.require(keptTotal + fileSystem.getFileSize(path).coerceAtLeast(0L) * 2)
                     val raw = fileSystem.readBytes(path).getOrElse {
                         unreadable++
                         return@mapNotNull null
                     }
+                    keptTotal += raw.size
                     HistoryImportSkip(entry.key, if (raw.size > HISTORY_FILE_STORE_MAX_ENTRY_BYTES) "too_large" else "undecodable", raw)
                 }
             HistoryImportSource(rows, skipped, unreadable, tooMany = manifest.orderedEntries.size > HISTORY_FILE_STORE_MAX_ENTRIES)
@@ -496,28 +505,51 @@ internal class AppStateHistoryFileStore(
         val keys = names.filter { it.endsWith(".json") }.map { it.removeSuffix(".json") }
             .filter { it.length in 1..HISTORY_FILE_STORE_MAX_KEY_LENGTH && '/' !in it && '\\' !in it }
         val gate = Semaphore(HISTORY_FILE_STORE_READ_PARALLELISM)
-        val loaded = coroutineScope {
-            keys.map { key ->
-                async {
-                    gate.withPermit {
-                        val raw = readBoundedString(historyEntryPath(key), HISTORY_FILE_STORE_MAX_ENTRY_BYTES).getOrNull()
-                            ?: return@withPermit null
-                        if (raw == HISTORY_FILE_STORE_TOMBSTONE) return@withPermit Pair<String, ThreadHistoryEntry?>(key, null)
-                        withContext(AppDispatchers.io) {
-                            runCatching { json.decodeFromString(ThreadHistoryEntry.serializer(), raw) }.getOrNull()
-                        }?.let { key to it }
+        // Read a slice at a time, so a folder of many leftover files does not hold every read at once.
+        val loaded = ArrayList<Pair<String, ThreadHistoryEntry>>()
+        // Files that are there but could not be read now (a read error, not broken contents): they may read later.
+        val unread = ArrayList<String>()
+        for (slice in keys.chunked(HISTORY_FILE_STORE_REBUILD_SLICE)) {
+            coroutineScope {
+                slice.map { key ->
+                    async {
+                        gate.withPermit {
+                            val path = historyEntryPath(key)
+                            val raw = readBoundedString(path, HISTORY_FILE_STORE_MAX_ENTRY_BYTES).getOrElse { error ->
+                                // As the normal read: an oversized or missing file is gone for good, any other failure
+                                // on a file that is there may pass.
+                                val retry = error !is IllegalArgumentException &&
+                                    runSuspendCatchingPreservingCancellation { fileSystem.exists(path) }.getOrDefault(false)
+                                return@withPermit if (retry) RebuiltEntry.Unread(key) else null
+                            }
+                            if (raw == HISTORY_FILE_STORE_TOMBSTONE) return@withPermit null
+                            withContext(AppDispatchers.io) {
+                                runCatching { json.decodeFromString(ThreadHistoryEntry.serializer(), raw) }.getOrNull()
+                            }?.let { RebuiltEntry.Read(key, it) }
+                        }
+                    }
+                }.awaitAll().forEach { result ->
+                    when (result) {
+                        is RebuiltEntry.Read -> loaded += result.key to result.entry
+                        is RebuiltEntry.Unread -> unread += result.key
+                        null -> Unit
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }
         }
-        if (keys.isNotEmpty() && loaded.isEmpty()) return null
+        // Nothing read, and some could not be read now: that may pass, so nothing is replaced yet.
+        if (loaded.isEmpty() && unread.isNotEmpty()) return null
         val seen = HashSet<String>()
-        val orderedEntries = loaded.sortedByDescending { (_, entry) -> entry?.lastVisitedEpochMillis ?: Long.MIN_VALUE }
+        val readEntries = loaded.sortedByDescending { (_, entry) -> entry.lastVisitedEpochMillis }
             .mapNotNull { (key, entry) ->
-                if (entry == null) return@mapNotNull null
                 val identity = historyEntryIdentity(entry).ifBlank { "entry::rebuilt::$key" }
                 if (seen.add(identity)) AppStateHistoryFileManifestEntry(key, identity) else null
             }
+        // The files that could not be read now stay named in the manifest (after the others: their time is not known),
+        // as an unreadable entry of a normal manifest is kept: the read of the history skips them until they read
+        // again. Left out, they were lost for good once this manifest was written (the next start reads it, not the
+        // files).
+        val orderedEntries = (readEntries + unread.map { AppStateHistoryFileManifestEntry(it, "entry::unread::$it") })
             .take(HISTORY_FILE_STORE_MAX_ENTRIES)
         val rebuilt = AppStateHistoryFileManifest(version = HISTORY_FILE_STORE_VERSION, revision = 1L, orderedEntries = orderedEntries)
         runSuspendCatchingPreservingCancellation {
@@ -644,11 +676,14 @@ private fun historyFileKey(identity: String): String {
     return "$prefix-${fnv1a64Hex(identity)}"
 }
 
-internal fun fnv1a64Hex(value: String): String {
-    var hash = -0x340d631b7bdddcdbL
-    value.encodeToByteArray().forEach { byte ->
-        hash = hash xor (byte.toLong() and 0xffL)
-        hash *= 0x100000001b3L
-    }
-    return hash.toULong().toString(16).padStart(16, '0')
+internal fun fnv1a64Hex(value: String): String = fnv1a64(value.encodeToByteArray()).hex16()
+
+/** One entry file as the manifest is made again from the files. */
+private sealed interface RebuiltEntry {
+    val key: String
+    class Read(override val key: String, val entry: ThreadHistoryEntry) : RebuiltEntry
+    class Unread(override val key: String) : RebuiltEntry
 }
+
+/** How many entry files the rebuild of the manifest reads in one go. */
+private const val HISTORY_FILE_STORE_REBUILD_SLICE = 64

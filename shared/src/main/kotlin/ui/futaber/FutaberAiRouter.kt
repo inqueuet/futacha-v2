@@ -17,14 +17,16 @@ import com.valoser.futacha.shared.ai.threadUrlParameter
 import com.valoser.futacha.shared.ai.titleParameter
 import com.valoser.futacha.shared.ai.toConfirmationValue
 import com.valoser.futacha.shared.ai.wordParameter
-import com.valoser.futacha.shared.compat.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.AI_UNTRUSTED_THREAD_URL_MESSAGE
 import com.valoser.futacha.shared.ui.board.ALPHA_AI_POST_FILTER_ENABLED
-import com.valoser.futacha.shared.ui.compat.COMPAT_AI_COMMANDS_DISABLED_MESSAGE
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_AI_COMMANDS_DISABLED_MESSAGE
 import com.valoser.futacha.shared.ui.isAiThreadUrlAllowed
 import com.valoser.futacha.shared.ui.isAllowedWhenAiCommandsDisabled
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryThreadUrl
 
 // X10-1 / X10-2: the AI commands (Siri / Shortcuts / `futacha://ai` links) this mode runs, worked out as plain values so
 // the screen only carries them out. Everything here is pure; the screen side is FutaberAiHost.kt.
@@ -100,7 +102,7 @@ internal sealed interface FutaberAiPlan {
 }
 
 /** The same wording as the other modes' gate; this mode's switch is on the "AI・補助機能" page too. */
-internal const val FUTABER_AI_COMMANDS_DISABLED_MESSAGE = COMPAT_AI_COMMANDS_DISABLED_MESSAGE
+internal const val FUTABER_AI_COMMANDS_DISABLED_MESSAGE = TOSHIAKI_AI_COMMANDS_DISABLED_MESSAGE
 
 internal const val FUTABER_AI_OPEN_THREAD_FIRST = "先に対象スレを開いてください"
 internal const val FUTABER_AI_THREAD_NOT_FOUND = "対象スレを特定できませんでした"

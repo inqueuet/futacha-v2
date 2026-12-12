@@ -2,9 +2,9 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.AiCommandHoldDecision
@@ -12,6 +12,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 
 /** Batch 0 of the mode feature parity work: the AI command notice, the media menu entries, the thread NG list, the tab clean-up. */
 class FutaberParityFoundationTest {
@@ -61,20 +64,20 @@ class FutaberParityFoundationTest {
 
     // ---- thread NG rules (D7) ----
 
-    private fun rule(id: String, kind: CompatNgKind, scope: String, value: String, memo: String = "", at: Long = 1L, imageUrl: String? = null) =
-        CompatNgRule(id, kind, scope, value, at, imageUrl, memo)
+    private fun rule(id: String, kind: ClassicNgKind, scope: String, value: String, memo: String = "", at: Long = 1L, imageUrl: String? = null) =
+        ClassicNgRule(id, kind, scope, value, at, imageUrl, memo)
 
     @Test
     fun theThreadDetailListHoldsTheKindsThatHidePostsHereNewestFirst() {
         val rules = listOf(
-            rule("a", CompatNgKind.THREAD_POST_NO, "*", "12", at = 1),
-            rule("b", CompatNgKind.THREAD_WORD, "*", "宣伝", at = 3),
-            rule("c", CompatNgKind.THREAD_IMAGE_PHASH, "*", "00ff00ff00ff00ff", at = 9), // has the 画像 list
-            rule("d", CompatNgKind.CATALOG_WORD, "*", "x", at = 9), // catalog rule
-            rule("e", CompatNgKind.THREAD_POSTER_ID, "*", "abc", at = 2),
-            rule("f", CompatNgKind.THREAD_IGNORE, "*", "w", at = 5),
-            rule("g", CompatNgKind.THREAD_REFUSE, "*", "h", at = 4),
-            rule("h", CompatNgKind.THREAD_IMAGE, "*", "https://x/1.jpg", at = 6)
+            rule("a", ClassicNgKind.THREAD_POST_NO, "*", "12", at = 1),
+            rule("b", ClassicNgKind.THREAD_WORD, "*", "宣伝", at = 3),
+            rule("c", ClassicNgKind.THREAD_IMAGE_PHASH, "*", "00ff00ff00ff00ff", at = 9), // has the 画像 list
+            rule("d", ClassicNgKind.CATALOG_WORD, "*", "x", at = 9), // catalog rule
+            rule("e", ClassicNgKind.THREAD_POSTER_ID, "*", "abc", at = 2),
+            rule("f", ClassicNgKind.THREAD_IGNORE, "*", "w", at = 5),
+            rule("g", ClassicNgKind.THREAD_REFUSE, "*", "h", at = 4),
+            rule("h", ClassicNgKind.THREAD_IMAGE, "*", "https://x/1.jpg", at = 6)
         )
         assertEquals(listOf("h", "f", "g", "b", "e", "a"), futaberThreadDetailNgRules(rules).map { it.id })
         assertTrue(futaberThreadDetailNgRules(emptyList()).isEmpty())
@@ -95,29 +98,29 @@ class FutaberParityFoundationTest {
 
         assertEquals(
             "語句（本文・ヘッダー）　宣伝　全スレッド",
-            futaberThreadDetailNgRuleLabel(rule("1", CompatNgKind.THREAD_WORD, "*", "宣伝"), titles)
+            futaberThreadDetailNgRuleLabel(rule("1", ClassicNgKind.THREAD_WORD, "*", "宣伝"), titles)
         )
         // A rule scoped to a thread names the thread by its title, and to one it does not know "スレ別".
         assertEquals(
             "レス番号　No.77　あるスレ",
-            futaberThreadDetailNgRuleLabel(rule("2", CompatNgKind.THREAD_POST_NO, threadKey, "77"), titles)
+            futaberThreadDetailNgRuleLabel(rule("2", ClassicNgKind.THREAD_POST_NO, threadKey, "77"), titles)
         )
         assertEquals(
             "レス番号　No.77　スレ別",
-            futaberThreadDetailNgRuleLabel(rule("3", CompatNgKind.THREAD_POST_NO, "unknown-key", "77"), titles)
+            futaberThreadDetailNgRuleLabel(rule("3", ClassicNgKind.THREAD_POST_NO, "unknown-key", "77"), titles)
         )
         // The memo is shown when it says something the value does not; a word rule keeps its word there.
         assertEquals(
             "語句（本文）　ふたば　全スレッド",
-            futaberThreadDetailNgRuleLabel(rule("4", CompatNgKind.THREAD_IGNORE, "*", "ふたば", memo = "ふたば"), titles)
+            futaberThreadDetailNgRuleLabel(rule("4", ClassicNgKind.THREAD_IGNORE, "*", "ふたば", memo = "ふたば"), titles)
         )
         assertEquals(
             "画像のアドレス　1.jpg　全スレッド",
-            futaberThreadDetailNgRuleLabel(rule("5", CompatNgKind.THREAD_IMAGE, "*", "https://x/src/1.jpg?x=1"), titles)
+            futaberThreadDetailNgRuleLabel(rule("5", ClassicNgKind.THREAD_IMAGE, "*", "https://x/src/1.jpg?x=1"), titles)
         )
         assertEquals(
             "画像のアドレス　迷惑画像　全スレッド",
-            futaberThreadDetailNgRuleLabel(rule("6", CompatNgKind.THREAD_IMAGE, "*", "https://x/src/1.jpg", memo = "迷惑画像"), titles)
+            futaberThreadDetailNgRuleLabel(rule("6", ClassicNgKind.THREAD_IMAGE, "*", "https://x/src/1.jpg", memo = "迷惑画像"), titles)
         )
     }
 
@@ -147,7 +150,7 @@ class FutaberParityFoundationTest {
         assertEquals("虹裏", titles[boardKey])
         assertEquals(
             "画像のアドレス　1.jpg　虹裏",
-            futaberThreadDetailNgRuleLabel(rule("7", CompatNgKind.THREAD_IMAGE, boardKey, "https://x/src/1.jpg"), titles)
+            futaberThreadDetailNgRuleLabel(rule("7", ClassicNgKind.THREAD_IMAGE, boardKey, "https://x/src/1.jpg"), titles)
         )
     }
 

@@ -3,18 +3,18 @@ package com.valoser.futacha
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
-import com.valoser.futacha.shared.compat.decodeCompatSettingsBackup
-import com.valoser.futacha.shared.compat.decodeCompatWatchNgBackup
-import com.valoser.futacha.shared.compat.encodeCompatSettingsBackup
-import com.valoser.futacha.shared.compat.encodeCompatWatchNgBackup
-import com.valoser.futacha.shared.compat.settingsOnly
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.classic.decodeCompatSettingsBackup
+import com.valoser.futacha.shared.classic.decodeCompatWatchNgBackup
+import com.valoser.futacha.shared.classic.encodeCompatSettingsBackup
+import com.valoser.futacha.shared.classic.encodeCompatWatchNgBackup
+import com.valoser.futacha.shared.classic.settingsOnly
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.After
@@ -48,9 +48,9 @@ class CompatibilitySettingsBackupInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val tabUrl = "${boardUrl}res/123456.htm"
         val tabKey = compatTabKey(tabUrl)
-        store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         store.openTab(
-            CompatTab(
+            ClassicTab(
                 key = tabKey,
                 canonicalUrl = tabUrl,
                 originalUrl = tabUrl,
@@ -64,9 +64,9 @@ class CompatibilitySettingsBackupInstrumentedTest {
         )
         store.savePreference("compat.catalog.監視ワード", "foo\nbar")
         store.savePreference("compat.catalog.catalogGridViewTitleLength", "20文字")
-        val rule = CompatNgRule(
+        val rule = ClassicNgRule(
             id = "backup-rule",
-            kind = CompatNgKind.THREAD_WORD,
+            kind = ClassicNgKind.THREAD_WORD,
             scopeKey = tabKey,
             normalizedValue = "spoiler",
             createdAtEpochMillis = 300L,
@@ -98,10 +98,10 @@ class CompatibilitySettingsBackupInstrumentedTest {
     fun aBackupBringsBackEachModesMarks() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
-        store.upsertBoard(CompatBoard(boardKey, "may", boardUrl, boardUrl, 0))
-        fun tab(no: Int): CompatTab {
+        store.upsertBoard(ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0))
+        fun tab(no: Int): ClassicTab {
             val url = "${boardUrl}res/$no.htm"
-            return CompatTab(compatTabKey(url), url, url, boardKey, "may", "$no", "スレ$no",
+            return ClassicTab(compatTabKey(url), url, url, boardKey, "may", "$no", "スレ$no",
                 insertedAtEpochMillis = no.toLong(), contentUpdatedAtEpochMillis = no.toLong())
         }
         store.openSharedTab(tab(1), "futaber")
@@ -122,7 +122,7 @@ class CompatibilitySettingsBackupInstrumentedTest {
     fun ngOnlyRestoreDoesNotOverwriteUserPreferences() = runBlocking {
         val boardUrl = "https://img.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
-        store.upsertBoard(CompatBoard(boardKey, "imgb", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(boardKey, "imgb", boardUrl, boardUrl, 0))
         store.savePreference("compat.catalog.監視ワード", "keep-me")
         val payload = store.exportSettingsBackup()
         store.savePreference("compat.catalog.監視ワード", "still-keep-me")
@@ -135,14 +135,14 @@ class CompatibilitySettingsBackupInstrumentedTest {
     fun splitFilesRestoreOnlyTheirOwnVisibleSettings() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
-        store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         store.savePreference("compat.catalog.監視ワード", "watch-before")
         store.savePreference("compat.design.designTheme", "モノクロ")
         assertTrue(
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     id = "split-rule",
-                    kind = CompatNgKind.CATALOG_WORD,
+                    kind = ClassicNgKind.CATALOG_WORD,
                     scopeKey = boardKey,
                     normalizedValue = "ng-before",
                     createdAtEpochMillis = 500L

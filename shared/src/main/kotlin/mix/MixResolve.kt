@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf
-import com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 
 data class ResolvedMix(

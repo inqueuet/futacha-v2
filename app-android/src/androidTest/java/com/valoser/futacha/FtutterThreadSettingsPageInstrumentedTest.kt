@@ -13,6 +13,7 @@ import org.junit.Rule
 import org.junit.Test
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** M52/M80: the thread settings page follows the original — one レスのレイアウト row and dialog, the original's sections and names. */
 class FtutterThreadSettingsPageInstrumentedTest {

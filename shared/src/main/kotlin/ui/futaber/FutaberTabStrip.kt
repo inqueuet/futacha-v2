@@ -28,6 +28,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.classic.futaber.futaberShownReplyCount
 
 private const val FUTABER_TAB_STRIP_MAX_VISIBLE = 3
 internal const val FUTABER_TAB_STRIP_HEIGHT_DP = 44

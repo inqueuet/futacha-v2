@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.BoardSite
-import com.valoser.futacha.shared.compat.boardSiteOf
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.network.aimoge.aimogeApiException
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState

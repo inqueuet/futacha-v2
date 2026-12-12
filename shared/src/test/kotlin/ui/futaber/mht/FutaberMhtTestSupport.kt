@@ -34,6 +34,16 @@ internal class MhtTestFileSystem(
 
     override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> = delegate.deleteRecursively(relativePath)
 
+    /** As on the devices: the rename refuses a name that is taken. */
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
+        runCatching {
+            if (delegate.exists(toRelative)) return@runCatching null
+            val bytes = delegate.readBytes(fromRelative).getOrThrow()
+            delegate.writeBytes(toRelative, bytes).getOrThrow()
+            delegate.delete(fromRelative).getOrThrow()
+            toRelative
+        }
+
     override suspend fun replaceAtomically(base: SaveLocation, fromRelative: String, toRelative: String): Result<Unit> =
         runCatching {
             val bytes = delegate.readBytes(fromRelative).getOrThrow()

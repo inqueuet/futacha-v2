@@ -4,6 +4,9 @@ import kotlin.test.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.drop
+import com.valoser.futacha.shared.ui.board.thread.ModerationRetryBudget
+import com.valoser.futacha.shared.ui.board.thread.moderationNearbyPostIds
+import com.valoser.futacha.shared.ui.board.thread.runViewportModeration
 
 class ThreadModerationViewportTest {
     @Test fun sendsOnlyVisiblePostsAndEightNeighborsAndWaitsForLayout() {

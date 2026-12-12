@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.state.room.history
 
-import com.valoser.futacha.shared.compat.toCompatHistoryEntry
+import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadStatus
 import com.valoser.futacha.shared.model.ThreadViewedSnapshot

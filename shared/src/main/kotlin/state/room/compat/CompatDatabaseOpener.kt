@@ -7,12 +7,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.valoser.futacha.compat.CompatSql
-import com.valoser.futacha.compat.CompatibilityDatabaseHelper
-import com.valoser.futacha.compat.CompatibilityDatabaseSchema
-import com.valoser.futacha.compat.FrameworkCompatSql
-import com.valoser.futacha.compat.IncompatibleNewerCompatibilityDatabaseException
-import com.valoser.futacha.compat.SupportCompatSql
+import com.valoser.futacha.shared.state.classicstore.ClassicSql
+import com.valoser.futacha.shared.state.classicstore.ClassicDatabaseHelper
+import com.valoser.futacha.shared.state.classicstore.ClassicDatabaseSchema
+import com.valoser.futacha.shared.state.classicstore.FrameworkCompatSql
+import com.valoser.futacha.shared.state.classicstore.IncompatibleNewerCompatibilityDatabaseException
+import com.valoser.futacha.shared.state.classicstore.SupportCompatSql
 import com.valoser.futacha.shared.state.room.CorruptDatabaseSetAsideException
 import com.valoser.futacha.shared.state.room.MigrationNumberFile
 import com.valoser.futacha.shared.state.room.MigrationStamp
@@ -70,13 +70,13 @@ data class CompatMigrationProgress(val step: Step, val startedAtUptimeMillis: Lo
 
 /** The compatibility database, opened: on Room (version 17) or, for this start, on today's helper (version 14). */
 internal sealed class CompatOpenedDatabase {
-    abstract fun readSql(): CompatSql
-    abstract fun writeSql(): CompatSql
+    abstract fun readSql(): ClassicSql
+    abstract fun writeSql(): ClassicSql
     abstract fun close()
 
     class OnRoom(val database: FutachaDatabase) : CompatOpenedDatabase() {
-        override fun readSql(): CompatSql = SupportCompatSql(database.openHelper.writableDatabase)
-        override fun writeSql(): CompatSql = SupportCompatSql(database.openHelper.writableDatabase)
+        override fun readSql(): ClassicSql = SupportCompatSql(database.openHelper.writableDatabase)
+        override fun writeSql(): ClassicSql = SupportCompatSql(database.openHelper.writableDatabase)
         override fun close() = database.close()
     }
 
@@ -87,13 +87,13 @@ internal sealed class CompatOpenedDatabase {
      * a corruption on another thread cannot close the connection between them.
      */
     class OnHelper(
-        val helper: CompatibilityDatabaseHelper,
+        val helper: ClassicDatabaseHelper,
         val reason: CompatLegacyReason,
         internal val setAsideLock: Any = Any(),
         private val setAside: () -> File? = { null },
     ) : CompatOpenedDatabase() {
-        override fun readSql(): CompatSql = FrameworkCompatSql(refusingAfterSetAside { helper.readableDatabase })
-        override fun writeSql(): CompatSql = FrameworkCompatSql(refusingAfterSetAside { helper.writableDatabase })
+        override fun readSql(): ClassicSql = FrameworkCompatSql(refusingAfterSetAside { helper.readableDatabase })
+        override fun writeSql(): ClassicSql = FrameworkCompatSql(refusingAfterSetAside { helper.writableDatabase })
         override fun close() = helper.close()
 
         private inline fun refusingAfterSetAside(open: () -> SQLiteDatabase): SQLiteDatabase = synchronized(setAsideLock) {
@@ -177,14 +177,14 @@ internal class CompatDatabaseOpener(
         }
         var version = readVersion()
         if (version >= FUTURE_VERSION) stop("version $version is newer than this build reads (${FutachaDatabase.VERSION})", newerFile = true)
-        if (version < CompatibilityDatabaseSchema.version) {
+        if (version < ClassicDatabaseSchema.version) {
             withHelper()
             version = readVersion()
-            check(version == CompatibilityDatabaseSchema.version) { "today's helper left version $version" }
+            check(version == ClassicDatabaseSchema.version) { "today's helper left version $version" }
         }
         if (forceHelperForTest) return@stoppingOnSetAside openHelper(CompatLegacyReason.ForcedForTest)
         val number = stamp(version, fileNumber)
-        if (version == CompatibilityDatabaseSchema.version) {
+        if (version == ClassicDatabaseSchema.version) {
             migrate(number)?.let { reason -> return@stoppingOnSetAside openHelper(reason) }
         }
         openRoom()
@@ -238,7 +238,7 @@ internal class CompatDatabaseOpener(
     /** Today's helper creates the file at 14, or upgrades it to 14, and is closed again. */
     private fun withHelper() {
         checkpoint(Point.BEFORE_HELPER)
-        val helper = CompatibilityDatabaseHelper(context, databaseName, errorHandler)
+        val helper = ClassicDatabaseHelper(context, databaseName, errorHandler)
         try { helper.writableDatabase } finally { helper.close() }
     }
 
@@ -263,7 +263,7 @@ internal class CompatDatabaseOpener(
         var fileNumber = fileNumberAtStart
         while (true) {
             val state = connection(readOnly = true).use(MigrationStamp::read)
-            if (state == null && version != CompatibilityDatabaseSchema.version) {
+            if (state == null && version != ClassicDatabaseSchema.version) {
                 stop("version $version without a creation number (not made by this build's migration)")
             }
             if (numberFile == null) {
@@ -399,7 +399,7 @@ internal class CompatDatabaseOpener(
         }
 
     private fun openHelper(reason: CompatLegacyReason): CompatOpenedDatabase.OnHelper {
-        val helper = CompatibilityDatabaseHelper(context, databaseName, errorHandler)
+        val helper = ClassicDatabaseHelper(context, databaseName, errorHandler)
         try {
             helper.writableDatabase
         } catch (newer: IncompatibleNewerCompatibilityDatabaseException) {
@@ -475,7 +475,7 @@ internal class CompatDatabaseOpener(
         }
 
         /**
-         * 12-S7 (docs/v2-phase13-design-12-S7.md 7): としあき(仮)'s history columns and history_position on a file at 16
+         * 12-S7 (docs/archive/v2-phase13-design-12-S7.md 7): としあき(仮)'s history columns and history_position on a file at 16
          * (frozen, quality/identifiers/schema.txt). Additive, in Room's transaction; Room checks the result against
          * schemas/17.json.
          */
@@ -485,7 +485,7 @@ internal class CompatDatabaseOpener(
             }
         }
 
-        /** CompatibilityDatabaseHelper.onConfigure's settings. */
+        /** ClassicDatabaseHelper.onConfigure's settings. */
         private fun configure(db: SupportSQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
             db.query("PRAGMA secure_delete=ON").use { it.moveToFirst() }

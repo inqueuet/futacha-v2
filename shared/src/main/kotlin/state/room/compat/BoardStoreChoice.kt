@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.state.room.compat
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.AppStateBoardRoute
 import com.valoser.futacha.shared.state.AppStateBoardStore
 import com.valoser.futacha.shared.state.PlatformStateStorage
@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §4): which store keeps the AppState board list in this process, decided once
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §4): which store keeps the AppState board list in this process, decided once
  * after the user's database opened, outside every lock (N1), with three outcomes (S6R-C1):
  *
  * - on Room with the import's mark, or the import done now ([AppBoardsImporter]): the table ([RoomBoardStore]);

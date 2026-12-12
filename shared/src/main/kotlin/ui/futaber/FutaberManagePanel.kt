@@ -60,7 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatWatchResult
+import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtBox
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtEntry
@@ -72,6 +72,7 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 import com.valoser.futacha.shared.ui.board.HistoryViewSettings
 import com.valoser.futacha.shared.ui.board.applyHistoryViewSettings
+import com.valoser.futacha.shared.classic.futaber.futaberShownReplyCount
 
 /** The colour the original gives the chosen category's icon (saved box green, notices orange, favourites yellow, ...). */
 internal fun futaberCategoryColor(category: FutaberManageCategory, colors: FutaberColors): Color = when (category) {
@@ -117,11 +118,11 @@ internal fun FutaberManagePanel(
      * (one launch per item ran N deletions at the same time and re-read the box N times; audit B2).
      */
     onClearSavedBox: ((List<FutaberMhtEntry>, List<SavedThread>) -> Unit)? = null,
-    notifications: List<CompatWatchResult>,
+    notifications: List<ClassicWatchResult>,
     notificationsAvailable: Boolean,
     notificationsStatus: String,
-    onOpenNotification: (CompatWatchResult) -> Unit,
-    onRemoveNotification: (CompatWatchResult) -> Unit,
+    onOpenNotification: (ClassicWatchResult) -> Unit,
+    onRemoveNotification: (ClassicWatchResult) -> Unit,
     onClearNotifications: () -> Unit,
     onOpenWatcherManager: () -> Unit,
     favorites: List<FutaberFavoriteView>,
@@ -141,7 +142,7 @@ internal fun FutaberManagePanel(
     /** Set with the saved-box extension: a long press on a saved thread shows how complete the save is. */
     onReopenSaved: ((SavedThread) -> Unit)? = null,
     /** The other modes' tabs (with the favourites extension): their starred threads are listed under the own ones. */
-    otherModeTabs: kotlinx.coroutines.flow.Flow<List<com.valoser.futacha.shared.compat.CompatTab>>? = null,
+    otherModeTabs: kotlinx.coroutines.flow.Flow<List<com.valoser.futacha.shared.classic.ClassicTab>>? = null,
     onOpenOtherFavorite: (BoardSummary, FutaberThreadRef) -> Unit = { _, _ -> },
     /** The history band's "全件削除" and "アーカイブ" (the batch B4 extensions); the defaults add nothing. */
     historyTools: FutaberHistoryTools = FutaberHistoryTools(),
@@ -406,13 +407,13 @@ private fun FutaberSavedBoxBody(
 /** M31: futaber's notices, plain when empty; the patrol's state and 「キーワード管理」 are small rows at the end. */
 @Composable
 private fun FutaberNotificationsBody(
-    notifications: List<CompatWatchResult>,
+    notifications: List<ClassicWatchResult>,
     notificationsAvailable: Boolean,
     notificationsStatus: String,
     boards: List<BoardSummary>,
     editing: Boolean,
-    onOpenNotification: (CompatWatchResult) -> Unit,
-    onRemoveNotification: (CompatWatchResult) -> Unit,
+    onOpenNotification: (ClassicWatchResult) -> Unit,
+    onRemoveNotification: (ClassicWatchResult) -> Unit,
     onOpenWatcherManager: () -> Unit,
     onAddBoardAndOpen: ((FutaberBoardAddRequest) -> Unit)?
 ) {
@@ -465,7 +466,7 @@ private fun FutaberFavoritesBody(
     editing: Boolean,
     onOpenFavorite: (FutaberFavoriteView) -> Unit,
     onRemoveFavorite: (FutaberFavoriteView) -> Unit,
-    otherModeTabs: kotlinx.coroutines.flow.Flow<List<com.valoser.futacha.shared.compat.CompatTab>>?,
+    otherModeTabs: kotlinx.coroutines.flow.Flow<List<com.valoser.futacha.shared.classic.ClassicTab>>?,
     onOpenOtherFavorite: (BoardSummary, FutaberThreadRef) -> Unit,
     onAddBoardAndOpen: ((FutaberBoardAddRequest) -> Unit)?
 ) {

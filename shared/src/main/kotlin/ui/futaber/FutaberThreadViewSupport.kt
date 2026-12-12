@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 
 /** A post replied to at least this many times counts as one with many replies. */
 internal const val FUTABER_MANY_REPLIES_THRESHOLD = 3
@@ -213,7 +213,7 @@ internal const val FUTABER_TREE_MAX_INDENT_LEVELS = 6
  * The tree view of the other modes: [rows] re-ordered so replies follow the post they quote, each with
  * its depth. [tree] is `buildThreadTreeNodes` of the whole thread; posts it lacks keep their place at the end.
  */
-internal fun futaberApplyTree(rows: List<FutaberRow>, tree: List<com.valoser.futacha.shared.ui.board.ThreadTreeNode>): List<FutaberRow> {
+internal fun futaberApplyTree(rows: List<FutaberRow>, tree: List<com.valoser.futacha.shared.ui.board.thread.ThreadTreeNode>): List<FutaberRow> {
     if (tree.isEmpty() || rows.isEmpty()) return rows
     val slot = HashMap<String, Pair<Int, Int>>(tree.size)
     tree.forEachIndexed { index, node -> slot[node.post.id] = index to node.depth }

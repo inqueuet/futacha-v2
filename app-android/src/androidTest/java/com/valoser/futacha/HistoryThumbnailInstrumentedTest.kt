@@ -16,12 +16,12 @@ import coil3.intercept.Interceptor
 import coil3.network.HttpException
 import coil3.network.NetworkResponse
 import coil3.request.ErrorResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.board.HistoryDrawerContent
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.board.boards.HistoryDrawerContent
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalHistoryImageRepositories
 import com.valoser.futacha.shared.util.createFileSystem
@@ -33,6 +33,7 @@ import org.junit.Test
 import org.junit.Assert.assertEquals
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.site.compatBoardKey
 
 class HistoryThumbnailInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -98,13 +99,13 @@ class HistoryThumbnailInstrumentedTest {
                 store = it
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "999.0")
-                it.upsertBoard(CompatBoard(boardId, "b", boardUrl, boardUrl, 0))
-                it.upsertHistory(CompatHistoryEntry(threadUrl, threadUrl, boardId, "b", "123", "保存画像の確認", remoteUrl, contentUpdatedAtEpochMillis = 1))
+                it.upsertBoard(ClassicBoard(boardId, "b", boardUrl, boardUrl, 0))
+                it.upsertHistory(ClassicHistoryEntry(threadUrl, threadUrl, boardId, "b", "123", "保存画像の確認", remoteUrl, contentUpdatedAtEpochMillis = 1))
             }
         }
         rule.runOnUiThread { rule.activity.setContent {
             MaterialTheme {
-                CompatibilityApp(store = fixture, repository = null, historyAutoSavedThreadRepository = repository,
+                ToshiakiApp(store = fixture, repository = null, historyAutoSavedThreadRepository = repository,
                     imageLoader = images, catalogImageLoader = images, onExitApplication = {})
             }
         } }

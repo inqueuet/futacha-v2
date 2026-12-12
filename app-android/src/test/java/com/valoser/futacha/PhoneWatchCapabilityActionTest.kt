@@ -31,7 +31,12 @@ class PhoneWatchCapabilityActionTest {
 
     @Test fun aCapabilityEventStartsTheSyncWithoutASecondLookup() {
         val service = java.io.File("src/main/java/com/valoser/futacha/PhoneWatchDataLayerListenerService.kt").readText()
-        org.junit.Assert.assertTrue(service.contains("PhoneWatchCapabilityAction.Start ->\n                if (isFutachaMode() && databaseOpenForWatch()) activeManagerOrNull()?.start(watchKnownReachable = true)"))
+        val startBranch = service.substringAfter("PhoneWatchCapabilityAction.Start -> {").substringBefore("PhoneWatchCapabilityAction.Stop")
+        org.junit.Assert.assertTrue(
+            startBranch.contains(
+                "if (isFutachaMode() && databaseOpenForWatch(deadline)) activeManagerOrNull(deadline)?.start(watchKnownReachable = true)"
+            )
+        )
         val manager = java.io.File("src/main/java/com/valoser/futacha/WatchSyncManager.kt").readText()
         val start = manager.substringAfter("fun start(watchKnownReachable: Boolean = false) {").substringBefore("isStartCheckInFlight")
         org.junit.Assert.assertTrue(start.contains("if (watchKnownReachable) {\n            startCollectors()"))

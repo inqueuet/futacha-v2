@@ -6,6 +6,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import com.valoser.futacha.shared.ui.board.thread.FutachaThreadUndoSnapshots
+import com.valoser.futacha.shared.ui.board.thread.futachaSamePageNeedsTabWrite
+import com.valoser.futacha.shared.ui.board.thread.resolveFutachaThreadUndoSnapshots
+import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
 
 class FutachaThreadUndoSnapshotTest {
     private fun state(label: String) = ThreadUiState.Success(

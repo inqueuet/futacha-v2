@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
-import com.valoser.futacha.shared.ui.board.buildThreadTreeNodes
+import com.valoser.futacha.shared.ui.board.thread.buildThreadTreeNodes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlin.random.Random
@@ -23,6 +23,11 @@ import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.TestTimeSource
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
+import com.valoser.futacha.shared.classic.ftutter.ftutterIsSlowNgPattern
+import com.valoser.futacha.shared.classic.ftutter.ftutterRegexIsTooSlow
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.FtutterRegexTimeoutException
 
 /**
  * docs/code-audit-2026-10-14.md の A4〜A7（ふたったー風の固まり）の回帰試験。以前の計算（このファイルの`old…`）と

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.network.http
 
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.util.withMediaSaveSource
+import com.valoser.futacha.shared.service.withMediaSaveSource
 import kotlinx.coroutines.runBlocking
 import java.io.InterruptedIOException
 import kotlin.test.Test

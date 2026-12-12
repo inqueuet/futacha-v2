@@ -7,12 +7,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.espresso.Espresso
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Actual workspace and cached threads; no network, media, or sound. */
 class CompatOpeningScrollInstrumentedTest {
@@ -20,7 +22,7 @@ class CompatOpeningScrollInstrumentedTest {
     private val db = "opening_scroll_${System.nanoTime()}.db"
     private val base = "https://may.2chan.net/b/"
     private val boardKey = compatBoardKey(base)
-    private fun tab(number: String) = CompatTab(compatTabKey("${base}res/$number.htm"),
+    private fun tab(number: String) = ClassicTab(compatTabKey("${base}res/$number.htm"),
         "${base}res/$number.htm", "${base}res/$number.htm", boardKey, "Opening board", number, "Opening $number",
         replyCount = 120, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1)
     private val a = tab("100")
@@ -30,16 +32,16 @@ class CompatOpeningScrollInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
             store.initialize()
-            store.upsertBoard(CompatBoard(boardKey, "Opening board", base, base, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "Opening board", base, base, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             for (tab in listOf(b, a)) {
                 store.openTab(tab)
-                store.saveThreadSnapshot(CompatThreadSnapshot(tab.key, 1, 1, posts = (1..120).map { n ->
-                    CompatPostSnapshot(n - 1, "$n", timestamp = "", messageHtml = "${tab.threadNo}-body-$n<br>local line<br>local line")
+                store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..120).map { n ->
+                    ClassicPostSnapshot(n - 1, "$n", timestamp = "", messageHtml = "${tab.threadNo}-body-$n<br>local line<br>local line")
                 }))
             }
         }
-        rule.setContent { MaterialTheme { CompatibilityApp(store, repository = null, initialThreadDeepLink = a.canonicalUrl, onExitApplication = {}) } }
+        rule.setContent { MaterialTheme { ToshiakiApp(store, repository = null, initialThreadDeepLink = a.canonicalUrl, onExitApplication = {}) } }
         waitBody("100", 1)
     }
     @After fun cleanup() {
@@ -52,7 +54,7 @@ class CompatOpeningScrollInstrumentedTest {
         rule.waitForIdle()
         rule.onNodeWithText("$thread-body-$number", substring = true).assertIsDisplayed()
     }
-    private fun select(tab: CompatTab) { rule.onNodeWithTag("compat-selector-tab-${tab.key}").performClick() }
+    private fun select(tab: ClassicTab) { rule.onNodeWithTag("compat-selector-tab-${tab.key}").performClick() }
     private fun jumpThenReadMiddle() {
         select(a); waitBody("100", 120)
         rule.onNodeWithTag("compat-thread-list").performScrollToIndex(40)

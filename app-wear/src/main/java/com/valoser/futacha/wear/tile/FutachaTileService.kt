@@ -5,8 +5,8 @@ import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.DeviceParametersBuilders
 import androidx.wear.protolayout.LayoutElementBuilders
 import androidx.wear.protolayout.ModifiersBuilders
-import androidx.wear.protolayout.ResourceBuilders.Resources
 import androidx.wear.protolayout.TimelineBuilders
+import androidx.wear.protolayout.material3.MaterialScope
 import androidx.wear.protolayout.material3.Typography
 import androidx.wear.protolayout.material3.materialScope
 import androidx.wear.protolayout.material3.primaryLayout
@@ -14,9 +14,7 @@ import androidx.wear.protolayout.material3.text
 import androidx.wear.protolayout.types.layoutString
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.TileBuilders.Tile
-import androidx.wear.tiles.TileService
-import androidx.concurrent.futures.CallbackToFutureAdapter
-import com.google.common.util.concurrent.ListenableFuture
+import androidx.wear.tiles.Material3TileService
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import com.valoser.futacha.shared.watch.WatchSnapshotFreshness
@@ -27,80 +25,39 @@ import com.valoser.futacha.wear.WearMainActivity
 import com.valoser.futacha.wear.sync.WatchClockOffsetStore
 import com.valoser.futacha.wear.sync.WatchSnapshotStore
 import com.valoser.futacha.wear.sync.watchUnreadCount
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelChildren
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.ConcurrentHashMap
 
-class FutachaTileService : TileService() {
-    private val tileScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val activeTileRequests =
-        ConcurrentHashMap<CallbackToFutureAdapter.Completer<Tile>, RequestBuilders.TileRequest>()
-
-    override fun onTileRequest(
-        requestParams: RequestBuilders.TileRequest
-    ): ListenableFuture<Tile> {
-        return CallbackToFutureAdapter.getFuture { future ->
-            activeTileRequests[future] = requestParams
-            tileScope.launch {
-                runCatching {
-                    val snapshot = withTimeoutOrNull(TILE_SNAPSHOT_LOAD_TIMEOUT_MILLIS) {
-                        WatchSnapshotStore.getSnapshot(applicationContext)
-                    } ?: WatchSnapshotStore.observe().value
-                    buildTile(requestParams, snapshot)
-                }.onSuccess { tile ->
-                    completeActiveTileRequest(future, tile)
-                }.onFailure {
-                    completeActiveTileRequest(future, buildTile(requestParams, WatchSnapshotStore.observe().value))
+/**
+ * The tile. Phase 14 stage 4 (11-S3): Material3TileService builds the Material 3 scope from the request (the same
+ * defaults as materialScope(context, device) before: dynamic colour allowed, the default scheme), and answers the
+ * resources request with the asked version (the tile has no images).
+ *
+ * The stored snapshot is waited for at most [TILE_SNAPSHOT_LOAD_TIMEOUT_MILLIS]; when it does not come or the read
+ * fails, the snapshot already in memory is drawn. The old service also answered a request still open at onDestroy
+ * with the in-memory snapshot; the request now runs to its end (at most the same 1.5 s) in the library's scope, so
+ * the host gets the read result instead.
+ */
+class FutachaTileService : Material3TileService() {
+    override suspend fun MaterialScope.tileResponse(requestParams: RequestBuilders.TileRequest): Tile =
+        withContext(Dispatchers.IO) {
+            val snapshot = try {
+                withTimeoutOrNull(TILE_SNAPSHOT_LOAD_TIMEOUT_MILLIS) {
+                    WatchSnapshotStore.getSnapshot(applicationContext)
                 }
-            }
-            "FutachaTileService.onTileRequest"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: WatchSnapshotStore.observe().value
+            buildFutachaTile(
+                snapshot = snapshot,
+                // The phone's time as far as the watch can tell; the watch clock may be off.
+                nowMillis = WatchClockOffsetStore.phoneNowMillis(this@FutachaTileService)
+            )
         }
-    }
-
-    private fun buildTile(
-        requestParams: RequestBuilders.TileRequest,
-        snapshot: WatchSnapshot?
-    ): Tile = buildFutachaTile(
-        context = this,
-        deviceConfiguration = requestParams.deviceConfiguration,
-        snapshot = snapshot,
-        // The phone's time as far as the watch can tell; the watch clock may be off.
-        nowMillis = WatchClockOffsetStore.phoneNowMillis(this)
-    )
-
-    override fun onTileResourcesRequest(
-        requestParams: RequestBuilders.ResourcesRequest
-    ): ListenableFuture<Resources> {
-        return CallbackToFutureAdapter.getFuture { completer ->
-            completer.set(Resources.Builder().setVersion(TILE_RESOURCES_VERSION).build())
-            "FutachaTileService.onTileResourcesRequest"
-        }
-    }
-
-    override fun onDestroy() {
-        activeTileRequests.entries.toList().forEach { (future, requestParams) ->
-            if (activeTileRequests.remove(future) != null) {
-                completeTileFuture(future, buildTile(requestParams, WatchSnapshotStore.observe().value))
-            }
-        }
-        tileScope.coroutineContext.cancelChildren()
-        super.onDestroy()
-    }
-
-    private fun completeActiveTileRequest(future: CallbackToFutureAdapter.Completer<Tile>, tile: Tile) {
-        if (activeTileRequests.remove(future) != null) {
-            completeTileFuture(future, tile)
-        }
-    }
-
-    // set() is a no-op once the future is done (or cancelled).
-    private fun completeTileFuture(future: CallbackToFutureAdapter.Completer<Tile>, tile: Tile) {
-        future.set(tile)
-    }
 
     private companion object {
         private const val TILE_SNAPSHOT_LOAD_TIMEOUT_MILLIS = 1_500L
@@ -116,6 +73,18 @@ internal fun buildFutachaTile(
     deviceConfiguration: DeviceParametersBuilders.DeviceParameters,
     snapshot: WatchSnapshot?,
     nowMillis: Long
+): Tile = futachaTile(snapshot, nowMillis) { mainText, latestTitle ->
+    buildFutachaTileLayout(context, deviceConfiguration, mainText, latestTitle)
+}
+
+/** The same, inside a Material 3 scope (the service's). */
+internal fun MaterialScope.buildFutachaTile(snapshot: WatchSnapshot?, nowMillis: Long): Tile =
+    futachaTile(snapshot, nowMillis) { mainText, latestTitle -> futachaTileLayout(mainText, latestTitle) }
+
+private inline fun futachaTile(
+    snapshot: WatchSnapshot?,
+    nowMillis: Long,
+    layoutOf: (mainText: String, latestTitle: String) -> LayoutElementBuilders.LayoutElement
 ): Tile {
     val activeReadAloudThread = snapshot
         ?.threads
@@ -125,7 +94,7 @@ internal fun buildFutachaTile(
         ?.title
         ?.take(TILE_TITLE_MAX_CHARS)
         ?: "スマホと同期"
-    val layout = buildFutachaTileLayout(context, deviceConfiguration, mainText, latestTitle)
+    val layout = layoutOf(mainText, latestTitle)
     return Tile.Builder()
         .setResourcesVersion(TILE_RESOURCES_VERSION)
         .setFreshnessIntervalMillis(tileFreshnessIntervalMillis(snapshot, nowMillis))
@@ -190,7 +159,9 @@ internal fun buildFutachaTileLayout(
     deviceConfiguration: DeviceParametersBuilders.DeviceParameters,
     mainText: String,
     latestTitle: String
-): LayoutElementBuilders.LayoutElement = materialScope(context, deviceConfiguration) {
+): LayoutElementBuilders.LayoutElement = materialScope(context, deviceConfiguration) { futachaTileLayout(mainText, latestTitle) }
+
+private fun MaterialScope.futachaTileLayout(mainText: String, latestTitle: String): LayoutElementBuilders.LayoutElement =
     primaryLayout(
         titleSlot = {
             text(
@@ -221,7 +192,6 @@ internal fun buildFutachaTileLayout(
             .setOnClick(buildLaunchAction(context.packageName))
             .build()
     )
-}
 
 private fun buildLaunchAction(packageName: String): ActionBuilders.Action =
     ActionBuilders.LaunchAction.Builder()

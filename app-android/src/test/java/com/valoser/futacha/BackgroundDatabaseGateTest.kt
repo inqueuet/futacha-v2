@@ -51,14 +51,18 @@ class BackgroundDatabaseGateTest {
 
     @Test fun theWatchIsAnsweredWithoutServingWhileTheDatabaseIsClosed() {
         val listener = source("PhoneWatchDataLayerListenerService.kt")
-        val helper = listener.substringAfter("private fun databaseOpenForWatch(): Boolean").substringBefore("\n\n")
+        val helper = listener.substringAfter("private fun databaseOpenForWatch(deadline: WaitDeadline): Boolean").substringBefore("\n\n")
         assertTrue(
             "the watch's gate waits for the database",
-            helper.contains("BackgroundDatabaseGate.isOpen(applicationContext, BackgroundDatabaseGate.WATCH_WAIT_MILLIS)"),
+            helper.contains("BackgroundDatabaseGate.isOpen(applicationContext, deadline.remainingMillis()"),
+        )
+        assertTrue(
+            "within the watch's limit",
+            listener.contains("private fun watchWaitDeadline() = WaitDeadline(BackgroundDatabaseGate.WATCH_WAIT_MILLIS)"),
         )
         val received = listener.substringAfter("override fun onMessageReceived(")
-        val gate = received.indexOf("val databaseOpen = databaseOpenForWatch()")
-        val manager = received.indexOf("val manager = if (databaseOpen) activeManagerOrNull() else null")
+        val gate = received.indexOf("val databaseOpen = databaseOpenForWatch(deadline)")
+        val manager = received.indexOf("val manager = if (databaseOpen) activeManagerOrNull(deadline) else null")
         assertTrue("the watch listener checks the gate", gate >= 0)
         assertTrue("no manager (and the dropped answer) while the database is closed", manager > gate)
     }
@@ -67,11 +71,14 @@ class BackgroundDatabaseGateTest {
     @Test fun theWatchsOtherEntriesDoNotStartTheSyncWhileTheDatabaseIsClosed() {
         val listener = source("PhoneWatchDataLayerListenerService.kt")
         val data = listener.substringAfter("override fun onDataChanged(").substringBefore("manager.start()")
-        assertTrue("onDataChanged checks the gate before starting", data.contains("if (!databaseOpenForWatch()) return"))
+        assertTrue("onDataChanged checks the gate before starting", data.contains("if (!databaseOpenForWatch(deadline)) return"))
         val capability = listener.substringAfter("override fun onCapabilityChanged(").substringBefore("PhoneWatchCapabilityAction.Stop")
-        assertTrue("a reachable watch starts the sync only through the gate", capability.contains("databaseOpenForWatch()) activeManagerOrNull()?.start("))
+        assertTrue(
+            "a reachable watch starts the sync only through the gate",
+            capability.contains("databaseOpenForWatch(deadline)) activeManagerOrNull(deadline)?.start("),
+        )
         // Gemini 12-07 Low: another mode never waits on the gate.
-        assertTrue("the mode is checked before the gate", capability.contains("if (isFutachaMode() && databaseOpenForWatch())"))
+        assertTrue("the mode is checked before the gate", capability.contains("if (isFutachaMode() && databaseOpenForWatch(deadline))"))
         val app = source("FutachaApplication.kt")
         val collector = app.substringAfter("CompatDatabases.status(this@FutachaApplication)").substringBefore("watchSyncManager.stopAndAwait()")
         assertTrue("the application starts the sync only while the database is open", collector.contains("profile == ExperienceProfile.FUTACHA && databaseOpen"))

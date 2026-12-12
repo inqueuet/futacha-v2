@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.parser
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
-import com.valoser.futacha.shared.ui.board.ThreadOpeningSummaryTracker
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
 import kotlinx.serialization.json.Json
 import kotlin.test.*
 

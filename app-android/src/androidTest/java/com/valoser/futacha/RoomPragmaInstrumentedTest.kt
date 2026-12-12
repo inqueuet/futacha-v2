@@ -41,7 +41,7 @@ class RoomPragmaInstrumentedTest {
     private fun SupportSQLiteDatabase.text(sql: String) = query(sql).use { it.moveToFirst(); it.getString(0) }
     private val pragmas = listOf("journal_mode", "synchronous", "secure_delete", "foreign_keys", "recursive_triggers")
 
-    /** The same settings as CompatibilityDatabaseHelper.onConfigure (foreign keys, secure_delete; no WAL call). */
+    /** The same settings as ClassicDatabaseHelper.onConfigure (foreign keys, secure_delete; no WAL call). */
     @Test fun theCompatibilityHelpersSettingsToday() {
         val helper = object : SQLiteOpenHelper(context, "pragma-helper.db", null, 14) {
             override fun onConfigure(db: SQLiteDatabase) {

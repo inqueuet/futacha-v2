@@ -3,7 +3,7 @@ package com.valoser.futacha
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.util.readImageDataFromUri
+import com.valoser.futacha.shared.ui.picker.readImageDataFromUri
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

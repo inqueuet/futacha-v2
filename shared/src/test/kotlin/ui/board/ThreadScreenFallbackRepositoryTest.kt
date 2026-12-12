@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.mock.SharedFakeBoardRepository
 import kotlin.test.Test
 import kotlin.test.assertSame
+import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenEnvironmentBundle
 
 class ThreadScreenFallbackRepositoryTest {
     private val tutorial = BoardSummary("t", "チュートリアル", "", "https://www.example.com/t/futaba.php", "")

@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadStatusFlags
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadStatusFlags
+import com.valoser.futacha.shared.classic.ClassicStore
 import kotlinx.coroutines.flow.first
 
 /*
@@ -12,10 +12,10 @@ import kotlinx.coroutines.flow.first
 
 /**
  * ★ of one tab in ふたちゃ's tab list, flipped on the stored tab inside the store's lock: a whole copy taken before the write
- * ([CompatibilityStore.updateTab]) brought a tab closed meanwhile back and rolled back the counts a background refresh
+ * ([ClassicStore.updateTab]) brought a tab closed meanwhile back and rolled back the counts a background refresh
  * wrote meanwhile (D-B0, docs/futaber-evolution-data-2026-10-31.md §2.4). A tab that is gone stays gone.
  */
-internal suspend fun toggleFutachaTabFavorite(store: CompatibilityStore, tabKey: String): Boolean =
+internal suspend fun toggleFutachaTabFavorite(store: ClassicStore, tabKey: String): Boolean =
     store.updateTabIfPresent(tabKey) { it.copy(favorite = !it.favorite) }
 
 /**
@@ -29,19 +29,19 @@ internal data class FutachaThreadTabWrite(
     val boardName: String,
     val threadId: String,
     val title: String,
-    /** Replies without the opening post ([com.valoser.futacha.shared.compat.compatReplyCount]). */
+    /** Replies without the opening post ([com.valoser.futacha.shared.classic.classicReplyCount]). */
     val replyCount: Int,
     val thumbnailUrl: String?,
     val snapshotChanged: Boolean,
     val snapshotRevision: Long,
     val storedSnapshotRevision: Long?,
     val confirmedGone: Boolean,
-    val confirmedStatus: CompatThreadStatusFlags?,
+    val confirmedStatus: ClassicThreadStatusFlags?,
     val nowEpochMillis: Long
 )
 
 /** [tab] with the page of [write]; the counts read are the counts loaded (the page was shown). */
-internal fun CompatTab.withFutachaThreadPage(write: FutachaThreadTabWrite, existing: CompatTab?): CompatTab {
+internal fun ClassicTab.withFutachaThreadPage(write: FutachaThreadTabWrite, existing: ClassicTab?): ClassicTab {
     val updated = copy(
         title = write.title,
         replyCount = write.replyCount,
@@ -60,7 +60,7 @@ internal fun CompatTab.withFutachaThreadPage(write: FutachaThreadTabWrite, exist
 }
 
 /** A tab that is not in the list yet: the thread was opened. */
-internal fun newFutachaThreadTab(write: FutachaThreadTabWrite): CompatTab = CompatTab(
+internal fun newFutachaThreadTab(write: FutachaThreadTabWrite): ClassicTab = ClassicTab(
     write.tabKey, write.sourceUrl, write.sourceUrl, write.boardKey, write.boardName,
     write.threadId, write.title, insertedAtEpochMillis = write.nowEpochMillis, contentUpdatedAtEpochMillis = write.nowEpochMillis
 )
@@ -72,7 +72,7 @@ internal fun newFutachaThreadTab(write: FutachaThreadTabWrite): CompatTab = Comp
  * screen showed it is not opened again (Q9); returns false then.
  */
 internal suspend fun writeFutachaThreadTab(
-    store: CompatibilityStore,
+    store: ClassicStore,
     write: FutachaThreadTabWrite,
     closedMemory: FutachaClosedTabMemory? = null
 ): Boolean {

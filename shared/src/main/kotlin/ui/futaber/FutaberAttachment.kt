@@ -5,10 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.network.BoardPostingCapabilities
-import com.valoser.futacha.shared.ui.board.isVideoAttachmentName
-import com.valoser.futacha.shared.ui.compat.CompatPostAttachmentDecision
-import com.valoser.futacha.shared.ui.compat.compatPostAttachmentDecisionMessage
-import com.valoser.futacha.shared.ui.compat.decideCompatPostAttachment
+import com.valoser.futacha.shared.util.isVideoAttachmentName
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostAttachmentDecisionMessage
+import com.valoser.futacha.shared.ui.toshiaki.decideCompatPostAttachment
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.CancellationException
@@ -17,7 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
-/** The way to the drawing is the attach button (its tap offers "手書き" on such a board: FutaberParityB2.kt). */
+/** The way to the drawing is the attach button (its tap offers "手書き" on such a board: FutaberPostToolsPanel.kt). */
 internal const val FUTABER_REPLY_ATTACHMENT_REFUSED_MESSAGE =
     "この板の返信には画像・動画を添付できません。手書きは添付ボタン（カメラ）の「手書き」から添付できます"
 
@@ -43,10 +43,10 @@ internal fun futaberAttachmentVerdict(
     }
     val limit = capabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     return when (val decision = decideCompatPostAttachment(image, limit, capabilities.supportedExtensions)) {
-        CompatPostAttachmentDecision.Accept -> FutaberAttachmentVerdict.Accept
-        CompatPostAttachmentDecision.AskImageCompression -> FutaberAttachmentVerdict.AskCompression
-        CompatPostAttachmentDecision.ConvertToJpeg -> FutaberAttachmentVerdict.ConvertToJpeg
-        else -> FutaberAttachmentVerdict.Reject(compatPostAttachmentDecisionMessage(decision, image.fileName, limit) ?: "このファイルは添付できません")
+        ToshiakiPostAttachmentDecision.Accept -> FutaberAttachmentVerdict.Accept
+        ToshiakiPostAttachmentDecision.AskImageCompression -> FutaberAttachmentVerdict.AskCompression
+        ToshiakiPostAttachmentDecision.ConvertToJpeg -> FutaberAttachmentVerdict.ConvertToJpeg
+        else -> FutaberAttachmentVerdict.Reject(toshiakiPostAttachmentDecisionMessage(decision, image.fileName, limit) ?: "このファイルは添付できません")
     }
 }
 
@@ -113,9 +113,9 @@ internal class FutaberAttachment(private val scope: CoroutineScope) {
     fun offer(picked: ImageData, capabilities: BoardPostingCapabilities, isReply: Boolean): Boolean {
         error = null
         val attachmentAllowed = !isReply || capabilities.replyAttachmentsAllowed
-        when (val ups = com.valoser.futacha.shared.ui.compat.compatVideoUpsOffer(picked, capabilities.supportedExtensions, aimogeBoard, attachmentAllowed)) {
-            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Offer -> { pendingUps = picked to ups.message; return false }
-            is com.valoser.futacha.shared.ui.compat.CompatVideoUpsOffer.Refuse -> { error = ups.message; return false }
+        when (val ups = com.valoser.futacha.shared.ui.toshiaki.toshiakiVideoUpsOffer(picked, capabilities.supportedExtensions, aimogeBoard, attachmentAllowed)) {
+            is com.valoser.futacha.shared.ui.toshiaki.ToshiakiVideoUpsOffer.Offer -> { pendingUps = picked to ups.message; return false }
+            is com.valoser.futacha.shared.ui.toshiaki.ToshiakiVideoUpsOffer.Refuse -> { error = ups.message; return false }
             null -> Unit
         }
         return when (val verdict = futaberAttachmentVerdict(picked, capabilities, isReply)) {

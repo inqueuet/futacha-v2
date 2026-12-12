@@ -40,13 +40,13 @@ class WatchTaskWaitPinTest {
     /** The start-up read: a reply in time is returned; no reply throws at the limit (the caller then reads nothing). */
     @Test
     fun theStartUpReadThrowsAtTheLimit() {
-        assertEquals("items", offMain { awaitDataLayerRead(TaskCompletionSource<String>().apply { setResult("items") }.task) })
+        assertEquals("items", offMain { kotlinx.coroutines.runBlocking { awaitDataLayerRead(TaskCompletionSource<String>().apply { setResult("items") }.task) } })
         val started = System.nanoTime()
-        val thrown = runCatching { offMain { awaitDataLayerRead(TaskCompletionSource<String>().task, timeoutMillis = 200L) } }.exceptionOrNull()
+        val thrown = runCatching { offMain { kotlinx.coroutines.runBlocking { awaitDataLayerRead(TaskCompletionSource<String>().task, timeoutMillis = 200L) } } }.exceptionOrNull()
         assertTrue("$thrown", thrown is TimeoutException)
         assertTrue((System.nanoTime() - started) / 1_000_000 >= 200L)
         val failed = runCatching {
-            offMain { awaitDataLayerRead(TaskCompletionSource<String>().apply { setException(IllegalStateException("no Play services")) }.task) }
+            offMain { kotlinx.coroutines.runBlocking { awaitDataLayerRead(TaskCompletionSource<String>().apply { setException(IllegalStateException("no Play services")) }.task) } }
         }.exceptionOrNull()
         assertTrue("$failed", failed is ExecutionException)
     }

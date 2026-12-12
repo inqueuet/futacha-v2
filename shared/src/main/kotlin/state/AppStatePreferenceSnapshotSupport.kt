@@ -140,6 +140,8 @@ internal class AppStatePreferenceSnapshotCoordinator(
 
     private suspend fun persistBoardWatchWordMap(map: Map<String, List<String>>) {
         val encoded = json.encodeToString(stringListMapSerializer, map)
+        // Refused here, keeping the stored map: a longer one was saved, then read back as empty.
+        require(encoded.length <= APP_STATE_SETTINGS_JSON_MAX_CHARS) { "the per-board watch words are longer than can be read back" }
         storage.updateBoardWatchWordsJson(encoded)
     }
 

@@ -10,6 +10,7 @@ import com.valoser.futacha.shared.ui.ftutter.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /**
  * M50/M51/M76/M80: the design page follows the original — テーマ (メインカラー row and dialog, 明るさ, 個別設定 page),

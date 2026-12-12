@@ -14,7 +14,7 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
-// 12-4: R8 pinned past the one AGP 9.5.1 bundles (9.5.29). 9.5.29 put an int and an object in one register of compat
+// 12-4: R8 pinned past the one AGP 9.5.1 and 9.5.3 bundle (9.5.29). 9.5.29 put an int and an object in one register of compat
 // mode's catalog composable (CompatibilityAppKt, "copy-reference v11<-v264 type=BooleanConstant"), and ART rejected
 // the class on the device (VerifyError when compat mode opens; benchmarkRelease of 2026-12-04, release not then).
 // On the settings classpath so the plugins of every project see the same R8.

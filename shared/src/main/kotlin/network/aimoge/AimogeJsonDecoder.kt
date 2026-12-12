@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.network.aimoge
 
-import com.valoser.futacha.shared.compat.AIMOGE_NEWS_BOARD_SLUG
+import com.valoser.futacha.shared.site.AIMOGE_NEWS_BOARD_SLUG
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostAttachment
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.UtcOffset
 import kotlinx.datetime.toLocalDateTime

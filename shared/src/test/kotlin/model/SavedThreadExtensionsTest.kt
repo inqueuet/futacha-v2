@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.service.toThreadPage
 
 class SavedThreadExtensionsTest {
     @Test

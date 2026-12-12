@@ -5,7 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §4): where the AppState board list is kept in this process, decided once
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §4): where the AppState board list is kept in this process, decided once
  * after the user's database opened ([AppStateBoardStore.start]), as the history's store is.
  */
 sealed interface AppStateBoardRoute {

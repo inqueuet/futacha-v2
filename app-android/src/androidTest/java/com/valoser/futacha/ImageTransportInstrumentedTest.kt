@@ -32,6 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.system.measureTimeMillis
+import com.valoser.futacha.shared.media.transport.createAndroidImageTransport
 
 @RunWith(AndroidJUnit4::class)
 class ImageTransportInstrumentedTest {

@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.futaber
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.ui.compat.compatPreferenceValue
+import com.valoser.futacha.shared.classic.classicPreferenceValue
 
 /** Preference keys of the settings screen (all under the mode's own `compat.futaber.` prefix). */
 internal object FutaberSettingKeys {
@@ -20,7 +20,7 @@ internal object FutaberSettingKeys {
     /** may 1448736916: how many threads the catalog asks for; unset keeps the app's layout (300). */
     const val CATALOG_THREAD_COUNT = "compat.futaber.catalog.threadCount"
     const val CATALOG_ROW_WIDE = "compat.futaber.catalog.rowWide"
-    /** Shared with ふたちゃ and としあき: [com.valoser.futacha.shared.compat.COMPAT_WATCH_ENABLED_KEY]. */
+    /** Shared with ふたちゃ and としあき: [com.valoser.futacha.shared.classic.CLASSIC_WATCH_ENABLED_KEY]. */
     const val PATROL_ENABLED = "compat.watcher.enabled"
     const val VIEWER_SWIPE_CLOSE = "compat.futaber.viewerSwipeClose"
     /** L-B11 (C27・F15): which control of the viewer saves to a storage provider (none / save / action / long press). */
@@ -54,7 +54,7 @@ internal object FutaberSettingKeys {
     const val EXT_NG_CHAIN = "compat.futaber.ext.ngChain"
     const val EXT_OPEN_AT_TOP = "compat.futaber.ext.openAtTop"
     /** E7: the count of そうだね from which a post counts as many (shared with the other modes: 「そうだねが多いレス」). */
-    val SAIDANE_THRESHOLD = com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("thread", "threadExtractSoudaneNum")
+    val SAIDANE_THRESHOLD = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("thread", "threadExtractSoudaneNum")
     /** F-B2: this app's extra items sit behind one 「その他の機能」 (default); OFF lists them after the original's items as before. */
     const val FOLD_EXTRAS = "compat.futaber.foldExtras"
     const val EXT_TABS_MANAGE = "compat.futaber.ext.tabsManage"
@@ -113,15 +113,15 @@ internal object FutaberSettingKeys {
     const val EXT_GALLERY_SELECT_SAVE = "compat.futaber.ext.gallerySelectSave"
     /** B7b: tapping "読み上げ中" opens a small panel with the position slider and pause / resume. */
     const val EXT_READ_ALOUD_PANEL = "compat.futaber.ext.readAloudPanel"
-    /** B9 (C06): 設定→カタログ gets the grid's column counts and title lines / letters (FutaberParityB9.kt). */
+    /** B9 (C06): 設定→カタログ gets the grid's column counts and title lines / letters (FutaberCatalogFineTune.kt). */
     const val EXT_CATALOG_FINE_TUNE = "compat.futaber.ext.catalogFineTune"
     /** B9: a live thread on screen is auto-saved as ふたちゃ does (pictures and videos are kept on the device). */
     const val EXT_AUTO_SAVE_VIEW = "compat.futaber.ext.autoSaveView"
     /**
      * Shared by all four modes ("閲覧スレ通知"): only a stored "ON" enables it.
-     * [com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY].
+     * [com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY].
      */
-    const val ARCHIVE_REPORT = com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+    const val ARCHIVE_REPORT = com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
     /** The thread scrolls a page when its upper or lower third is tapped (設定→ジェスチャー; off by default). */
     const val TAP_SCROLL = "compat.futaber.tapScroll"
     /**
@@ -155,14 +155,14 @@ internal object FutaberSettingKeys {
     const val LEGACY_SUBJECT_FIELD = "compat.futaber.legacySubjectField"
     /**
      * Shared with としあき(仮) and ふたちゃ ("板名の誤投稿確認"): one value for every mode. Read with the legacy title too
-     * ([com.valoser.futacha.shared.ui.compat.compatPreferenceValue]).
+     * ([com.valoser.futacha.shared.classic.classicPreferenceValue]).
      */
-    val POST_DESTINATION_CONFIRM = com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("control", "controlPostDestinationConfirm")
+    val POST_DESTINATION_CONFIRM = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("control", "controlPostDestinationConfirm")
     /** Shared with としあき(仮) and ふたちゃ (スレッド→オートスクロール量／速度), so the amount and speed are the same everywhere. */
-    val AUTO_SCROLL_PIXEL = com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("thread", "autoScrollPixel")
-    val AUTO_SCROLL_SPEED = com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("thread", "autoScrollSpeed")
+    val AUTO_SCROLL_PIXEL = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("thread", "autoScrollPixel")
+    val AUTO_SCROLL_SPEED = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("thread", "autoScrollSpeed")
     /** Shared with としあき(仮) and ふたちゃ (カタログ→レス数で優先ソート): the reply count below which a thread is "few" (0〜30). */
-    val REPLY_PRIORITY_THRESHOLD = com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("catalog", "delayFewReplies")
+    val REPLY_PRIORITY_THRESHOLD = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("catalog", "delayFewReplies")
 }
 
 internal const val FUTABER_AUTO_SCROLL_PIXEL_DEFAULT = 5
@@ -425,7 +425,7 @@ internal data class FutaberDisplaySettings(
             legacySearchFilter = preferences[FutaberSettingKeys.LEGACY_SEARCH_FILTER] == "ON",
             legacyManyRepliesFilter = preferences[FutaberSettingKeys.LEGACY_MANY_REPLIES_FILTER] == "ON",
             legacySubjectField = preferences[FutaberSettingKeys.LEGACY_SUBJECT_FIELD] == "ON",
-            postDestinationConfirm = preferences.compatPreferenceValue(
+            postDestinationConfirm = preferences.classicPreferenceValue(
                 "control", "controlPostDestinationConfirm", "板名の誤投稿確認"
             ) == "ON",
             autoScrollPixel = preferences[FutaberSettingKeys.AUTO_SCROLL_PIXEL]?.filter(Char::isDigit)?.toIntOrNull()

@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.isValidCompatPreference
-import com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.isValidCompatPreference
+import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -59,7 +59,7 @@ fun decodeMixDefinitions(raw: String?): MixLoadResult {
     return MixLoadResult.ReadOnly(readable, reason)
 }
 
-class MixStore(private val store: CompatibilityStore) {
+class MixStore(private val store: ClassicStore) {
     suspend fun load(): MixLoadResult = try {
         decodeMixDefinitions(store.loadPreference(MIX_DEFINITIONS_KEY))
     } catch (cancelled: CancellationException) {

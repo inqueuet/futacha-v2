@@ -19,19 +19,21 @@ import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.ThreadMenuEntryId
 import com.valoser.futacha.shared.model.defaultThreadMenuEntries
-import com.valoser.futacha.shared.ui.board.ThreadActionBar
-import com.valoser.futacha.shared.ui.compat.CompatToolbarEditorScreen
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.board.thread.ThreadActionBar
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiToolbarEditorScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.ftutter.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Actual toolbar geometry and reachability, including settings saved before the capacity limit. */
 class ToolbarLayoutInstrumentedTest {
@@ -188,14 +190,14 @@ class ToolbarLayoutInstrumentedTest {
         val storage = AndroidCompatibilityStore(rule.activity, databaseName = databaseName).also { store = it }
         runBlocking {
             storage.initialize()
-            storage.saveToolbar(CompatToolbarSurface.THREAD, compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, item ->
-                CompatToolbarItem(item.key, index, true)
+            storage.saveToolbar(ClassicToolbarSurface.THREAD, classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
+                ClassicToolbarItem(item.key, index, true)
             })
         }
         rule.setContent {
             MaterialTheme {
                 Box(Modifier.width(240.dp).fillMaxHeight()) {
-                    CompatToolbarEditorScreen(CompatToolbarSurface.THREAD, storage, onBack = {})
+                    ToshiakiToolbarEditorScreen(ClassicToolbarSurface.THREAD, storage, onBack = {})
                 }
             }
         }
@@ -242,13 +244,13 @@ class ToolbarLayoutInstrumentedTest {
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(boardKey, "テスト", boardUrl, boardUrl, 0))
-            storage.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "テスト", "811", "ツールバー確認",
+            storage.upsertBoard(ClassicBoard(boardKey, "テスト", boardUrl, boardUrl, 0))
+            storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "テスト", "811", "ツールバー確認",
                 insertedAtEpochMillis = 811, contentUpdatedAtEpochMillis = 811, snapshotRevision = 811))
-            storage.saveThreadSnapshot(CompatThreadSnapshot(tabKey, 811, 811,
-                posts = listOf(CompatPostSnapshot(position = 0, postNo = "811", timestamp = "", messageHtml = "模擬データ"))))
-            storage.saveToolbar(CompatToolbarSurface.THREAD, compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, item ->
-                CompatToolbarItem(item.key, index, true)
+            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 811, 811,
+                posts = listOf(ClassicPostSnapshot(position = 0, postNo = "811", timestamp = "", messageHtml = "模擬データ"))))
+            storage.saveToolbar(ClassicToolbarSurface.THREAD, classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
+                ClassicToolbarItem(item.key, index, true)
             })
         }
         val loader = ImageLoader(rule.activity).also { images = it }
@@ -256,7 +258,7 @@ class ToolbarLayoutInstrumentedTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                 MaterialTheme {
                     Box(Modifier.width(240.dp).fillMaxHeight()) {
-                        CompatibilityApp(store = storage, repository = null, initialThreadDeepLink = threadUrl, onExitApplication = {})
+                        ToshiakiApp(store = storage, repository = null, initialThreadDeepLink = threadUrl, onExitApplication = {})
                     }
                 }
             }
@@ -267,8 +269,8 @@ class ToolbarLayoutInstrumentedTest {
         assertTrue(rule.onNodeWithTag("compat-toolbar-command-other").fetchSemanticsNode().size.width / rule.density.density >= 23.9f)
         rule.onNodeWithTag("compat-toolbar-command-post").performScrollTo().assertIsDisplayed()
         // Every command of the master list stays on (the list has grown since this test was written: 19 -> 20).
-        assertEquals(compatToolbarMaster(CompatToolbarSurface.THREAD).size,
-            runBlocking { storage.loadToolbar(CompatToolbarSurface.THREAD).count { it.active } })
+        assertEquals(classicToolbarMaster(ClassicToolbarSurface.THREAD).size,
+            runBlocking { storage.loadToolbar(ClassicToolbarSurface.THREAD).count { it.active } })
     }
 
 }

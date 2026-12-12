@@ -1,9 +1,15 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import kotlin.test.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.ui.board.boards.renameBoardSummary
+import com.valoser.futacha.shared.ui.board.thread.FutachaThreadProjection
+import com.valoser.futacha.shared.ui.board.thread.FutachaThreadProjectionSettings
+import com.valoser.futacha.shared.ui.board.thread.projectFutachaThread
 
 class FutachaSharedFeaturesTest {
     private val context = FutachaThreadProjection("tab-a", "board-a")
@@ -11,13 +17,13 @@ class FutachaSharedFeaturesTest {
         Post(id, id.toInt(), null, null, "", messageHtml = body, imageUrl = image,
             thumbnailUrl = image?.replace("/src/", "/thumb/"), saidaneLabel = saidane, referencedCount = replies)
     private fun page(vararg posts: Post) = ThreadPage("1", "板", null, null, posts.toList())
-    private fun rule(kind: CompatNgKind, scope: String, value: String) =
-        CompatNgRule(compatNgRuleId(kind, scope, value), kind, scope, value, 1L)
+    private fun rule(kind: ClassicNgKind, scope: String, value: String) =
+        ClassicNgRule(classicNgRuleId(kind, scope, value), kind, scope, value, 1L)
 
     @Test fun missingSharedSaveLocationMigratesOnlyInitiallyAndResetsAfterwards() {
         val custom = SaveLocation.TreeUri("content://chosen/tree/folder")
         assertEquals(custom, resolveFutachaSharedSaveLocation(null, true, custom))
-        assertEquals(SaveLocation.Path(com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT),
+        assertEquals(SaveLocation.Path(com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT),
             resolveFutachaSharedSaveLocation(null, false, custom))
         assertEquals(custom, resolveFutachaSharedSaveLocation("tree:content://chosen/tree/folder", false, SaveLocation.Path("old")))
     }
@@ -31,25 +37,25 @@ class FutachaSharedFeaturesTest {
 
     @Test fun sharedNgScopesApplyInFutachaAndCanBeExtractedWithoutDestroyingTheOriginalPage() {
         val original = page(post("1", "通常"), post("2", "秘密"), post("3", "別スレだけ"), post("4", image = "https://a/src/4.jpg"))
-        val rules = listOf(rule(CompatNgKind.THREAD_IGNORE, "tab-a", "秘密"),
-            rule(CompatNgKind.THREAD_IGNORE, "tab-b", "別スレだけ"),
-            rule(CompatNgKind.THREAD_IMAGE, "board-a", "https://a/src/4.jpg"))
+        val rules = listOf(rule(ClassicNgKind.THREAD_IGNORE, "tab-a", "秘密"),
+            rule(ClassicNgKind.THREAD_IGNORE, "tab-b", "別スレだけ"),
+            rule(ClassicNgKind.THREAD_IMAGE, "board-a", "https://a/src/4.jpg"))
         assertEquals(listOf("1", "3"), projectFutachaThread(original, original, context, rules, emptyMap()).posts.map { it.id })
-        assertEquals(listOf("2", "4"), projectFutachaThread(original, original, context.copy(extraction = CompatExtractionKind.NG), rules, emptyMap()).posts.map { it.id })
+        assertEquals(listOf("2", "4"), projectFutachaThread(original, original, context.copy(extraction = ClassicExtractionKind.NG), rules, emptyMap()).posts.map { it.id })
         assertEquals(4, original.posts.size)
         assertEquals(original.posts, projectFutachaThread(original, original, context, rules,
-            mapOf(compatPreferenceStorageKey("thread", "threadNg") to "OFF")).posts)
+            mapOf(classicPreferenceStorageKey("thread", "threadNg") to "OFF")).posts)
     }
 
     @Test fun sharedThresholdChangesExtractionImmediatelyAndPhashMatchesStayHidden() {
         val original = page(post("1", saidane = "そうだねx2", replies = 1), post("2", saidane = "そうだねx5", replies = 4), post("3", saidane = "そうだねx9", replies = 7))
-        val preferences = mapOf(compatPreferenceStorageKey("thread", "threadExtractSoudaneNum") to "4",
-            compatPreferenceStorageKey("thread", "threadExtractQuoteNum") to "3")
-        assertEquals(listOf("2"), projectFutachaThread(original, original, context.copy(extraction = CompatExtractionKind.MANY_SAIDANE),
+        val preferences = mapOf(classicPreferenceStorageKey("thread", "threadExtractSoudaneNum") to "4",
+            classicPreferenceStorageKey("thread", "threadExtractQuoteNum") to "3")
+        assertEquals(listOf("2"), projectFutachaThread(original, original, context.copy(extraction = ClassicExtractionKind.MANY_SAIDANE),
             emptyList(), preferences, phashHidden = setOf("3")).posts.map { it.id })
-        assertEquals(listOf("2", "3"), projectFutachaThread(original, original, context.copy(extraction = CompatExtractionKind.MANY_REPLIES),
+        assertEquals(listOf("2", "3"), projectFutachaThread(original, original, context.copy(extraction = ClassicExtractionKind.MANY_REPLIES),
             emptyList(), preferences).posts.map { it.id })
-        assertEquals(listOf("1", "3"), projectFutachaThread(original, original, context.copy(extraction = CompatExtractionKind.NG),
+        assertEquals(listOf("1", "3"), projectFutachaThread(original, original, context.copy(extraction = ClassicExtractionKind.NG),
             emptyList(), preferences, phashHidden = setOf("3"), modernNgHidden = setOf("1")).posts.map { it.id })
     }
 
@@ -80,7 +86,7 @@ class FutachaSharedFeaturesTest {
     @Test fun sharedTabFindsRenamedModernBoardByCanonicalUrl() {
         val url = "https://may.2chan.net/b/"
         val threadUrl = "${url}res/123.htm"
-        val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, compatBoardKey(url),
+        val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, compatBoardKey(url),
             "以前の板名", "123", "共有タブ", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
         val modernBoard = BoardSummary("modern-board-id", "改名した板", "", url, "")
         val selection = assertNotNull(com.valoser.futacha.shared.ui.resolveHistoryEntrySelection(

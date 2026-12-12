@@ -8,16 +8,18 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** としあき(仮): with the keyboard up, the caret of a long comment stays above the bottom bar (it hid from line 18). */
 class CompatPostCaretAboveBarInstrumentedTest {
@@ -25,8 +27,8 @@ class CompatPostCaretAboveBarInstrumentedTest {
     private val db = "caret-${System.nanoTime()}.db"
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/851.htm"
-    private val board = CompatBoard(compatBoardKey(boardUrl), "C", boardUrl, boardUrl, 0)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, board.key, "C", "851", "C",
+    private val board = ClassicBoard(compatBoardKey(boardUrl), "C", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, board.key, "C", "851", "C",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private lateinit var storage: AndroidCompatibilityStore
 
@@ -40,8 +42,8 @@ class CompatPostCaretAboveBarInstrumentedTest {
         storage = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking { storage.initialize(); storage.upsertBoard(board); storage.openTab(tab) }
         val fs = createFileSystem(rule.activity)
-        rule.setContent { CompatibilityProfileTheme("mono") {
-            CompatPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
+        rule.setContent { ToshiakiProfileTheme("mono") {
+            ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
                 fileSystem = fs, onToolbarEdit = {}, onPostSent = {}, onOpenHelp = {}, onBack = {})
         } }
         val field = rule.onNodeWithTag("compat-post-comment-field")

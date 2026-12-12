@@ -4,6 +4,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.MediaSaveAvailability
+import com.valoser.futacha.shared.ui.board.thread.resolveMediaSaveAvailability
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadMediaSaveRequestState
+import com.valoser.futacha.shared.ui.board.thread.buildThreadSaveLocationRequiredMessage
 
 class ThreadMediaSaveSupportTest {
     @Test

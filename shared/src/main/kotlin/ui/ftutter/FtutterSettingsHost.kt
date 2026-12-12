@@ -24,13 +24,15 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.CookieManagementScreen
 import com.valoser.futacha.shared.ui.board.GlobalSettingsModeSection
-import com.valoser.futacha.shared.ui.compat.CompatChangeLogScreen
-import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
-import com.valoser.futacha.shared.ui.compat.CompatLicenseScreen
-import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
-import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiChangeLogScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiHelpScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiLicenseScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSettingsScreen
+import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
 import androidx.activity.compose.BackHandler
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 /** 設定の中の行き先。 */
 private sealed interface FtutterSettingsRoute {
@@ -144,7 +146,7 @@ internal fun FtutterSettingsHost(
                 }
                 item { FtutterNavRow("ネットワーク", "ftutter-shared-network") { sharedPath = "network" } }
                 item {
-                    val reportKey = com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+                    val reportKey = com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
                     FtutterCheckRow(
                         com.valoser.futacha.shared.ui.board.VIEWED_THREAD_ARCHIVE_REPORT_LABEL,
                         preferences[reportKey] == "ON",
@@ -272,16 +274,16 @@ private fun FtutterSharedSettingsHost(
             Surface(Modifier.fillMaxSize().testTag("ftutter-shared-settings"), color = colors.background) {
                 BackHandler(onBack = back)
                 when (val path = paths.last()) {
-                    "help" -> CompatHelpScreen(appVersion = appVersion, onBack = back, onOpenChangeLog = { paths = paths + "changelog" })
-                    "changelog" -> CompatChangeLogScreen(
+                    "help" -> ToshiakiHelpScreen(appVersion = appVersion, onBack = back, onOpenChangeLog = { paths = paths + "changelog" })
+                    "changelog" -> ToshiakiChangeLogScreen(
                         appVersion = appVersion, store = services.store,
                         onOpenHelp = { paths = paths + "help" }, onBack = back
                     )
-                    "license" -> CompatLicenseScreen(onBack = back)
+                    "license" -> ToshiakiLicenseScreen(onBack = back)
                     "cookies" -> services.cookieRepository?.let { CookieManagementScreen(onBack = back, repository = it) }
-                        ?: CompatHelpScreen(appVersion = appVersion, onBack = back)
+                        ?: ToshiakiHelpScreen(appVersion = appVersion, onBack = back)
                     "aimoge" -> com.valoser.futacha.shared.ui.aimoge.AimogeSettingsDialog(services.store, onDismiss = back)
-                    else -> CompatSettingsScreen(
+                    else -> ToshiakiSettingsScreen(
                         path = path,
                         store = services.store,
                         preferences = preferences,

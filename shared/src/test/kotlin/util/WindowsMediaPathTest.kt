@@ -2,6 +2,9 @@ package com.valoser.futacha.shared.util
 
 import com.valoser.futacha.shared.media.prompt.isLocalPromptMediaUrl
 import kotlin.test.*
+import com.valoser.futacha.shared.service.isSupportedMediaSaveSource
+import com.valoser.futacha.shared.media.localMediaFileUri
+import com.valoser.futacha.shared.media.localMediaSavePath
 
 class WindowsMediaPathTest {
     @Test fun absoluteDriveAndUncPathsAreLocalWithoutDecodingLiteralPercent() {

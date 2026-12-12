@@ -16,21 +16,21 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.CompatForegroundNetworkPolicy
-import com.valoser.futacha.shared.compat.COMPAT_BACKGROUND_EXISTENCE_TIME_PREFERENCE
-import com.valoser.futacha.shared.compat.COMPAT_BACKGROUND_UPDATE_TIME_PREFERENCE
-import com.valoser.futacha.shared.compat.compatForegroundLastCheckStoredValue
-import com.valoser.futacha.shared.compat.parseCompatForegroundNetworkPolicy
-import com.valoser.futacha.shared.compat.parseCompatWatchWords
-import com.valoser.futacha.shared.compat.refreshCompatTabsInBackground
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.classic.ClassicForegroundNetworkPolicy
+import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE
+import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE
+import com.valoser.futacha.shared.classic.classicForegroundLastCheckStoredValue
+import com.valoser.futacha.shared.classic.parseCompatForegroundNetworkPolicy
+import com.valoser.futacha.shared.classic.parseCompatWatchWords
+import com.valoser.futacha.shared.classic.refreshCompatTabsInBackground
 import com.valoser.futacha.shared.analytics.CrashReporter
 import com.valoser.futacha.shared.analytics.analyticsFailureCategory
-import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 import com.valoser.futacha.shared.service.CatalogWatchAlertRefresher
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.service.HistoryRefreshCommitRejectedException
-import com.valoser.futacha.shared.service.WatchAlertNotificationLedger
+import com.valoser.futacha.shared.state.WatchAlertNotificationLedger
 import com.valoser.futacha.shared.state.room.compat.WatchAlertLedgerChoice
 import com.valoser.futacha.shared.state.room.rowset.WatchAlertLedgerStore
 import com.valoser.futacha.shared.util.Logger
@@ -48,7 +48,7 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
     @dagger.assisted.Assisted params: WorkerParameters,
     private val experienceProfileStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidExperienceProfileStore>,
     private val appStateStoreProvider: dagger.Lazy<com.valoser.futacha.shared.state.AppStateStore>,
-    private val compatibilityStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidCompatibilityStore>,
+    private val compatibilityStoreProvider: dagger.Lazy<com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore>,
     private val networkServicesProvider: dagger.Lazy<com.valoser.futacha.di.NetworkServices>
 ) : CoroutineWorker(appContext, params) {
     // The same @Singleton objects FutachaApplication holds (10-11). The network ones throw, as the
@@ -171,7 +171,7 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
         // placeholder, which would silently disable shared patrol/liveness.
         val sharedFeaturesEnabled = try {
             compatibilityStore.ensureInitialized()
-            com.valoser.futacha.shared.compat.sharedFeatureRefreshEnabled(compatibilityStore.preferences.first())
+            com.valoser.futacha.shared.classic.sharedFeatureRefreshEnabled(compatibilityStore.preferences.first())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -188,7 +188,7 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
             CrashReporter.log("background_refresh_started source=workmanager")
             withTimeout(REFRESH_TIMEOUT_MILLIS) {
                 if (sharedFeaturesEnabled) {
-                    com.valoser.futacha.shared.compat.refreshSharedFeatures(compatibilityStore,
+                    com.valoser.futacha.shared.classic.refreshSharedFeatures(compatibilityStore,
                         boardRepository, isWifiConnected(), onNewMatches = { matches ->
                             deliverNewWatchAlertMatches(watchAlertLedger, matches.map { it.toCatalogWatchAlertMatch() }) { fresh ->
                                 isCurrentModernGeneration() && WatchAlertNotifier(applicationContext).notifyMatches(fresh)
@@ -315,12 +315,12 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
             val existencePolicy = parseCompatForegroundNetworkPolicy(
                 preferences["compat.background.backgroundThreadExistCheck"]
             )
-            val compatWatchWordsEnabled = com.valoser.futacha.shared.compat.compatWatchAllowed(preferences, isWifiConnected())
+            val compatWatchWordsEnabled = com.valoser.futacha.shared.classic.classicWatchAllowed(preferences, isWifiConnected())
             val wifi = isWifiConnected()
-            fun allowed(policy: CompatForegroundNetworkPolicy): Boolean = when (policy) {
-                CompatForegroundNetworkPolicy.ALWAYS -> true
-                CompatForegroundNetworkPolicy.WIFI_ONLY -> wifi
-                CompatForegroundNetworkPolicy.NONE -> false
+            fun allowed(policy: ClassicForegroundNetworkPolicy): Boolean = when (policy) {
+                ClassicForegroundNetworkPolicy.ALWAYS -> true
+                ClassicForegroundNetworkPolicy.WIFI_ONLY -> wifi
+                ClassicForegroundNetworkPolicy.NONE -> false
             }
             val updateAllowed = allowed(updatePolicy)
             val existenceAllowed = allowed(existencePolicy)
@@ -347,7 +347,7 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                     commitGate = commitGate,
                     // Within the timeout, so the watch phase leaves time for the reply counts and the check times
                     // stored below (audit M23).
-                    budgetMillis = com.valoser.futacha.shared.compat.compatRefreshBudgetWithin(REFRESH_TIMEOUT_MILLIS),
+                    budgetMillis = com.valoser.futacha.shared.classic.classicRefreshBudgetWithin(REFRESH_TIMEOUT_MILLIS),
                     // Notify as soon as matches are recorded: a timeout in a later
                     // phase must not drop notifications for matches already marked seen.
                     onWatchMatchesRecorded = { recorded ->
@@ -356,24 +356,24 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                             recorded.map { it.toCatalogWatchAlertMatch() }
                         ) { notifyMatches ->
                             if (!isCurrentGeneration() ||
-                                preferences[com.valoser.futacha.shared.compat.COMPAT_WATCH_NOTIFY_KEY] == "OFF"
+                                preferences[com.valoser.futacha.shared.classic.CLASSIC_WATCH_NOTIFY_KEY] == "OFF"
                             ) return@deliverNewWatchAlertMatches false
                             val notifier = WatchAlertNotifier(applicationContext)
                             notifier.notifyMatches(notifyMatches) || notifier.isDeliveryDisabled()
                         }
                     }
                 )
-                val completedAt = compatForegroundLastCheckStoredValue(System.currentTimeMillis())
+                val completedAt = classicForegroundLastCheckStoredValue(System.currentTimeMillis())
                 commitGate {
                     if (updateAllowed) {
                         compatibilityStore.savePreference(
-                            COMPAT_BACKGROUND_UPDATE_TIME_PREFERENCE,
+                            CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE,
                             completedAt
                         )
                     }
                     if (existenceAllowed) {
                         compatibilityStore.savePreference(
-                            COMPAT_BACKGROUND_EXISTENCE_TIME_PREFERENCE,
+                            CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE,
                             completedAt
                         )
                     }
@@ -426,12 +426,12 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
             } == true
     }
 
-    private fun com.valoser.futacha.shared.compat.CompatWatchMatch.toCatalogWatchAlertMatch(): CatalogWatchAlertMatch {
+    private fun com.valoser.futacha.shared.classic.ClassicWatchMatch.toCatalogWatchAlertMatch(): CatalogWatchAlertMatch {
         return CatalogWatchAlertMatch(
             threadId = history.threadNo.take(WATCH_ALERT_THREAD_ID_MAX_CHARS),
             boardId = history.boardKey.take(WATCH_ALERT_BOARD_ID_MAX_CHARS),
             boardName = history.boardName.take(WATCH_ALERT_BOARD_NAME_MAX_CHARS),
-            boardUrl = com.valoser.futacha.shared.compat.watchMatchBoardUrlOf(history.originalUrl).take(WATCH_ALERT_URL_MAX_CHARS),
+            boardUrl = com.valoser.futacha.shared.classic.watchMatchBoardUrlOf(history.originalUrl).take(WATCH_ALERT_URL_MAX_CHARS),
             title = history.title.take(WATCH_ALERT_TITLE_MAX_CHARS),
             titleImageUrl = history.thumbnailUrl.orEmpty().take(WATCH_ALERT_URL_MAX_CHARS),
             replyCount = history.replyCount,
@@ -537,13 +537,21 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
             workManager.cancelUniqueWork(UNIQUE_ONE_TIME_NAME)
         }
 
-        suspend fun cancelAndAwait(workManager: WorkManager): Boolean = withContext(Dispatchers.IO) {
+        /**
+         * Cancels both refreshes and waits until the cancellations are done, at most [timeoutMillis] for the two
+         * together. False when they were not done in time.
+         */
+        suspend fun cancelAndAwait(
+            workManager: WorkManager,
+            timeoutMillis: Long = WORK_CANCEL_TIMEOUT_SECONDS * 1_000,
+        ): Boolean = withContext(Dispatchers.IO) {
+            val deadline = WaitDeadline(timeoutMillis)
             listOf(
                 workManager.cancelUniqueWork(UNIQUE_WORK_NAME),
                 workManager.cancelUniqueWork(UNIQUE_ONE_TIME_NAME)
             ).all { operation ->
                 runCatching {
-                    operation.result.get(WORK_CANCEL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    operation.result.get(deadline.remainingMillis(), TimeUnit.MILLISECONDS)
                     true
                 }.getOrElse { error ->
                     Logger.w(TAG, "Timed out while quiescing background refresh: ${error.message}")

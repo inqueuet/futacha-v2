@@ -69,7 +69,7 @@ internal data class FutaberPostAction(
 
 /** The post's text as plain lines, for the clipboard. */
 internal fun futaberPostPlainText(post: com.valoser.futacha.shared.model.Post): String =
-    com.valoser.futacha.shared.ui.board.messageHtmlToPlainText(post.messageHtml)
+    com.valoser.futacha.shared.parser.messageHtmlToPlainText(post.messageHtml)
 
 // ---- The measurements of the original's action sheet (iPhone SE 3, P/out-press/60-01-sheet.txt) ----
 

@@ -7,7 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -25,7 +25,7 @@ class FtutterGallerySaveResultInstrumentedTest {
     @After fun cleanup() { rule.runOnUiThread { rule.activity.setContent {} }; rule.waitForIdle(); loader.shutdown() }
 
     private fun show(tools: FtutterMediaSaveTools) {
-        val posts = urls.mapIndexed { index, url -> CompatPostSnapshot(index + 1, "${140 + index}", timestamp = "", messageHtml = "", imageUrl = url) }
+        val posts = urls.mapIndexed { index, url -> ClassicPostSnapshot(index + 1, "${140 + index}", timestamp = "", messageHtml = "", imageUrl = url) }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {

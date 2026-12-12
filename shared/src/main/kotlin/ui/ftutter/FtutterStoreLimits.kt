@@ -1,9 +1,12 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.MAX_COMPAT_PREFERENCE_VALUE_CHARS
-import com.valoser.futacha.shared.compat.isValidCompatPreference
+import com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
+import com.valoser.futacha.shared.classic.isValidCompatPreference
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 /*
  * 保存値の上限（1つの設定は2万字、MAX_COMPAT_PREFERENCE_VALUE_CHARS）と、戻るの順。
@@ -157,12 +160,19 @@ internal fun ftutterFitPreferencesForStore(
 }
 
 /** What an `.ftt` import tells: what did not fit, and how many older marks the imported ones pushed out (re-audit L22). */
-internal fun ftutterImportNotice(leftOut: List<String>, droppedMarks: Int, supplements: FtutterBackupSupplementResult? = null): String {
+/** [boardsSaved] false: the boards were not saved, so the history and the tabs (which name them) were not imported. */
+internal fun ftutterImportNotice(
+    leftOut: List<String>,
+    droppedMarks: Int,
+    supplements: FtutterBackupSupplementResult? = null,
+    boardsSaved: Boolean = true,
+): String {
     val parts = buildList {
+        if (!boardsSaved) add("板を保存できなかったため、履歴とタブは取り込みませんでした")
         if (leftOut.isNotEmpty()) add("保存できる量を超えたため、次は取り込めませんでした：${leftOut.joinToString("、")}")
-        com.valoser.futacha.shared.compat.manualPostMarksDroppedNotice(droppedMarks)?.let(::add)
+        com.valoser.futacha.shared.classic.manualPostMarksDroppedNotice(droppedMarks)?.let(::add)
         supplements?.notices?.let(::addAll)
     }
-    val result = if (supplements?.incomplete == true) "一部を取り込みました" else "取り込みました"
+    val result = if (supplements?.incomplete == true || !boardsSaved) "一部を取り込みました" else "取り込みました"
     return if (parts.isEmpty()) result else "$result（${parts.joinToString("。")}）"
 }

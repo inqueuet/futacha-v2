@@ -13,6 +13,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repository.buildCompatManualImageFolderName
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 
 class SingleMediaSaveServiceTest {
     @Test
@@ -208,4 +210,21 @@ class SingleMediaSaveServiceTest {
             "Content-Length" to contentLength.toString()
         )
     )
+
+    /** A part of the picture (206, Content-Range) to a request for all of it is not saved as the picture. */
+    @Test
+    fun aPartOfThePictureIsNotSaved() = runBlocking<Unit> {
+        val fake = FakeHttp(HttpStack.OkHttp) {
+            val bytes = ByteArray(4096) { 42 }.also { it[0] = (-1).toByte(); it[1] = (-40).toByte(); it[2] = (-1).toByte() }
+            respond(bytes, 206, mapOf("Content-Range" to "bytes 0-4095/65536", "Content-Type" to "image/jpeg"))
+        }
+        try {
+            val fs = InMemoryFileSystem()
+            val result = SingleMediaSaveService(fake.http, fs, null).saveMedia("https://may.2chan.net/27/src/1.jpg", "may27", "324989")
+            assertTrue(fake.requests.isNotEmpty())
+            assertTrue(result.isFailure, "a part was saved: $result")
+        } finally {
+            fake.close()
+        }
+    }
 }

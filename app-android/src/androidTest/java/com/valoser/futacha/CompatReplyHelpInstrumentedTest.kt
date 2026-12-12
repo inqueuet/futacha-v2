@@ -13,12 +13,12 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.CompletableDeferred
@@ -28,8 +28,16 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.deleteCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.loadCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfileUiController
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
 
-/** Full CompatibilityApp reply/build navigation, isolated drafts and fake images/repository; no POST or external opens. */
+/** Full ToshiakiApp reply/build navigation, isolated drafts and fake images/repository; no POST or external opens. */
 class CompatReplyHelpInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private lateinit var store: AndroidCompatibilityStore
@@ -52,17 +60,17 @@ class CompatReplyHelpInstrumentedTest {
         runBlocking {
             store.initialize()
             store.savePreference("compat.commonUsedVersion", "999.0")
-            store.upsertBoard(CompatBoard(boardKey, "ヘルプ検証板", boardUrl, boardUrl, 0))
-            store.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "ヘルプ検証板", "123", "返信ヘルプ",
+            store.upsertBoard(ClassicBoard(boardKey, "ヘルプ検証板", boardUrl, boardUrl, 0))
+            store.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "ヘルプ検証板", "123", "返信ヘルプ",
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
-            store.saveToolbar(CompatToolbarSurface.THREAD,
-                compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, item ->
-                    CompatToolbarItem(item.key, index, item.key == "post")
+            store.saveToolbar(ClassicToolbarSurface.THREAD,
+                classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
+                    ClassicToolbarItem(item.key, index, item.key == "post")
                 })
             locator = persistCompatPostAttachment(fs, "reply-help-fixture", ImageData(png, "retained_help.png")).getOrThrow()
-            store.saveDraft(CompatReplyDraft(tabKey, comment = "元の本文", attachmentUri = locator,
+            store.saveDraft(ClassicReplyDraft(tabKey, comment = "元の本文", attachmentUri = locator,
                 deleteKey = "KEEP1234", updatedAtEpochMillis = 1))
-            store.saveBuildDraft(CompatBuildDraft(boardKey, comment = "スレ立ての本文", attachmentUri = locator,
+            store.saveBuildDraft(ClassicBuildDraft(boardKey, comment = "スレ立ての本文", attachmentUri = locator,
                 deleteKey = "KEEP1234", updatedAtEpochMillis = 1))
         }
         loader = ImageLoader.Builder(rule.activity).components {
@@ -85,14 +93,14 @@ class CompatReplyHelpInstrumentedTest {
         val repository = object : BoardRepository by FakeBoardRepository() {
             private fun content() = ThreadPageContent(ThreadPage("123", "返信ヘルプ", null, null,
                 listOf(Post("123", 0, null, null, "", messageHtml = "REPLY HELP FIXTURE", imageUrl = null, thumbnailUrl = null))))
-            // CompatibilityApp's thread loader calls getThreadByUrl (not the modern content API).
+            // ToshiakiApp's thread loader calls getThreadByUrl (not the modern content API).
             override suspend fun getThread(board: String, threadId: String) = content().page
             override suspend fun getThreadByUrl(threadUrl: String) = content().page
             override suspend fun getThreadContent(board: String, threadId: String) = content()
             override suspend fun getThreadContentByUrl(threadUrl: String) = content()
         }
-        val observedStore = object : CompatibilityStore by store {
-            override suspend fun saveDraft(draft: CompatReplyDraft) {
+        val observedStore = object : ClassicStore by store {
+            override suspend fun saveDraft(draft: ClassicReplyDraft) {
                 if (blockDraftWrites) releaseDraftWrites.await()
                 store.saveDraft(draft)
             }
@@ -100,7 +108,7 @@ class CompatReplyHelpInstrumentedTest {
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalExperienceProfileUiController provides
                 ExperienceProfileUiController(activeProfile = ExperienceProfile.TOSHIAKI_COMPAT)) {
-                CompatibilityApp(store = observedStore, repository = repository, fileSystem = fs,
+                ToshiakiApp(store = observedStore, repository = repository, fileSystem = fs,
                     imageLoader = loader, catalogImageLoader = loader, appVersion = "13.1",
                     initialThreadDeepLink = threadUrl.takeIf { reply }, onExitApplication = {})
             }

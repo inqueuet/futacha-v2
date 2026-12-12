@@ -10,20 +10,20 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.valoser.futacha.compat.RecordingCompatSql
-import com.valoser.futacha.shared.compat.aimoge.FIXTURE_BOARD
-import com.valoser.futacha.shared.compat.aimoge.FIXTURE_THREAD_ID
-import com.valoser.futacha.shared.compat.aimoge.FutabaRequestRecorder
-import com.valoser.futacha.shared.compat.aimoge.futabaFixtureResponse
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.state.classicstore.RecordingCompatSql
+import com.valoser.futacha.shared.classic.aimoge.FIXTURE_BOARD
+import com.valoser.futacha.shared.classic.aimoge.FIXTURE_THREAD_ID
+import com.valoser.futacha.shared.classic.aimoge.FutabaRequestRecorder
+import com.valoser.futacha.shared.classic.aimoge.futabaFixtureResponse
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 import com.valoser.futacha.shared.network.HttpBoardApi
 import com.valoser.futacha.shared.repo.createRemoteBoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import com.valoser.futacha.shared.ui.board.FutachaSharedBoardRepository
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.screenshot.ScreenFixtures
@@ -123,7 +123,7 @@ class ActionRecordTest {
         compose.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, stateStore = appState,
+                    ToshiakiApp(store = store, repository = repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }

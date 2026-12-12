@@ -5,14 +5,14 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatCatalogSnapshot
-import com.valoser.futacha.shared.compat.CompatCatalogSort
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicCatalogSnapshot
+import com.valoser.futacha.shared.classic.ClassicCatalogSort
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.SaveStatus
@@ -178,7 +178,7 @@ class StorageSpeedBaselineInstrumentedTest {
         store.savePreference("compat.shared.tabLimit", "990")
         val tabs = (0 until tabCount).map { i ->
             val url = "${board.url}res/${300_000 + i}.htm"
-            CompatTab(key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = boardKey, boardName = board.name,
+            ClassicTab(key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = boardKey, boardName = board.name,
                 threadNo = "${300_000 + i}", title = "タブ $i", insertedAtEpochMillis = 1_790_000_000_000L - i,
                 contentUpdatedAtEpochMillis = 1_790_000_000_000L - i)
         }
@@ -188,21 +188,21 @@ class StorageSpeedBaselineInstrumentedTest {
 
         measure("compat.preferenceWrite", sizes) { i -> runBlocking { store.savePreference("compat.phase12.speed", "\"$i\"") } }
 
-        val posts = (0 until 100).map { CompatPostSnapshot(position = it, postNo = "${400_000 + it}", timestamp = "26/12/04(金)12:00:00",
+        val posts = (0 until 100).map { ClassicPostSnapshot(position = it, postNo = "${400_000 + it}", timestamp = "26/12/04(金)12:00:00",
             messageHtml = "本文 $it<br>" + "テキスト".repeat(20)) }
         val tab = tabs.first()
         measure("compat.threadSnapshotWrite100posts", sizes) { i ->
-            runBlocking { assertTrue(store.saveThreadSnapshot(CompatThreadSnapshot(tab.key, revision = i + 1L, fetchedAtEpochMillis = 1_790_000_000_000L + i, posts = posts))) }
+            runBlocking { assertTrue(store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, revision = i + 1L, fetchedAtEpochMillis = 1_790_000_000_000L + i, posts = posts))) }
         }
         measure("compat.threadSnapshotRead100posts", sizes) { runBlocking { assertEquals(100, store.loadThreadSnapshot(tab.key)?.posts?.size) } }
         val items = (0 until 200).map { CatalogItem(id = "${500_000 + it}", threadUrl = "${board.url}res/${500_000 + it}.htm",
             title = "カタログ $it", thumbnailUrl = null, fullImageUrl = null, replyCount = it) }
         measure("compat.catalogSnapshotWrite200items", sizes) { i ->
-            runBlocking { assertTrue(store.saveCatalogSnapshot(CompatCatalogSnapshot(boardKey, CompatCatalogSort.CATALOG, revision = i + 1L,
+            runBlocking { assertTrue(store.saveCatalogSnapshot(ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, revision = i + 1L,
                 fetchedAtEpochMillis = 1_790_000_000_000L + i, items = items))) }
         }
         measure("compat.catalogSnapshotRead200items", sizes) {
-            runBlocking { assertEquals(200, store.loadCatalogSnapshot(boardKey, CompatCatalogSort.CATALOG)?.items?.size) }
+            runBlocking { assertEquals(200, store.loadCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG)?.items?.size) }
         }
     }
 }

@@ -12,7 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * 12-S7 step 3 (docs/v2-phase13-design-12-S7.md 3-1): futacha's store writes only its own columns. A row that also
+ * 12-S7 step 3 (docs/archive/v2-phase13-design-12-S7.md 3-1): futacha's store writes only its own columns. A row that also
  * holds としあき(仮)'s values (put there by SQL here, as the import of step 5 will) keeps them through every write of
  * futacha's side, and stays without futacha's values when futacha's side leaves it.
  */

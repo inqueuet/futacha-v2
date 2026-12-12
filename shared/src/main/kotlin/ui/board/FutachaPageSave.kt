@@ -9,10 +9,11 @@ import androidx.compose.runtime.*
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.service.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 
 internal enum class FutachaPageSaveMode(val label: String) {
     HTML("HTMLのみ"), THUMBNAILS("HTMLとサムネイル"), ALL("HTMLと全メディア")
@@ -69,7 +70,7 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
             try {
                 val outcome = runFutachaMediaOnlySave(kind, page, boardKey, boardName, title, location,
                     client, fs, mediaOnlyProgressFlow, onSaved = { savedSoFar = it },
-                    includeNewsImages = com.valoser.futacha.shared.compat.isAimogeNewsBoard(boardUrl),
+                    includeNewsImages = com.valoser.futacha.shared.site.isAimogeNewsBoard(boardUrl),
                     onlyUrls = retry?.urls, retryAttempt = retry?.attempt)
                 message = outcome.message
                 mediaOnlyRetry = outcome.failedUrls.takeIf { it.isNotEmpty() }?.let {
@@ -77,7 +78,7 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
                 }
             } catch (cancelled: CancellationException) {
                 // As としあき(仮) says it: what was saved before the cancel stays, and is counted (L74).
-                message = com.valoser.futacha.shared.ui.compat.compatThreadSaveCancellationMessage(savedSoFar)
+                message = com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadSaveCancellationMessage(savedSoFar)
                 throw cancelled
             }
             catch (failure: Exception) { message = failure.message ?: "保存できませんでした" }
@@ -103,7 +104,7 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
                     message = result.fold({ completeCompatThreadSave(it, fs, location) }, { it.message ?: "保存できませんでした" })
                 } catch (cancelled: CancellationException) {
                     // The wording of としあき(仮) (L74).
-                    message = com.valoser.futacha.shared.ui.compat.compatThreadSaveCancellationMessage(); throw cancelled
+                    message = com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadSaveCancellationMessage(); throw cancelled
                 }
                 catch (failure: Exception) { message = failure.message ?: "保存できませんでした" }
                 finally { job = null }

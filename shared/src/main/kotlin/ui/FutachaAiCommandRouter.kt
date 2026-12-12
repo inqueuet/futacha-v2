@@ -26,10 +26,10 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.boardSetting
 import com.valoser.futacha.shared.state.boardSettingKeys
 import com.valoser.futacha.shared.state.hasBoardSetting
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
-import com.valoser.futacha.shared.ui.board.buildAddBoardValidationState
-import com.valoser.futacha.shared.ui.board.createCustomBoardSummary
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
+import com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary
 import com.valoser.futacha.shared.ui.board.ALPHA_AI_POST_FILTER_ENABLED
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -54,7 +54,7 @@ internal data class FutachaAiRouterInputs(
     val isCookieManagementAvailable: Boolean,
     val appVersion: String,
     val isAiCommandEnabled: Boolean,
-    val compatibilityStore: CompatibilityStore? = null,
+    val compatibilityStore: ClassicStore? = null,
     val importedHistoryRepository: SavedThreadRepository? = null,
     val isAppUnlocked: Boolean = true,
     /**
@@ -385,13 +385,14 @@ internal suspend fun executeFutachaAiCommand(
                     validation.helperText ?: "板名と有効なURLを指定してください"
                 )
             }
-            inputs.stateStore.updateBoards { boards ->
+            val saved = inputs.stateStore.updateBoards { boards ->
                 boards + createCustomBoardSummary(
                     name = validation.trimmedName,
                     url = validation.normalizedInputUrl,
                     existingBoards = boards
                 )
             }
+            if (!saved) return FutachaAiCommandOutcome.Failed("板「${validation.trimmedName}」を保存できませんでした")
             FutachaAiCommandOutcome.Completed("板「${validation.trimmedName}」を追加しました")
         }
         FutachaAiAction.DeleteBoard -> {
@@ -400,7 +401,9 @@ internal suspend fun executeFutachaAiCommand(
             if (currentBoards.none { it.id == board.id }) {
                 return FutachaAiCommandOutcome.Failed("削除する板を特定できませんでした")
             }
-            inputs.stateStore.updateBoards { boards -> boards.filterNot { it.id == board.id } }
+            val saved = inputs.stateStore.updateBoards { boards -> boards.filterNot { it.id == board.id } }
+            // Not saved: the board is still there, so it stays open.
+            if (!saved) return FutachaAiCommandOutcome.Failed("板「${board.name}」を削除できませんでした")
             if (inputs.navigationState.selectedBoardId == board.id) {
                 inputs.updateNavigationState(FutachaNavigationState())
             }

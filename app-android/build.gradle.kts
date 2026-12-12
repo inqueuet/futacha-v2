@@ -70,6 +70,11 @@ plugins {
     alias(libs.plugins.google.services) apply false
     alias(libs.plugins.firebase.crashlytics) apply false
     id("futacha.android.base")
+    // Phase 14 11-B3: the Compose Foundation selection guard (was registered here from buildSrc).
+    id("futacha.compose.selection.guard")
+    // Phase 14 11-B5: every packaged library's licence is an allowed one (the list: futacha.licenses).
+    alias(libs.plugins.licensee)
+    id("futacha.licenses")
 }
 
 baselineProfile {
@@ -77,7 +82,7 @@ baselineProfile {
     // The generated profiles are committed (src/main/generated/baselineProfiles).
     // Release builds package the committed files; regenerate them explicitly with
     // :app-android:generateBaselineProfile before a release (see
-    // docs/v2-phase9-result.md, 9-8).
+    // docs/archive/v2-phase9-result.md, 9-8).
     automaticGenerationDuringBuild = false
 }
 
@@ -192,7 +197,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Phones only: x86/x86_64 left the release build (docs/v2-migration-plan.md, decision 3).
+            // Phones only: x86/x86_64 left the release build (docs/archive/v2-migration-plan.md, decision 3).
             // Debug keeps every ABI so emulators run it.
             // -Pfutacha.abi=<one ABI>: a single-ABI AAB for that ABI's GitHub reference app (tools/build-github-apks.sh).
             val onlyAbi = providers.gradleProperty("futacha.abi").orNull
@@ -272,6 +277,9 @@ val testNativeSymbolPackaging = tasks.register<Exec>("testNativeSymbolPackaging"
         "-m", "unittest", "discover", "-s", rootProject.file("tools/tests"), "-p", "test_*.py", "-v")
 }
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(testNativeSymbolPackaging) }
+// Konsist reads the whole project; with the Phase 14 readability splits the architecture tests ran out of Gradle's default
+// 512 MB worker heap (2026-12-12). Same value as the shared module's tests.
+tasks.withType<Test>().configureEach { maxHeapSize = "2g" }
 tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
     dependsOn(prepareAndroidTracking)
 }
@@ -316,19 +324,8 @@ tasks.matching { it.name == "extractReleaseNativeSymbolTables" }.configureEach {
     }
 }
 
-com.valoser.futacha.instrumentation.ComposeSelectionGuardFactory.requireVerifiedFoundation(
-    libs.androidx.compose.foundation.guarded.get().versionConstraint.strictVersion
-)
-
 androidComponents {
     onVariants(selector().all()) { variant ->
-        variant.instrumentation.transformClassesWith(
-            com.valoser.futacha.instrumentation.ComposeSelectionGuardFactory::class.java,
-            com.android.build.api.instrumentation.InstrumentationScope.ALL
-        ) {}
-        variant.instrumentation.setAsmFramesComputationMode(
-            com.android.build.api.instrumentation.FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS
-        )
         if (variant.name == "benchmarkRelease") {
             // 12-1: the smoke journeys' extra receivers. The Baseline Profile plugin makes this build type itself, and
             // its src/benchmarkRelease directory is not picked up on its own, so it is added here, to this variant only.
@@ -346,7 +343,8 @@ androidComponents {
         // empty processor classpath, so Hilt generated nothing. Wire both here (see below).
         (listOf(variant) + variant.nestedComponents).forEach { component ->
             val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
-            val roots = listOfNotNull(component.sources.java?.all, component.sources.kotlin?.all)
+            // Phase 14 11-B3: the static (hand-written) source folders, as in :shared (`all` holds KSP's own output).
+            val roots = listOfNotNull(component.sources.java?.static, component.sources.kotlin?.static)
             tasks.withType<com.google.devtools.ksp.gradle.KspAATask>()
                 .matching { it.name == taskName }
                 .configureEach { roots.forEach { kspConfig.sourceRoots.from(it) } }
@@ -427,7 +425,7 @@ dependencies {
 
     constraints {
         implementation(libs.androidx.compose.foundation.guarded) {
-            because("ComposeSelectionGuardFactory patches two verified 1.14.0-alpha01 call sites; review before upgrading")
+            because("ComposeSelectionGuardFactory patches two verified 1.13.1 call sites; review before upgrading")
         }
     }
 
@@ -440,11 +438,11 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.core)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.coroutines.core)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
-    implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

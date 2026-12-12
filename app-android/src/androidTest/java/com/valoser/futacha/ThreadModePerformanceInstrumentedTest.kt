@@ -9,16 +9,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.runBlocking
 import org.junit.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 /** Same 500-post data and device; excludes networking so rendering differences can be measured. */
 class ThreadModePerformanceInstrumentedTest {
@@ -42,12 +44,12 @@ class ThreadModePerformanceInstrumentedTest {
                 runBlocking {
                     store.initialize()
                     store.savePreference("compat.commonUsedVersion","1.0")
-                    store.upsertBoard(CompatBoard(compatBoardKey(url),"may",url,url,0))
+                    store.upsertBoard(ClassicBoard(compatBoardKey(url),"may",url,url,0))
                 }
                 val start=System.nanoTime()
                 rule.runOnUiThread { rule.activity.setContent { MaterialTheme {
                     CompositionLocalProvider(LocalFutachaImageLoader provides loader,LocalFutachaCatalogImageLoader provides loader) {
-                        if(compat) CompatibilityApp(store=store,repository=repo,imageLoader=loader,initialThreadDeepLink="${url}res/1001.htm",onExitApplication={})
+                        if(compat) ToshiakiApp(store=store,repository=repo,imageLoader=loader,initialThreadDeepLink="${url}res/1001.htm",onExitApplication={})
                         else ThreadScreen(board=BoardSummary("perf","may","test",url,""),history=emptyList(),threadId="1001",threadTitle="Performance",initialReplyCount=499,repository=repo,onBack={},preferencesState=ScreenPreferencesState("test"))
                     }
                 } } }

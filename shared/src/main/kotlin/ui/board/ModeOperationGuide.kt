@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 internal data class ModeOperation(val id: String, val title: String, val steps: String)

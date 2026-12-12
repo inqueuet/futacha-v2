@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -33,7 +33,7 @@ internal fun rememberFutachaNavigationRuntimeState(
     autoSavedThreadRepository: SavedThreadRepository?,
     shouldUseLightweightMode: Boolean = false,
     coroutineScope: CoroutineScope,
-    compatibilityStore: CompatibilityStore? = null
+    compatibilityStore: ClassicStore? = null
 ): FutachaNavigationRuntimeState {
     val assemblyContext = remember(
         screenBindings,

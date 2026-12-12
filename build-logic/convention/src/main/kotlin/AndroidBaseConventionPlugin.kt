@@ -21,6 +21,16 @@ class AndroidBaseConventionPlugin : Plugin<Project> {
         }
         target.tasks.withType(KotlinJvmCompile::class.java).configureEach {
             compilerOptions.jvmTarget.set(JvmTarget.JVM_11)
+            // A result a class or file marks with @MustUseReturnValues (a save that says whether it was saved) must be read.
+            compilerOptions.freeCompilerArgs.add("-Xreturn-value-checker=check")
+            // In the app's own code a result left unread stops the build (write `val _ =` with the reason when it is
+            // meant). Tests may leave results unread.
+            if (!name.contains("Test")) {
+                compilerOptions.freeCompilerArgs.addAll(
+                    "-Xwarning-level=RETURN_VALUE_NOT_USED:error",
+                    "-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error"
+                )
+            }
         }
     }
 

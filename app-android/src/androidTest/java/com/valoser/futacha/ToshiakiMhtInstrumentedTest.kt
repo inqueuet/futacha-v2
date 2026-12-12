@@ -19,15 +19,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.AndroidFileSystem
 import kotlinx.coroutines.runBlocking
@@ -87,25 +87,25 @@ class ToshiakiMhtInstrumentedTest {
         val threadUrl = "${boardUrl}res/9101.htm"
         val tabKey = compatTabKey(threadUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey, canonicalUrl = threadUrl, originalUrl = threadUrl, boardKey = boardKey,
                     boardName = "mayb", threadNo = "9101", title = "MHT保存の確認", replyCount = 1,
                     insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L, snapshotRevision = 1L
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey, revision = 1L, fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0, postNo = "9101", timestamp = "08/27 11:30",
                             messageHtml = "MHTに保存する本文その一",
                             imageUrl = "https://may.2chan.net/b/src/9101.jpg",
                             thumbnailUrl = "https://may.2chan.net/b/thumb/9101s.jpg"
                         ),
-                        CompatPostSnapshot(position = 1, postNo = "9102", timestamp = "08/27 11:31", messageHtml = "本文その二")
+                        ClassicPostSnapshot(position = 1, postNo = "9102", timestamp = "08/27 11:31", messageHtml = "本文その二")
                     )
                 )
             )
@@ -115,7 +115,7 @@ class ToshiakiMhtInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store, repository = null, httpClient = http?.http,
                         fileSystem = files, savedThreadRepository = SavedThreadRepository(files),
                         initialThreadDeepLink = threadUrl,

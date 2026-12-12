@@ -1,17 +1,17 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatThreadNgRuleIndex
-import com.valoser.futacha.shared.compat.buildCompatThreadNgRuleIndex
-import com.valoser.futacha.shared.compat.matchesCompatThreadNg
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicThreadNgRuleIndex
+import com.valoser.futacha.shared.classic.buildCompatThreadNgRuleIndex
+import com.valoser.futacha.shared.classic.matchesCompatThreadNg
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.state.APP_STATE_STRING_ENTRY_MAX_CHARS
 import com.valoser.futacha.shared.state.APP_STATE_STRING_LIST_MAX_ENTRIES
-import com.valoser.futacha.shared.ui.board.buildPostHeaderText
-import com.valoser.futacha.shared.ui.board.canonicalThreadSearchText
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.board.thread.buildPostHeaderText
+import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import com.valoser.futacha.shared.ui.ftutter.FtutterNgMatcher
 import com.valoser.futacha.shared.ui.ftutter.FtutterNgType
 import com.valoser.futacha.shared.ui.ftutter.parseFtutterNgList
@@ -33,7 +33,7 @@ internal fun futaberNgHiddenIds(
     posts: List<Post>,
     ngWords: List<String>,
     ngHeaders: List<String>,
-    rules: List<CompatNgRule>,
+    rules: List<ClassicNgRule>,
     tabKey: String,
     boardKey: String
 ): Set<String> = futaberNgEvaluate(posts, futaberNgPrepare(ngWords, ngHeaders, rules, tabKey, boardKey))
@@ -46,7 +46,7 @@ internal fun futaberNgHiddenIds(
 internal class FutaberNgPrepared(
     val headers: List<String>,
     val words: List<String>,
-    val ruleIndex: CompatThreadNgRuleIndex?,
+    val ruleIndex: ClassicThreadNgRuleIndex?,
     val tabKey: String,
     /** The NG ふたったー風 keeps (words, ID / IP, regular expressions), shared with every mode; null when none applies. */
     val shared: FtutterNgMatcher? = null
@@ -76,7 +76,7 @@ private fun futaberNgFold(values: List<String>): List<String> =
         value.trim().takeIf { it.isNotBlank() }?.lowercase()?.let(::canonicalThreadSearchText)
     }.distinct()
 
-private fun CompatThreadNgRuleIndex.canHideAnything(): Boolean =
+private fun ClassicThreadNgRuleIndex.canHideAnything(): Boolean =
     // The picture-hash rules are matched by the hashing path, never here. Regular-expression rules always apply, also
     // when they are the only rules (owner decision 2026-12-06, audit PST-02).
     postNos.isNotEmpty() || posterIds.isNotEmpty() || imageUrls.isNotEmpty() ||
@@ -85,7 +85,7 @@ private fun CompatThreadNgRuleIndex.canHideAnything(): Boolean =
 internal fun futaberNgPrepare(
     ngWords: List<String>,
     ngHeaders: List<String>,
-    rules: List<CompatNgRule>,
+    rules: List<ClassicNgRule>,
     tabKey: String,
     boardKey: String,
     shared: FtutterNgMatcher? = null
@@ -255,7 +255,7 @@ private val FUTABER_DEFAULT_NAMES = setOf("としあき", "無念", "名無し",
 
 
 /** One line for an NG thread rule in the settings: the first letters of its title, then its address. */
-internal fun futaberCatalogThreadRuleLabel(rule: com.valoser.futacha.shared.compat.CompatNgRule): String =
+internal fun futaberCatalogThreadRuleLabel(rule: com.valoser.futacha.shared.classic.ClassicNgRule): String =
     listOf(rule.memo.trim(), rule.normalizedValue.trim()).filter { it.isNotEmpty() }.joinToString("　")
 
 /**

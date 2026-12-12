@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_DICE_CLASS
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_SPOILER_CLASS
+import com.valoser.futacha.shared.parser.messageHtmlToLines
 
 enum class AimogeDecorationKind { DICE, SPOILER }
 

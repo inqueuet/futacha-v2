@@ -17,14 +17,16 @@ import androidx.test.espresso.Espresso
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayOutputStream
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Real app navigation, local cached thread and MockEngine images only. */
 class CompatMediaChildReturnInstrumentedTest {
@@ -33,7 +35,7 @@ class CompatMediaChildReturnInstrumentedTest {
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/100.htm"
     private val boardKey = compatBoardKey(boardUrl)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "test board", "100", "Media return",
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "test board", "100", "Media return",
         replyCount = 80, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1)
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var client: FakeHttp
@@ -42,11 +44,11 @@ class CompatMediaChildReturnInstrumentedTest {
         rule.activity.deleteDatabase(db)
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
-            store.initialize(); store.upsertBoard(CompatBoard(boardKey, "test board", boardUrl, boardUrl, 0)); store.openTab(tab)
+            store.initialize(); store.upsertBoard(ClassicBoard(boardKey, "test board", boardUrl, boardUrl, 0)); store.openTab(tab)
             store.savePreferences(mapOf("compat.viewer.galleryGridViewPortraitClmNum" to "4",
                 "compat.viewer.galleryGridViewLandscapeClmNum" to "4"))
-            store.saveThreadSnapshot(CompatThreadSnapshot(tab.key, 1, 1, posts = (1..80).map { number ->
-                CompatPostSnapshot(number - 1, "$number", timestamp = "", messageHtml = "body-$number",
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..80).map { number ->
+                ClassicPostSnapshot(number - 1, "$number", timestamp = "", messageHtml = "body-$number",
                     imageUrl = "https://may.2chan.net/b/src/$number.jpg", thumbnailUrl = "https://may.2chan.net/b/thumb/${number}s.jpg")
             }))
         }
@@ -68,7 +70,7 @@ class CompatMediaChildReturnInstrumentedTest {
     private fun openGallery() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                MaterialTheme { CompatibilityApp(store, repository = null, httpClient = client?.http, imageLoader = loader, catalogImageLoader = loader,
+                MaterialTheme { ToshiakiApp(store, repository = null, httpClient = client?.http, imageLoader = loader, catalogImageLoader = loader,
                     initialThreadDeepLink = threadUrl, onExitApplication = {}) }
             }
         }

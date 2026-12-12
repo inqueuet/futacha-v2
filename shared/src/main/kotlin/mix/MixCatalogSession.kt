@@ -83,7 +83,7 @@ internal class MixCatalogSession(
                 val result = if (reuse) {
                     // The process cache is shared by modes, whose IDs/names for the same URL can differ.
                     val boardsByUrl = resolved.boards.associateBy {
-                        com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf(it.url) ?: it.url
+                        com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) ?: it.url
                     }
                     cached!!.copy(skipped = resolved.skipped, entries = cached.entries.mapNotNull { entry ->
                         boardsByUrl[entry.key.boardUrl]?.let { entry.copy(board = it) }

@@ -12,11 +12,10 @@ import com.valoser.futacha.shared.repository.isSameSavedThreadIdentity
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.model.resolveHistoryReplyCount
-import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.isWithinEpochInterval
-import com.valoser.futacha.shared.util.resolveThreadTitle
+import com.valoser.futacha.shared.parser.resolveThreadTitle
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
@@ -345,7 +344,7 @@ internal class HistoryRefreshRunProcessor(
                 lastConfirmedAliveEpochMillis = Clock.System.now().toEpochMilliseconds(),
                 hasAutoSave = entry.hasAutoSave,
                 isAutoRefreshDisabled = false,
-                threadStatus = com.valoser.futacha.shared.compat.parseCompatThreadStatusFlags(page.deletedNotice).let { flags ->
+                threadStatus = com.valoser.futacha.shared.classic.parseCompatThreadStatusFlags(page.deletedNotice).let { flags ->
                     com.valoser.futacha.shared.model.ThreadStatus(false, flags.isIsolated, flags.isDeleted, flags.isAdminDeleted)
                 }
             )

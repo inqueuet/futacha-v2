@@ -13,7 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.state.createPlatformStateStorage
@@ -31,7 +31,7 @@ import org.junit.Assert.*
 class MainActivitySharedDraftInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val sender = M66SenderFixture(instrumentation)
+    private val sender = ExternalTaskSenderFixture(instrumentation)
     private lateinit var app: FutachaApplication
     private lateinit var original: MainActivity
     private lateinit var originalLaunchIntent: Intent
@@ -71,8 +71,8 @@ class MainActivitySharedDraftInstrumentedTest {
             // writes nothing when boards already exist, so registrations are still never rewritten.
             app.appStateStore.seedIfEmpty(
                 com.valoser.futacha.shared.state.AppStateSeedDefaults(
-                    boards = com.valoser.futacha.shared.ui.board.mockBoardSummaries,
-                    history = com.valoser.futacha.shared.ui.board.mockThreadHistory
+                    boards = com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries,
+                    history = com.valoser.futacha.shared.ui.board.boards.mockThreadHistory
                 )
             )
             tutorial = requireNotNull(app.appStateStore.boards.first().firstOrNull { it.url.contains("example.com/t/") }) {

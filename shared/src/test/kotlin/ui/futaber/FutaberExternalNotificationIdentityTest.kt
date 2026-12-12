@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.ui.compat.CompatExternalWatcher
-import com.valoser.futacha.shared.ui.compat.CompatExternalWatcherEntry
-import com.valoser.futacha.shared.ui.compat.CompatExternalWatcherSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcher
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcherEntry
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcherSnapshot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -15,15 +15,15 @@ import kotlin.test.*
 @OptIn(ExperimentalCoroutinesApi::class)
 class FutaberExternalNotificationIdentityTest {
     private fun entry(key: String, keyword: String = "猫", url: String = "https://may.2chan.net/b/res/1234.htm") =
-        CompatExternalWatcherEntry(key, true, "共通通知", 12, url,
+        ToshiakiExternalWatcherEntry(key, true, "共通通知", 12, url,
             extractedKeyword = keyword, boardName = "may", insertedAtEpochMillis = 100, updatedAtEpochMillis = 200)
 
-    private class Provider(entries: List<CompatExternalWatcherEntry>) : CompatExternalWatcher {
+    private class Provider(entries: List<ToshiakiExternalWatcherEntry>) : ToshiakiExternalWatcher {
         var rows = entries
         val deleted = mutableListOf<String>()
         var clears = 0
         var failDelete = false
-        override suspend fun load() = Result.success(CompatExternalWatcherSnapshot(true, true, entries = rows))
+        override suspend fun load() = Result.success(ToshiakiExternalWatcherSnapshot(true, true, entries = rows))
         override suspend fun delete(key: String): Result<Unit> {
             deleted += key
             if (failDelete) return Result.failure(IllegalStateException("削除失敗"))

@@ -1,8 +1,8 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha.shared.ui.image
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import coil3.ImageLoader
 import coil3.PlatformContext

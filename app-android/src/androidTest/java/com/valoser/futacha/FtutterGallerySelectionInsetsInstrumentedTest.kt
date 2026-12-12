@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import coil3.ImageLoader
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -32,7 +32,7 @@ class FtutterGallerySelectionInsetsInstrumentedTest {
     @Test fun selectionAndSaveButtonsClearCurrentNavigationInsetAndAcceptRealTouches() {
         val urls = listOf("file:///nonexistent/audit-m36-1.jpg", "file:///nonexistent/audit-m36-2.jpg")
         val posts = urls.mapIndexed { index, url ->
-            CompatPostSnapshot(index + 1, "${100 + index}", timestamp = "", messageHtml = "", imageUrl = url)
+            ClassicPostSnapshot(index + 1, "${100 + index}", timestamp = "", messageHtml = "", imageUrl = url)
         }
         var saved: List<String>? = null
         val tools = FtutterMediaSaveTools("test folder", {}, {}, { selected, progress ->

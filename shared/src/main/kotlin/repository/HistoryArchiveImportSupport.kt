@@ -53,6 +53,49 @@ data class HistoryArchiveImportResult(
     val damagedPayloadCount: Int = 0
 )
 
+/**
+ * Why [manifest] cannot be imported, or null when it can (12-C1): the one judgment for both the import and the
+ * candidates offered before it (FutachaAppHistoryArchiveUiSupport), so that no archive is offered and then refused.
+ * The reasons are the import's error messages. What depends on the snapshots chosen (duplicate storage locations)
+ * and on the files themselves is checked by the import only.
+ */
+internal fun historyArchiveManifestProblem(manifest: HistoryArchiveManifest): String? {
+    // A file written by a newer app may use a layout this version would misread; a
+    // missing field reads as the current version, and 0 or negative is never valid.
+    if (manifest.archiveVersion !in 1..HISTORY_ARCHIVE_VERSION) {
+        return "History archive format version ${manifest.archiveVersion} is not supported " +
+            "(this app reads versions 1 to $HISTORY_ARCHIVE_VERSION)"
+    }
+    if (manifest.entries.size > MAX_HISTORY_ARCHIVE_ENTRIES) return "History archive contains too many entries"
+    if (manifest.entryCount != manifest.entries.size) return "History archive entry count is inconsistent"
+    if (manifest.entries.mapTo(hashSetOf()) { it.snapshotId }.size != manifest.entries.size) {
+        return "History archive contains duplicate snapshots"
+    }
+    if (manifest.entries.any { it.payloadFiles.size > MAX_HISTORY_ARCHIVE_FILES_PER_ENTRY }) {
+        return "History archive entry contains too many files"
+    }
+    if (manifest.entries.any { entry ->
+            entry.payloadFiles.mapTo(hashSetOf()) { it.relativePath }.size != entry.payloadFiles.size
+        }
+    ) return "History archive entry contains duplicate files"
+    if (!manifest.entries.all(::hasSafeHistoryArchivePaths)) return "History archive contains an invalid payload path"
+    if (manifest.entries.sumOf { it.payloadFiles.size.toLong() } > MAX_HISTORY_ARCHIVE_TOTAL_FILES) {
+        return "History archive contains too many files"
+    }
+    var declaredPayloadBytes = 0L
+    for (file in manifest.entries.asSequence().flatMap { it.payloadFiles.asSequence() }) {
+        if (file.sizeBytes !in 0L..MAX_HISTORY_ARCHIVE_SINGLE_PAYLOAD_BYTES) return "History archive contains an invalid file size"
+        // safeHistoryArchiveExportSizeAdd's check: both sizes are non-negative here, so only an overflow is left.
+        if (declaredPayloadBytes > Long.MAX_VALUE - file.sizeBytes) return "History archive payload size overflow"
+        declaredPayloadBytes += file.sizeBytes
+    }
+    if (declaredPayloadBytes > MAX_HISTORY_ARCHIVE_TOTAL_PAYLOAD_BYTES) return "History archive payload is too large"
+    if (manifest.totalPayloadBytes != 0L && manifest.totalPayloadBytes != declaredPayloadBytes) {
+        return "History archive payload size is inconsistent"
+    }
+    return null
+}
+
 suspend fun importHistoryArchive(
     fileSystem: FileSystem,
     destinationRepository: SavedThreadRepository,
@@ -80,50 +123,7 @@ suspend fun importHistoryArchive(
             HistoryArchiveManifest.serializer(),
             manifestPayload
         )
-        // A file written by a newer app may use a layout this version would misread; a
-        // missing field reads as the current version, and 0 or negative is never valid.
-        require(manifest.archiveVersion in 1..HISTORY_ARCHIVE_VERSION) {
-            "History archive format version ${manifest.archiveVersion} is not supported " +
-                "(this app reads versions 1 to $HISTORY_ARCHIVE_VERSION)"
-        }
-        require(manifest.entries.size <= MAX_HISTORY_ARCHIVE_ENTRIES) {
-            "History archive contains too many entries"
-        }
-        require(manifest.entryCount == manifest.entries.size) {
-            "History archive entry count is inconsistent"
-        }
-        require(manifest.entries.mapTo(hashSetOf()) { it.snapshotId }.size == manifest.entries.size) {
-            "History archive contains duplicate snapshots"
-        }
-        require(manifest.entries.all { it.payloadFiles.size <= MAX_HISTORY_ARCHIVE_FILES_PER_ENTRY }) {
-            "History archive entry contains too many files"
-        }
-        require(manifest.entries.all { entry ->
-            entry.payloadFiles.mapTo(hashSetOf()) { it.relativePath }.size == entry.payloadFiles.size
-        }) {
-            "History archive entry contains duplicate files"
-        }
-        require(manifest.entries.all(::hasSafeHistoryArchivePaths)) {
-            "History archive contains an invalid payload path"
-        }
-        require(manifest.entries.sumOf { it.payloadFiles.size.toLong() } <= MAX_HISTORY_ARCHIVE_TOTAL_FILES) {
-            "History archive contains too many files"
-        }
-        val declaredPayloadBytes = manifest.entries
-            .asSequence()
-            .flatMap { it.payloadFiles.asSequence() }
-            .fold(0L) { total, file ->
-                require(file.sizeBytes in 0L..MAX_HISTORY_ARCHIVE_SINGLE_PAYLOAD_BYTES) {
-                    "History archive contains an invalid file size"
-                }
-                safeHistoryArchiveExportSizeAdd(total, file.sizeBytes)
-            }
-        require(declaredPayloadBytes <= MAX_HISTORY_ARCHIVE_TOTAL_PAYLOAD_BYTES) {
-            "History archive payload is too large"
-        }
-        require(manifest.totalPayloadBytes == 0L || manifest.totalPayloadBytes == declaredPayloadBytes) {
-            "History archive payload size is inconsistent"
-        }
+        historyArchiveManifestProblem(manifest)?.let { throw IllegalArgumentException(it) }
         val selectedEntries = selectHistoryArchiveEntries(
             manifest = manifest,
             selectedSnapshotIds = request.selectedSnapshotIds

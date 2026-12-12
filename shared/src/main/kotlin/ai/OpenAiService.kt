@@ -9,8 +9,8 @@ import com.valoser.futacha.shared.network.http.readBytesCapped
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
-import com.valoser.futacha.shared.network.web.Headers
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.ResponseHeaders
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -229,7 +229,7 @@ internal class OpenAiService(
         } catch (e: ResponseTooLargeException) {
             throw OpenAiFailure("OpenAIの応答が大きすぎます。解析は完了していません。")
         }
-        val headers = Headers.build { response.headers.names.forEach { name -> appendAll(name, response.headers.values(name)) } }
+        val headers = ResponseHeaders.of(response.headers)
         val status = response.status
         val root = runCatching { json.parseToJsonElement(bytes.decodeToString()).jsonObject }.getOrNull()
         // "error" may be a string or null in proxies/unusual responses: never let it throw here.

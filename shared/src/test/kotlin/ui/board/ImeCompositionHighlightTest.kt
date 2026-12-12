@@ -9,7 +9,7 @@ import kotlin.test.*
 class ImeCompositionHighlightTest {
     @Test fun compositionHasReadablePairedColorsOnEveryCompatibilityPalette() {
         listOf("default", "mono", "futaba", "blue", "pink", "black").forEach { theme ->
-            val surface = com.valoser.futacha.shared.ui.compat.compatibilityPaletteFor(theme).background
+            val surface = com.valoser.futacha.shared.ui.toshiaki.toshiakiPaletteFor(theme).background
             val colors = imeCompositionColors(surface)
             fun luminance(color: Color) = color.luminance()
             val high = maxOf(luminance(colors.background), luminance(colors.foreground))
@@ -42,7 +42,7 @@ class ImeCompositionHighlightTest {
     }
     @Test fun theClauseColorsAreReadableOnEveryPalette() {
         listOf("default", "mono", "futaba", "blue", "pink", "black").forEach { theme ->
-            val c = imeCompositionColors(com.valoser.futacha.shared.ui.compat.compatibilityPaletteFor(theme).background)
+            val c = imeCompositionColors(com.valoser.futacha.shared.ui.toshiaki.toshiakiPaletteFor(theme).background)
             val hi = maxOf(c.clauseBackground.luminance(), c.clauseForeground.luminance())
             val lo = minOf(c.clauseBackground.luminance(), c.clauseForeground.luminance())
             assertTrue((hi + .05f) / (lo + .05f) >= 4.5f, theme)

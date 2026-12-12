@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.launch
@@ -25,7 +25,7 @@ class MixStoreTest {
     @Test fun automaticCreationWaitsForMemberConsentAndCancelDoesNotSave() = withStore { mix, store ->
         val members = listOf(may, "https://nijiurachan.net/b/aimg/")
         var asked = false
-        assertEquals(com.valoser.futacha.shared.ui.board.MixOpenResult.Cancelled, com.valoser.futacha.shared.ui.board.firstMixIdOrCreate(store, members, 1) {
+        assertEquals(com.valoser.futacha.shared.ui.board.mix.MixOpenResult.Cancelled, com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate(store, members, 1) {
             assertEquals(members, it)
             asked = true
             assertTrue((mix.load() as MixLoadResult.Ok).mixes.isEmpty())
@@ -33,11 +33,11 @@ class MixStoreTest {
         })
         assertTrue(asked)
         assertTrue((mix.load() as MixLoadResult.Ok).mixes.isEmpty())
-        val id = (com.valoser.futacha.shared.ui.board.firstMixIdOrCreate(store, members, 2) { true } as com.valoser.futacha.shared.ui.board.MixOpenResult.Opened).id
+        val id = (com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate(store, members, 2) { true } as com.valoser.futacha.shared.ui.board.mix.MixOpenResult.Opened).id
         assertNotNull(id)
         assertEquals(id, (mix.load() as MixLoadResult.Ok).mixes.single().id)
         // Existing MIXs remain openable without a second creation prompt, even with no remaining boards.
-        assertEquals(id, com.valoser.futacha.shared.ui.board.firstMixIdOrCreate(store, emptyList(), 3) { error("must not create") }.idOrReport { error(it) })
+        assertEquals(id, com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate(store, emptyList(), 3) { error("must not create") }.idOrReport { error(it) })
     }
 
     @Test fun createLoadUpdateMoveDelete() = withStore { m, _ ->

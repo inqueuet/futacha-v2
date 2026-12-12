@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.ui.compat.compatMixGridColumns
-import com.valoser.futacha.shared.ui.ftutter.FtutterKeys
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiMixGridColumns
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 import com.valoser.futacha.shared.ui.ftutter.ftutterMixGridColumns
 import com.valoser.futacha.shared.ui.futaber.FutaberCatalogDisplayStyle
 import com.valoser.futacha.shared.ui.futaber.FutaberCatalogFineTune
@@ -9,6 +9,9 @@ import com.valoser.futacha.shared.ui.futaber.futaberCatalogColumns
 import com.valoser.futacha.shared.ui.futaber.futaberMixGridColumns
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.catalog.MAX_CATALOG_GRID_COLUMNS
+import com.valoser.futacha.shared.ui.board.catalog.catalogGridColumnsShown
+import com.valoser.futacha.shared.ui.board.mix.MixGridColumns
 
 /** The まとめカタログ draws as many columns as the mode's own catalog. */
 class MixGridColumnsTest {
@@ -22,8 +25,8 @@ class MixGridColumnsTest {
 
     @Test
     fun toshiakiReadsItsPortraitAndLandscapeColumns() {
-        assertEquals(MixGridColumns(5, 7), compatMixGridColumns(emptyMap()))
-        val set = compatMixGridColumns(mapOf("compat.catalog.catalogGridViewPortraitClmNum" to "4", "compat.catalog.catalogGridViewLandscapeClmNum" to "12"))
+        assertEquals(MixGridColumns(5, 7), toshiakiMixGridColumns(emptyMap()))
+        val set = toshiakiMixGridColumns(mapOf("compat.catalog.catalogGridViewPortraitClmNum" to "4", "compat.catalog.catalogGridViewLandscapeClmNum" to "12"))
         assertEquals(MixGridColumns(4, 12), set)
     }
 

@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.material3.ColorScheme
 import com.valoser.futacha.shared.model.ThemePalette
-import com.valoser.futacha.shared.ui.compat.CompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPalette
 import com.valoser.futacha.shared.ui.theme.FutachaChromeColors
 
 /** Reused controls inherit Futacha's theme; legacy design preferences belong to Toshiaki. */
@@ -10,9 +10,9 @@ internal fun futachaSharedPalette(
     colors: ColorScheme,
     chrome: FutachaChromeColors,
     theme: ThemePalette
-): CompatibilityPalette {
+): ToshiakiPalette {
     val thread = resolveFutabaThreadColors(theme, colors)
-    return CompatibilityPalette(
+    return ToshiakiPalette(
         chrome = chrome.topBar,
         chromeContent = chrome.onBar,
         statusBarChrome = chrome.systemBar,

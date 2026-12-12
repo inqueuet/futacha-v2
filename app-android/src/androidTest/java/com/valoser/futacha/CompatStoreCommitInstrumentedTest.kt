@@ -5,11 +5,11 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatBuildDraft
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.ui.compat.persistCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicBuildDraft
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.CoroutineStart
@@ -31,7 +31,7 @@ class CompatStoreCommitInstrumentedTest {
     private val databaseName = "compat_commit_${System.nanoTime()}.db"
     private val boardUrl = "https://may.2chan.net/b/"
     private val boardKey = compatBoardKey(boardUrl)
-    private val board = CompatBoard(boardKey, "may", boardUrl, boardUrl, 0)
+    private val board = ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0)
     private val fileSystem = createFileSystem(context)
     private lateinit var store: AndroidCompatibilityStore
 
@@ -61,7 +61,7 @@ class CompatStoreCommitInstrumentedTest {
     @Test fun aDeletedBoardsDraftAttachmentGoesEvenWhenTheCallerIsCancelledAfterTheCommit() = runBlocking {
         store.upsertBoard(board)
         val locator = persistCompatPostAttachment(fileSystem, "build:$boardKey", ImageData(byteArrayOf(1, 2, 3), "a.png")).getOrThrow()
-        store.saveBuildDraft(CompatBuildDraft(boardKey, comment = "draft", attachmentUri = locator, updatedAtEpochMillis = 1))
+        store.saveBuildDraft(ClassicBuildDraft(boardKey, comment = "draft", attachmentUri = locator, updatedAtEpochMillis = 1))
         assertTrue(fileSystem.readBytes(locator).isSuccess)
 
         lateinit var deleting: Job
@@ -76,11 +76,11 @@ class CompatStoreCommitInstrumentedTest {
     }
     @Test fun closingModeTabCleansReplyAttachmentAfterCommit() = runBlocking {
         val url = "${boardUrl}res/123.htm"
-        val tabKey = com.valoser.futacha.shared.compat.compatTabKey(url)
+        val tabKey = com.valoser.futacha.shared.site.compatTabKey(url)
         store.upsertBoard(board)
-        store.openTab(com.valoser.futacha.shared.compat.CompatTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
+        store.openTab(com.valoser.futacha.shared.classic.ClassicTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
         val locator = persistCompatPostAttachment(fileSystem, tabKey, ImageData(byteArrayOf(1,2,3), "reply.png")).getOrThrow()
-        store.saveDraft(com.valoser.futacha.shared.compat.CompatReplyDraft(tabKey, attachmentUri=locator, updatedAtEpochMillis=1))
+        store.saveDraft(com.valoser.futacha.shared.classic.ClassicReplyDraft(tabKey, attachmentUri=locator, updatedAtEpochMillis=1))
         store.closeTabs(setOf(tabKey), 100, closedBy = "futaber")
         assertTrue(store.tabs.first().isEmpty())
         assertTrue(store.loadDraft(tabKey) == null)
@@ -89,11 +89,11 @@ class CompatStoreCommitInstrumentedTest {
 
     @Test fun failedModeTabDeletionKeepsReplyAttachmentAndTab() = runBlocking {
         val url = "${boardUrl}res/123.htm"
-        val tabKey = com.valoser.futacha.shared.compat.compatTabKey(url)
+        val tabKey = com.valoser.futacha.shared.site.compatTabKey(url)
         store.upsertBoard(board)
-        store.openTab(com.valoser.futacha.shared.compat.CompatTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
+        store.openTab(com.valoser.futacha.shared.classic.ClassicTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
         val locator = persistCompatPostAttachment(fileSystem, tabKey, ImageData(byteArrayOf(1,2,3), "reply.png")).getOrThrow()
-        store.saveDraft(com.valoser.futacha.shared.compat.CompatReplyDraft(tabKey, attachmentUri=locator, updatedAtEpochMillis=1))
+        store.saveDraft(com.valoser.futacha.shared.classic.ClassicReplyDraft(tabKey, attachmentUri=locator, updatedAtEpochMillis=1))
         store.beforeCommitForTest = { throw SQLiteException("audit rollback") }
         val failure = runCatching { store.closeTabs(setOf(tabKey), 100, closedBy = "futaber") }.exceptionOrNull()
         store.beforeCommitForTest = null
@@ -107,10 +107,10 @@ class CompatStoreCommitInstrumentedTest {
     /** Plan B8b: ふたばー風's old strip row is not reconciled any more; writing it closes nothing. */
     @Test fun writingTheOldFutaberRowClosesNoSharedTab() = runBlocking {
         val url = "${boardUrl}res/123.htm"
-        val tabKey = com.valoser.futacha.shared.compat.compatTabKey(url)
+        val tabKey = com.valoser.futacha.shared.site.compatTabKey(url)
         store.importModernBoards(listOf(com.valoser.futacha.shared.model.BoardSummary("may-b", "may", "", boardUrl, "")))
-        store.openTab(com.valoser.futacha.shared.compat.CompatTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
-        store.savePreference("compat.futaber.tabs", com.valoser.futacha.shared.ui.futaber.encodeFutaberTabs(listOf(com.valoser.futacha.shared.ui.futaber.FutaberTabKey("may-b", "123"))))
+        store.openTab(com.valoser.futacha.shared.classic.ClassicTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
+        store.savePreference("compat.futaber.tabs", com.valoser.futacha.shared.ui.futaber.encodeFutaberTabs(listOf(com.valoser.futacha.shared.classic.futaber.FutaberTabKey("may-b", "123"))))
         store.savePreference("compat.futaber.tabs", com.valoser.futacha.shared.ui.futaber.encodeFutaberTabs(emptyList()))
         assertTrue(store.tabs.first().any { it.key == tabKey })
         store.closeTabs(setOf(tabKey), 100)

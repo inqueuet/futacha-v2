@@ -17,12 +17,12 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveLocation.Companion.toRawString
-import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.repository.buildCompatManualImageFolderName
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.*
 import kotlinx.coroutines.*
@@ -52,7 +52,7 @@ class CompatGalleryFolderBatchInstrumentedTest {
     private val location = SaveLocation.TreeUri(
         DocumentsContract.buildTreeDocumentUri(SafRenameAuditProvider.AUTHORITY, "root").toString())
     private val control = Uri.parse("content://${SafRenameAuditProvider.AUTHORITY}")
-    private val tab = CompatTab("gallery-audit", "https://may.2chan.net/b/res/100.htm", "https://may.2chan.net/b/res/100.htm",
+    private val tab = ClassicTab("gallery-audit", "https://may.2chan.net/b/res/100.htm", "https://may.2chan.net/b/res/100.htm",
         "b", "板", "100", "監査M23", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private val folder = buildCompatManualImageFolderName(tab.boardName, tab.title, tab.threadNo)
 
@@ -93,16 +93,16 @@ class CompatGalleryFolderBatchInstrumentedTest {
         rule.activity.contentResolver.call(control, "seed", "0", null)
     }
     private fun open(count: Int = 3, fontScale: Float? = null) {
-        val snapshot = CompatThreadSnapshot(tab.key, 1, 1, posts = (1..count).map {
-            CompatPostSnapshot(it, it.toString(), timestamp = "", messageHtml = "本文", imageUrl = "https://img.2chan.net/b/src/$it.jpg")
+        val snapshot = ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..count).map {
+            ClassicPostSnapshot(it, it.toString(), timestamp = "", messageHtml = "本文", imageUrl = "https://img.2chan.net/b/src/$it.jpg")
         })
-        val prefs = mapOf(compatPreferenceStorageKey("storage", "dummyDownloadDir") to location.toRawString())
-        val markers = CompatApngMarkerCache(scope)
+        val prefs = mapOf(classicPreferenceStorageKey("storage", "dummyDownloadDir") to location.toRawString())
+        val markers = ToshiakiApngMarkerCache(scope)
         rule.setContent {
             val density = androidx.compose.ui.platform.LocalDensity.current
             MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale ?: density.fontScale)) {
-                CompatGalleryScreen(tab = tab, store = store, preferences = prefs, ngRules = emptyList(), httpClient = client?.http,
+                ToshiakiGalleryScreen(tab = tab, store = store, preferences = prefs, ngRules = emptyList(), httpClient = client?.http,
                     apngMarkerCache = markers, fileSystem = fs, preparedSnapshot = snapshot,
                     onOpenViewer = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
             } }

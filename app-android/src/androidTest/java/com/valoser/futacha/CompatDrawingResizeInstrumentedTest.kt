@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.ui.compat.CompatPostDrawingScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen
 import com.valoser.futacha.shared.util.ImageData
 import org.junit.*
 import org.junit.Assert.*
@@ -33,7 +33,7 @@ class CompatDrawingResizeInstrumentedTest {
     private fun open() {
         rule.setContent { MaterialTheme {
             Box(Modifier.width(width.dp).fillMaxHeight()) {
-                CompatPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
+                ToshiakiPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
             }
         } }
         rule.waitForIdle()

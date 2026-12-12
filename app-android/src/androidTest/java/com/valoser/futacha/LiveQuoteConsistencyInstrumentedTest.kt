@@ -2,10 +2,10 @@
 package com.valoser.futacha
 
 import android.util.Log
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.repo.createRemoteBoardRepository
-import com.valoser.futacha.shared.ui.board.buildThreadPostDerivedData
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostDerivedData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -38,13 +38,13 @@ class LiveQuoteConsistencyInstrumentedTest {
                     for (p in snap) {
                         if (p.referencedCount <= 0) continue
                         countedPosts++
-                        if (extractCompatHeaderPosts(snap, p, CompatHeaderExtractionKind.QUOTE).isEmpty()) {
+                        if (extractCompatHeaderPosts(snap, p, ClassicHeaderExtractionKind.QUOTE).isEmpty()) {
                             emptyTaps++; problems += "count-tap-empty $board/${item.id} No.${p.postNo}"
                         }
                         assertEquals("list/count $board/${item.id} No.${p.postNo}", p.referencedCount, derived.referencedByMap[p.postNo].orEmpty().size)
                     }
                     for (q in snap) for (ref in q.quoteReferences) {
-                        val queries = ref.text.lines().mapNotNull(::compatQuoteQueryForLine)
+                        val queries = ref.text.lines().mapNotNull(::classicQuoteQueryForLine)
                         if (queries.flatMap { resolveCompatQuotePosts(snap, q.position, it) }.isEmpty()) {
                             emptyQuotes++; problems += "quote-empty $board/${item.id} reply=No.${q.postNo} text=${ref.text.take(60)}"
                         }

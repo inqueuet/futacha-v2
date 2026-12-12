@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.ExperimentalTime
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 /** L-B10: the manage panel, the board list and the catalog search as futaber has them (look plan §1.3, §2.10). */
 class FutaberPanelDrawerSearchTest {
@@ -108,13 +109,9 @@ class FutaberPanelDrawerSearchTest {
     }
 
     @Test
-    fun aDraggedBoardMovesByWholeRows() {
-        assertEquals(2, futaberDragTargetIndex(2, 10f, 100f, 5))
-        assertEquals(3, futaberDragTargetIndex(2, 50f, 100f, 5))
-        assertEquals(1, futaberDragTargetIndex(2, -60f, 100f, 5))
-        assertEquals(0, futaberDragTargetIndex(2, -900f, 100f, 5))
-        assertEquals(4, futaberDragTargetIndex(2, 900f, 100f, 5))
-        assertEquals(2, futaberDragTargetIndex(2, 90f, 0f, 5))
+    fun thePushedAsideScreenIsDimmedAsFutabersIs() {
+        // The board drag itself is Reorderable's (Phase 14 stage 4, 11-4); FutaberPanelDrawerSearchInstrumentedTest
+        // drags the handle and checks the stored order.
         assertEquals(0.04f, FUTABER_DRAWER_DIM_ALPHA)
     }
 

@@ -8,18 +8,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Review 2026-11-11: としあき(仮)'s optional tab/history link switches and the search clear buttons on real screens. */
 class ToshiakiTabHistoryLinkInstrumentedTest {
@@ -28,7 +30,7 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
     private lateinit var loader: ImageLoader
     private val db = "toshiaki_tab_history_link.db"
     private val boardUrl = "https://may.2chan.net/b/"
-    private val board = CompatBoard(compatBoardKey(boardUrl), "mayb", boardUrl, boardUrl, 0)
+    private val board = ClassicBoard(compatBoardKey(boardUrl), "mayb", boardUrl, boardUrl, 0)
     private val threadUrl = "${boardUrl}res/9101.htm"
     private val title = "連動確認のスレ"
 
@@ -37,9 +39,9 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
             store.initialize(); store.upsertBoard(board)
-            store.openTab(CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, board.key, board.name, "9101", title,
+            store.openTab(ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, board.key, board.name, "9101", title,
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
-            store.upsertHistory(CompatHistoryEntry(threadUrl, threadUrl, board.key, board.name, "9101", title,
+            store.upsertHistory(ClassicHistoryEntry(threadUrl, threadUrl, board.key, board.name, "9101", title,
                 contentUpdatedAtEpochMillis = 1))
         }
         loader = ImageLoader.Builder(rule.activity).build()
@@ -51,7 +53,7 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
 
     private fun show(repository: BoardRepository? = null, deepLink: String? = null) = rule.setContent {
         CompositionLocalProvider(LocalFutachaImageLoader provides loader) { MaterialTheme {
-            CompatibilityApp(store = store, repository = repository, initialThreadDeepLink = deepLink, onExitApplication = {})
+            ToshiakiApp(store = store, repository = repository, initialThreadDeepLink = deepLink, onExitApplication = {})
         } }
     }
     private fun hasHistory() = runBlocking { store.history.first().any { it.canonicalUrl == threadUrl } }
@@ -78,7 +80,7 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
     }
 
     @Test fun withTheSwitchClosingATabDeletesItsHistory() {
-        runBlocking { store.savePreference(COMPAT_TAB_CLOSE_DELETES_HISTORY_STORAGE_KEY, "ON") }
+        runBlocking { store.savePreference(TOSHIAKI_TAB_CLOSE_DELETES_HISTORY_STORAGE_KEY, "ON") }
         show(); closeTabFromDrawer()
         rule.waitUntil(5_000) { !hasHistory() }
     }
@@ -90,7 +92,7 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
     }
 
     @Test fun withTheSwitchDeletingHistoryClosesTheTab() {
-        runBlocking { store.savePreference(COMPAT_HISTORY_DELETE_CLOSES_TAB_STORAGE_KEY, "ON") }
+        runBlocking { store.savePreference(TOSHIAKI_HISTORY_DELETE_CLOSES_TAB_STORAGE_KEY, "ON") }
         show(); deleteHistoryFromDrawer()
         rule.waitUntil(5_000) { !hasTab() }
     }
@@ -98,7 +100,7 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
     @Test fun theCatalogSearchClearButtonEmptiesTheField() {
         val item = com.valoser.futacha.shared.model.CatalogItem(id = "9101", threadUrl = threadUrl, title = "CLEAR-ME",
             thumbnailUrl = null, fullImageUrl = null, replyCount = 1)
-        runBlocking { store.saveCatalogSnapshot(CompatCatalogSnapshot(board.key, CompatCatalogSort.CATALOG, 1, 1, listOf(item))) }
+        runBlocking { store.saveCatalogSnapshot(ClassicCatalogSnapshot(board.key, ClassicCatalogSort.CATALOG, 1, 1, listOf(item))) }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getCatalogWithSettings(board: String, mode: com.valoser.futacha.shared.model.CatalogMode,
                 settings: com.valoser.futacha.shared.model.CatalogFetchSettings) = listOf(item)

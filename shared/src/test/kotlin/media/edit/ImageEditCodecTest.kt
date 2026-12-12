@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.media.edit
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import coil3.PlatformContext
 import kotlinx.coroutines.runBlocking

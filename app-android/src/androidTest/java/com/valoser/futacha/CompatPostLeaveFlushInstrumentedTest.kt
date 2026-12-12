@@ -6,15 +6,17 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** L52: leaving the reply screen right after typing keeps the last input in the draft. */
 class CompatPostLeaveFlushInstrumentedTest {
@@ -31,11 +33,11 @@ class CompatPostLeaveFlushInstrumentedTest {
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(boardKey, "L52", boardUrl, boardUrl, 0))
-            storage.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "L52", "852", "L52 thread",
+            storage.upsertBoard(ClassicBoard(boardKey, "L52", boardUrl, boardUrl, 0))
+            storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "L52", "852", "L52 thread",
                 insertedAtEpochMillis = 852, contentUpdatedAtEpochMillis = 852, snapshotRevision = 852))
-            storage.saveThreadSnapshot(CompatThreadSnapshot(tabKey, 852, 852,
-                posts = listOf(CompatPostSnapshot(0, "852", timestamp = "", messageHtml = "L52 post"))))
+            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 852, 852,
+                posts = listOf(ClassicPostSnapshot(0, "852", timestamp = "", messageHtml = "L52 post"))))
         }
     }
 
@@ -49,7 +51,7 @@ class CompatPostLeaveFlushInstrumentedTest {
     @Test fun leavingRightAfterTypingKeepsTheLastInput() {
         val files = createFileSystem(rule.activity)
         rule.setContent { MaterialTheme {
-            CompatibilityApp(storage, repository = null, fileSystem = files, initialThreadDeepLink = threadUrl, onExitApplication = {})
+            ToshiakiApp(storage, repository = null, fileSystem = files, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-toolbar-command-post").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("compat-toolbar-command-post").performScrollTo().performClick()

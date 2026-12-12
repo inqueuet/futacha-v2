@@ -7,8 +7,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
 import com.valoser.futacha.shared.ui.futaber.*
@@ -30,7 +30,7 @@ class FutaberSettingsReservedWordsInstrumentedTest {
     private val reserved = listOf("hint", "add", "gap")
     private val words = reserved + listOf("chrome:hint", "entry:add", "entry:chrome:gap", "empty")
     private var catalogRules by mutableStateOf(words.mapIndexed { index, word ->
-        CompatNgRule(word, CompatNgKind.CATALOG_WORD, "*", word, index.toLong())
+        ClassicNgRule(word, ClassicNgKind.CATALOG_WORD, "*", word, index.toLong())
     })
     private enum class Target(val tag: String, val title: String) {
         // L-B9: futaber's page titles; the shared 「NGネーム・ID等」 is futaber's NGネーム (no word here starts with ID:/IP:).

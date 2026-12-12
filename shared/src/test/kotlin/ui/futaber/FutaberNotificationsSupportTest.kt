@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatWatchResult
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicWatchResult
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,8 +14,8 @@ class FutaberNotificationsSupportTest {
     private val img = BoardSummary(id = "img-b", name = "img/b", category = "", url = "https://img.2chan.net/b/futaba.php", description = "")
 
     private fun result(boardUrl: String, thread: String, keyword: String = "猫", active: Boolean = true, title: String = "猫のスレ") =
-        CompatWatchResult(
-            history = CompatHistoryEntry(
+        ClassicWatchResult(
+            history = ClassicHistoryEntry(
                 canonicalUrl = "${boardUrl}res/$thread.htm", originalUrl = "${boardUrl}res/$thread.htm",
                 boardKey = compatBoardKey(boardUrl), boardName = "板", threadNo = thread, title = title,
                 thumbnailUrl = "https://t/$thread.jpg", replyCount = 12, contentUpdatedAtEpochMillis = 100L

@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
 
 internal data class MediaUrlInfo(
     val normalizedUrl: String,

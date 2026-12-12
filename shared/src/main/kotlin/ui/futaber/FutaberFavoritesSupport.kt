@@ -5,6 +5,8 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryRowsFor
 
 internal const val FUTABER_MAX_FAVORITES = 60
 private const val FAVORITE_TITLE_LIMIT = 60

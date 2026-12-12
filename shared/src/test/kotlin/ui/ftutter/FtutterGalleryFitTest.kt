@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class FtutterGalleryFitTest {
-    private fun post(w: Int?, h: Int?) = CompatPostSnapshot(position = 0, postNo = "1", timestamp = "", messageHtml = "",
+    private fun post(w: Int?, h: Int?) = ClassicPostSnapshot(position = 0, postNo = "1", timestamp = "", messageHtml = "",
         thumbnailWidth = w, thumbnailHeight = h)
 
     @Test

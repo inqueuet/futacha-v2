@@ -3,7 +3,8 @@ package com.valoser.futacha.shared.ai
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.board.openAiKeyStatus
 import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
-import com.valoser.futacha.shared.network.web.*
+import com.valoser.futacha.shared.network.http.headersOf
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -72,7 +73,7 @@ class OpenAiKeyPoolTest {
     }) } }.toString()
     private fun FakeHttpScope.limited(seconds: String = "600") = respond(
         """{"error":{"type":"invalid_request_error","message":"Too Many Requests"}}""",
-        HttpStatusCode.TooManyRequests, headersOf("Retry-After", seconds))
+        429, headersOf("Retry-After", seconds))
 
     @Test fun limitSwitchesToNextKeyAndSuccessfulKeyIsReusedWithoutExtraCachedCalls() = runBlocking {
         val f = Fixture().also { it.load(3) }
@@ -115,8 +116,8 @@ class OpenAiKeyPoolTest {
         val service = f.service { key ->
             calls += key
             when (key) {
-                "test-pool-1" -> respond("{}", HttpStatusCode.Unauthorized)
-                "test-pool-2" -> respond("""{"error":{"code":"project_spend_limit_exceeded"}}""", HttpStatusCode.TooManyRequests)
+                "test-pool-1" -> respond("{}", 401)
+                "test-pool-2" -> respond("""{"error":{"code":"project_spend_limit_exceeded"}}""", 429)
                 else -> respond(success())
             }
         }

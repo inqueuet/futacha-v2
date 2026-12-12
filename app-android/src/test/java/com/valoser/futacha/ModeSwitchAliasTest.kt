@@ -19,19 +19,25 @@ class ModeSwitchAliasTest {
     }
 
     @Test fun onlyAStartedActivityStartsTheNewRootItself() {
-        val relaunch = activity.indexOf("application.relaunchProfileRootFrom(this@MainActivity")
-        val started = activity.lastIndexOf("val started = alive && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)", relaunch)
-        assertTrue(started > 0 && activity.substring(started, relaunch).contains("started && aliasesAfter == aliasesBefore ->"))
+        val started = activity.indexOf("val started = alive && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)")
+        val front = activity.indexOf("relaunchFromFront = { link -> application.relaunchProfileRootFrom(this@MainActivity, link) }", started)
+        val fromFront = activity.indexOf("newRoot.show(fromFront = true, thread)", front)
+        assertTrue(started > 0 && front > started && fromFront > front)
+        // The first start from the front is made only when started and no launcher alias changed (or might have).
+        assertTrue(activity.substring(front, fromFront).contains("started && aliasesAfter != null && aliasesAfter == aliasesBefore ->"))
     }
 
     // Gemini 12-07 r2 R2-M08: a switch finished after the user left started the new root from the background, and the
     // rollback and recovery of a switch that left the aliases changed them anyway.
     @Test fun aSwitchFinishedInTheBackgroundWaitsForTheUserAndItsRollbackLeavesTheAliases() {
-        val success = activity.substring(activity.indexOf("val aliasesAfter = withContext(Dispatchers.IO) { aliasManager.enabledAliases() }"))
+        val success = activity.substring(activity.indexOf("val aliasesAfter = runCatching { withContext(Dispatchers.IO) { aliasManager.enabledAliases() } }"))
             .substringBefore("}.onFailure")
-        val background = success.substringAfter("alive -> lifecycle.addObserver(")
-        assertTrue(background.substringBefore("else -> Unit").contains("override fun onStart("))
-        assertTrue("never from the application while hidden", !background.substringBefore("else -> Unit").contains("scheduleProfileRootRelaunch"))
+        val background = success.substringAfter("alive -> lifecycle.addObserver(").substringBefore("else -> Unit")
+        assertTrue(background.contains("override fun onStart(") && background.contains("newRoot.show(fromFront = true, thread)"))
+        assertTrue(
+            "never from the application while hidden",
+            !background.contains("scheduleProfileRootRelaunch") && !background.contains("fromFront = false")
+        )
         assertTrue(coordinator.contains("if (reconcileAliases) aliasReconciler.reconcile(origin,"))
         assertTrue(coordinator.contains("recoverIncompleteSwitchLocked(reconcileAliases)"))
         assertTrue(coordinator.contains("rollBackFailedSwitchLocked(current, failure, reconcileAliases)"))

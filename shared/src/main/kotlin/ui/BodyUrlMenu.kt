@@ -8,7 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
-import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 
 /** A body link is independent of the thread URL and of the post's action sheet. */
 @Suppress("DEPRECATION")

@@ -6,7 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseOpener
 import com.valoser.futacha.shared.state.room.compat.CompatSchema15
 import com.valoser.futacha.shared.state.room.compat.FutachaDatabase

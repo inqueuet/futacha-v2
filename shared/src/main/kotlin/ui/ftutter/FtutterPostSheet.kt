@@ -75,7 +75,7 @@ internal fun ftutterAttachmentExtensionAllowed(fileName: String): Boolean {
 
 /**
  * 端末情報の文（M47）。原作は「ふたったー ver3.1.1/Android/<機種>/<OSの版>」。[platformInfo]は共有の
- * `compatPostDeviceInfo`の文（「ふたば＠アプリ としあき(仮) <版> <メーカー>/<機種>/<OSの版>」）。
+ * `toshiakiPostDeviceInfo`の文（「ふたば＠アプリ としあき(仮) <版> <メーカー>/<機種>/<OSの版>」）。
  */
 internal fun ftutterDeviceInfoText(appVersion: String, platformInfo: String): String {
     val platform = platformInfo.substringAfter(' ').let { rest ->

@@ -6,12 +6,12 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import java.io.IOException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -20,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** L45: when repairing the title of a thread opened from the catalog fails, the opened thread and its tab stay. */
 class CompatCatalogTitleRepairFailureInstrumentedTest {
@@ -45,7 +46,7 @@ class CompatCatalogTitleRepairFailureInstrumentedTest {
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(boardKey, "L45", boardUrl, boardUrl, 0))
+            storage.upsertBoard(ClassicBoard(boardKey, "L45", boardUrl, boardUrl, 0))
         }
     }
 
@@ -56,11 +57,11 @@ class CompatCatalogTitleRepairFailureInstrumentedTest {
     }
 
     @Test fun aFailedTitleRepairLeavesTheOpenedThreadAndItsTab() {
-        val failing = object : CompatibilityStore by storage {
-            override suspend fun updateTabIfPresent(tabKey: String, transform: (CompatTab) -> CompatTab?): Boolean =
+        val failing = object : ClassicStore by storage {
+            override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean =
                 throw IOException("L45 test: disk full")
         }
-        rule.setContent { MaterialTheme { CompatibilityApp(failing, repository = repo, onExitApplication = {}) } }
+        rule.setContent { MaterialTheme { ToshiakiApp(failing, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(boardUrl).performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-catalog-item-845", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()

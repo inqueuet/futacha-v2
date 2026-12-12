@@ -18,8 +18,8 @@ import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import coil3.size.Size
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.futabaExtensionFallbackPolicy
@@ -67,7 +67,7 @@ class FutaberViewerVideoRequestsInstrumentedTest {
         rule.activity.deleteDatabase(db)
     }
     private fun open(url: String, inApp: Boolean = false) {
-        val post = CompatPostSnapshot(position = 0, postNo = "56", timestamp = "", messageHtml = "video request fixture",
+        val post = ClassicPostSnapshot(position = 0, postNo = "56", timestamp = "", messageHtml = "video request fixture",
             imageUrl = url, thumbnailUrl = thumbnail)
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {

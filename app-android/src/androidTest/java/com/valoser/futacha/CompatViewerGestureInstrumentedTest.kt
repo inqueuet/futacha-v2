@@ -35,21 +35,21 @@ import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.size.Size
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.canonicalizeThreadUrl
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -87,9 +87,9 @@ class CompatViewerGestureInstrumentedTest {
             // The mock threads use an official board address: no report to the external archive (the test database
             // is deleted afterwards, so nothing has to be restored).
             store.savePreference("compat.archive_report.enabled", "OFF")
-            store.upsertBoard(CompatBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = canonicalThread.canonicalUrl,
                     originalUrl = threadUrl,
@@ -104,7 +104,7 @@ class CompatViewerGestureInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
@@ -172,7 +172,7 @@ class CompatViewerGestureInstrumentedTest {
         }
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = repository,
                     imageLoader = testImageLoader,
@@ -198,7 +198,7 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
@@ -241,7 +241,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -268,7 +268,7 @@ class CompatViewerGestureInstrumentedTest {
         val tabUrl = "https://may.2chan.net/b/res/9.htm"
         val tabKey = compatTabKey(tabUrl)
         runBlocking {
-            store.openTab(CompatTab(tabKey, tabUrl, tabUrl, compatBoardKey(boardUrl), "may/b", "9", "ドロワーのタブ",
+            store.openTab(ClassicTab(tabKey, tabUrl, tabUrl, compatBoardKey(boardUrl), "may/b", "9", "ドロワーのタブ",
                 thumbnailUrl = tabThumbnailUrl, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
         }
         val tabThumbnailRequests = AtomicInteger(0)
@@ -283,7 +283,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = store, repository = null, imageLoader = testImageLoader, onExitApplication = {})
+                ToshiakiApp(store = store, repository = null, imageLoader = testImageLoader, onExitApplication = {})
             }
         }
         rule.waitForIdle()
@@ -305,7 +305,7 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
@@ -348,7 +348,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -376,7 +376,7 @@ class CompatViewerGestureInstrumentedTest {
             store.savePreference("compat.thread.threadUpsThumbMethod", "表示する")
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
@@ -412,7 +412,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -439,7 +439,7 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
@@ -484,7 +484,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     httpClient = testHttpClient?.http,
@@ -528,7 +528,7 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
@@ -553,7 +553,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -589,7 +589,7 @@ class CompatViewerGestureInstrumentedTest {
         val activeDeepLink = mutableStateOf<String?>(threadUrl)
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     appVersion = "1.0",
@@ -628,7 +628,7 @@ class CompatViewerGestureInstrumentedTest {
         val activeDeepLink = mutableStateOf<String?>(approvedUrl)
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -712,7 +712,7 @@ class CompatViewerGestureInstrumentedTest {
     private fun setThreadContent(repository: BoardRepository) {
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = repository,
                     initialThreadDeepLink = threadUrl,
@@ -763,13 +763,13 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
                     posts = (0..1_000).map { position ->
                         val imageUrl = if (position % 10 == 0) "$imagePrefix$position" else null
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = position,
                             postNo = (position + 1).toString(),
                             timestamp = "26/08/05(水)22:00:00",
@@ -796,7 +796,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = ImageLoader.Builder(context).components { add(interceptor) }.build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -834,7 +834,7 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
                     fetchedAtEpochMillis = 2L,
@@ -850,7 +850,7 @@ class CompatViewerGestureInstrumentedTest {
             .build()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -899,7 +899,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -942,7 +942,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = store, repository = null, imageLoader = testImageLoader,
+                ToshiakiApp(store = store, repository = null, imageLoader = testImageLoader,
                     initialThreadDeepLink = threadUrl, onExitApplication = {})
             }
         }
@@ -975,7 +975,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     imageLoader = testImageLoader,
@@ -1037,8 +1037,8 @@ class CompatViewerGestureInstrumentedTest {
     private fun assertOpeningSecondImage(addEarlierImage: Boolean) {
         val viewerDraws = java.util.Collections.synchronizedList(mutableListOf<String>())
         val viewerOpening = AtomicBoolean(false)
-        val delayedStore = object : com.valoser.futacha.shared.compat.CompatibilityStore by store {
-            override suspend fun loadThreadSnapshot(tabKey: String): CompatThreadSnapshot? {
+        val delayedStore = object : com.valoser.futacha.shared.classic.ClassicStore by store {
+            override suspend fun loadThreadSnapshot(tabKey: String): ClassicThreadSnapshot? {
                 if (viewerOpening.get()) kotlinx.coroutines.delay(200)
                 val snapshot = store.loadThreadSnapshot(tabKey)
                 // The viewer loads its own media list. An intervening snapshot
@@ -1052,7 +1052,7 @@ class CompatViewerGestureInstrumentedTest {
         val secondUrl = "https://example.invalid/2.jpg"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(CompatThreadSnapshot(tabKey = tabKey, revision = 2L,
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tabKey, revision = 2L,
                 fetchedAtEpochMillis = 2L, posts = listOf(
                     post(0, "1", firstUrl).copy(thumbnailUrl = "test://thumb/1"),
                     post(1, "2", secondUrl).copy(thumbnailUrl = "test://thumb/2")
@@ -1082,7 +1082,7 @@ class CompatViewerGestureInstrumentedTest {
         }
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = delayedStore, repository = null, imageLoader = testImageLoader,
+                ToshiakiApp(store = delayedStore, repository = null, imageLoader = testImageLoader,
                     initialThreadDeepLink = threadUrl, onExitApplication = {})
             }
         }
@@ -1106,7 +1106,7 @@ class CompatViewerGestureInstrumentedTest {
     fun viewerSwipeMovesToNextAndPreviousImage() {
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(
+                ToshiakiApp(
                     store = store,
                     repository = null,
                     initialThreadDeepLink = threadUrl,
@@ -1136,7 +1136,7 @@ class CompatViewerGestureInstrumentedTest {
         testImageLoader = solidImageLoader()
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = store, repository = null, imageLoader = testImageLoader,
+                ToshiakiApp(store = store, repository = null, imageLoader = testImageLoader,
                     initialThreadDeepLink = threadUrl, onExitApplication = {})
             }
         }
@@ -1181,7 +1181,7 @@ class CompatViewerGestureInstrumentedTest {
         rule.onNodeWithText(counter).assertIsDisplayed()
     }
 
-    private fun post(position: Int, postNo: String, imageUrl: String) = CompatPostSnapshot(
+    private fun post(position: Int, postNo: String, imageUrl: String) = ClassicPostSnapshot(
         position = position,
         postNo = postNo,
         timestamp = "26/08/05(水)22:00:00",
@@ -1195,7 +1195,7 @@ class CompatViewerGestureInstrumentedTest {
         postNo: String,
         imageUrl: String,
         thumbnailUrl: String
-    ) = CompatPostSnapshot(
+    ) = ClassicPostSnapshot(
         position = position,
         postNo = postNo,
         timestamp = "26/08/05(水)22:00:00",

@@ -5,8 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.ui.ftutter.rememberFtutterReportedPostNgRules
 import com.valoser.futacha.shared.ui.ftutter.rememberFtutterVisibleCatalog
@@ -27,13 +27,13 @@ class FtutterDerivedListsInstrumentedTest {
         val items = (1..5).map { CatalogItem(id = "$it", title = "スレ$it", thumbnailUrl = null, fullImageUrl = null,
             threadUrl = "https://may.2chan.net/b/res/$it.htm", replyCount = it) }
         val rules = listOf(
-            CompatNgRule("a", CompatNgKind.THREAD_POST_NO, "https://may.2chan.net/b/res/1.htm", "12", 1),
-            CompatNgRule("b", CompatNgKind.THREAD_POST_NO, "*", "13", 2)
+            ClassicNgRule("a", ClassicNgKind.THREAD_POST_NO, "https://may.2chan.net/b/res/1.htm", "12", 1),
+            ClassicNgRule("b", ClassicNgKind.THREAD_POST_NO, "*", "13", 2)
         )
         var unrelated by mutableIntStateOf(0)
         var max by mutableIntStateOf(3)
         val visibleSeen = mutableListOf<List<CatalogItem>>()
-        val reportedSeen = mutableListOf<List<CompatNgRule>>()
+        val reportedSeen = mutableListOf<List<ClassicNgRule>>()
         rule.setContent {
             Text("${unrelated}")
             val visible = rememberFtutterVisibleCatalog(items, max, null)

@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.board.buildAddBoardValidationState
-import com.valoser.futacha.shared.ui.board.createCustomBoardSummary
-import com.valoser.futacha.shared.ui.board.moveBoardSummary
+import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
+import com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary
+import com.valoser.futacha.shared.ui.board.boards.moveBoardSummary
 
 /** What the add-board dialog shows for the text typed so far. */
 internal data class FutaberAddBoardState(

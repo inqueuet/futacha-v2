@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.service
 
-import com.valoser.futacha.shared.compat.aimoge.withAimoge
-import com.valoser.futacha.shared.compat.aimogeWatchThreadUrlOf
-import com.valoser.futacha.shared.compat.watchMatchBoardUrlOf
+import com.valoser.futacha.shared.classic.aimoge.withAimoge
+import com.valoser.futacha.shared.classic.aimogeWatchThreadUrlOf
+import com.valoser.futacha.shared.classic.watchMatchBoardUrlOf
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadStatus
 import com.valoser.futacha.shared.network.NetworkException
@@ -17,6 +17,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repo.SITE_BOARD_PAUSE_MILLIS
+import com.valoser.futacha.shared.repo.SITE_PAUSE_429_MILLIS
+import com.valoser.futacha.shared.repo.SITE_PAUSE_MAX_MILLIS
+import com.valoser.futacha.shared.repo.SiteRefreshPause
 
 private const val BOARD = "https://nijiurachan.net/b/aimoge/"
 private fun uuid(i: Int) = "0193b2c4-1a2b-7c3d-8e4f-" + i.toString().padStart(12, '0')

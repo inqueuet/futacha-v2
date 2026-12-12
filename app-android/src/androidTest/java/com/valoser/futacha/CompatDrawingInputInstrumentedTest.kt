@@ -17,8 +17,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.ui.compat.CompatPostDrawingScreen
-import com.valoser.futacha.shared.ui.compat.detectCompatDrawingStrokes
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen
+import com.valoser.futacha.shared.ui.toshiaki.detectCompatDrawingStrokes
 import com.valoser.futacha.shared.util.ImageData
 import org.junit.Assert.*
 import org.junit.Rule
@@ -160,7 +160,7 @@ class CompatDrawingInputInstrumentedTest {
     @Test fun batchedLoopAndReleaseOnlyTailSurviveTheRealDrawingScreen() {
         val saved = AtomicReference<ImageData?>()
         rule.setContent { MaterialTheme {
-            CompatPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
+            ToshiakiPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
         } }
         val canvas = rule.onNodeWithTag("compat-drawing-canvas")
         val bounds = canvas.fetchSemanticsNode().boundsInWindow
@@ -218,7 +218,7 @@ class CompatDrawingInputInstrumentedTest {
     @Test fun shortStrokesSurvivePngExportUndoRedoAndClear() {
         val saved = AtomicReference<ImageData?>()
         rule.setContent { MaterialTheme {
-            CompatPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
+            ToshiakiPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
         } }
         val centers = mutableListOf<Offset>()
         var canvasWidth = 0

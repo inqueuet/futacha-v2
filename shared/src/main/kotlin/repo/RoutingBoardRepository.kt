@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.repo
 
-import com.valoser.futacha.shared.compat.BoardSite
-import com.valoser.futacha.shared.compat.boardSiteOf
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.network.BoardPostingCapabilities
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogItem

@@ -5,10 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.createFileSystem
 import java.io.IOException
@@ -20,6 +20,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /**
  * L51 + L149: on a reply screen whose draft could not be read, the notice stays as the app's notices do, what is typed
@@ -31,8 +33,8 @@ class CompatPostDraftLoadFailureInstrumentedTest {
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/851.htm"
     private val boardKey = compatBoardKey(boardUrl)
-    private val board = CompatBoard(boardKey, "L51", boardUrl, boardUrl, 0)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L51", "851", "L51",
+    private val board = ClassicBoard(boardKey, "L51", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L51", "851", "L51",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private lateinit var storage: AndroidCompatibilityStore
     private lateinit var fs: FileSystem
@@ -50,12 +52,12 @@ class CompatPostDraftLoadFailureInstrumentedTest {
     }
 
     @Test fun anUnreadableDraftStillKeepsWhatIsTypedAndHelpWorks() {
-        val unreadable = object : CompatibilityStore by storage {
-            override suspend fun loadDraft(tabKey: String): CompatReplyDraft? = throw IOException("L51 test: unreadable")
+        val unreadable = object : ClassicStore by storage {
+            override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? = throw IOException("L51 test: unreadable")
         }
         val helpOpened = AtomicBoolean(false)
-        rule.setContent { CompatibilityProfileTheme("mono") {
-            CompatPostScreen(tab, board, FakeBoardRepository(), store = unreadable, preferences = emptyMap(), appVersion = "test",
+        rule.setContent { ToshiakiProfileTheme("mono") {
+            ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = unreadable, preferences = emptyMap(), appVersion = "test",
                 fileSystem = fs, onToolbarEdit = {}, onPostSent = {}, onOpenHelp = { helpOpened.set(true) }, onBack = {})
         } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("下書きを読み込めませんでした").fetchSemanticsNodes().isNotEmpty() }

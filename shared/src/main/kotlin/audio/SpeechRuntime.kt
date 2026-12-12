@@ -35,7 +35,7 @@ internal class SpeechRuntime(context: android.content.Context?, val platform: Vo
             try { assets.install() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* AssetStore publishes the failure and keeps resumable bytes. */ }
-        }.also { downloadJob = it }
+        }.also { downloadJob = it; com.valoser.futacha.shared.util.TransferKeepAlive.started(it) }
     }
     fun cancelVoiceAssetDownload() { downloadJob?.cancel() }
 

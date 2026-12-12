@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
@@ -20,17 +19,16 @@ import androidx.compose.ui.unit.dp
  */
 
 internal const val FUTABER_URL_SCHEME_URL_PLACEHOLDER = "[url]"
+
 internal const val FUTABER_URL_SCHEME_TEXT_PLACEHOLDER = "[text]"
 
 internal const val FUTABER_URL_SCHEME_BROWSER_NOTE =
     "ブラウザで開く時に使うURLスキームです。「[url]」が開くアドレスに置き換わります。空のままにすると既定のブラウザで開きます。\n" +
         "例：googlechromes://[url]"
+
 internal const val FUTABER_URL_SCHEME_ACTION_NOTE =
     "「URLスキームアクション」で使うURLスキームです。「[text]」が渡すアドレスに置き換わります。空のままにすると何も起きません。\n" +
         "例：ghttp://[text]"
-
-/** The reason shown when a template cannot be used (a person typed something that is not a scheme). */
-internal const val FUTABER_URL_SCHEME_INVALID = "URLスキームの形が正しくありません。設定のURLスキームを確かめてください。"
 
 /** Percent-encodes [value] as UTF-8, leaving the characters that are safe in a query/path as they are. */
 internal fun futaberUrlSchemeEncode(value: String): String {
@@ -137,7 +135,7 @@ internal class FutaberUrlSchemeOpener(
 
 @Composable
 internal fun rememberFutaberUrlSchemeOpener(schemes: FutaberUrlSchemes): FutaberUrlSchemeOpener {
-    val plain = com.valoser.futacha.shared.util.rememberUrlLauncher()
-    val any = com.valoser.futacha.shared.util.rememberUrlLauncher(allowAnyScheme = true)
+    val plain = com.valoser.futacha.shared.ui.rememberUrlLauncher()
+    val any = com.valoser.futacha.shared.ui.rememberUrlLauncher(allowAnyScheme = true)
     return remember(schemes, plain, any) { FutaberUrlSchemeOpener(schemes, plain, any) }
 }

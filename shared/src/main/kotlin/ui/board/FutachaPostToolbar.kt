@@ -12,9 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.CancellationException
@@ -57,7 +57,7 @@ internal fun FutachaPostToolbar(
     val scope = rememberCoroutineScope()
     val latestComment by rememberUpdatedState(comment)
     val master = remember { futachaPostToolbarMaster() }
-    var toolbar by remember { mutableStateOf(master.mapIndexed { index, item -> CompatToolbarItem(item.key, index, item.defaultActive) }) }
+    var toolbar by remember { mutableStateOf(master.mapIndexed { index, item -> ClassicToolbarItem(item.key, index, item.defaultActive) }) }
     var editing by remember { mutableStateOf(false) }
     var drawing by remember { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
@@ -83,7 +83,7 @@ internal fun FutachaPostToolbar(
     }
     LaunchedEffect(features.store, editing) {
         if (!editing) {
-            try { toolbar = features.store.loadToolbar(CompatToolbarSurface.POST) }
+            try { toolbar = features.store.loadToolbar(ClassicToolbarSurface.POST) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { message = "ツールバーを読み込めませんでした" }
         }
@@ -94,43 +94,43 @@ internal fun FutachaPostToolbar(
     )
     val pickUps = rememberAttachmentPickerLauncher(
         preference = attachmentPickerPreference,
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
+        maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { message = it },
         onImageSelected = { picked ->
             scope.launch {
                 // S-1: the picture for あぷ小 loses its place as the attachment does.
-                when (val pick = com.valoser.futacha.shared.ui.compat.prepareCompatUpsPick(picked, prepareExtra)) {
-                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.StripFailed -> message = "画像の位置情報を削除できませんでした"
-                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.TooLarge -> message = "あぷ小は3000KBまでです"
-                    is com.valoser.futacha.shared.ui.compat.CompatUpsPick.Ready -> {
+                when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(picked, prepareExtra)) {
+                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> message = "画像の位置情報を削除できませんでした"
+                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> message = "あぷ小は3000KBまでです"
+                    is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> {
                         val prepared = pick.prepared
-                        if (prepared.shrunk) message = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_SHRUNK_NOTICE
+                        if (prepared.shrunk) message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
                         upsComment = ""
-                        upsDeleteKey = features.preferences.compatStoredPostDeleteKey().ifBlank { password }
+                        upsDeleteKey = features.preferences.toshiakiStoredPostDeleteKey().ifBlank { password }
                         upsAttachment = prepared.image
                     }
                 }
             }
         }
     )
-    val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }
+    val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     val latestAttachment by rememberUpdatedState(currentAttachment)
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.compat.rememberAimogeExtrasOwner(currentAttachment, boardUrl, aimogeFormKey)
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(currentAttachment, boardUrl, aimogeFormKey)
     // SanitizedAttachment step 3 (owner 2026-12-07, N1/N8): the form's 「位置情報・EXIFを削除」 switch is gone, so the
     // effects that processed the held あいもげ pictures again when it was turned on (M-07, R2-H1) are gone too: every
     // picture is picked through [prepareExtra], which always removes the place.
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
-        maxCount = com.valoser.futacha.shared.ui.compat.compatMultiPickMax(isAimogeBoard),
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
+        maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
+        maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         onSelectionError = { message = it },
         onImagesSelected = { picked, notice ->
             // A pick that arrives while another tool runs is dropped, as before; its temp files go with it.
             if (busy) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
             perform {
                 val client = features.httpClient
-                val key = features.preferences.compatStoredPostDeleteKey().ifBlank { password }
-                message = com.valoser.futacha.shared.ui.compat.applyCompatPickedPictures(
+                val key = features.preferences.toshiakiStoredPostDeleteKey().ifBlank { password }
+                message = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
                     picked, latestAttachment, attachmentAllowed, isAimogeBoard, boardUrl,
                     setAttachment = onImageSelected,
                     upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", key, features.appVersion).getOrThrow() } },
@@ -154,7 +154,7 @@ internal fun FutachaPostToolbar(
         when (key) {
             "send" -> {
                 if (!enabled || busy) return
-                val warning = compatPostDestinationWarning(boardUrl, comment,
+                val warning = toshiakiPostDestinationWarning(boardUrl, comment,
                     features.value("control", "controlPostDestinationConfirm", "板名の誤投稿確認") == "ON")
                 if (warning != null || features.value("control", "controlPostConfirm", "送信時の確認") != "OFF") {
                     sendConfirmation = warning ?: "この内容を送信しますか？"
@@ -169,7 +169,7 @@ internal fun FutachaPostToolbar(
                 onCommentChange(appendCompatPostText(latestComment, info))
             }
             "model_info" -> onCommentChange(appendCompatPostText(comment,
-                compatPostDeviceInfo(features.appVersion).replace("ふたば＠アプリ としあき(仮)", "ふたちゃ")))
+                toshiakiPostDeviceInfo(features.appVersion).replace("ふたば＠アプリ としあき(仮)", "ふたちゃ")))
             "reset" -> onClear()
             "discard" -> onDismiss()
         }
@@ -181,7 +181,7 @@ internal fun FutachaPostToolbar(
         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         remember(toolbar) { toolbar.filter { it.active }.sortedBy { it.position } }.forEach { item ->
             IconButton(enabled = !busy && commandEnabled(item.key), onClick = { runCommand(item.key) }) {
-                Icon(compatToolbarIcon(item.key), master.firstOrNull { it.key == item.key }?.label ?: item.key)
+                Icon(toshiakiToolbarIcon(item.key), master.firstOrNull { it.key == item.key }?.label ?: item.key)
             }
         }
         Box {
@@ -200,7 +200,7 @@ internal fun FutachaPostToolbar(
                 DropdownMenuItem(text = { Text("画像を貼り付け") }, enabled = attachmentEnabled, onClick = { attachmentMenu = false; onPasteImage() })
                 DropdownMenuItem(text = { Text("動画を選択") }, onClick = { attachmentMenu = false; onChooseVideo() })
                 pickMany?.let { launch ->
-                    DropdownMenuItem(text = { Text(com.valoser.futacha.shared.ui.compat.COMPAT_MULTI_PICK_LABEL) },
+                    DropdownMenuItem(text = { Text(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_MULTI_PICK_LABEL) },
                         onClick = { attachmentMenu = false; launch() })
                 }
             }
@@ -211,9 +211,9 @@ internal fun FutachaPostToolbar(
     if (editing || drawing) FutachaAppLockAwareWindow {
         Dialog(onDismissRequest = { if (!drawing) editing = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) {
-                if (editing) CompatToolbarEditorScreen(CompatToolbarSurface.POST, features.store, onBack = { editing = false },
+                if (editing) ToshiakiToolbarEditorScreen(ClassicToolbarSurface.POST, features.store, onBack = { editing = false },
                     master = futachaPostToolbarMaster())
-                else CompatPostDrawingScreen(onSaved = { image ->
+                else ToshiakiPostDrawingScreen(onSaved = { image ->
                     val _ = onImageSelected(image)
                     drawing = false
                     // The person's copy is written afterwards and outlives the post form (L39); a failure is told here while
@@ -228,14 +228,14 @@ internal fun FutachaPostToolbar(
                     }
                 }, onBack = { drawing = false },
                     // The reference help's 手書き section, not としあき(仮)'s whole help (L70).
-                    helpSectionId = COMPAT_DRAWING_HELP_SECTION,
+                    helpSectionId = TOSHIAKI_DRAWING_HELP_SECTION,
                     // A drawing lost with the app is offered back the next time (L69).
                     recoveryFileSystem = features.fileSystem)
             }
         }
     }
     upsAttachment?.let { image -> FutachaAppLockAwareWindow {
-        CompatUpsUploadDialog(image.fileName, upsComment, upsDeleteKey,
+        ToshiakiUpsUploadDialog(image.fileName, upsComment, upsDeleteKey,
             onCommentChange = { upsComment = it }, onDeleteKeyChange = { upsDeleteKey = it },
             onCancel = { upsAttachment = null }, onSubmit = {
                 val client = features.httpClient
@@ -270,7 +270,7 @@ internal fun FutachaPostToolbar(
  * attachment for later (the decision for L33), so it is named "閉じる" (its icon is already a close mark); としあき(仮)'s
  * asks and discards, and keeps its name.
  */
-internal fun futachaPostToolbarMaster(): List<CompatToolbarMasterItem> =
-    compatToolbarMaster(CompatToolbarSurface.POST).map { if (it.key == "discard") it.copy(label = "閉じる") else it }
+internal fun futachaPostToolbarMaster(): List<ClassicToolbarMasterItem> =
+    classicToolbarMaster(ClassicToolbarSurface.POST).map { if (it.key == "discard") it.copy(label = "閉じる") else it }
 
 /** Gemini 12-07 r2 R2-H1: how long a reopened form waits for its held あいもげ pictures to come back to it. */

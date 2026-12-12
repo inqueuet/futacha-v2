@@ -12,6 +12,11 @@ import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
+import com.valoser.futacha.shared.ui.board.boards.resolveContentContext
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogScreenContentArgs
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogScreenContentArgsFromContract
+import com.valoser.futacha.shared.ui.board.catalog.resolveContentContext
+import com.valoser.futacha.shared.ui.board.thread.resolveContentContext
 
 class CatalogScreenEntrySupportTest {
     @Test

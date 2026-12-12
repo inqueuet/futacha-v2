@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui
 
-import com.valoser.futacha.shared.compat.compatBackupExportPreferences
-import com.valoser.futacha.shared.compat.compatBackupRestorePreferences
+import com.valoser.futacha.shared.classic.classicBackupExportPreferences
+import com.valoser.futacha.shared.classic.classicBackupRestorePreferences
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -165,7 +165,7 @@ class AppLockAttemptsStorageTest {
     @Test
     fun theAttemptsAreNotPartOfSettingsBackups() {
         val prefs = mapOf(APP_LOCK_ATTEMPTS_PREFERENCE_KEY to "4,9000", "compat.other" to "1")
-        assertEquals(mapOf("compat.other" to "1"), compatBackupExportPreferences(prefs))
-        assertEquals(mapOf("compat.other" to "1"), compatBackupRestorePreferences(prefs))
+        assertEquals(mapOf("compat.other" to "1"), classicBackupExportPreferences(prefs))
+        assertEquals(mapOf("compat.other" to "1"), classicBackupRestorePreferences(prefs))
     }
 }

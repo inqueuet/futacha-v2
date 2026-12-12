@@ -7,9 +7,9 @@ import coil3.memory.MemoryCache
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
-import com.valoser.futacha.shared.compat.PRACTICALLY_UNLIMITED_COMPAT_IMAGE_CACHE_BYTES
-import com.valoser.futacha.shared.compat.parseCompatImageCacheQuotaBytes
-import com.valoser.futacha.shared.compat.parseCompatThreadCacheQuotaBytes
+import com.valoser.futacha.shared.classic.PRACTICALLY_UNLIMITED_COMPAT_IMAGE_CACHE_BYTES
+import com.valoser.futacha.shared.classic.parseCompatImageCacheQuotaBytes
+import com.valoser.futacha.shared.classic.parseCompatThreadCacheQuotaBytes
 import com.valoser.futacha.shared.util.DevicePerformanceProfile
 import kotlin.test.Test
 import kotlin.test.assertEquals

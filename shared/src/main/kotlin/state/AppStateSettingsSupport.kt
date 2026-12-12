@@ -24,8 +24,8 @@ import com.valoser.futacha.shared.model.normalizeCatalogNavEntries
 import com.valoser.futacha.shared.model.normalizeThreadMenuConfig
 import com.valoser.futacha.shared.model.normalizeThreadMenuEntries
 import com.valoser.futacha.shared.model.normalizeThreadSettingsMenuConfig
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import kotlinx.serialization.KSerializer
@@ -45,7 +45,8 @@ internal const val APP_STATE_STRING_LIST_MAX_ENTRIES = 10_000
 // legacy aggregated identifier list.
 internal const val SELF_POST_THREAD_IDENTIFIER_MAX_ENTRIES = APP_STATE_STRING_LIST_MAX_ENTRIES
 internal const val APP_STATE_STRING_ENTRY_MAX_CHARS = 10_000
-internal const val APP_STATE_STRING_LIST_MAP_MAX_ENTRIES = 1_000
+/** As many boards as can be registered: the per-board watch words of the boards after the 1,000th were dropped on read. */
+internal const val APP_STATE_STRING_LIST_MAP_MAX_ENTRIES = com.valoser.futacha.shared.model.MAX_REGISTERED_BOARDS
 
 /** The NG and watch word lists kept in AppState; one stored but unreadable is offered 「初期化する」 (L87). */
 enum class AppStateWordList(val label: String) {

@@ -29,7 +29,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.pressBack
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule

@@ -1,5 +1,6 @@
 package ui
 
+import com.valoser.futacha.shared.ui.ScreenSources
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,8 +18,8 @@ class FutachaAiScreenCommandSourceContractTest {
         return file.readText()
     }
 
-    private val app by lazy { source("src/main/kotlin/ui/FutachaApp.kt") }
-    private val compat by lazy { source("src/main/kotlin/ui/compat/CompatibilityApp.kt") }
+    private val app by lazy { ScreenSources.text(ScreenSources.FUTACHA_APP) }
+    private val compat by lazy { com.valoser.futacha.shared.ui.toshiaki.CompatAppSources.text() }
 
     @Test
     fun modernScreensReceiveOnlyTheCheckedCommand() {
@@ -54,7 +55,7 @@ class FutachaAiScreenCommandSourceContractTest {
         assertTrue(start >= 0)
         val body = compat.substring(start, compat.indexOf("val platformAiArrivals", start))
         assertTrue(body.contains("boardsLoaded && historiesLoaded && workspaceLoaded && preferencesLoaded"))
-        assertTrue(body.contains("compatPlatformAiDisabledRejection(command, enabled)"))
+        assertTrue(body.contains("toshiakiPlatformAiDisabledRejection(command, enabled)"))
         assertTrue(compat.contains("LaunchedEffect(platformAiDeepLink)"), "Android links are not handled")
     }
 

@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.model
 
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
-import com.valoser.futacha.shared.ui.compat.compatThreadDeletionSummary
-import com.valoser.futacha.shared.ui.compat.compatDeletedNoticeRanges
-import com.valoser.futacha.shared.compat.toCompatPlainText
-import com.valoser.futacha.shared.ui.board.threadDeletionSummaryForPage
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadDeletionSummary
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiDeletedNoticeRanges
+import com.valoser.futacha.shared.classic.toCompatPlainText
+import com.valoser.futacha.shared.ui.board.thread.threadDeletionSummaryForPage
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
@@ -27,9 +27,9 @@ class ThreadDeletionTest {
         val snapshot = page.toCompatThreadSnapshot("test", 1)
         val expected = "削除・隔離されたレス：6件（スレ主：1件／投稿者本人：1件／管理者：1件／隔離：1件／種類不明：2件）"
         assertEquals(expected, threadDeletionSummaryForPage(page))
-        assertEquals(expected, compatThreadDeletionSummary(snapshot))
+        assertEquals(expected, toshiakiThreadDeletionSummary(snapshot))
         snapshot.posts.drop(1).forEach { post ->
-            assertEquals(1, compatDeletedNoticeRanges(post, post.messageHtml.toCompatPlainText()).size)
+            assertEquals(1, toshiakiDeletedNoticeRanges(post, post.messageHtml.toCompatPlainText()).size)
         }
     }
 

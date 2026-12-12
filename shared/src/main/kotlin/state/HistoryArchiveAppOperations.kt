@@ -96,7 +96,10 @@ suspend fun importAppHistoryArchive(
     } finally {
         withContext(NonCancellable) {
             try {
-                if (!merged && restoredEntries.isNotEmpty()) stateStore.mergeImportedHistory(restoredEntries, ticket)
+                // After a failed restore, best effort: the restore's own failure is what is told.
+                if (!merged && restoredEntries.isNotEmpty()) {
+                    val _ = stateStore.mergeImportedHistory(restoredEntries, ticket)
+                }
             } finally {
                 stateStore.endHistoryImport(ticket)
             }

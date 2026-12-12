@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
@@ -75,7 +75,7 @@ class FutaberAdditionsSupportTest {
     }
 
     @Test fun anNgThreadRuleIsShownAsItsTitleAndAddress() {
-        val rule = CompatNgRule("id", CompatNgKind.CATALOG_REFUSE, "k", "https://may.2chan.net/b/res/1.htm", 1L, memo = "スレタ")
+        val rule = ClassicNgRule("id", ClassicNgKind.CATALOG_REFUSE, "k", "https://may.2chan.net/b/res/1.htm", 1L, memo = "スレタ")
         assertEquals("スレタ　https://may.2chan.net/b/res/1.htm", futaberCatalogThreadRuleLabel(rule))
         assertEquals("https://may.2chan.net/b/res/1.htm", futaberCatalogThreadRuleLabel(rule.copy(memo = "")))
     }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.ScreenSources
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -9,7 +10,7 @@ class FutaberViewerSourceContractTest {
     private fun text(path: String) = File("src/$path").readText()
 
     @Test fun theSharedViewerPageOnlyGotADefaultValuedArgument() {
-        val page = text("main/kotlin/ui/compat/CompatViewerScreen.kt")
+        val page = text("main/kotlin/ui/toshiaki/ToshiakiViewerScreen.kt")
         assertTrue("onDoubleTapZoom: ((zoomedIn: Boolean) -> Unit)? = null" in page, "the double-tap zoom is opt-in")
     }
 
@@ -22,6 +23,6 @@ class FutaberViewerSourceContractTest {
 
     @Test fun theOverlayHoldsTheOrientationAndTheThreadShowsTheBubble() {
         assertTrue("ApplyFutaberViewerOrientation(" in text("main/kotlin/ui/futaber/FutaberMediaOverlay.kt"))
-        assertTrue("FutaberQuoteKind.FromViewer" in text("main/kotlin/ui/futaber/FutaberThread.kt"))
+        assertTrue("FutaberQuoteKind.FromViewer" in ScreenSources.text(ScreenSources.FUTABER_THREAD))
     }
 }

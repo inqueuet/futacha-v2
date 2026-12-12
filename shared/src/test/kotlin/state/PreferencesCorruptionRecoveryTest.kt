@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -76,6 +77,55 @@ class PreferencesCorruptionRecoveryTest {
         SettingsRecoveryNotices.acknowledge()
         assertNull(SettingsRecoveryNotices.message.value)
         assertFalse(marker.isFile)
+    }
+
+    private fun backupNames() = directory.list().orEmpty().filter { ".corrupt-" in it }.sorted()
+
+    /**
+     * Three copies are kept: the oldest (it may be the only whole one) and the two newest; the others go before the
+     * new one is written.
+     */
+    @Test
+    fun theOldestAndTheNewestCopiesAreKept() {
+        file.writeBytes(ByteArray(100) { 7 })
+        listOf(1L, 2L, 3L, 4L).forEach { File(directory, "settings.preferences_pb.corrupt-$it").writeBytes(byteArrayOf(1)) }
+        val existingWhenCopied = mutableListOf<String>()
+        val backup = backUpCorruptFile(file, nowMillis = 9L, copy = { from, to ->
+            existingWhenCopied += backupNames(); from.copyTo(to, overwrite = true)
+        })
+        assertEquals("settings.preferences_pb.corrupt-9", backup?.name)
+        assertEquals(listOf("settings.preferences_pb.corrupt-1", "settings.preferences_pb.corrupt-4"), existingWhenCopied)
+        assertEquals(listOf("settings.preferences_pb.corrupt-1", "settings.preferences_pb.corrupt-4",
+            "settings.preferences_pb.corrupt-9"), backupNames())
+        assertEquals(100, backup?.length())
+    }
+
+    /** 12-B2: a file over the read limit is not copied (it was, whole); the copies already there stay. */
+    @Test
+    fun aFileOverTheLimitIsNotCopied() {
+        file.writeBytes(ByteArray(101))
+        File(directory, "settings.preferences_pb.corrupt-1").writeBytes(byteArrayOf(1))
+        var copied = false
+        assertNull(backUpCorruptFile(file, nowMillis = 9L, maxBytes = 100L, copy = { _, _ -> copied = true }))
+        assertFalse(copied)
+        assertEquals(listOf("settings.preferences_pb.corrupt-1"), backupNames())
+        file.writeBytes(ByteArray(100))
+        assertEquals("settings.preferences_pb.corrupt-9", backUpCorruptFile(file, nowMillis = 9L, maxBytes = 100L)?.name)
+    }
+
+    /**
+     * A copy that fails (a full disk) leaves no half-written file; the damaged file itself is moved aside whole, so the
+     * recovered settings written next do not go over the only copy of it.
+     */
+    @Test
+    fun aFailedCopyMovesTheDamagedFileAsideWhole() {
+        file.writeBytes(ByteArray(100) { 5 })
+        val backup = backUpCorruptFile(file, nowMillis = 9L, copy = { _, to ->
+            to.writeBytes(ByteArray(10)); throw java.io.IOException("No space left on device")
+        })
+        assertEquals(listOf("settings.preferences_pb.corrupt-9"), backupNames())
+        assertContentEquals(ByteArray(100) { 5 }, backup?.readBytes())
+        assertFalse(file.exists())
     }
 
     @Test

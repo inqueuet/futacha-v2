@@ -65,17 +65,12 @@ import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
-import com.valoser.futacha.shared.ui.board.PosterIdLabel
+import com.valoser.futacha.shared.ui.board.thread.PosterIdLabel
 import kotlin.math.roundToInt
 
 // L-B3「カタログとスレッドの行」(docs/futaber-evolution-look-2026-10-31.md §1.3 V08・V09・V10・V11・V25, §1.2 F22): the pieces
 // of a post the original draws, kept out of FutaberPostRow / FutaberThreadScreen so those stay small.
 
-/**
- * The space above and below a post's text, and between its header and its body: futaber's post "1" (a header and four
- * body lines) is 121.5pt high, the header's middle 18pt under the post's top and the body's first line 21.5pt under it.
- */
-internal const val FUTABER_POST_PADDING_VERTICAL_DP = 10 // the default of 「レス間の余白」
 internal const val FUTABER_POST_HEADER_GAP_DP = 3
 
 /** What a piece of a post's header is; its colour follows from it ([futaberHeaderPartColor]). */
@@ -575,7 +570,7 @@ private fun futaberHighQualityAttachment(post: Post, thumbnail: String, widthDp:
             boxHeightPx = (heightDp * density).toInt(),
             originalSizeBytes = post.imageFileSizeBytes,
             isUnmeteredConnection = mode == com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode.UNMETERED &&
-                com.valoser.futacha.shared.ui.compat.isCompatWifiConnected(platformContext)
+                com.valoser.futacha.shared.util.isCompatWifiConnected(platformContext)
         )
     }
     // The original is asked for after the picture has had a moment to show.

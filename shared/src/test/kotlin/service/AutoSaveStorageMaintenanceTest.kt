@@ -16,6 +16,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.repository.AutoSaveRetentionRegistry
+import com.valoser.futacha.shared.repository.buildThreadStorageId
+import com.valoser.futacha.shared.state.buildTrimmedHistoryAutoSavePurger
+import com.valoser.futacha.shared.state.purgeAutoSavesOfTrimmedHistory
 
 /**
  * 12-S2 (design part 2, 4-6): the auto-save cases of [AutoSaveStorageMaintenanceTest]. They run on the index each

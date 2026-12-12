@@ -13,9 +13,9 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.ui.compat.*
-import com.valoser.futacha.shared.ui.board.searchThreadImage
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.ui.toshiaki.*
+import com.valoser.futacha.shared.ui.board.thread.searchThreadImage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -37,8 +37,8 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = database)
         runBlocking {
             store.initialize()
-            store.savePreference(COMPAT_ASCII2D_ENDPOINT_KEY, mistaken)
-            store.savePreference(COMPAT_ASCII2D_ENABLED_KEY, "ON")
+            store.savePreference(TOSHIAKI_ASCII2D_ENDPOINT_KEY, mistaken)
+            store.savePreference(TOSHIAKI_ASCII2D_ENABLED_KEY, "ON")
         }
     }
     @After fun close() {
@@ -52,7 +52,7 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
             MaterialTheme {
                 CompositionLocalProvider(LocalFutachaImageLoader provides images,
                     LocalFutachaCatalogImageLoader provides images) {
-                CompatSettingsScreen(path = "image_search", store = store,
+                ToshiakiSettingsScreen(path = "image_search", store = store,
                     preferences = store.preferences.collectAsState(emptyMap()).value,
                     fileSystem = null, onNavigate = {}, onBack = {}, modernPresentation = modern)
                 }
@@ -66,11 +66,11 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
         rule.onNodeWithTag("compat-ascii2d-address").performTextReplacement("https://wrong.invalid/search")
         rule.onNodeWithText("保存").performClick()
         rule.onNodeWithText("ascii2d.net の検索URLを入力してください。").assertIsDisplayed()
-        assertEquals(mistaken, runBlocking { store.preferences.first() }[COMPAT_ASCII2D_ENDPOINT_KEY])
+        assertEquals(mistaken, runBlocking { store.preferences.first() }[TOSHIAKI_ASCII2D_ENDPOINT_KEY])
         rule.onNodeWithText("初期値に戻す").performClick()
         rule.onNodeWithTag("compat-ascii2d-address").assertTextEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT)
         rule.onNodeWithText("保存").performClick()
-        rule.waitUntil { runBlocking { store.preferences.first() }[COMPAT_ASCII2D_ENDPOINT_KEY] == DEFAULT_COMPAT_ASCII2D_ENDPOINT }
+        rule.waitUntil { runBlocking { store.preferences.first() }[TOSHIAKI_ASCII2D_ENDPOINT_KEY] == DEFAULT_COMPAT_ASCII2D_ENDPOINT }
         rule.onNodeWithTag("compat-ascii2d-endpoint-setting").performClick()
         rule.onNodeWithTag("compat-ascii2d-address").assertTextEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT)
         rule.onNodeWithText("キャンセル").performClick()
@@ -79,7 +79,7 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
             store.closeForTest()
             store = AndroidCompatibilityStore(rule.activity, databaseName = database)
             store.initialize()
-            assertEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT, store.preferences.first()[COMPAT_ASCII2D_ENDPOINT_KEY])
+            assertEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT, store.preferences.first()[TOSHIAKI_ASCII2D_ENDPOINT_KEY])
         }
     }
     @Test fun toshiakiSettingsCanCorrectTheUrlAndSearchUsingTheSavedValue() {
@@ -87,12 +87,12 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
         val corrected = "https://ascii2d.net/imagesearch/search"
         rule.onNodeWithTag("compat-ascii2d-address").performTextReplacement(corrected)
         rule.onNodeWithText("キャンセル").performClick()
-        assertEquals(mistaken, runBlocking { store.preferences.first() }[COMPAT_ASCII2D_ENDPOINT_KEY])
+        assertEquals(mistaken, runBlocking { store.preferences.first() }[TOSHIAKI_ASCII2D_ENDPOINT_KEY])
         rule.onNodeWithTag("compat-ascii2d-endpoint-setting").performClick()
         rule.onNodeWithTag("compat-ascii2d-address").assertTextEquals(mistaken)
         rule.onNodeWithTag("compat-ascii2d-address").performTextReplacement("  $corrected  ")
         rule.onNodeWithText("保存").performClick()
-        rule.waitUntil { runBlocking { store.preferences.first() }[COMPAT_ASCII2D_ENDPOINT_KEY] == corrected }
+        rule.waitUntil { runBlocking { store.preferences.first() }[TOSHIAKI_ASCII2D_ENDPOINT_KEY] == corrected }
         var requested: String? = null
         val client = FakeHttp(HttpStack.OkHttp) { request ->
             requested = request.url
@@ -102,7 +102,7 @@ class ImageSearchEndpointRecoveryInstrumentedTest {
             val preferences = runBlocking { store.preferences.first() }
             assertTrue(isCompatAscii2dRegistered(preferences))
             val result = runBlocking { searchThreadImage(client?.http, "https://may.2chan.net/b/src/fixture.png",
-                CompatImageSearchTarget.ASCII2D_URL, compatAscii2dEndpoint(preferences)) }
+                ToshiakiImageSearchTarget.ASCII2D_URL, toshiakiAscii2dEndpoint(preferences)) }
             assertTrue(result.toString(), result.isSuccess)
             assertEquals(corrected, requested)
         } finally { client.close() }

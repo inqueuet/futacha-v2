@@ -3,8 +3,8 @@ package com.valoser.futacha
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class CompatNgRuleReplacementInstrumentedTest {
-    private fun rule(id: String) = CompatNgRule(id, CompatNgKind.THREAD_REFUSE, "*", "word", 1)
+    private fun rule(id: String) = ClassicNgRule(id, ClassicNgKind.THREAD_REFUSE, "*", "word", 1)
     private suspend fun withStore(block: suspend (Context, String, AndroidCompatibilityStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "audit_ng_replace_${System.nanoTime()}.db"

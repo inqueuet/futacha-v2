@@ -3,6 +3,10 @@ package com.valoser.futacha.shared.ui.board
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.threadMediaPreviewIndexOfPage
+import com.valoser.futacha.shared.ui.board.thread.threadMediaPreviewInitialPage
+import com.valoser.futacha.shared.ui.board.thread.threadMediaPreviewPageNearest
+import com.valoser.futacha.shared.ui.board.thread.threadMediaPreviewVirtualPageCount
 
 /** ふたちゃ's viewer pager: its pages wrap round like the index (the first page's left neighbour is the last one). */
 class ThreadMediaPreviewNeighborTest {

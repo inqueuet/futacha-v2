@@ -30,7 +30,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.network.web.encodeURLParameter
+import com.valoser.futacha.shared.network.url.encodeURLParameter
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** M60：ビューアの検索で「+ 追加」から足せる検索先（原作で確かめたのは二次元画像詳細検索だけ）。 */
 internal enum class FtutterViewerSearchEngine(val id: String, val label: String) {

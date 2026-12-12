@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.runBlocking
@@ -41,15 +41,15 @@ class FutaberSharedDraftsTest {
             store.initialize()
             store.importModernBoards(listOf(may))
             val boardKey = compatBoardKey("https://may.2chan.net/b/")
-            fun tab(id: String): CompatTab {
+            fun tab(id: String): ClassicTab {
                 val url = "https://may.2chan.net/b/res/$id.htm"
-                return CompatTab(compatTabKey(url), url, url, boardKey, "二次元裏", id, "t$id", replyCount = 1, insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L)
+                return ClassicTab(compatTabKey(url), url, url, boardKey, "二次元裏", id, "t$id", replyCount = 1, insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L)
             }
             store.addTabsIfAbsent(listOf(tab("1"), tab("2")))
             val k1 = tab("1").key
             val k2 = tab("2").key
             val k3 = compatTabKey("https://may.2chan.net/b/res/3.htm")
-            store.saveDraft(CompatReplyDraft(k2, comment = "他モードの新しい下書き", updatedAtEpochMillis = 900L))
+            store.saveDraft(ClassicReplyDraft(k2, comment = "他モードの新しい下書き", updatedAtEpochMillis = 900L))
             val plan = futaberSharedDraftsPlan(
                 listOf(draft("r:may-b:1", "ふたばー風", 100), draft("r:may-b:2", "古い", 100), draft("r:may-b:3", "タブ無し", 100)),
                 listOf(may)
@@ -73,7 +73,7 @@ class FutaberSharedDraftsTest {
 
 /** D-B6 (J5): another mode's draft starts the reply when this mode has none. */
 class FutaberSharedDraftAdoptionTest {
-    private val theirs = CompatReplyDraft("tab", subject = "題", comment = "他モードの下書き", updatedAtEpochMillis = 5L)
+    private val theirs = ClassicReplyDraft("tab", subject = "題", comment = "他モードの下書き", updatedAtEpochMillis = 5L)
 
     @Test
     fun theirDraftIsTakenOnlyWhenThereIsNothingOfOurOwnAndNothingTypedYet() {

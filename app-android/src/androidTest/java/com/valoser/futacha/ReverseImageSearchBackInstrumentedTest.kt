@@ -16,8 +16,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.espresso.Espresso
 import androidx.test.filters.SdkSuppress
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
-import com.valoser.futacha.shared.ui.compat.CompatReverseImageSearchScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiReverseImageSearchScreen
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -39,8 +39,8 @@ class ReverseImageSearchBackInstrumentedTest {
         rule.setContent {
             var open by remember { mutableStateOf(true) }
             if (open) {
-                CompatReverseImageSearchScreen(
-                    result = CompatImageSearchResult.InlineHtml("画像検索", html, "https://example.com/first"),
+                ToshiakiReverseImageSearchScreen(
+                    result = ToshiakiImageSearchResult.InlineHtml("画像検索", html, "https://example.com/first"),
                     onClose = { closes.incrementAndGet(); open = false }, onOpenExternal = {}
                 )
             }

@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
+import com.valoser.futacha.shared.util.KeyedMutex
+import com.valoser.futacha.shared.util.readSome
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.media.isMemoryExhaustion
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
 import com.valoser.futacha.shared.model.BoardSummary
@@ -8,17 +10,20 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.ui.futaber.FutaberThreadRef
-import com.valoser.futacha.shared.ui.futaber.futaberCompatBoardKey
-import com.valoser.futacha.shared.ui.futaber.futaberHistoryThreadUrl
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryThreadUrl
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
-import com.valoser.futacha.shared.util.withMediaSaveSource
+import com.valoser.futacha.shared.util.writeNewFile
+import com.valoser.futacha.shared.service.withMediaSaveSource
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,15 +61,25 @@ private const val EXTRACTED_MARKER = ".extracted"
 private fun extractionFingerprint(bytes: ByteArray): String {
     val crc = java.util.zip.CRC32()
     crc.update(bytes, 0, bytes.size)
-    return "v1:${bytes.size}:${crc.value}"
+    // v2: pictures are numbered by their place among the post's addresses, a broken one included (v1 left it out).
+    return "v2:${bytes.size}:${crc.value}"
+}
+
+/** The picture of [part], or null when it is broken or would not fit in the memory left. */
+private fun decodedPictureOrNull(part: FutaberMhtPart): ByteArray? = try {
+    com.valoser.futacha.shared.util.HeapHeadroom.require(part.bodySizeAtMost)
+    part.bodyOrNull()
+} catch (_: com.valoser.futacha.shared.util.NotEnoughMemoryException) {
+    com.valoser.futacha.shared.util.Logger.w("FutaberMhtLibrary", "A picture of ${part.bodySizeAtMost} bytes was left out: not enough memory")
+    null
 }
 
 /** One lock per picture root (the viewer's, the tabs'), for the whole process (a library is made by each screen that opens files). */
-private val mhtFolderLocks = HashMap<String, Mutex>()
+private val mhtFolderLocks = KeyedMutex<String>()
 
-private fun mhtFolderLock(folder: String): Mutex = synchronized(mhtFolderLocks) {
-    mhtFolderLocks.getOrPut(folder) { Mutex() }
-}
+/** Choosing a file's name and writing it, for the whole process (a library is made by each screen that saves). */
+private val mhtNameLock = kotlinx.coroutines.sync.Mutex()
+private const val MAX_NAME_TRIES = 50
 private const val MAX_VIEW_CACHE_FOLDERS = 6
 private const val MAX_TAB_MEDIA_FOLDERS = 20
 
@@ -177,7 +192,16 @@ internal class FutaberMhtLibrary(
         withContext(AppDispatchers.parsing) { saveNow(request, fullImages, nowMillis, onProgress) }
     }
 
+    // The name is chosen and the file written under one lock, so two saves or a save and an import never pick the same
+    // free name, nor take a name a file of another thread gets meanwhile.
     private suspend fun saveNow(
+        request: FutaberMhtSaveRequest,
+        fullImages: Boolean,
+        nowMillis: Long,
+        onProgress: (done: Int, total: Int) -> Unit
+    ): FutaberMhtSaveResult = mhtNameLock.withLock { saveNamed(request, fullImages, nowMillis, onProgress) }
+
+    private suspend fun saveNamed(
         request: FutaberMhtSaveRequest,
         fullImages: Boolean,
         nowMillis: Long,
@@ -189,8 +213,8 @@ internal class FutaberMhtLibrary(
         val posts = page.posts
         val title = request.title.ifBlank { posts.firstOrNull()?.subject.orEmpty() }.ifBlank { "(無題)" }
         val threadUrl = request.threadUrl
-        val fileName = chooseFileName(request.boardUrl, request.threadId)
-        val relativePath = "$FUTABER_MHT_DIRECTORY/$fileName"
+        // This thread's earlier file is replaced (only by a whole one); otherwise a new file never goes over another.
+        val target = chooseFileName(request.boardUrl, request.threadId)
 
         val addresses = pictureAddresses(posts, fullImages)
         val firstThumb = posts.firstNotNullOfOrNull { post -> post.thumbnailUrl?.takeIf { it.isNotBlank() } }
@@ -224,11 +248,18 @@ internal class FutaberMhtLibrary(
         val htmlBytes = html.encodeToByteArray()
         val endBytes = FutaberMhtWriter.end(boundary)
         val fixedBytes = headerBytes.size + htmlHead.size + FutaberMhtWriter.bodySize(htmlBytes.size) + endBytes.size
-        if (fixedBytes > maxFileBytes) throw FutaberMhtFormatException("スレッドが大きすぎて保存できません")
+        // A page the reader would refuse is not saved either (a file that is saved can always be opened).
+        if (fixedBytes > maxFileBytes || !FutaberMhtWriter.pageIsReadBack(htmlBytes.size)) {
+            throw FutaberMhtFormatException("スレッドが大きすぎて保存できません")
+        }
 
         var pictureCount = 0
         var missing = 0
-        val writtenPath = writeReplacing(relativePath) { sink ->
+        val write: suspend (suspend (FileWriteSink) -> Unit) -> String = when (target) {
+            is MhtTarget.Replace -> { block -> writeReplacing("$FUTABER_MHT_DIRECTORY/${target.name}", block) }
+            is MhtTarget.New -> { block -> writeNew(target.stem, target.names, block) }
+        }
+        val writtenPath = write { sink ->
             pictureCount = 0
             missing = 0
             var written = 0L
@@ -276,6 +307,16 @@ internal class FutaberMhtLibrary(
         )
     }
 
+    /** Writes a new file under the first free of [names], never over a file that is there. Returns the path written. */
+    private suspend fun writeNew(stem: String, names: List<String>, block: suspend (FileWriteSink) -> Unit): String =
+        fileSystem.writeNewFile(SaveLocation.Path(fileSystem.getAppDataDirectory()), FUTABER_MHT_DIRECTORY, stem, "mht", names, block)
+
+    /** Where a save goes: over this thread's own earlier file, or a new file under the first free of [New.names]. */
+    private sealed interface MhtTarget {
+        class Replace(val name: String) : MhtTarget
+        class New(val stem: String, val names: List<String>) : MhtTarget
+    }
+
     /** Writes [relativePath] so that an earlier file of that name is replaced only by a complete one. Returns the path written. */
     private suspend fun writeReplacing(relativePath: String, block: suspend (FileWriteSink) -> Unit): String =
         fileSystem.writeByteStreamReplacing(SaveLocation.Path(fileSystem.getAppDataDirectory()), relativePath, block).getOrThrow()
@@ -294,9 +335,8 @@ internal class FutaberMhtLibrary(
                 val out = GrowableBytes(source.declaredSize.takeIf { it in 1..maxBytes }?.toInt() ?: (8 * 1024))
                 val buffer = ByteArray(32 * 1024)
                 while (true) {
-                    val count = source.read(buffer)
+                    val count = com.valoser.futacha.shared.util.readWaitingThroughEmptyReads { source.read(buffer) }
                     if (count < 0) break
-                    if (count == 0) continue
                     out.append(buffer, count)
                     if (out.size > maxBytes) return@withMediaSaveSource null
                 }
@@ -329,9 +369,9 @@ internal class FutaberMhtLibrary(
             val out = GrowableBytes()
             val buffer = ByteArray(16 * 1024)
             while (out.size < MAX_LIST_HEADER_BYTES) {
-                val count = source.read(buffer)
+                val count = source.readSome(buffer)
                 if (count < 0) break
-                if (count > 0) out.append(buffer, count)
+                out.append(buffer, count)
                 if (hasHeaderEnd(out)) break
             }
             out.toByteArray()
@@ -370,13 +410,11 @@ internal class FutaberMhtLibrary(
             withContext(AppDispatchers.parsing) {
                 val document = FutaberMhtReader.parse(bytes)
                 val thread = FutaberMhtThreadReader.read(document)
+                mhtNameLock.withLock {
                 fileSystem.createDirectory(FUTABER_MHT_DIRECTORY).getOrThrow()
                 val stem = sanitize(originalName.substringBeforeLast('.').ifBlank { "import-${thread.threadId}" })
-                var name = "$stem.mht"
-                var counter = 2
-                while (fileSystem.exists("$FUTABER_MHT_DIRECTORY/$name")) name = "$stem-${counter++}.mht"
-                // Written under a temporary name first, so a failure leaves no half file in the list.
-                val relativePath = writeReplacing("$FUTABER_MHT_DIRECTORY/$name") { sink ->
+                // Never over a file that is there, whatever a lookup answered (see writeNewFile).
+                val relativePath = writeNew(stem, listOf("$stem.mht") + (2..MAX_NAME_TRIES).map { "$stem-$it.mht" }) { sink ->
                     var index = 0
                     while (index < bytes.size) {
                         val count = minOf(WRITE_SLICE_BYTES, bytes.size - index)
@@ -390,6 +428,7 @@ internal class FutaberMhtLibrary(
                     threadId = thread.threadId, savedAtMillis = nowMillis, postCount = thread.page.posts.size,
                     withFullImages = false, thumbnail = null
                 )
+                }
             }
         }
 
@@ -417,9 +456,12 @@ internal class FutaberMhtLibrary(
      */
     suspend fun open(entry: FutaberMhtEntry, keepForTab: Boolean = false): Result<FutaberMhtOpened> = runCatchingMht {
         if (!fileSystem.exists(entry.relativePath)) throw FutaberMhtFormatException("MHTファイルが見つかりません")
-        if (fileSystem.getFileSize(entry.relativePath) > FUTABER_MHT_MAX_READ_BYTES) {
+        val size = fileSystem.getFileSize(entry.relativePath)
+        if (size > FUTABER_MHT_MAX_READ_BYTES) {
             throw FutaberMhtFormatException(FUTABER_MHT_TOO_LARGE_MESSAGE)
         }
+        // Asked before the file is read whole (throws NotEnoughMemoryException with the message).
+        com.valoser.futacha.shared.util.HeapHeadroom.require(size)
         val bytes = fileSystem.readBytes(entry.relativePath).getOrThrow()
         withContext(AppDispatchers.parsing) { openBytes(entry, bytes, keepForTab) }
     }
@@ -442,22 +484,29 @@ internal class FutaberMhtLibrary(
         // per folder, an open of another file could trim away a folder that was being written or had just been written
         // and was not in the list of recent files yet, and two trims could lose each other's update of that list.
         val fingerprint = extractionFingerprint(bytes)
-        mhtFolderLock(root).withLock {
+        mhtFolderLocks.withLock(root) {
             val marker = "$folder/$EXTRACTED_MARKER"
             val reusable = fileSystem.exists(marker) &&
                 fileSystem.readString(marker).getOrNull() == fingerprint
             try {
                 if (!reusable) {
-                    if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder)
+                    // Not removed: stopped here. A picture already in the folder is shown without decoding, so an old
+                    // file's picture left behind would be shown for this file.
+                    if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder).getOrThrow()
                     fileSystem.createDirectory(folder).getOrThrow()
                 }
                 var index = 0
                 for (address in used) {
+                    currentCoroutineContext().ensureActive()
                     val part = thread.pictures[address] ?: continue
-                    // Each picture is decoded for its own write; one that is broken is only left out.
-                    val body = part.bodyOrNull() ?: continue
                     val path = "$folder/${index++}.${extensionOf(part.contentType)}"
-                    if (!reusable || !fileSystem.exists(path)) fileSystem.writeBytes(path, body).getOrThrow()
+                    // A picture already written for this very file is used as it is, without decoding it again.
+                    if (!reusable || !fileSystem.exists(path)) {
+                        // Each picture is decoded for its own write; one that is broken, or too big for the memory
+                        // left, is only left out.
+                        val body = decodedPictureOrNull(part) ?: continue
+                        fileSystem.writeBytes(path, body).getOrThrow()
+                    }
                     local[address] = fileSystem.resolveAbsolutePath(path)
                 }
                 // Written last: a folder without it (an open that stopped half way) is never reused.
@@ -534,14 +583,28 @@ internal class FutaberMhtLibrary(
      * of the same board (so saving again replaces it instead of adding a second file); another board's file of that
      * name is not touched.
      */
-    private suspend fun chooseFileName(boardUrl: String, threadId: String): String {
+    private suspend fun chooseFileName(boardUrl: String, threadId: String): MhtTarget {
         val current = fileNameFor(boardUrl, threadId)
         val legacy = legacyFileNameFor(boardUrl, threadId)
-        if (legacy == current) return current
-        val legacyPath = "$FUTABER_MHT_DIRECTORY/$legacy"
-        if (fileSystem.exists("$FUTABER_MHT_DIRECTORY/$current") || !fileSystem.exists(legacyPath)) return current
-        val legacyEntry = readEntry(legacyPath) ?: return current
-        return if (legacyEntry.boardUrl?.let { normalizeBoardUrl(it) } == normalizeBoardUrl(boardUrl)) legacy else current
+        // A file is replaced only when its own header says it is this thread of this board: a file taken in from outside
+        // under this name, or one that cannot be read, is another file and is kept (it used to be written over).
+        suspend fun isThisThread(name: String): Boolean {
+            val entry = readEntry("$FUTABER_MHT_DIRECTORY/$name") ?: return false
+            return entry.threadId == threadId && entry.boardUrl?.let { normalizeBoardUrl(it) } == normalizeBoardUrl(boardUrl)
+        }
+        val stem = current.removeSuffix(".mht")
+        val candidates = buildList {
+            add(current)
+            if (legacy != current) add(legacy)
+            // Where an earlier save of this thread went when its name was taken by another file.
+            for (n in 2..MAX_NAME_TRIES) add("$stem-$n.mht")
+        }
+        for (name in candidates) {
+            if (fileSystem.exists("$FUTABER_MHT_DIRECTORY/$name") && isThisThread(name)) return MhtTarget.Replace(name)
+        }
+        // No earlier file of this thread: a new one, under the first name that is free when it is whole (a legacy
+        // name is never taken anew). A name a lookup wrongly called free is refused by the rename, not written over.
+        return MhtTarget.New(stem, candidates.filter { it != legacy })
     }
 
     companion object {

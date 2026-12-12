@@ -23,7 +23,7 @@ fun DatabaseStopLockScreen(
         FutachaAppLockScreen(
             passwordHash = passwordHash,
             onUnlocked = onUnlocked,
-            onMigrateLegacyHash = { password, hash -> stateStore.migrateAppLockPasswordHash(password, hash) },
+            onMigrateLegacyHash = { password, hash -> val _ = stateStore.migrateAppLockPasswordHash(password, hash) },
         )
     }
 }

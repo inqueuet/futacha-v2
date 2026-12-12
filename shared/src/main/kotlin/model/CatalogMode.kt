@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.model
 
+
+
 /**
  * Mirrors Futaba's catalog mode tabs.
  *
@@ -32,10 +34,6 @@ enum class CatalogMode(
     }
 }
 
-internal fun CatalogItem.matchesWatchWords(watchWords: List<String>): Boolean {
-    return matchesNormalizedWatchWords(normalizeWatchWords(watchWords))
-}
-
 internal fun CatalogItem.matchesNormalizedWatchWords(normalizedWatchWords: List<String>): Boolean {
     val titleText = normalizeCatalogSearchText(title.orEmpty())
     if (titleText.isEmpty()) return false
@@ -63,12 +61,12 @@ internal fun normalizeWatchWords(watchWords: List<String>): List<String> {
 }
 
 internal fun normalizeCatalogSearchText(value: String): String =
-    com.valoser.futacha.shared.compat.normalizeCompatCatalogMatchText(value)
+    com.valoser.futacha.shared.text.normalizeCompatCatalogMatchText(value)
 
 internal fun normalizeCatalogNgText(value: String): String {
     return buildString(value.length) {
         value.forEach { source ->
-            val char = com.valoser.futacha.shared.util.canonicalCp932Character(source)
+            val char = com.valoser.futacha.shared.text.canonicalCp932Character(source)
             append(
                 when (char) {
                     '\u3000' -> ' '

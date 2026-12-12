@@ -10,11 +10,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
-import com.valoser.futacha.shared.ui.compat.CompatReverseImageSearchScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiReverseImageSearchScreen
 import com.valoser.futacha.shared.ui.privacy.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -51,8 +51,8 @@ class ReverseImageSearchPrivacyInstrumentedTest {
     @Test fun theScreenFilterDarkensTheResultPageAndTheImagesScopeLeavesIt() {
         rule.setContent {
             PrivacyModeHost(store, state, compatibilityMode = false) {
-                CompatReverseImageSearchScreen(
-                    result = CompatImageSearchResult.InlineHtml(
+                ToshiakiReverseImageSearchScreen(
+                    result = ToshiakiImageSearchResult.InlineHtml(
                         "画像検索", "<html><body style=\"margin:0;background:#ffffff\"></body></html>", "https://example.com/"
                     ),
                     onClose = {}, onOpenExternal = {}

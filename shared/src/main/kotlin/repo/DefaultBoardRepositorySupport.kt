@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.util.lruMap
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.network.NetworkException
@@ -7,7 +8,7 @@ import com.valoser.futacha.shared.network.StoredCookie
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.isWithinEpochInterval
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
@@ -36,22 +37,12 @@ internal data class DefaultBoardRepositoryCloseState(
 internal class DefaultBoardRepositoryLruCache<K, V>(
     private val maxEntries: Int
 ) {
-    private val cache = LinkedHashMap<K, V>()
+    private val cache = lruMap<K, V>(maxEntries)
 
-    operator fun get(key: K): V? {
-        val value = cache[key] ?: return null
-        cache.remove(key)
-        cache[key] = value
-        return value
-    }
+    operator fun get(key: K): V? = cache[key]
 
     operator fun set(key: K, value: V) {
-        cache.remove(key)
         cache[key] = value
-        while (cache.size > maxEntries) {
-            val eldestKey = cache.entries.firstOrNull()?.key ?: break
-            cache.remove(eldestKey)
-        }
     }
 
     fun remove(key: K): V? = cache.remove(key)

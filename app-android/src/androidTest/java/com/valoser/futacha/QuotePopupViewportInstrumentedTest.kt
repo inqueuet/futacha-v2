@@ -12,8 +12,10 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.image.*
 import org.junit.*
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.ui.compat.CompatReplyPreviewPopup
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiReplyPreviewPopup
+import com.valoser.futacha.shared.ui.board.thread.QuotePreviewDialog
+import com.valoser.futacha.shared.ui.board.thread.QuotePreviewState
 
 class QuotePopupViewportInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -49,14 +51,14 @@ class QuotePopupViewportInstrumentedTest {
     }
 
     @Test fun compatibilityRelatedPopupResetsWhenItsSourcesAreReplaced() {
-        val parent = (0..17).map { CompatPostSnapshot(it, "${5000 + it}", timestamp = "",
+        val parent = (0..17).map { ClassicPostSnapshot(it, "${5000 + it}", timestamp = "",
             messageHtml = if (it == 15) "&gt;No.1000<br>compat-parent-$it" else "compat-parent-$it<br>extra line") }
-        val nested = (0..7).map { CompatPostSnapshot(it, "${1000 + it}", timestamp = "",
+        val nested = (0..7).map { ClassicPostSnapshot(it, "${1000 + it}", timestamp = "",
             messageHtml = "compat-nested-$it<br>extra line") }
         var posts by mutableStateOf(parent)
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                CompatReplyPreviewPopup(posts, emptySet(), 16, 40,
+                ToshiakiReplyPreviewPopup(posts, emptySet(), 16, 40,
                     hideDefaultNameAndSubject = false, simpleQuoteCount = false,
                     saidaneDisplayMode = "COUNT", saidaneThreshold = 1,
                     onDismiss = {}, onQuoteClick = { _, _ -> posts = nested }, onUrlClick = {},

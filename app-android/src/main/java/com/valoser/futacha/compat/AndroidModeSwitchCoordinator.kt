@@ -1,11 +1,11 @@
 package com.valoser.futacha.compat
 
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ModeSwitchJournal
-import com.valoser.futacha.shared.compat.ModeSwitchPhase
-import com.valoser.futacha.shared.compat.ModeSwitchRollbackStore
-import com.valoser.futacha.shared.compat.recoverInterruptedModeSwitch
-import com.valoser.futacha.shared.compat.rollBackFailedModeSwitch
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ModeSwitchJournal
+import com.valoser.futacha.shared.mode.ModeSwitchPhase
+import com.valoser.futacha.shared.mode.ModeSwitchRollbackStore
+import com.valoser.futacha.shared.mode.recoverInterruptedModeSwitch
+import com.valoser.futacha.shared.mode.rollBackFailedModeSwitch
 import com.valoser.futacha.shared.model.AppIconVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable

@@ -66,8 +66,8 @@ object AimogePendingExtras {
     val changes: StateFlow<Any?> get() = held
 
     private fun slugOf(boardUrl: String): String? =
-        com.valoser.futacha.shared.compat.canonicalizeSiteBoardUrl(boardUrl)
-            ?.takeIf { it.site == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }?.boardPath
+        com.valoser.futacha.shared.site.canonicalizeSiteBoardUrl(boardUrl)
+            ?.takeIf { it.site == com.valoser.futacha.shared.site.BoardSite.AIMOGE }?.boardPath
 
     /** Holds [pictures] for [owner]'s form; [first] is the first picture they go with. */
     fun set(boardUrl: String, pictures: List<SanitizedAttachment>, owner: Any? = null, first: ImageData? = null) {
@@ -80,7 +80,10 @@ object AimogePendingExtras {
         held.value?.takeIf { it.slug == slugOf(boardUrl) && it.parkedKeys == null && (owner == null || it.owner === owner) }
             ?.pictures.orEmpty()
 
-    /** What may go with a post on this board now: a form's pictures only while it shows their first one. */
+    /**
+     * What may go with a post on this board now: a form's pictures only while it shows their first one. Phase 14 7-6
+     * (12-C2): the repository no longer reads this; a post sends only what [captureForPost] fixed.
+     */
     fun forPost(boardUrl: String): List<SanitizedAttachment> =
         held.value?.takeIf { it.slug == slugOf(boardUrl) && it.sendable() }?.pictures.orEmpty()
 

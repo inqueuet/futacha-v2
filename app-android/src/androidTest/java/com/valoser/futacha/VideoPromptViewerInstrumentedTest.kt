@@ -24,8 +24,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.prompt.PromptMediaSource
 import com.valoser.futacha.shared.media.source.*
@@ -33,9 +33,9 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.ThreadScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 import com.valoser.futacha.shared.ui.board.PlatformVideoPlayer
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.testing.video.VideoEditFixtures
 import kotlinx.coroutines.*
@@ -48,6 +48,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** Real normal/compat thread -> native player -> generation details, with counted HTTP requests. */
 class VideoPromptViewerInstrumentedTest {
@@ -71,7 +72,7 @@ class VideoPromptViewerInstrumentedTest {
         respond(bytes, status = 200, headers = mapOf("Content-Type" to (if (video) "video/mp4" else "image/png"),
             "Content-Length" to bytes.size.toString()))
     }
-    private val session = com.valoser.futacha.shared.network.createOriginalMediaSession(client.http).apply {
+    private val session = com.valoser.futacha.shared.media.source.createOriginalMediaSession(client.http).apply {
         configure(OriginalMediaCacheConfiguration(directory.path.toPath(), 1024 * 1024))
     }
     private val gate = MediaFeatureGate()
@@ -168,14 +169,14 @@ class VideoPromptViewerInstrumentedTest {
             .executeShellCommand("settings put secure immersive_mode_confirmations confirmed").close()
         if (compat) compatStore = runBlocking { AndroidCompatibilityStore(context, databaseName = database).also {
             it.initialize(); it.savePreference("compat.commonUsedVersion", "1.0")
-            it.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "動画生成情報確認", boardUrl, boardUrl, 0))
+            it.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "動画生成情報確認", boardUrl, boardUrl, 0))
         } }
         rule.runOnUiThread { rule.activity.setContent {
             SideEffect { gate.update(settings.value) }
             CompositionLocalProvider(LocalFutachaImageLoader provides images, LocalOriginalMediaSource provides prompts,
                 LocalMediaFeatureSettings provides settings.value, LocalMediaFeatureGate provides gate) {
                 MaterialTheme {
-                    if (compat) CompatibilityApp(store = compatStore!!, repository = repository, imageLoader = images, catalogImageLoader = images,
+                    if (compat) ToshiakiApp(store = compatStore!!, repository = repository, imageLoader = images, catalogImageLoader = images,
                         initialThreadDeepLink = "${boardUrl}res/1001.htm", onExitApplication = {})
                     else ThreadScreen(board = BoardSummary("video-prompt", "動画生成情報確認", "test", boardUrl, ""),
                         history = emptyList(), threadId = "1001", threadTitle = "動画生成情報確認", initialReplyCount = 3,

@@ -1,10 +1,11 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.ui.graphics.Color
-import com.valoser.futacha.shared.compat.compatInlineLinks
+import com.valoser.futacha.shared.classic.classicInlineLinks
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.buildAnnotatedMessageBase
 
 class ApuNonImageLinkTest {
     private val body = "ログ置いた fu1234567.txt と f123456.zip<br>画像は fu7654321.jpg<br>f2.50 は値段"
@@ -28,7 +29,7 @@ class ApuNonImageLinkTest {
     @Test
     fun toshiakiLinksBareUploaderFilesOfAnyType() {
         // Before: only image and video names were linked (`fu1234567.txt` stayed plain text).
-        val urls = compatInlineLinks(body).map { it.url }
+        val urls = classicInlineLinks(body).map { it.url }
 
         assertTrue("https://dec.2chan.net/up2/src/fu1234567.txt" in urls)
         assertTrue("https://dec.2chan.net/up/src/f123456.zip" in urls)
@@ -41,6 +42,6 @@ class ApuNonImageLinkTest {
         val html = "https://dec.2chan.net/up2/src/fu1234567.txt"
         val annotated = buildAnnotatedMessageBase(html, emptyList(), Color.Green, Color.Blue)
         assertEquals(listOf(html), annotated.getStringAnnotations("url", 0, annotated.length).map { it.item }, annotated.getStringAnnotations("url", 0, annotated.length).toString())
-        assertEquals(listOf(html), compatInlineLinks(html).map { it.url })
+        assertEquals(listOf(html), classicInlineLinks(html).map { it.url })
     }
 }

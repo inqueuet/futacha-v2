@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ai
 
-import com.valoser.futacha.shared.network.web.fromHttpToGmtDate
+import com.valoser.futacha.shared.network.cookie.fromHttpToGmtDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock

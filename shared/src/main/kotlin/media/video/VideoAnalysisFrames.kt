@@ -86,7 +86,7 @@ internal suspend fun readVideoAnalysisFrames(
     includeRgb: Boolean = true,
     consume: suspend (AnalysisFrame) -> Unit
 ) {
-    require(com.valoser.futacha.shared.util.isAbsoluteLocalMediaPath(path)) { "端末内の動画を選択してください" }
+    require(com.valoser.futacha.shared.media.isAbsoluteLocalMediaPath(path)) { "端末内の動画を選択してください" }
     require(!info.hdr) { "HDR動画の自動解析にはSDR変換が必要です" }
     val request = VideoAnalysisRequest(info.frames, startUs, endUs, maximumEdge, includeRgb)
     currentCoroutineContext().ensureActive()
@@ -127,7 +127,7 @@ internal suspend fun readVideoAnalysisFrameChunks(
     decode: suspend (String, VideoEditInfo, List<VideoAnalysisRequest>, suspend (Int, AnalysisFrame) -> Unit) -> Unit =
         ::decodeDeviceVideoFrameChunks
 ) {
-    require(com.valoser.futacha.shared.util.isAbsoluteLocalMediaPath(path)) { "端末内の動画を選択してください" }
+    require(com.valoser.futacha.shared.media.isAbsoluteLocalMediaPath(path)) { "端末内の動画を選択してください" }
     require(!info.hdr) { "HDR動画の自動解析にはSDR変換が必要です" }
     val requests = ranges.map { (start, end) -> VideoAnalysisRequest(info.frames, start, end, maximumEdge, includeRgb) }
         .filterNot { it.isEmpty }

@@ -3,6 +3,11 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>EmptyElseBlock:SavedHtmlViewerActivity.kt:SavedHtmlViewerActivity$if (it is kotlinx.coroutines.CancellationException) throw it</ID>
+    <ID>LongMethod:FutachaAppFunctionService.kt:FutachaAppFunctionService$override fun onExecuteFunction</ID>
+    <ID>LongMethod:FutachaApplication.kt:FutachaApplication$override fun onCreate</ID>
+    <ID>LongMethod:HistoryRefreshWorker.kt:HistoryRefreshWorker$private suspend fun doExclusiveWork: Result</ID>
+    <ID>LongMethod:MainActivity.kt:MainActivity$override fun onCreate</ID>
+    <ID>LongMethod:NetworkServices.kt:NetworkServices$private fun launchInitialization</ID>
     <ID>SwallowedException:ArchiveReportWorker.kt:ArchiveReportWorker$error: Exception</ID>
     <ID>SwallowedException:HistoryRefreshWorker.kt:HistoryRefreshWorker$e: HistoryRefreshCommitRejectedException</ID>
     <ID>SwallowedException:HistoryRefreshWorker.kt:HistoryRefreshWorker$e: TimeoutCancellationException</ID>

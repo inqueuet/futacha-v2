@@ -9,6 +9,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 class FtutterCatalogSupportTest {
     private fun item(id: String, title: String?, replies: Int = 0, board: String = "https://may.2chan.net/27/") =

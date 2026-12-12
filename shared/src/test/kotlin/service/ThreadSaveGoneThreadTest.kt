@@ -4,7 +4,6 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.network.web.*
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 import com.valoser.futacha.shared.media.source.bindOriginalMediaSource
@@ -15,15 +14,15 @@ class ThreadSaveGoneThreadTest {
     private fun post(image: String?) = Post("1", author = null, subject = null, timestamp = "", messageHtml = "本文",
         imageUrl = image, thumbnailUrl = image?.replace("/src/", "/thumb/"))
 
-    private fun save(status: HttpStatusCode, mediaStatus: HttpStatusCode, image: String?, rawHtml: Boolean = true) = runBlocking {
+    private fun save(status: Int, mediaStatus: Int, image: String?, rawHtml: Boolean = true) = runBlocking {
         val client = FakeHttp(HttpStack.OkHttp) { request ->
             if (request.encodedPath.endsWith(".htm")) {
-                if (status.isSuccess()) respond("<html><body>ok</body></html>", status.value,
+                if (status in 200..299) respond("<html><body>ok</body></html>", status,
                     mapOf("Content-Type" to "text/html; charset=UTF-8"))
-                else respond("", status.value)
-            } else if (mediaStatus.isSuccess()) {
-                respond("img".encodeToByteArray(), mediaStatus.value, mapOf("Content-Type" to "image/jpeg"))
-            } else respond("", mediaStatus.value)
+                else respond("", status)
+            } else if (mediaStatus in 200..299) {
+                respond("img".encodeToByteArray(), mediaStatus, mapOf("Content-Type" to "image/jpeg"))
+            } else respond("", mediaStatus)
         }
         try {
             ThreadSaveService(client.http, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
@@ -33,36 +32,36 @@ class ThreadSaveGoneThreadTest {
     }
 
     @Test fun aFallenThreadIsNotReportedAsMissingItsHtml() {
-        for (gone in listOf(HttpStatusCode.NotFound, HttpStatusCode.Gone)) {
-            val saved = save(gone, HttpStatusCode.OK, null)
+        for (gone in listOf(404, 410)) {
+            val saved = save(gone, 200, null)
             assertFalse(saved.isHtmlMissing, "$gone")
             assertEquals(SaveStatus.COMPLETED, saved.status, "$gone")
         }
     }
 
     @Test fun aFallenThreadWhosePicturesAreGoneIsPartlySavedNotFailed() {
-        val saved = save(HttpStatusCode.NotFound, HttpStatusCode.NotFound, "https://may.2chan.net/b/src/1.jpg")
+        val saved = save(404, 404, "https://may.2chan.net/b/src/1.jpg")
         assertFalse(saved.isHtmlMissing)
         assertEquals(SaveStatus.PARTIAL, saved.status)
         assertTrue(saved.incompleteMediaCount > 0)
     }
 
     @Test fun anotherServerErrorStillReportsTheMissingHtml() {
-        val saved = save(HttpStatusCode.ServiceUnavailable, HttpStatusCode.OK, null)
+        val saved = save(503, 200, null)
         assertTrue(saved.isHtmlMissing)
         assertEquals(SaveStatus.PARTIAL, saved.status)
     }
 
     // Audit 2026-11-20 低1: the same fallen thread is PARTIAL with the raw-HTML setting off too.
     @Test fun withoutTheRawHtmlPicturesGoneFromTheServerArePartlySaved() {
-        val saved = save(HttpStatusCode.NotFound, HttpStatusCode.NotFound, "https://may.2chan.net/b/src/1.jpg", rawHtml = false)
+        val saved = save(404, 404, "https://may.2chan.net/b/src/1.jpg", rawHtml = false)
         assertFalse(saved.isHtmlMissing)
         assertEquals(SaveStatus.PARTIAL, saved.status)
     }
 
     // Audit 2026-11-20 低2: a picture failing for another reason is a real failure even on a fallen thread.
     @Test fun aPictureFailingForAnotherReasonStillFails() {
-        val saved = save(HttpStatusCode.NotFound, HttpStatusCode.Forbidden, "https://may.2chan.net/b/src/1.jpg")
+        val saved = save(404, 403, "https://may.2chan.net/b/src/1.jpg")
         assertEquals(SaveStatus.FAILED, saved.status)
     }
 
@@ -70,17 +69,17 @@ class ThreadSaveGoneThreadTest {
     // arrives wrapped (OriginalMediaSaveFailure → coil HttpException). It must still count as gone from the server.
     @Test fun aWrappedOriginalMedia404CountsAsGone() {
         val http = coil3.network.HttpException(coil3.network.NetworkResponse(code = 404))
-        val wrapped = com.valoser.futacha.shared.util.OriginalMediaSaveFailure(http)
+        val wrapped = com.valoser.futacha.shared.service.OriginalMediaSaveFailure(http)
         assertEquals(404, threadSaveHttpStatusInCauses(wrapped))
         assertEquals(410, threadSaveHttpStatusInCauses(
-            com.valoser.futacha.shared.util.OriginalMediaSaveFailure(coil3.network.HttpException(coil3.network.NetworkResponse(code = 410)))))
-        assertNull(threadSaveHttpStatusInCauses(com.valoser.futacha.shared.util.OriginalMediaSaveFailure(okio.IOException("disk"))))
+            com.valoser.futacha.shared.service.OriginalMediaSaveFailure(coil3.network.HttpException(coil3.network.NetworkResponse(code = 410)))))
+        assertNull(threadSaveHttpStatusInCauses(com.valoser.futacha.shared.service.OriginalMediaSaveFailure(okio.IOException("disk"))))
     }
 
     // Audit 2026-11-20 round 2 低2 (decided): a live thread whose pictures are all gone from the server keeps its posts,
     // so it is "partly saved", not "failed".
     @Test fun aLiveThreadWhosePicturesAreAllGoneIsPartlySaved() {
-        val saved = save(HttpStatusCode.OK, HttpStatusCode.NotFound, "https://may.2chan.net/b/src/1.jpg")
+        val saved = save(200, 404, "https://may.2chan.net/b/src/1.jpg")
         assertEquals(SaveStatus.PARTIAL, saved.status)
     }
 

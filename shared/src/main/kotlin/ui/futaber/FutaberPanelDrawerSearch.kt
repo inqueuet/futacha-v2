@@ -175,22 +175,12 @@ internal fun futaberAddBoardAlertReason(input: String, existing: List<BoardSumma
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Refused ->
             return aimoge.message
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board ->
-            return if (existing.any { com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf(it.url) == aimoge.url }) {
+            return if (existing.any { com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) == aimoge.url }) {
                 "同じURLの板が既に登録されています"
             } else null
     }
     val state = futaberAddBoardState("", trimmed, existing)
     return if (state.canSubmit) null else state.helperText ?: "この板は追加できません"
-}
-
-/**
- * Where a board dragged by its handle lands: [from] moved by whole rows of [rowPx] for a drag of [dy] px (a row is
- * passed at half its height), kept inside the list.
- */
-internal fun futaberDragTargetIndex(from: Int, dy: Float, rowPx: Float, count: Int): Int {
-    if (count <= 0 || rowPx <= 0f) return from
-    val steps = if (dy >= 0f) ((dy + rowPx / 2f) / rowPx).toInt() else -((-dy + rowPx / 2f) / rowPx).toInt()
-    return (from + steps).coerceIn(0, count - 1)
 }
 
 /** V31: the pushed-aside screen is dimmed this much while the board list is open (futaber's white 255 → 245). */

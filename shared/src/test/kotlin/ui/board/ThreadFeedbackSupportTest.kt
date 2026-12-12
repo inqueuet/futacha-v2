@@ -4,6 +4,13 @@ import com.valoser.futacha.shared.model.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummary
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
+import com.valoser.futacha.shared.ui.board.thread.catalogWithViewedThreadFirst
+import com.valoser.futacha.shared.ui.board.thread.confirmedThreadStatus
+import com.valoser.futacha.shared.ui.board.thread.knownViewedPostCount
+import com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey
+import com.valoser.futacha.shared.ui.board.thread.buildThreadInitialLoadFailureState
 
 class ThreadFeedbackSupportTest {
     private fun post(id: String, quotes: List<String> = emptyList()) = Post(

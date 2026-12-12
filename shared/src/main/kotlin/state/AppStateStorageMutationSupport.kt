@@ -60,21 +60,24 @@ internal class AppStateBoardsCoordinator(
     ) -> Unit,
     private val tag: String
 ) {
-    suspend fun setBoards(boards: List<BoardSummary>) {
-        boardsMutex.withLock {
-            runStorageMutation(
-                "setBoards",
-                { "Failed to save ${boards.size} boards" },
-                {},
-                false
-            ) {
-                val encoded = encodeAppStateBoards(boards, json)
-                storage.updateBoardsJson(encoded)
-            }
+    /** Whether [boards] were saved (a failure is recorded, not thrown). */
+    suspend fun setBoards(boards: List<BoardSummary>): Boolean = boardsMutex.withLock {
+        var saved = false
+        runStorageMutation(
+            "setBoards",
+            { "Failed to save ${boards.size} boards" },
+            {},
+            false
+        ) {
+            val encoded = encodeAppStateBoards(boards, json)
+            storage.updateBoardsJson(encoded)
+            saved = true
         }
+        saved
     }
 
-    suspend fun updateBoards(transform: (List<BoardSummary>) -> List<BoardSummary>) {
+    /** Whether the change was saved, or [transform] changed nothing (a failure is recorded, not thrown). */
+    suspend fun updateBoards(transform: (List<BoardSummary>) -> List<BoardSummary>): Boolean {
         boardsMutex.withLock {
             val stored = storage.boardsJson.first()
             val currentBoards = if (stored == null) {
@@ -91,13 +94,14 @@ internal class AppStateBoardsCoordinator(
                     ) {
                         throw IllegalStateException("Stored board list is unreadable", error)
                     }
-                    return
+                    return false
                 }
             }
             val updatedBoards = transform(currentBoards)
             if (updatedBoards == currentBoards) {
-                return
+                return true
             }
+            var saved = false
             runStorageMutation(
                 "updateBoards",
                 { "Failed to update ${updatedBoards.size} boards" },
@@ -106,7 +110,9 @@ internal class AppStateBoardsCoordinator(
             ) {
                 val encoded = encodeAppStateBoards(updatedBoards, json)
                 storage.updateBoardsJson(encoded)
+                saved = true
             }
+            return saved
         }
     }
 }

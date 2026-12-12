@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.util.JvmFileSystem
@@ -14,6 +14,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.ftutterSharedTabsPlan
 
 /** D-B5: this mode's strip as shared tabs, leaving the other modes' selected tab alone. */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)

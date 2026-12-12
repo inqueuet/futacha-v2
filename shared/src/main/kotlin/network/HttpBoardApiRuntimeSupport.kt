@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.network.web.ContentType
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.util.lruMap
+import com.valoser.futacha.shared.network.http.MimeType
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -9,25 +10,11 @@ import java.io.IOException
 
 internal class HttpBoardApiThreadSafeLruCache<K, V>(private val maxSize: Int) {
     private val mutex = Mutex()
-    private val cache: LinkedHashMap<K, V> = LinkedHashMap()
+    private val cache = lruMap<K, V>(maxSize)
 
-    suspend fun get(key: K): V? = mutex.withLock {
-        val value = cache.remove(key) ?: return@withLock null
-        cache[key] = value
-        value
-    }
+    suspend fun get(key: K): V? = mutex.withLock { cache[key] }
 
-    suspend fun put(key: K, value: V): V? = mutex.withLock {
-        val previous = cache.remove(key)
-        cache[key] = value
-        if (cache.size > maxSize) {
-            val eldestKey = cache.entries.firstOrNull()?.key
-            if (eldestKey != null) {
-                cache.remove(eldestKey)
-            }
-        }
-        previous
-    }
+    suspend fun put(key: K, value: V): V? = mutex.withLock { cache.put(key, value) }
 
     suspend fun clear() = mutex.withLock {
         cache.clear()
@@ -112,21 +99,21 @@ internal fun sanitizeHttpBoardApiUploadFileName(original: String?, defaultFileNa
 
 internal fun guessHttpBoardApiMediaContentType(
     fileName: String,
-    webpContentType: ContentType,
-    webmContentType: ContentType,
-    bmpContentType: ContentType,
-    mp4ContentType: ContentType
-): ContentType {
+    webpContentType: MimeType,
+    webmContentType: MimeType,
+    bmpContentType: MimeType,
+    mp4ContentType: MimeType
+): MimeType {
     val extension = fileName.substringAfterLast('.', "").lowercase()
     return when (extension) {
-        "jpg", "jpeg", "jpe" -> ContentType.Image.JPEG
-        "png" -> ContentType.Image.PNG
-        "gif" -> ContentType.Image.GIF
+        "jpg", "jpeg", "jpe" -> MimeType.Jpeg
+        "png" -> MimeType.Png
+        "gif" -> MimeType.Gif
         "bmp" -> bmpContentType
         "webp" -> webpContentType
         "webm" -> webmContentType
         "mp4" -> mp4ContentType
-        else -> ContentType.Application.OctetStream
+        else -> MimeType.OctetStream
     }
 }
 

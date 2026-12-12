@@ -30,10 +30,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.compat.CompatBrowserNavigation
-import com.valoser.futacha.shared.ui.compat.CompatBrowserNavigationCommand
-import com.valoser.futacha.shared.ui.compat.CompatBrowserState
-import com.valoser.futacha.shared.ui.compat.CompatReverseImageSearchWebView
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiBrowserNavigation
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiBrowserNavigationCommand
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiBrowserState
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiReverseImageSearchWebView
 
 /*
  * L-B12 (M19・F12): 「プレイヤーを表示」. A YouTube window at the top of the thread, under its title, with a black band
@@ -73,13 +73,13 @@ internal const val FUTABER_PLAYER_EXPANDED_HEIGHT_DP = 360
 @Composable
 internal fun FutaberPlayerWindow(startUrl: String, onClose: () -> Unit, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
-    var state by remember { mutableStateOf(CompatBrowserState()) }
+    var state by remember { mutableStateOf(ToshiakiBrowserState()) }
     var serial by remember { mutableLongStateOf(0L) }
-    var command by remember { mutableStateOf<CompatBrowserNavigationCommand?>(null) }
-    fun navigate(direction: CompatBrowserNavigation) { serial += 1; command = CompatBrowserNavigationCommand(serial, direction) }
+    var command by remember { mutableStateOf<ToshiakiBrowserNavigationCommand?>(null) }
+    fun navigate(direction: ToshiakiBrowserNavigation) { serial += 1; command = ToshiakiBrowserNavigationCommand(serial, direction) }
     Column(modifier.fillMaxWidth().background(Color.Black).testTag("futaber-player")) {
         Box(Modifier.fillMaxWidth().height((if (expanded) FUTABER_PLAYER_EXPANDED_HEIGHT_DP else FUTABER_PLAYER_HEIGHT_DP).dp)) {
-            CompatReverseImageSearchWebView(
+            ToshiakiReverseImageSearchWebView(
                 initialUrl = startUrl, initialHtml = null, baseUrl = null, initialCookies = emptyList(),
                 navigationCommand = command, modifier = Modifier.fillMaxWidth().fillMaxHeight().testTag("futaber-player-web"),
                 onStateChanged = { state = it }, onLinkLongPressed = {}, onCookiesChanged = { _, _ -> },
@@ -91,8 +91,8 @@ internal fun FutaberPlayerWindow(startUrl: String, onClose: () -> Unit, modifier
             Modifier.fillMaxWidth().height(FUTABER_PLAYER_BAND_DP.dp).background(Color(0xFF1C1C1E)),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            PlayerBandButton("‹", "戻る", "futaber-player-back", state.canGoBack) { navigate(CompatBrowserNavigation.BACK) }
-            PlayerBandButton("›", "進む", "futaber-player-forward", state.canGoForward) { navigate(CompatBrowserNavigation.FORWARD) }
+            PlayerBandButton("‹", "戻る", "futaber-player-back", state.canGoBack) { navigate(ToshiakiBrowserNavigation.BACK) }
+            PlayerBandButton("›", "進む", "futaber-player-forward", state.canGoForward) { navigate(ToshiakiBrowserNavigation.FORWARD) }
             PlayerBandButton(if (expanded) "縮小" else "拡大", if (expanded) "プレイヤーを縮小" else "プレイヤーを拡大", "futaber-player-expand", true) { expanded = !expanded }
             PlayerBandButton("×", "プレイヤーを閉じる", "futaber-player-close", true, onClose)
         }

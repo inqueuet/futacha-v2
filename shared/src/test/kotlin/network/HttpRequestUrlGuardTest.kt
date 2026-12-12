@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -9,6 +9,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repository.buildCompatManualImageFolderName
+import com.valoser.futacha.shared.repository.takeCodePoints
+import com.valoser.futacha.shared.repository.takeWithoutSplittingSurrogates
 
 class ThreadSaveSmallFixesTest {
     private fun hasLoneSurrogate(value: String): Boolean {

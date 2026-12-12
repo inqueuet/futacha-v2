@@ -16,9 +16,9 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
-import com.valoser.futacha.shared.ui.board.ThreadMediaPreviewDialog
-import com.valoser.futacha.shared.ui.board.ThreadMediaPreviewDialogState
-import com.valoser.futacha.shared.ui.board.MediaPreviewEntry
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewDialog
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewDialogState
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewEntry
 import com.valoser.futacha.shared.ui.board.MediaType
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import org.junit.After

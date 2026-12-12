@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 
+@MustUseReturnValues
 internal class AppStatePreferenceOperations(
     private val storage: PlatformStateStorage,
     private val json: Json,

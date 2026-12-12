@@ -6,6 +6,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterProtected
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterTabs
+import com.valoser.futacha.shared.classic.ftutter.FtutterTabs
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardForUrl
 
 class FtutterTabsSupportTest {
     private fun url(n: Int) = "https://may.2chan.net/27/res/$n.htm"

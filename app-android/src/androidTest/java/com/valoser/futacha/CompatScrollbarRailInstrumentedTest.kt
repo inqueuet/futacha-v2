@@ -16,7 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.ui.compat.CompatScrollIndicator
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiScrollIndicator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.junit.*
@@ -34,7 +34,7 @@ class CompatScrollbarRailInstrumentedTest {
                 LazyColumn(Modifier.fillMaxSize().testTag("rail-body"), state = state) {
                     items((0 until 200).toList()) { Text("row-$it", Modifier.fillMaxWidth().height(60.dp)) }
                 }
-                CompatScrollIndicator(true, state)
+                ToshiakiScrollIndicator(true, state)
             } }
         }
         rule.waitForIdle()

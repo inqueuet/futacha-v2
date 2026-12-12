@@ -382,12 +382,7 @@ private fun FtutterDrawerHeader(
     val colors = LocalFtutterColors.current
     val restoreNoticeHolder = remember(content, selectionReset) { FtutterNoticeHolder() }
     var restoreNotice by restoreNoticeHolder
-    LaunchedEffect(restoreNoticeHolder.serial) {
-        if (restoreNotice != null) {
-            kotlinx.coroutines.delay(4_000)
-            restoreNotice = null
-        }
-    }
+    restoreNoticeHolder.HidesAfterShown()
     Column {
         Row(
             Modifier.fillMaxWidth().background(colors.toolBar).statusBarsPadding().height(56.dp),

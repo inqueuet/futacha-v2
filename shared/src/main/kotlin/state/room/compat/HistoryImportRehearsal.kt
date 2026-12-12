@@ -1,15 +1,15 @@
 package com.valoser.futacha.shared.state.room.compat
 
 import android.content.Context
-import com.valoser.futacha.compat.CompatHistoryImportOutcome
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.ScrollAnchor
+import com.valoser.futacha.shared.state.classicstore.ClassicHistoryImportOutcome
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ScrollAnchor
 import com.valoser.futacha.shared.state.room.history.HistoryTables
 import kotlinx.coroutines.flow.first
 
 /**
- * 12-S7 (docs/v2-phase13-design-12-S7.md 5 and 8-5): としあき(仮)'s history import on its own throwaway database, for
+ * 12-S7 (docs/archive/v2-phase13-design-12-S7.md 5 and 8-5): としあき(仮)'s history import on its own throwaway database, for
  * the kill tests (MigrationKillInstrumentedTest, the debug `:migration_kill_test` process). Touches no user data: the
  * database is named after [name].
  */
@@ -33,11 +33,11 @@ class HistoryImportRehearsal(private val context: Context, name: String) {
             store.initialize()
             listOf("b1", "b2").forEachIndexed { index, key ->
                 val board = "https://may.2chan.net/$key/"
-                store.upsertBoard(CompatBoard(key, key, board, board, index))
+                store.upsertBoard(ClassicBoard(key, key, board, board, index))
             }
             for (no in 1..rows) {
                 store.upsertHistory(
-                    CompatHistoryEntry(
+                    ClassicHistoryEntry(
                         url(no), url(no) + "?o", if (no % 3 == 0) "b2" else "b1", "板$no", no.toString(), "題$no",
                         if (no % 2 == 0) null else "https://t/$no.jpg", no, 100L + no, ScrollAnchor("p$no", no, 1, 2L), 5_000L - no % 3,
                     )
@@ -58,14 +58,14 @@ class HistoryImportRehearsal(private val context: Context, name: String) {
         val store = open()
         try {
             val outcome = store.importCompatHistory(insideImport = { checkpoint(Point.INSIDE_IMPORT) })
-            if (outcome is CompatHistoryImportOutcome.Imported) checkpoint(Point.IMPORTED)
+            if (outcome is ClassicHistoryImportOutcome.Imported) checkpoint(Point.IMPORTED)
             return read(store, outcome.onTable)
         } finally {
             store.closeForTest()
         }
     }
 
-    private suspend fun read(store: com.valoser.futacha.compat.AndroidCompatibilityStore, onTable: Boolean): State {
+    private suspend fun read(store: com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore, onTable: Boolean): State {
         val history = store.history.first().map { it.toString() }
         return store.withSqlForTest { sql ->
             fun count(query: String) = sql.longForQuery(query, null)

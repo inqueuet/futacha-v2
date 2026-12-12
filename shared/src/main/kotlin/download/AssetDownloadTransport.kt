@@ -5,7 +5,10 @@ import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.ResponseTooLargeException
 import com.valoser.futacha.shared.network.http.copyToCapped
-import com.valoser.futacha.shared.network.web.*
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.URLProtocol
+import com.valoser.futacha.shared.network.url.Url
 import okio.BufferedSink
 import okio.IOException
 import okio.Path

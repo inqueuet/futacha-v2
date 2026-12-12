@@ -24,6 +24,9 @@ import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadInitialScrollRestoreEffect
+import com.valoser.futacha.shared.ui.board.thread.ThreadInitialScrollRestoreState
+import com.valoser.futacha.shared.ui.board.thread.ThreadDisplayedPostsLayout
 
 /**
  * Audit 2026-12-08 S08-01: a local copy shown ahead of the network lacks the saved post; when the network page

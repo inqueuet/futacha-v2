@@ -1,14 +1,14 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.util.JvmFileSystem
 import java.nio.file.Files
 import kotlinx.coroutines.flow.first
@@ -27,9 +27,9 @@ import kotlin.test.assertTrue
 class FutachaClosedTabsUndoTest {
     private val boardUrl = "https://may.2chan.net/b/"
 
-    private fun tab(no: String): CompatTab {
+    private fun tab(no: String): ClassicTab {
         val url = "${boardUrl}res/$no.htm"
-        return CompatTab(key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = compatBoardKey(boardUrl),
+        return ClassicTab(key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = compatBoardKey(boardUrl),
             boardName = "may", threadNo = no, title = "タブ$no", insertedAtEpochMillis = no.toLong(),
             contentUpdatedAtEpochMillis = 1_000L)
     }
@@ -40,7 +40,7 @@ class FutachaClosedTabsUndoTest {
         val store = androidCompatibilityStore(JvmFileSystem(directory), nowMillis = { 20_000L })
         try {
             store.initialize()
-            store.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "may", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "may", boardUrl, boardUrl, 0))
             listOf(tab("1"), tab("2")).forEach { store.openTab(it, null) }
             val undo = FutachaClosedTabsUndo()
 
@@ -72,7 +72,7 @@ class FutachaClosedTabsUndoTest {
         val store = androidCompatibilityStore(JvmFileSystem(directory), nowMillis = { now })
         try {
             store.initialize()
-            store.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "may", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "may", boardUrl, boardUrl, 0))
             listOf(tab("1"), tab("2")).forEach { store.openTab(it, null) }
             val batch = assertNotNull(store.closeTabs(setOf(tab("2").key), now))
             val job = kotlinx.coroutines.withTimeout(5_000) {

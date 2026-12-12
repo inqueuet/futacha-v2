@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.ui.futaber
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,7 +25,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -37,9 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -51,13 +46,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import androidx.activity.compose.BackHandler
-import kotlin.math.roundToInt
+import com.valoser.futacha.shared.util.movedByKey
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * The "ペーストボード" over the writing, as the original's iOS table (M39, `P/out-post/90-06・90-07`): 閉じる / ペーストボード /
@@ -86,6 +82,25 @@ internal fun FutaberPasteboardSheet(
     val openFolder = folder?.let { id -> link.items.firstOrNull { it.id == id && it.isFolder } }
     androidx.compose.runtime.LaunchedEffect(folder, openFolder) { if (folder != null && openFolder == null) folder = null }
     val rows = futaberPasteboardLevel(link.items, openFolder?.id)
+    // Phase 14 stage 4 (11-4): the grip drag is Reorderable's. Each move is stored at once, as before; the order on
+    // screen follows the finger until the stored list comes back with it.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var dragRows by remember { mutableStateOf<List<FutaberPasteItem>?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(rows) { if (!dragging) dragRows = null }
+    val shownRows = dragRows ?: rows
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        val current = dragRows ?: rows
+        val moving = current.firstOrNull { it.id == from.key }
+        val target = current.firstOrNull { it.id == to.key }
+        // On the top level the folders stay above the other rows: a folder moves among the folders and a row among
+        // the rows (audit B5).
+        if (moving == null || target == null || moving.isFolder != target.isFolder) return@rememberReorderableLazyListState
+        val next = current.movedByKey(from.key, to.key) { it.id }
+        dragRows = next
+        val ordered = futaberPasteboardDragLevel(next, moving)
+        link.onEdit { futaberPasteboardReordered(it, ordered) }
+    }
     // Only the rows of the level on screen count as chosen (a row removed elsewhere drops out).
     val selected = chosen.filterTo(mutableSetOf()) { id -> rows.any { it.id == id } }
     fun choose(next: Set<String>) { chosen = next }
@@ -125,7 +140,7 @@ internal fun FutaberPasteboardSheet(
                 }
             }
             HorizontalDivider(color = colors.settingsSeparator, thickness = 0.5.dp)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("futaber-pasteboard-list")) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("futaber-pasteboard-list"), state = listState) {
                 if (openFolder == null) item(key = "note") {
                     // The original's first row is this sentence (a sample it keeps); here it explains the board.
                     Column(Modifier.fillMaxWidth().background(colors.settingsRow)) {
@@ -137,13 +152,14 @@ internal fun FutaberPasteboardSheet(
                         HorizontalDivider(color = colors.settingsSeparator, thickness = 0.5.dp)
                     }
                 }
-                items(rows, key = { it.id }) { item ->
+                items(shownRows, key = { it.id }) { item ->
+                  ReorderableItem(reorderState, key = item.id, enabled = editing) { _ ->
                     PasteboardRow(
                         item = item,
                         link = link,
                         editing = editing,
                         selected = item.id in selected,
-                        levelIds = futaberPasteboardDragLevel(rows, item),
+                        levelIds = futaberPasteboardDragLevel(shownRows, item),
                         onTap = {
                             when {
                                 editing -> choose(if (item.id in selected) selected - item.id else selected + item.id)
@@ -151,8 +167,16 @@ internal fun FutaberPasteboardSheet(
                                 else -> onPick(item)
                             }
                         },
-                        onReorder = { ordered -> link.onEdit { futaberPasteboardReordered(it, ordered) } }
+                        onReorder = { ordered -> link.onEdit { futaberPasteboardReordered(it, ordered) } },
+                        gripModifier = Modifier.draggableHandle(
+                            onDragStarted = { dragging = true },
+                            onDragStopped = {
+                                dragging = false
+                                if (dragRows == rows) dragRows = null
+                            }
+                        )
                     )
+                  }
                 }
                 if (rows.isEmpty()) item(key = "empty") {
                     Text(
@@ -201,12 +225,11 @@ private fun PasteboardRow(
     selected: Boolean,
     levelIds: List<String>,
     onTap: () -> Unit,
-    onReorder: (List<String>) -> Unit
+    onReorder: (List<String>) -> Unit,
+    gripModifier: Modifier
 ) {
     val colors = LocalFutaberColors.current
     val latestIds by rememberUpdatedState(levelIds)
-    var dragY by remember { mutableFloatStateOf(0f) }
-    var rowHeight by remember { mutableFloatStateOf(1f) }
     fun gripMove(step: Int): Boolean {
         val ids = latestIds
         val from = ids.indexOf(item.id)
@@ -215,10 +238,7 @@ private fun PasteboardRow(
         onReorder(next)
         return true
     }
-    Column(
-        Modifier.fillMaxWidth().offset { IntOffset(0, dragY.roundToInt()) }.background(colors.settingsRow)
-            .onSizeChanged { if (it.height > 0) rowHeight = it.height.toFloat() }
-    ) {
+    Column(Modifier.fillMaxWidth().background(colors.settingsRow)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 50.dp)
                 .clickable(onClickLabel = if (editing) "選択" else if (item.isFolder) "開く" else "書き込みに貼り付け", onClick = onTap)
@@ -260,7 +280,7 @@ private fun PasteboardRow(
                 else -> Text(item.text, color = colors.body, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             }
             if (editing) {
-                // The grip: drag it up or down to move the row (one place each time it passes half a row).
+                // The grip: drag it up or down to move the row.
                 Box(
                     Modifier.size(44.dp).semantics {
                         contentDescription = "並べ替え"
@@ -270,27 +290,7 @@ private fun PasteboardRow(
                             CustomAccessibilityAction("下へ") { gripMove(1) }
                         )
                     }
-                        .pointerInput(item.id) {
-                            // The order this drag has made so far: the next step is taken from it, not from the stored
-                            // list that may not have come back yet (a fast drag skipped rows; audit B5).
-                            var working: List<String>? = null
-                            detectDragGestures(
-                                onDragStart = { working = latestIds },
-                                onDragEnd = { dragY = 0f; working = null },
-                                onDragCancel = { dragY = 0f; working = null },
-                                onDrag = { change, amount ->
-                                    change.consume()
-                                    dragY += amount.y
-                                    val ids = working ?: latestIds
-                                    val (next, step) = futaberPasteboardGripStep(ids, item.id, dragY, rowHeight)
-                                    if (step != 0) {
-                                        dragY -= step * rowHeight
-                                        working = next
-                                        onReorder(next)
-                                    }
-                                }
-                            )
-                        }
+                        .then(gripModifier)
                         .testTag("futaber-pasteboard-grip"),
                     contentAlignment = Alignment.Center
                 ) { FutaberIcon(Icons.Outlined.DragHandle, contentDescription = null, tint = colors.chevron) }

@@ -8,8 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.network.aimoge.*
 import com.valoser.futacha.shared.ui.aimoge.AIMOGE_CONSENT_TITLE
 import com.valoser.futacha.shared.ui.aimoge.AimogeWritePromptHost

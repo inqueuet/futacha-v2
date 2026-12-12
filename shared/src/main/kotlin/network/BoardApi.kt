@@ -2,13 +2,8 @@ package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
-import com.valoser.futacha.shared.media.FUTABA_IMAGE_EXTENSIONS
-import com.valoser.futacha.shared.media.FUTABA_VIDEO_EXTENSIONS
-
-data class BoardEndpoint(
-    val catalog: String,
-    val thread: String
-)
+import com.valoser.futacha.shared.util.FUTABA_IMAGE_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_VIDEO_EXTENSIONS
 
 data class BoardPostingCapabilities(
     val maxFileSizeBytes: Long,
@@ -19,6 +14,7 @@ data class BoardPostingCapabilities(
 )
 
 private val CURRENT_FUTABA_IMAGE_EXTENSIONS = FUTABA_IMAGE_EXTENSIONS - "jpe"
+
 private val CURRENT_FUTABA_VIDEO_EXTENSIONS = FUTABA_VIDEO_EXTENSIONS
 
 /**

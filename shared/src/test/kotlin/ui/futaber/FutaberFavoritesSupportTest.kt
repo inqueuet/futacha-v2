@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 
 class FutaberFavoritesSupportTest {
     private val board = BoardSummary(id = "b1", name = "板1", category = "", url = "https://may.2chan.net/b/futaba.php", description = "")

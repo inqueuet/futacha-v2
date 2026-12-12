@@ -9,7 +9,7 @@ import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadIndexRouting
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseOpener
 import com.valoser.futacha.shared.state.room.compat.CompatDatabases
 import com.valoser.futacha.shared.state.room.compat.SavedThreadIndexChoice
@@ -43,8 +43,15 @@ class SavedThreadIndexChoiceTest {
     private val names = mutableListOf<String>()
     private val index = "$AUTO_SAVE_DIRECTORY/index.json"
 
+    // As the app does at its start (FutachaApplication.attachBaseContext): the start's import makes the auto-save
+    // repository itself, which chooses its index through what is installed.
+    @kotlin.test.BeforeTest fun install() {
+        com.valoser.futacha.shared.state.room.compat.installSavedThreadIndexChoice()
+    }
+
     @AfterTest fun reset() {
         SavedThreadIndexRouting.overrideForTest = null
+        SavedThreadIndexRouting.tablesChooser = null
         CompatDatabases.openerForTest = null
         names.forEach(context::deleteDatabase)
     }

@@ -16,6 +16,7 @@ import com.valoser.futacha.shared.ui.ftutter.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** M79/M29/M44: the toolbar and long-press menu editors are the original's full screens. */
 class FtutterToolbarEditorInstrumentedTest {

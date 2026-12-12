@@ -7,17 +7,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** All replies are hidden before invoking speech; no audio backend should be prepared. */
 class CompatHiddenReadAloudInstrumentedTest {
@@ -34,8 +36,8 @@ class CompatHiddenReadAloudInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         loader = ImageLoader.Builder(rule.activity).build()
         runBlocking {
-            store.initialize(); store.savePreference("compat.commonUsedVersion", "1.0"); store.upsertBoard(CompatBoard(boardKey, "板", boardUrl, boardUrl, 0))
-            store.openTab(CompatTab(tabKey, url, url, boardKey, "板", "100", "NG編集の検証", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
+            store.initialize(); store.savePreference("compat.commonUsedVersion", "1.0"); store.upsertBoard(ClassicBoard(boardKey, "板", boardUrl, boardUrl, 0))
+            store.openTab(ClassicTab(tabKey, url, url, boardKey, "板", "100", "NG編集の検証", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
         }
     }
     @After fun cleanup() {
@@ -43,14 +45,14 @@ class CompatHiddenReadAloudInstrumentedTest {
         loader.shutdown(); runBlocking { store.closeForTest() }; rule.activity.deleteDatabase(db)
     }
     private fun post(id: String) = Post(id, author = null, subject = null, timestamp = "", messageHtml = "本文$id", imageUrl = null, thumbnailUrl = null)
-    private fun open(kind: CompatNgKind, scope: String, value: String, memo: String = "") {
-        runBlocking { assertTrue(store.upsertNgRule(CompatNgRule("seed", kind, scope, value, 1, memo = memo))) }
+    private fun open(kind: ClassicNgKind, scope: String, value: String, memo: String = "") {
+        runBlocking { assertTrue(store.upsertNgRule(ClassicNgRule("seed", kind, scope, value, 1, memo = memo))) }
         val page = ThreadPage("100", null, null, null, listOf(post("100"), post("101").copy(posterId = "AbCd"), post("102").copy(posterId = "XyZ")))
         val repo = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getThreadByUrl(threadUrl: String) = page
         }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatibilityApp(store, repository = repo, initialThreadDeepLink = url, onExitApplication = {})
+            ToshiakiApp(store, repository = repo, initialThreadDeepLink = url, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-thread-pager").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(15_000) { runBlocking { store.loadThreadSnapshot(tabKey)?.posts?.size == 3 } }
@@ -62,7 +64,7 @@ class CompatHiddenReadAloudInstrumentedTest {
         rule.onNodeWithText("読み上げ", substring = true).performClick()
     }
     @Test fun hidingEveryReplyReportsNoReadableTextBeforePreparingAudio() {
-        open(CompatNgKind.THREAD_WORD, "*", "本文")
+        open(ClassicNgKind.THREAD_WORD, "*", "本文")
         rule.waitUntil(10_000) {
             rule.onAllNodesWithText("読み上げ対象がありません").fetchSemanticsNodes().isNotEmpty()
         }

@@ -7,6 +7,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterThemeContractTest {
     private fun contrast(foreground: Color, background: Color): Float {

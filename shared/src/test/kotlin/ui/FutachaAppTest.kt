@@ -17,10 +17,10 @@ import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repo.BoardRepository
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import com.valoser.futacha.shared.ui.board.BoardManagementMenuAction
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementMenuAction
 import com.valoser.futacha.shared.ui.board.BoardManagementScreenDependencies
 import com.valoser.futacha.shared.ui.board.CatalogScreenDependencies
 import com.valoser.futacha.shared.ui.board.RegisteredThreadNavigation
@@ -366,7 +366,7 @@ class FutachaAppTest {
                 currentBoards = { boards },
                 currentNavigationState = { FutachaNavigationState() },
                 setNavigationState = { selectedBoardId = it.selectedBoardId },
-                updateBoards = { it(boards) },
+                updateBoards = { it(boards); true },
                 preferenceMutations = preferenceMutations,
                 historyMutations = historyMutations,
                 preferencesStateInputs = FutachaScreenPreferencesStateInputs(
@@ -761,10 +761,10 @@ class FutachaAppTest {
         var selectedBoard: BoardSummary? = null
         val boardCallbacks = FutachaBoardScreenCallbacks(
             onBoardSelected = { selectedBoard = it },
-            onAddBoard = { _, _ -> },
+            onAddBoard = { _, _ -> true },
             onMenuAction = {},
-            onBoardDeleted = {},
-            onBoardsReordered = {}
+            onBoardDeleted = { true },
+            onBoardsReordered = { true }
         )
         var selectedSavedThread: SavedThread? = null
         var savedThreadsDismissed = false
@@ -944,6 +944,7 @@ class FutachaAppTest {
                         currentBoards = updatedBoards
                         savedBoardsSnapshots += currentBoards
                     }
+                    true
                 }
             )
         )
@@ -1562,8 +1563,8 @@ class FutachaAppTest {
 
     @Test
     fun resolveFutachaThreadDeepLink_opensAnAimogeThreadOnItsRegisteredBoard() {
-        val previous = com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled
-        com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
+        val previous = com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled
+        com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true
         try {
             val board = board(id = "aimoge-aimg").copy(name = "二次元裏", url = "https://nijiurachan.net/b/aimg/")
             val uuid = "01a1ec77-e5c3-77af-aa69-5c17dac1aad4"
@@ -1577,7 +1578,7 @@ class FutachaAppTest {
                 resolveFutachaThreadDeepLink("https://nijiurachan.net/b/other/thread/$uuid", listOf(board), emptyList())
             )
         } finally {
-            com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = previous
+            com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = previous
         }
     }
 

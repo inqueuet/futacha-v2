@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.board
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.futachaAutoScrollStep
 
 /** ふたちゃ's auto-scroll moves a little every frame at the setting's speed (owner 2026-12-09: standard components). */
 class FutachaAutoScrollStepTest {

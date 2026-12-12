@@ -20,9 +20,9 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.THREAD_SEARCH_JUMP_UNAVAILABLE
-import com.valoser.futacha.shared.ui.board.ThreadScreen
-import com.valoser.futacha.shared.ui.board.ThreadSearchJumpState
+import com.valoser.futacha.shared.ui.board.thread.THREAD_SEARCH_JUMP_UNAVAILABLE
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpState
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import org.junit.After

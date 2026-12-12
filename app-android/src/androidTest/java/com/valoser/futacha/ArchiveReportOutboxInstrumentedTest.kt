@@ -3,9 +3,9 @@ package com.valoser.futacha
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.NormalizedArchiveThread
-import com.valoser.futacha.shared.compat.buildArchiveReportPayload
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.NormalizedArchiveThread
+import com.valoser.futacha.shared.classic.buildArchiveReportPayload
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals

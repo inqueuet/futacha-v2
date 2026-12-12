@@ -15,12 +15,15 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.ftutter.FtutterApp
+import com.valoser.futacha.shared.ui.ftutter.FtutterAppActions
+import com.valoser.futacha.shared.ui.ftutter.FtutterAppData
+import com.valoser.futacha.shared.ui.ftutter.FtutterAppParts
 import com.valoser.futacha.shared.ui.futaber.FutaberApp
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
@@ -66,6 +69,18 @@ class RecompositionCountTest {
 
     private fun step(name: String) {
         compose.waitForIdle()
+        // waitForIdle does not wait for work off the main thread (a thread's posts still arriving): under load that
+        // work recomposed inside the next step (futaber's scroll 78 -> 109 in a full check, 2026-12-10). A step ends
+        // once nothing has recomposed for 300 ms (at most 5 s).
+        val until = System.currentTimeMillis() + 5_000
+        var last = recorder.pending()
+        var quietSince = System.currentTimeMillis()
+        while (System.currentTimeMillis() < until && System.currentTimeMillis() - quietSince < 300) {
+            Thread.sleep(50)
+            compose.waitForIdle()
+            val now = recorder.pending()
+            if (now != last) { last = now; quietSince = System.currentTimeMillis() }
+        }
         recorder.step(name)
     }
 
@@ -92,7 +107,7 @@ class RecompositionCountTest {
         compose.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = ScreenFixtures.repository, stateStore = appState,
+                    ToshiakiApp(store = store, repository = ScreenFixtures.repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
@@ -120,16 +135,35 @@ class RecompositionCountTest {
             var preferences by androidx.compose.runtime.remember { mutableStateOf(mapOf("compat.ftutter.deleteKey" to "shot0001")) }
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterApp(
-                    boards = listOf(ScreenFixtures.board, ScreenFixtures.secondBoard), history = emptyList(),
-                    repository = ScreenFixtures.repository, stateStore = appState,
-                    preferences = preferences, ngRules = emptyList(), mediaServices = null, autoSavedThreadRepository = null,
-                    appVersion = "test", initialThreadDeepLink = null, onThreadDeepLinkConsumed = {},
-                    initialBoardDeepLink = null, onBoardDeepLinkConsumed = {},
-                    onWatchAlertSettingChangeRequested = null, externalNotice = null, onExternalNoticeShown = {},
-                    onArchiveReportEnqueued = null, onArchiveReportEnabledChanged = {}, aiInbox = null,
-                    mediaHost = { content -> content() }, onRefreshHistory = {},
-                    savePreference = { key, value -> preferences = preferences + (key to value) },
-                    editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } }
+                    data = FtutterAppData(
+                        boards = listOf(ScreenFixtures.board, ScreenFixtures.secondBoard),
+                        history = emptyList(),
+                        preferences = preferences,
+                        ngRules = emptyList(),
+                        appVersion = "test",
+                        initialThreadDeepLink = null,
+                        initialBoardDeepLink = null,
+                        externalNotice = null,
+                    ),
+                    actions = FtutterAppActions(
+                        onThreadDeepLinkConsumed = {},
+                        onBoardDeepLinkConsumed = {},
+                        onWatchAlertSettingChangeRequested = null,
+                        onExternalNoticeShown = {},
+                        onArchiveReportEnqueued = null,
+                        onArchiveReportEnabledChanged = {},
+                        onRefreshHistory = {},
+                        savePreference = { key, value -> preferences = preferences + (key to value) },
+                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } },
+                    ),
+                    parts = FtutterAppParts(
+                        repository = ScreenFixtures.repository,
+                        stateStore = appState,
+                        mediaServices = null,
+                        autoSavedThreadRepository = null,
+                        aiInbox = null,
+                        mediaHost = { content -> content() },
+                    ),
                 )
             }
         }

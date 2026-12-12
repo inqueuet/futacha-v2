@@ -2,12 +2,19 @@ package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.futaber.*
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_KEY
+import com.valoser.futacha.shared.ui.board.boards.boardsFromBottom
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostDerivedData
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostDerivedDataCancellable
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostListFingerprint
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostListFingerprintCancellable
+import com.valoser.futacha.shared.ui.board.thread.buildThreadTreeNodes
 
 class NestedQuoteConsumersTest {
     @Test fun selfAndForwardAnchorsDoNotCreateRepliesOrOpenLaterPosts() {
@@ -31,10 +38,10 @@ class NestedQuoteConsumersTest {
     @Test fun replyGraphsAndOwnMarksUseDirectEdgesWhileQuotePopupsKeepInnerLinks() = runBlocking {
         val posts = posts()
         val snapshots = posts.mapIndexed { i, p -> p.toCompatPostSnapshot(i) }
-        assertTrue(compatPostQuotesOwnPost(snapshots[2], setOf("101")))
-        assertFalse(compatPostQuotesOwnPost(snapshots[2], setOf("100")))
-        assertEquals("no:101", compatQuoteQueryForPostLine(snapshots[2], ">>元の本文"))
-        assertEquals("no:100", compatQuoteQueryForPostLine(snapshots[2], ">>No.100"))
+        assertTrue(toshiakiPostQuotesOwnPost(snapshots[2], setOf("101")))
+        assertFalse(toshiakiPostQuotesOwnPost(snapshots[2], setOf("100")))
+        assertEquals("no:101", classicQuoteQueryForPostLine(snapshots[2], ">>元の本文"))
+        assertEquals("no:100", classicQuoteQueryForPostLine(snapshots[2], ">>No.100"))
         assertEquals(listOf("100"), futaberQuoteTargetIds(posts[2], ">>No.100"))
         assertEquals(listOf("102"), futaberReplyIndex(posts)["101"]?.map { it.id })
         assertEquals(listOf("101"), futaberReplyIndex(posts)["100"]?.map { it.id })

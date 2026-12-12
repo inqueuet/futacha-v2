@@ -18,7 +18,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import com.valoser.futacha.shared.media.normalizeFutabaArchiveApuViewLabelHtml
+import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelHtml
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -27,7 +27,9 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 import java.io.ByteArrayOutputStream
 
-private const val MAX_SAVED_HTML_VIEWER_BYTES = 21 * 1024 * 1024
+// A thread page is fetched up to 20 MiB of Shift_JIS and saved as UTF-8, where a Japanese letter takes 3 bytes instead
+// of 2: a saved page can be up to half as large again. At 21 MiB a page the app had saved could not be opened.
+private const val MAX_SAVED_HTML_VIEWER_BYTES = 31 * 1024 * 1024
 private const val STATE_RENDER_PROCESS_GONE_COUNT = "savedHtmlRenderProcessGoneCount"
 
 internal fun isSupportedSavedHtmlDocument(mimeType: String?, path: String?): Boolean {
@@ -283,8 +285,11 @@ class SavedHtmlViewerActivity : ComponentActivity() {
 
     private suspend fun readSavedHtmlDocument(uri: Uri): String? {
         return runSuspendCatchingPreservingCancellation {
+            // Sized from the file when it tells its size, so the buffer is not grown (and copied) again and again.
+            val knownSize = runCatching { contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
+            if (knownSize > MAX_SAVED_HTML_VIEWER_BYTES) return@runSuspendCatchingPreservingCancellation null
             contentResolver.openInputStream(uri)?.use { input ->
-                val output = ByteArrayOutputStream()
+                val output = ByteArrayOutputStream(if (knownSize > 0) knownSize.toInt() + 1 else DEFAULT_BUFFER_SIZE)
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 var totalBytes = 0
                 while (true) {

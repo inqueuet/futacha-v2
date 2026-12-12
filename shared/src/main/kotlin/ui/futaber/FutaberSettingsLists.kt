@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -48,10 +49,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatWatcherRepository
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.compatWatchRules
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicWatcherRepository
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.classicWatchRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -104,7 +105,7 @@ internal fun FutaberSettingsAlert(request: FutaberSettingsAlertRequest, onDismis
             }
         ),
         field = request.fieldPlaceholder?.let { placeholder ->
-            FutaberAlertField(text, { text = it.take(com.valoser.futacha.shared.compat.MAX_COMPAT_WATCH_RULE_WORD_CHARS) }, placeholder)
+            FutaberAlertField(text, { text = it.take(com.valoser.futacha.shared.classic.MAX_COMPAT_WATCH_RULE_WORD_CHARS) }, placeholder)
         },
         onDismiss = onDismiss
     )
@@ -140,11 +141,11 @@ internal fun futaberSettingsNgListModel(
     watchWords: List<String>,
     boardWatchWordCount: Int,
     onEditWatchWords: (((List<String>) -> List<String>) -> Unit)?,
-    catalogThreadRules: List<CompatNgRule>,
-    imageNgRules: List<CompatNgRule>,
-    catalogWordRules: List<CompatNgRule>,
-    catalogImageRules: List<CompatNgRule>,
-    threadDetailRules: List<CompatNgRule>,
+    catalogThreadRules: List<ClassicNgRule>,
+    imageNgRules: List<ClassicNgRule>,
+    catalogWordRules: List<ClassicNgRule>,
+    catalogImageRules: List<ClassicNgRule>,
+    threadDetailRules: List<ClassicNgRule>,
     threadNgScopeTitles: (Set<String>) -> Map<String, String>,
     onDeleteNgRule: (String) -> Unit,
     /** 「すべて削除」: one write for the whole list (deleting one by one rewrote the store per rule). */
@@ -376,7 +377,7 @@ internal fun FutaberTableDeleteAll(onClick: () -> Unit) {
  */
 @Composable
 internal fun ColumnScope.FutaberNewThreadNotifyPage(
-    store: CompatibilityStore,
+    store: ClassicStore,
     scope: CoroutineScope,
     editing: Boolean,
     onNotice: (String) -> Unit,
@@ -387,12 +388,16 @@ internal fun ColumnScope.FutaberNewThreadNotifyPage(
     LaunchedEffect(Unit) { onShareBoards() }
     val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
-    val sections = remember(preferences, boards) { futaberWatchSections(compatWatchRules(preferences), boards) }
-    val repository = remember(store) { CompatWatcherRepository(store) }
-    // Each edit is applied to the rules stored at that moment (two quick edits both count).
-    val edit: (suspend (List<com.valoser.futacha.shared.compat.CompatWatchRule>) -> List<com.valoser.futacha.shared.compat.CompatWatchRule>) -> Unit = { change ->
-        scope.launch {
-            try { repository.saveRules(change(compatWatchRules(store.preferences.first()))) }
+    val sections = remember(preferences, boards) { futaberWatchSections(classicWatchRules(preferences), boards) }
+    val repository = remember(store) { ClassicWatcherRepository(store) }
+    // Each edit is applied to the rules stored at that moment, one after the other in the order they were made: two
+    // quick edits used to both read the rules before either was written, and the first was lost.
+    val editLock = remember(store) { kotlinx.coroutines.sync.Mutex() }
+    val edit: (suspend (List<com.valoser.futacha.shared.classic.ClassicWatchRule>) -> List<com.valoser.futacha.shared.classic.ClassicWatchRule>) -> Unit = { change ->
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                editLock.withLock { repository.saveRules(change(classicWatchRules(store.preferences.first()))) }
+            }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Throwable) { onNotice(error.message ?: FUTABER_STORE_FAILURE_NOTICE) }
         }

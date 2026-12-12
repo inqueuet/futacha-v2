@@ -15,10 +15,10 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.CatalogItem
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.*
 import coil3.memory.MemoryCache
 import coil3.request.ErrorResult
@@ -35,6 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** Every remote thumbnail must use the injected loader, including on composition removal. */
 class CompatThumbnailCancellationInstrumentedTest {
@@ -51,7 +52,7 @@ class CompatThumbnailCancellationInstrumentedTest {
     // .invalid plus a terminal interceptor ensures neither loader can access a server.
     private val imageUrl = "https://thumbnail-cancellation.invalid/thumb/123.jpg"
     private val threadUrl = "${boardUrl}res/123.htm"
-    private fun tab() = CompatTab(threadUrl, threadUrl, threadUrl, boardKey, "b", "123", "fixture",
+    private fun tab() = ClassicTab(threadUrl, threadUrl, threadUrl, boardKey, "b", "123", "fixture",
         imageUrl, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
 
     private fun host(content: @Composable () -> Unit) {
@@ -91,18 +92,18 @@ class CompatThumbnailCancellationInstrumentedTest {
     }
 
     @Test fun drawerTabUsesInjectedLoaderAndCancelsWhenRemoved() {
-        host { CompatThreadMetadataRow(tab(), {}, {}) }
+        host { ToshiakiThreadMetadataRow(tab(), {}, {}) }
         assertInjectedRequestAndCancel()
     }
 
     @Test fun tabSelectorUsesInjectedLoaderAndCancelsWhenRemoved() {
-        host { CompatTabSelector(listOf(tab()), threadUrl, true, {}, {}) }
+        host { ToshiakiTabSelector(listOf(tab()), threadUrl, true, {}, {}) }
         assertInjectedRequestAndCancel()
     }
 
     @Test fun droppedCatalogUsesInjectedLoaderAndCancelsWhenRemoved() {
         val item = CatalogItem("123", threadUrl, "fixture", imageUrl, null, replyCount = 1)
-        host { CompatDroppedCatalogScreen("b", listOf(CompatDroppedCatalogItem(boardKey, item, 1)), {}, {}, {}) }
+        host { ToshiakiDroppedCatalogScreen("b", listOf(ClassicDroppedCatalogItem(boardKey, item, 1)), {}, {}, {}) }
         assertInjectedRequestAndCancel()
     }
 
@@ -112,14 +113,14 @@ class CompatThumbnailCancellationInstrumentedTest {
                 store = it
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "999.0")
-                it.upsertBoard(CompatBoard(boardKey, "b", boardUrl, boardUrl, 0))
-                val entry = CompatHistoryEntry(threadUrl, threadUrl, boardKey, "b", "123", "fixture", imageUrl,
+                it.upsertBoard(ClassicBoard(boardKey, "b", boardUrl, boardUrl, 0))
+                val entry = ClassicHistoryEntry(threadUrl, threadUrl, boardKey, "b", "123", "fixture", imageUrl,
                     contentUpdatedAtEpochMillis = 1)
                 it.savePreference("compat.watcher.result.0", Json.encodeToString(
-                    CompatWatchResult(entry, "fixture", System.currentTimeMillis())))
+                    ClassicWatchResult(entry, "fixture", System.currentTimeMillis())))
             }
         }
-        host { CompatibilityApp(store = fixture, repository = null, imageLoader = loader!!,
+        host { ToshiakiApp(store = fixture, repository = null, imageLoader = loader!!,
             catalogImageLoader = loader!!, onExitApplication = {}) }
         rule.onNodeWithContentDescription("ドロワー").performClick()
         rule.onNodeWithContentDescription("巡回結果").performClick()
@@ -130,7 +131,7 @@ class CompatThumbnailCancellationInstrumentedTest {
         rule.activity, Dispatchers.IO, Dispatchers.Default,
         MemoryCache.Builder().maxSizeBytes(1024 * 1024L).build(), null,
         AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)),
-        client?.let { com.valoser.futacha.shared.network.CoilImageNetwork(it.okHttpClient!!.asNetworkClient(), null) }
+        client?.let { com.valoser.futacha.shared.media.transport.CoilImageNetwork(it.okHttpClient!!.asNetworkClient(), null) }
     ).also { loader = it }
 
     private fun png(): ByteArray = java.io.ByteArrayOutputStream().use { output ->

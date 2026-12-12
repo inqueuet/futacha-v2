@@ -2,10 +2,10 @@
 
 package com.valoser.futacha.shared.model
 
-import com.valoser.futacha.shared.compat.isAimogeNewsBoard
+import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.ExperimentalSerializationApi
 
 /**
  * 保存済みスレッド情報
@@ -182,14 +182,6 @@ enum class SavePhase {
     CONVERTING,      // HTML変換中
     FINALIZING       // 完了処理中
 }
-
-/**
- * ローカルファイル情報
- */
-data class LocalFileInfo(
-    val relativePath: String,  // "images/thumb_1_abc123.jpg"
-    val fileType: FileType
-)
 
 /**
  * ファイルタイプ

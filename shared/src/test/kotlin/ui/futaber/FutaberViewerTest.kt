@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.compat.COMPAT_VIEWER_DOUBLE_TAP_ZOOM
-import com.valoser.futacha.shared.ui.compat.compatViewerIsZoomed
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_VIEWER_DOUBLE_TAP_ZOOM
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiViewerIsZoomed
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -65,9 +65,9 @@ class FutaberViewerTest {
 
     @Test fun aDoubleTapZoomsInTwiceAndCountsAsZoomed() {
         // Telephoto zooms around the tapped point (owner 2026-12-09); what stays ours is the step and when it counts as zoomed.
-        assertEquals(2f, COMPAT_VIEWER_DOUBLE_TAP_ZOOM)
-        assertFalse(compatViewerIsZoomed(0f))
-        assertTrue(compatViewerIsZoomed(0.2f), "twice the fitted size (a fifth of the way to 6x) is zoomed")
+        assertEquals(2f, TOSHIAKI_VIEWER_DOUBLE_TAP_ZOOM)
+        assertFalse(toshiakiViewerIsZoomed(0f))
+        assertTrue(toshiakiViewerIsZoomed(0.2f), "twice the fitted size (a fifth of the way to 6x) is zoomed")
     }
 
     @Test fun thePostComesBackFromTheViewerAsABubbleOverTheThread() {

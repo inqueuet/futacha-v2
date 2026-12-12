@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.prompt
 
+import com.valoser.futacha.shared.util.lowerHex
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -166,7 +167,7 @@ internal class VideoMetadataReader(private val maxMetadataBytes: Int = MAX_METAD
                 }
                 "uuid" -> {
                     if (box.end - box.data < 16) throw InvalidMetadata()
-                    val id = bytes(box.data, 16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+                    val id = bytes(box.data, 16).lowerHex()
                     when (id) {
                         "be7acfcb97a942e89c71999491e3afac" -> field("com.adobe.xmp", text(box.data + 16, box.end - box.data - 16), "MP4 XMP")
                         "d8fec3d61b0e483c92975828877ec481" -> {

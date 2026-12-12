@@ -106,10 +106,11 @@ class UpdateNoticeMainActivityHiltInstrumentedTest {
             updateCheckWas = store.isUpdateCheckEnabled.first()
             store.setUpdateCheckEnabled(true)
         }
-        // FutachaApplication starts the network services and (12-S1) opens the user's database; on
-        // HiltTestApplication the test does both, as the app would.
+        // FutachaApplication starts the network services, (12-S1) opens the user's database and (12-S6)
+        // starts the board store's choice; on HiltTestApplication the test does all three, as the app would.
         networkServices.start(MutableStateFlow(1))
         com.valoser.futacha.shared.state.room.compat.CompatDatabases.start(context)
+        store.startBoardStoreChoice()
     }
 
     @After fun restore() {

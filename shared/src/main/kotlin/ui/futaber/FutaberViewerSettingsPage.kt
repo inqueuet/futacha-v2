@@ -9,7 +9,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import kotlinx.coroutines.launch
 
 /**
@@ -63,7 +63,7 @@ internal fun FutaberViewerSettingsPage(
  */
 @Composable
 internal fun FutaberViewerSettingsStorePage(
-    store: CompatibilityStore,
+    store: ClassicStore,
     onDone: () -> Unit,
     onOpenShared: (() -> Unit)? = null
 ) {

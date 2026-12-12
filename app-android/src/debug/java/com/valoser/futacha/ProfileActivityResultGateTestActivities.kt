@@ -12,9 +12,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
-import com.valoser.futacha.shared.compat.ExperienceProfileUiController
-import com.valoser.futacha.shared.compat.LocalExperienceProfileUiController
-import com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+import com.valoser.futacha.shared.mode.ExperienceProfileUiController
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
+import com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 import java.io.FileOutputStream
 
 /** Debug-only host proving the real Activity Result registry uses the generation gate. */

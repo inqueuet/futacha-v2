@@ -22,7 +22,7 @@ import kotlinx.serialization.json.Json
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseOpener
 import com.valoser.futacha.shared.state.room.compat.CompatDatabases
 import com.valoser.futacha.shared.state.room.compat.CompatLegacyReason
@@ -312,7 +312,7 @@ class CompatUserDataBackupTest {
     }
 
     /** Each foreign key (child table -> parent table) of which either side is written outside the store's Mutex. */
-    private fun foreignKeysOutsideTheMutex(sql: com.valoser.futacha.compat.CompatSql): List<String> {
+    private fun foreignKeysOutsideTheMutex(sql: com.valoser.futacha.shared.state.classicstore.ClassicSql): List<String> {
         val tables = sql.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", null)
             .use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
         return tables.flatMap { table ->

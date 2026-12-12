@@ -19,8 +19,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.ui.compat.CompatArchiveSearchDialog
-import com.valoser.futacha.shared.ui.compat.CompatLoadingIndicator
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiArchiveSearchDialog
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiLoadingIndicator
 import com.valoser.futacha.shared.ui.ftutter.FtutterBrightness
 import com.valoser.futacha.shared.ui.ftutter.FtutterCheckSetting
 import com.valoser.futacha.shared.ui.ftutter.FtutterTheme
@@ -111,7 +111,7 @@ class FrozenModesTalkBackInstrumentedTest {
 
     @Test fun compatRadioButtonsReadTheirLabelsWithTheirState() {
         rule.setContent {
-            MaterialTheme { CompatArchiveSearchDialog(httpClient = null, archiveScope = null, onDismiss = {}, onSelected = {}) }
+            MaterialTheme { ToshiakiArchiveSearchDialog(httpClient = null, archiveScope = null, onDismiss = {}, onSelected = {}) }
         }
         val nodes = accessibilityNodes()
         val or = nodes.filter { it.label == "OR" }
@@ -123,7 +123,7 @@ class FrozenModesTalkBackInstrumentedTest {
     }
 
     @Test fun compatLoadingIndicatorIsAnIndeterminateProgressIndicator() {
-        rule.setContent { MaterialTheme { CompatLoadingIndicator(null, Modifier, 50.dp) } }
+        rule.setContent { MaterialTheme { ToshiakiLoadingIndicator(null, Modifier, 50.dp) } }
         val info = rule.onNodeWithTag("compat-loading-artwork").fetchSemanticsNode().parent!!.config
             .getOrNull(SemanticsProperties.ProgressBarRangeInfo)
         assertEquals(ProgressBarRangeInfo.Indeterminate, info)

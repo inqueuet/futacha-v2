@@ -71,4 +71,57 @@ class FutaberMhtPickerReadTest {
         assertFailsWith<IllegalStateException> { runBlocking { readMhtLimited(ByteArrayInputStream(ByteArray(0)), -1, spool) } }
         assertFailsWith<IllegalStateException> { runBlocking { readMhtLimited(ByteArrayInputStream(ByteArray(0)), 5, spool) } }
     }
+
+    /** Hands out [before] bytes, then returns 0 for a non-empty buffer from then on (against InputStream's contract). */
+    private class Stalls(private val bytes: ByteArray, private val before: Int, private val zeroEvery: Int = 0) : InputStream() {
+        private var at = 0
+        private var reads = 0
+        override fun read(): Int = if (at == bytes.size) -1 else bytes[at++].toInt() and 0xff
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            reads++
+            if (at == bytes.size) return -1
+            if (at >= before) return 0
+            if (zeroEvery > 0 && reads % zeroEvery == 0) return 0
+            val count = minOf(len, 1_000, before - at, bytes.size - at)
+            bytes.copyInto(b, off, at, at + count); at += count
+            return count
+        }
+    }
+
+    @Test fun aStreamThatStopsHandingOutBytesIsGivenUpOnWithAKnownOrUnknownSize() {
+        for (declared in listOf(payload.size.toLong(), -1L)) {
+            val started = System.nanoTime()
+            val failure = assertFailsWith<IllegalStateException> {
+                runBlocking { readMhtLimited(Stalls(payload, before = 20_000), declared, spool) }
+            }
+            assertEquals(MHT_READ_STALLED_MESSAGE, failure.message)
+            // Before: it read 0 bytes for ever. Now a few dozen short waits.
+            assertTrue(System.nanoTime() - started < 10_000_000_000L, "gave up in time")
+            assertTrue(spool.listFiles()!!.isEmpty(), "no spool file is left (size $declared)")
+        }
+    }
+
+    @Test fun aStreamThatSometimesHandsOutNothingIsStillReadWhole() = runBlocking {
+        for (declared in listOf(payload.size.toLong(), -1L)) {
+            assertContentEquals(payload, readMhtLimited(Stalls(payload, before = payload.size, zeroEvery = 3), declared, spool))
+        }
+    }
+
+    @Test fun aSlowEarlierPickNeverReplacesALaterOne() = runBlocking {
+        val delivered = mutableListOf<String>()
+        val aRead = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val reads = LatestPickedRead(this)
+        // A: slow, and its read finishes even when cancelled (a provider that does not stop).
+        val a = reads.start { isLatest ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { aRead.await() }
+            if (isLatest()) delivered += "A"
+        }
+        kotlinx.coroutines.yield()
+        // B is picked right after; it reads at once.
+        reads.start { isLatest -> if (isLatest()) delivered += "B" }.join()
+        assertTrue(a.isCancelled, "the earlier read is cancelled")
+        aRead.complete(Unit)
+        a.join()
+        assertEquals(listOf("B"), delivered)
+    }
 }

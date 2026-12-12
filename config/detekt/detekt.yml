@@ -1,7 +1,37 @@
 # Phase 13 (owner 2026-12-07): detekt guards the bug classes the audits found, not the style. Style, naming, comments
-# and complexity are off; what is found today is in each module's baseline, so only new code fails the check.
+# are off, complexity only for function length and nesting (Phase 14); what is found today is in each module's baseline, so only new code fails the check.
 complexity:
-  active: false
+  # Phase 14 (readability): only function length and nesting are checked, so a new function stays readable. Today's
+  # long functions are in the baseline; when one is split its entry goes, and the baseline only shrinks.
+  active: true
+  LongMethod:
+    active: true
+    allowedLines: 100
+  NestedBlockDepth:
+    active: true
+    allowedDepth: 6
+  CognitiveComplexMethod:
+    active: false
+  ComplexCondition:
+    active: false
+  ComplexInterface:
+    active: false
+  CyclomaticComplexMethod:
+    active: false
+  LabeledExpression:
+    active: false
+  LargeClass:
+    active: false
+  LongParameterList:
+    active: false
+  MethodOverloading:
+    active: false
+  NamedArguments:
+    active: false
+  StringLiteralDuplication:
+    active: false
+  TooManyFunctions:
+    active: false
 naming:
   active: false
 style:

@@ -12,6 +12,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.thread.performThreadArchiveFallback
+import com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome
 
 class ThreadArchiveFallbackTest {
     private val html = """<html><body><span class="thre" data-res="123">

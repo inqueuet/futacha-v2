@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.state.room.savedthread
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.state.room.history.HistoryTestDatabase.Companion.offMain
 import com.valoser.futacha.shared.util.FileSystem
 import kotlin.test.AfterTest

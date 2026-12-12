@@ -1,14 +1,14 @@
 package com.valoser.futacha.shared.ui
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.registerTestBoard
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.registerTestBoard
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.mergeCompatibilityHistory
-import com.valoser.futacha.shared.compat.toCompatHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.mergeCompatibilityHistory
+import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -47,7 +47,7 @@ open class DismissHistoryEntriesTest {
             desktop.initialize()
             val deleted = mutableListOf<String>()
             var writes = 0
-            val compat = object : CompatibilityStore by desktop {
+            val compat = object : ClassicStore by desktop {
                 override suspend fun deleteHistory(canonicalUrl: String) {
                     writes++
                     deleted += canonicalUrl

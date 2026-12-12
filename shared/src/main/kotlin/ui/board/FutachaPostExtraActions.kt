@@ -29,14 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.compatGoogleSearchTerms
-import com.valoser.futacha.shared.compat.compatPostActionCandidates
-import com.valoser.futacha.shared.compat.compatQuickQuoteText
-import com.valoser.futacha.shared.compat.toCompatPostSnapshot
+import com.valoser.futacha.shared.classic.classicGoogleSearchTerms
+import com.valoser.futacha.shared.classic.classicPostActionCandidates
+import com.valoser.futacha.shared.classic.classicQuickQuoteText
+import com.valoser.futacha.shared.classic.toCompatPostSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.util.rememberUrlLauncher
-import com.valoser.futacha.shared.network.web.encodeURLParameter
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
+import com.valoser.futacha.shared.network.url.encodeURLParameter
 
 /** What the item picker opened from the post action sheet does with the chosen items. */
 internal enum class FutachaPostItemSelectionMode { COPY, SEARCH }
@@ -53,15 +53,15 @@ internal data class FutachaPostItemSelection(
 
 /** Lines appended to the reply form by 「クイック引用返信」 (same text as としあき(仮)). */
 internal fun futachaQuickQuoteLines(post: Post): List<String> =
-    compatQuickQuoteText(post.toCompatPostSnapshot(post.order ?: 0)).trimEnd('\n').split('\n')
+    classicQuickQuoteText(post.toCompatPostSnapshot(post.order ?: 0)).trimEnd('\n').split('\n')
 
 internal fun futachaPostItemSelection(post: Post, mode: FutachaPostItemSelectionMode): FutachaPostItemSelection {
     val snapshot = post.toCompatPostSnapshot(post.order ?: 0)
     val candidates = when (mode) {
         FutachaPostItemSelectionMode.COPY ->
-            compatPostActionCandidates(snapshot).map { FutachaPostItemCandidate(it.label, it.value) }
+            classicPostActionCandidates(snapshot).map { FutachaPostItemCandidate(it.label, it.value) }
         FutachaPostItemSelectionMode.SEARCH ->
-            compatGoogleSearchTerms(snapshot).map { FutachaPostItemCandidate("", it) }
+            classicGoogleSearchTerms(snapshot).map { FutachaPostItemCandidate("", it) }
     }
     return FutachaPostItemSelection(post.id, mode, candidates)
 }

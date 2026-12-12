@@ -4,10 +4,10 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
-import com.valoser.futacha.shared.media.FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN
 import com.valoser.futacha.shared.media.mediaFileExtension
-import com.valoser.futacha.shared.media.normalizeFutabaArchiveApuViewLabelHtml
+import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelHtml
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
 import kotlinx.coroutines.CancellationException

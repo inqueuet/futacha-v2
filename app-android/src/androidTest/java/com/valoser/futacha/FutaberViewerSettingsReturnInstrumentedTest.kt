@@ -12,7 +12,7 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage

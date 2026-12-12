@@ -5,6 +5,12 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.futaber.futaberCatalogTitleKeys
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterThreadIdFromUrl
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardBaseUrl
 
 /**
  * 原作の並び順7種。すべてふたばのサーバー側の並び（`mode=cat&sort=…`）で、アプリでは並べ替えない。
@@ -86,7 +92,9 @@ internal fun parseFtutterCatalogSettings(p: Map<String, String>) = FtutterCatalo
 )
 
 private const val FTUTTER_KITA_IMG = "ｷﾀ━━━━━━(ﾟ∀ﾟ)━━━━━━ !!!!!"
+
 private const val FTUTTER_KITA_DEFAULT = "ｷﾀ━━━(ﾟ∀ﾟ)━━━!!"
+
 private const val FTUTTER_KITA_SHORT = "ｷﾀ━(ﾟ∀ﾟ)━!"
 
 /** img/b かどうか（原作は板URL `https://img.2chan.net/b/` との比較）。 */
@@ -126,11 +134,6 @@ internal fun ftutterThumbAspectRatio(width: Int?, height: Int?, settings: Ftutte
 internal fun parseFtutterHiddenThreads(raw: String?): List<String> =
     decodeFtutterList(raw).orEmpty().map(::ftutterCanonicalThreadUrl).filter { it.isNotEmpty() }.distinct()
 
-internal fun ftutterCanonicalThreadUrl(url: String): String {
-    val trimmed = url.trim()
-    return if (trimmed.startsWith("http://", ignoreCase = true)) "https://" + trimmed.substring(7) else trimmed
-}
-
 /** 原作どおり、その板のURLで始まる非表示記録のうち、取得したカタログに無いもの（落ちたスレ）を消す。 */
 internal fun ftutterPruneHiddenThreads(hidden: List<String>, boardUrl: String, loaded: List<CatalogItem>): List<String> {
     val prefix = ftutterCanonicalThreadUrl(ftutterBoardBaseUrl(boardUrl))
@@ -145,40 +148,13 @@ internal fun ftutterPrunedHiddenValue(stored: String?, boardUrl: String, loaded:
     return if (pruned.size == hidden.size) null else encodeFtutterList(pruned)
 }
 
-/** 板のディレクトリのURL（`…/b/`）。`futaba.php` などは取り除く。 */
-internal fun ftutterBoardBaseUrl(boardUrl: String): String {
-    val withoutQuery = boardUrl.substringBefore('?')
-    return if (withoutQuery.endsWith("/")) withoutQuery else withoutQuery.substringBeforeLast('/') + "/"
-}
-
-/**
- * URL（板・カタログ・スレッドのどれでも）の板を、登録した板から探す。スレッドのURLは`/res/`の手前が板。
- * http と https、ホストの大文字小文字は区別しない。
- */
-internal fun ftutterBoardForUrl(boards: List<BoardSummary>, url: String): BoardSummary? {
-    fun key(u: String): String {
-        val base = if (u.contains("/res/")) u.substringBefore("/res/") + "/" else ftutterBoardBaseUrl(u)
-        return base.substringAfter("://").lowercase()
-    }
-    // あいもげのスレ・カタログのURL（/b/{slug}/thread/{uuid}）は、正規の板URLで照らし合わせる。
-    val trimmed = url.trim()
-    val aimogeSite = com.valoser.futacha.shared.compat.BoardSite.AIMOGE
-    (com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrl(trimmed)?.takeIf { it.site == aimogeSite }?.canonicalBoardUrl
-        ?: com.valoser.futacha.shared.compat.canonicalizeSiteBoardUrl(trimmed)?.takeIf { it.site == aimogeSite }?.canonicalUrl)
-        ?.let { aimoge ->
-            return boards.firstOrNull { com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(it.url) == aimoge }
-        }
-    val wanted = key(url.trim())
-    return boards.firstOrNull { key(it.url) == wanted }
-}
-
 /**
  * NAV-02：ブラウザで開く・コピーするカタログのURL。ふたばは原作どおり `…/futaba.php?mode=cat`、
  * あいもげは板のページ（`https://nijiurachan.net/b/{slug}/`。`futaba.php` はあいもげに無い）。
  */
 internal fun ftutterCatalogWebUrl(boardUrl: String): String =
-    com.valoser.futacha.shared.compat.canonicalizeSiteBoardUrl(boardUrl)
-        ?.takeIf { it.site == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }?.canonicalUrl
+    com.valoser.futacha.shared.site.canonicalizeSiteBoardUrl(boardUrl)
+        ?.takeIf { it.site == com.valoser.futacha.shared.site.BoardSite.AIMOGE }?.canonicalUrl
         ?: (ftutterBoardBaseUrl(boardUrl) + "futaba.php?mode=cat")
 
 /** NAV-02：「URLから開く」・本文のリンクのURLが板（カタログ）だけを指すか。あいもげのスレ（`/thread/{uuid}`）はスレ。 */
@@ -197,16 +173,31 @@ internal sealed interface FtutterThreadLink {
  * `/b/{slug}/thread/{uuid}`）で読み、登録した板から探す。
  */
 internal fun ftutterResolveThreadLink(raw: String, boards: List<BoardSummary>): FtutterThreadLink {
-    val parsed = com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(raw) ?: return FtutterThreadLink.Unparsed
-    val target = boards.firstOrNull { com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(it.url) == parsed.canonicalBoardUrl }
+    val parsed = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(raw) ?: return FtutterThreadLink.Unparsed
+    val target = boards.firstOrNull { com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(it.url) == parsed.canonicalBoardUrl }
         ?: return FtutterThreadLink.UnknownBoard
     return FtutterThreadLink.Open(target, parsed.threadNo)
 }
 
+/** 外から来た板URLの解釈の結果（7-2 B：[FtutterApp]の`LaunchedEffect`から出した）。 */
+internal sealed interface FtutterBoardLink {
+    data object Unparsed : FtutterBoardLink
+    data object UnknownBoard : FtutterBoardLink
+    data class Open(val board: BoardSummary) : FtutterBoardLink
+}
+
+/** 外から来た板URLを正規化し、登録した板から同じURLの板を探す。 */
+internal fun ftutterResolveBoardLink(raw: String, boards: List<BoardSummary>): FtutterBoardLink {
+    val canonical = com.valoser.futacha.shared.site.canonicalizeBoardUrl(raw) ?: return FtutterBoardLink.Unparsed
+    val target = boards.firstOrNull { com.valoser.futacha.shared.site.canonicalizeBoardUrl(it.url) == canonical }
+        ?: return FtutterBoardLink.UnknownBoard
+    return FtutterBoardLink.Open(target)
+}
+
 /** NAV-02：開いているタブ（[opening]）の共有タブの鍵。あいもげのスレも、共有のタブの間引きから守る。 */
 internal fun ftutterHeldTabKey(opening: String): String? =
-    com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(opening)
-        ?.let { com.valoser.futacha.shared.compat.compatTabKey(it.canonicalUrl) }
+    com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(opening)
+        ?.let { com.valoser.futacha.shared.site.compatTabKey(it.canonicalUrl) }
 
 /**
  * 画面に出すスレ。原作の順（検索→非表示→NG題名→NG正規表現→ピックアップ→上限）のうち、この段階では検索・非表示・上限。
@@ -327,5 +318,5 @@ internal fun ftutterCatalogTabFrame(inTab: Boolean): FtutterCatalogTabFrame? =
     if (inTab) FtutterCatalogTabFrame(inset = 1.5f, width = 1f) else null
 
 /** The MIX grid's columns: the catalog's 縦・横の列数. */
-internal fun ftutterMixGridColumns(preferences: Map<String, String>): com.valoser.futacha.shared.ui.board.MixGridColumns =
-    parseFtutterCatalogSettings(preferences).let { com.valoser.futacha.shared.ui.board.MixGridColumns(it.columnsPortrait, it.columnsLandscape) }
+internal fun ftutterMixGridColumns(preferences: Map<String, String>): com.valoser.futacha.shared.ui.board.mix.MixGridColumns =
+    parseFtutterCatalogSettings(preferences).let { com.valoser.futacha.shared.ui.board.mix.MixGridColumns(it.columnsPortrait, it.columnsLandscape) }

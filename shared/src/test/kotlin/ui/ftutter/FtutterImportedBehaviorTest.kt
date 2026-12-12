@@ -8,6 +8,7 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterImportedBehaviorTest {
     private val post = Post("1", author = null, subject = null, timestamp = "", messageHtml = "fu1234567.jpg",

@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
+
 /** Private metadata; the original .ftt read-count format remains unchanged. */
 internal const val FTUTTER_READ_BOUNDARIES_KEY = "compat.ftutter.readBoundaries"
 internal data class FtutterReadBoundary(val url: String, val count: Int, val postId: String)

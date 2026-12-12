@@ -91,7 +91,7 @@ class FutaberSettingsSupportTest {
         assertTrue(FutaberDisplaySettings.from(emptyMap()).patrolEnabled)
         assertFalse(FutaberDisplaySettings.from(mapOf("compat.watcher.enabled" to "OFF")).patrolEnabled)
         assertTrue(FutaberDisplaySettings.from(mapOf("compat.watcher.enabled" to "ON")).patrolEnabled)
-        assertEquals(com.valoser.futacha.shared.compat.COMPAT_WATCH_ENABLED_KEY, FutaberSettingKeys.PATROL_ENABLED)
+        assertEquals(com.valoser.futacha.shared.classic.CLASSIC_WATCH_ENABLED_KEY, FutaberSettingKeys.PATROL_ENABLED)
     }
 
     @Test

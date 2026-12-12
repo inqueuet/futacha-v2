@@ -1,10 +1,13 @@
 package com.valoser.futacha.shared.state.room.savedthread
 
+import com.valoser.futacha.shared.repository.SavedThreadFolderIdentityTable
+import com.valoser.futacha.shared.repository.SavedThreadIndexTable
+
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.repository.resolveSavedThreadStorageId
-import com.valoser.futacha.shared.service.autoSaveRetentionKey
+import com.valoser.futacha.shared.repository.autoSaveRetentionKey
 import com.valoser.futacha.shared.state.room.history.RoomHistoryStore
 import com.valoser.futacha.shared.state.room.history.historyDatabaseDispatcher
 import kotlinx.coroutines.withContext
@@ -23,7 +26,7 @@ import kotlinx.coroutines.withContext
  * the process-wide revision of the index (SavedThreadIndexRevisionRegistry, advanced by every write under the same
  * lock) is the one they saw, so several repository instances on these tables never use a stale copy.
  */
-internal class RoomSavedThreadIndex(val tables: SavedThreadTablesAccess) {
+internal class RoomSavedThreadIndex(val tables: SavedThreadTablesAccess) : SavedThreadIndexTable {
     private var rows: HashMap<String, SavedThreadEntity>? = null
     /** The thread each row was made from (or read as): a thread handed back unchanged is not made into a row again. */
     private var threadsById: HashMap<String, SavedThread> = HashMap()
@@ -33,7 +36,7 @@ internal class RoomSavedThreadIndex(val tables: SavedThreadTablesAccess) {
     private var rowOrder: List<String> = emptyList()
 
     /** The index as the tables hold it; [currentRevision] is the revision read before (see the class). */
-    suspend fun read(currentRevision: Long, nowMillis: () -> Long): SavedThreadIndex {
+    override suspend fun read(currentRevision: Long, nowMillis: () -> Long): SavedThreadIndex {
         if (revision == currentRevision) index?.let { return it }
         return withContext(historyDatabaseDispatcher) { load(currentRevision, nowMillis) }
     }
@@ -59,7 +62,7 @@ internal class RoomSavedThreadIndex(val tables: SavedThreadTablesAccess) {
      * before any row is written; throwing there rolls the write back (design 4-3: the deletion mark is read there).
      * [writtenRevision] is the revision the caller advanced to for this write.
      */
-    suspend fun write(next: SavedThreadIndex, currentRevision: Long, inTransaction: () -> Unit = {}): Unit =
+    override suspend fun write(next: SavedThreadIndex, currentRevision: Long, inTransaction: () -> Unit): Unit =
         withContext(historyDatabaseDispatcher) {
             val current = if (revision == currentRevision && rows != null) checkNotNull(rows) else {
                 load(currentRevision) { next.lastUpdated }
@@ -108,20 +111,22 @@ internal class RoomSavedThreadIndex(val tables: SavedThreadTablesAccess) {
         }
 
     /** The index as last read or written (what [read] returns while the revision holds). */
-    val current: SavedThreadIndex? get() = index
+    override val current: SavedThreadIndex? get() = index
 
     /** After a write under [revision]: the copy in memory stands for that revision. */
-    fun markWritten(writtenRevision: Long) {
+    override fun markWritten(writtenRevision: Long) {
         revision = writtenRevision
     }
 
     /** Forgets the copy in memory (a write that failed, whose rows are not known). */
-    fun forget() {
+    override fun forget() {
         rows = null
         threadsById = HashMap()
         index = null
         revision = Long.MIN_VALUE
     }
+
+    override fun folderIdentities(): SavedThreadFolderIdentityTable = SavedThreadFolderIdentities(tables)
 }
 
 /**

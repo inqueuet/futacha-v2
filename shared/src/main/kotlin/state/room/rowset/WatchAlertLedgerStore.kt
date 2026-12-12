@@ -2,8 +2,8 @@ package com.valoser.futacha.shared.state.room.rowset
 
 import android.content.Context
 import androidx.core.content.edit
-import com.valoser.futacha.shared.service.WatchAlertNotificationLedger
-import com.valoser.futacha.shared.service.WatchAlertNotificationLedgerEntry
+import com.valoser.futacha.shared.state.WatchAlertNotificationLedger
+import com.valoser.futacha.shared.state.WatchAlertNotificationLedgerEntry
 
 /**
  * 12-S4 (design part 2, 5-2): where the background work keeps what it already notified ([WatchAlertNotificationLedger]'s

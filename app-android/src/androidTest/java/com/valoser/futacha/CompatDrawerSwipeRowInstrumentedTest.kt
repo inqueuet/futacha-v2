@@ -15,7 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.ui.compat.CompatDismissibleDrawerRow
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDismissibleDrawerRow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +30,7 @@ class CompatDrawerSwipeRowInstrumentedTest {
         rule.setContent {
             Column {
                 Box(Modifier.testTag("row")) {
-                    CompatDismissibleDrawerRow(itemKey = "a", onDismissed = { dismissed++ }) {
+                    ToshiakiDismissibleDrawerRow(itemKey = "a", onDismissed = { dismissed++ }) {
                         Box(Modifier.fillMaxWidth().height(height.value.dp))
                     }
                 }

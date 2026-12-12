@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.repo.aimoge
 
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_POLL_LINK_PREFIX
 import com.valoser.futacha.shared.network.aimoge.AimogeAuth
@@ -308,6 +308,46 @@ class AimogeWriteFlowTest {
         assertTrue(AimogeNotices.message.value!!.isNotBlank(), "a held (shadowed) post is told")
     }
 
+    /**
+     * Phase 14 7-6 (12-C2): a post with three pictures whose result is unknown keeps the form's pictures; the person's
+     * resend fixes them again and sends the same three under the same requestId, without uploading them again.
+     */
+    @Test
+    fun theResendAfterAFailedPostSendsTheSameThreePictures() = runTest {
+        val r = repo(Memory(secrets(consented = true)))
+        val form = Any()
+        val first = com.valoser.futacha.shared.util.ImageData(png, "a.png")
+        val extras = listOf(pic(png.copyOf() + 1, "b.png"), pic(png.copyOf() + 2, "c.png"))
+        AimogePendingExtras.set(WBOARD, extras, owner = form, first = first)
+        AimogePendingExtras.follow(form, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
+        val call: suspend () -> String? = {
+            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            withContext(Dispatchers.Default) {
+                withAimogeExtras(capture) {
+                    r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first), false)
+                }
+            }
+        }
+        try {
+            postStatus = 500
+            postBody = """{"message":"oops"}"""
+            assertFailsWith<AimogeUnconfirmedWriteException> { call() }
+            assertEquals(extras, AimogePendingExtras.of(WBOARD, form), "the form keeps its pictures after the failure")
+            postStatus = 201
+            postBody = """{"threadId":"$WTHREAD","postId":"$OP_UUID","seq":0,"status":"public"}"""
+            call()
+            val posts = sent("/posts").map { Json.parseToJsonElement(bodies[it]).jsonObject }
+            assertEquals(2, posts.size)
+            assertEquals(posts[0]["requestId"], posts[1]["requestId"], "the same request")
+            assertEquals(posts[0]["attachmentIds"], posts[1]["attachmentIds"], "the same pictures")
+            assertEquals(3, (posts[1]["attachmentIds"] as JsonArray).size)
+            assertEquals(3, sent("/attachments/presign").size, "each picture uploaded once")
+            assertTrue(AimogePendingExtras.of(WBOARD).isEmpty(), "forgotten once posted")
+        } finally {
+            AimogePendingExtras.clearAll()
+        }
+    }
+
     @Test
     fun soudaneAndDelSendTheKeyInItsHeaderOnTheRightPost() = runTest {
         val r = repo(Memory(secrets(consented = true)))
@@ -446,7 +486,8 @@ class AimogeWriteFlowTest {
         val r = repo(Memory(secrets(consented = true)))
         AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png")))
         try {
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
+            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            withContext(Dispatchers.Default) { withAimogeExtras(capture) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) } }
             val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
             assertEquals(2, (body["attachmentIds"] as JsonArray).size)
             assertTrue(AimogePendingExtras.of(WBOARD).isEmpty(), "forgotten once posted")
@@ -464,12 +505,37 @@ class AimogeWriteFlowTest {
         val picked = listOf(pic(png.copyOf() + 3, "d.png"), pic(png.copyOf() + 4, "e.png"))
         beforePost = { AimogePendingExtras.set(WBOARD, picked, owner = other, first = com.valoser.futacha.shared.util.ImageData(png, "c.png")) }
         try {
-            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
+            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            withContext(Dispatchers.Default) { withAimogeExtras(capture) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) } }
             val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
             assertEquals(2, (body["attachmentIds"] as JsonArray).size, "the post took its own pictures")
             assertEquals(picked, AimogePendingExtras.of(WBOARD, other), "the newer pick stays for its form")
         } finally {
             beforePost = {}
+            AimogePendingExtras.clearAll()
+        }
+    }
+
+    /**
+     * Phase 14 7-6 (12-C2): the post sends only what its form fixed when it was sent. A send that took nothing (no
+     * capture) sends one picture even though the shared slot holds another form's pictures for the board by then.
+     */
+    @Test
+    fun aSendWithoutItsFormsCaptureDoesNotTakeAnotherFormsPictures() = runTest {
+        val r = repo(Memory(secrets(consented = true)))
+        val other = Any()
+        val first = com.valoser.futacha.shared.util.ImageData(png, "c.png")
+        val picked = listOf(pic(png.copyOf() + 3, "d.png"), pic(png.copyOf() + 4, "e.png"))
+        AimogePendingExtras.set(WBOARD, picked, owner = other, first = first)
+        AimogePendingExtras.follow(other, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
+        try {
+            assertEquals(picked, AimogePendingExtras.forPost(WBOARD), "the other form's pictures could go with a post")
+            withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
+            val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
+            assertFalse("attachmentIds" in body, "one picture only")
+            assertTrue("attachmentId" in body)
+            assertEquals(picked, AimogePendingExtras.of(WBOARD, other), "the other form keeps its pictures")
+        } finally {
             AimogePendingExtras.clearAll()
         }
     }

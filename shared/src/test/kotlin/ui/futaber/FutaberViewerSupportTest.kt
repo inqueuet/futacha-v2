@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -11,7 +11,7 @@ class FutaberViewerSupportTest {
     }
 
     @Test fun headerJoinsPositionTimeIdAndNumber() {
-        val post = CompatPostSnapshot(position = 16, postNo = "325019", timestamp = "26/08/31(月)07:49:43", posterId = "IP:133.149.*(aitai.ne.jp)", messageHtml = "")
+        val post = ClassicPostSnapshot(position = 16, postNo = "325019", timestamp = "26/08/31(月)07:49:43", posterId = "IP:133.149.*(aitai.ne.jp)", messageHtml = "")
         assertEquals("16 26/08/31(月)07:49:43 IP:133.149.*(aitai.ne.jp) No.325019", futaberViewerHeader(post))
         // An ID already inside the timestamp text is not repeated.
         assertEquals(

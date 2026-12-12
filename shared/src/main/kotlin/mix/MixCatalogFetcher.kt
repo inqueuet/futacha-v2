@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogPageContent
-import com.valoser.futacha.shared.ui.board.statusCodeOrNull
+import com.valoser.futacha.shared.network.statusCodeOrNull
 import com.valoser.futacha.shared.parser.ParserException
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CancellationException

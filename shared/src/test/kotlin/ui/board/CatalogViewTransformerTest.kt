@@ -7,6 +7,11 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import com.valoser.futacha.shared.ui.board.catalog.buildVisibleCatalogItems
+import com.valoser.futacha.shared.ui.board.catalog.filterByCatalogNgWords
+import com.valoser.futacha.shared.ui.board.catalog.filterByQuery
+import com.valoser.futacha.shared.ui.board.catalog.loadCatalogItemsForMode
+import com.valoser.futacha.shared.ui.board.catalog.mergeWatchSourceCatalogItems
 
 class CatalogViewTransformerTest {
     @Test

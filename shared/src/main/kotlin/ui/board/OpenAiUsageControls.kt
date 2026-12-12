@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.ai.*
-import com.valoser.futacha.shared.util.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import kotlinx.coroutines.delay
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime

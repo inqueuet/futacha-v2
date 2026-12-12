@@ -15,7 +15,7 @@ import com.valoser.futacha.baselineprofile.openTutorialThread
 import com.valoser.futacha.baselineprofile.waitFor
 import com.valoser.futacha.baselineprofile.waitForProfileRoot
 
-/* Phase 12, 12-1: the steps of journeys 3 to 13 (docs/v2-phase12-design.md, 3). No send or post button is pressed. */
+/* Phase 12, 12-1: the steps of journeys 3 to 13 (docs/archive/v2-phase12-design.md, 3). No send or post button is pressed. */
 
 /** Presses back until [selector] shows (at most four times). */
 internal fun backUntil(device: UiDevice, selector: BySelector, label: String) {

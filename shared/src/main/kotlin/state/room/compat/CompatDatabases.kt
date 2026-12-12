@@ -98,9 +98,15 @@ object CompatDatabases {
         }
     }
 
+    /**
+     * The file's status, for a screen or a check to follow. Only the flow is handed out: the file itself is not looked
+     * at (whether it was replaced is checked by [start] and a store's open), so a screen asking for it does no disk work.
+     */
     fun status(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<Status> = synchronized(lock) {
-        entryLocked(context.applicationContext, databaseName, forceHelper = false).status.asStateFlow()
+        statusLocked(key(context.applicationContext, databaseName, forceHelper = false)).asStateFlow()
     }
+
+    private fun statusLocked(key: String) = statuses.getOrPut(key) { MutableStateFlow(Status.Opening) }
 
     /** The move to Room while it runs (design 1-4); null when no move runs. The screens show "準備中" after 1 s. */
     fun migrationProgress(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<CompatMigrationProgress?> = synchronized(lock) {
@@ -292,7 +298,7 @@ object CompatDatabases {
             val files = com.valoser.futacha.shared.util.AndroidFileSystem(app)
             SavedThreadIndexChoice.choose(
                 app,
-                com.valoser.futacha.shared.state.room.StoreFactory.savedThreadRepository(files, com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY),
+                com.valoser.futacha.shared.state.room.StoreFactory.savedThreadRepository(files, com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY),
                 DEFAULT_NAME,
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -351,7 +357,7 @@ object CompatDatabases {
      * Tests (Phase 14 3-4): called at each point of the watch results' import, for every store. The store's own hook
      * is per instance, and stores are made after the debug kill switch's provider has run.
      */
-    @Volatile internal var watchResultImportCheckpointForTest: (com.valoser.futacha.compat.CompatWatchResultRows.Point) -> Unit = {}
+    @Volatile internal var watchResultImportCheckpointForTest: (com.valoser.futacha.shared.state.classicstore.ClassicWatchResultRows.Point) -> Unit = {}
 
     /** Tests: called on the thread that writes the reset, right before it. */
     @Volatile internal var resetSchemaFailuresCheckpointForTest: () -> Unit = {}
@@ -450,10 +456,27 @@ object CompatDatabases {
         }
     }
 
+    /** Takes [lock] itself: some callers (the restore's first look, a start's check) ask before they hold it. */
     private fun key(context: Context, databaseName: String, forceHelper: Boolean): String =
-        context.getDatabasePath(databaseName).absolutePath + if (forceHelper) "#helper" else ""
+        synchronized(lock) {
+            databasePaths.getOrPut(context to databaseName) { context.getDatabasePath(databaseName).absolutePath }
+        } + if (forceHelper) "#helper" else ""
 
-    private fun identity(file: File): FileIdentity = FileIdentity(
+    /** The path of each file once found (finding it may create the databases folder). Read and written under [lock]. */
+    private val databasePaths = HashMap<Pair<Context, String>, String>()
+
+    /** Tests: the key of [databaseName], found the way every call finds it. */
+    internal fun databaseKeyForTest(context: Context, databaseName: String): String = key(context, databaseName, forceHelper = false)
+
+    /** Tests: how many paths are remembered. */
+    internal fun databasePathCountForTest(): Int = synchronized(lock) { databasePaths.size }
+
+    /** Tests: how many times a file's identity was read (each is a disk check). */
+    @Volatile internal var identityReadsForTest = 0
+
+    private fun identity(file: File): FileIdentity = identityReadsForTest++.let { _ -> readIdentity(file) }
+
+    private fun readIdentity(file: File): FileIdentity = FileIdentity(
         exists = file.exists(),
         inode = if (!file.exists()) null else runCatching { android.system.Os.stat(file.path).st_ino }.getOrNull()?.takeIf { it != 0L },
     )
@@ -477,7 +500,7 @@ object CompatDatabases {
     }
 
     private fun newEntryLocked(context: Context, databaseName: String, key: String): Entry {
-        val status = statuses.getOrPut(key) { MutableStateFlow(Status.Opening) }
+        val status = statusLocked(key)
         return Entry(key, context.getDatabasePath(databaseName), status).also { entries[key] = it }
     }
 
@@ -511,10 +534,12 @@ object CompatDatabases {
         val progress = progressLocked(entry.key)
         // Lazy, so the attempt is recorded before it can finish (a quick failure clears it again).
         val attempt = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            val opener = openerForTest?.invoke(context, databaseName, forceHelper, onSetAside)
-                ?: defaultOpener(context, databaseName, forceHelper, onSetAside)
-            opener.onProgress = { progress.value = it }
             try {
+                // Made inside the try: a failure here is a failed attempt like any other, which the next start retries
+                // (outside, it left the status at Opening and the attempt in place, so nothing tried again).
+                val opener = openerForTest?.invoke(context, databaseName, forceHelper, onSetAside)
+                    ?: defaultOpener(context, databaseName, forceHelper, onSetAside)
+                opener.onProgress = { progress.value = it }
                 val opened = opener.open()
                 synchronized(lock) {
                     entry.opened = opened
@@ -532,8 +557,14 @@ object CompatDatabases {
                 throw stopped
             } catch (failure: Throwable) {
                 Logger.e(TAG, "Opening the compatibility database failed; the next read tries again", failure)
-                synchronized(lock) { if (entry.attempt === coroutineContext[kotlinx.coroutines.Job]) entry.attempt = null }
-                entry.status.value = Status.Failed(failure.message ?: failure.javaClass.simpleName)
+                synchronized(lock) {
+                    // Cleared and told together, and only for the attempt still current: a newer attempt's status is
+                    // never overwritten by this older failure.
+                    if (entry.attempt === coroutineContext[kotlinx.coroutines.Job]) {
+                        entry.attempt = null
+                        entry.status.value = Status.Failed(failure.message ?: failure.javaClass.simpleName)
+                    }
+                }
                 throw failure
             } finally {
                 progress.value = null

@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.ftutter
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.ThreadPage
-import com.valoser.futacha.shared.ui.board.messageHtmlToLines
+import com.valoser.futacha.shared.parser.messageHtmlToLines
 
 /**
  * ふたったー風だけの引用の結び付け（原作の`searchInnyou`の規則。docs/ftutter-mode-research-round6-2026-10-13.md §9）。
@@ -20,10 +20,11 @@ import com.valoser.futacha.shared.ui.board.messageHtmlToLines
 internal fun ftutterRelinkQuotes(posts: List<Post>, checkCancelled: () -> Unit = {}): List<Post> {
     if (posts.isEmpty()) return posts
     val texts = posts.map { FtutterQuoteText.of(it) }
+    val search = FtutterQuoteSearch(posts, texts, checkCancelled)
     var changed = false
     val linked = posts.mapIndexed { index, post ->
         checkCancelled()
-        val references = ftutterResolvePostQuotes(posts, texts, index, checkCancelled)
+        val references = ftutterResolvePostQuotes(posts, texts, search, index, checkCancelled)
         if (post.quoteReferencesParsed && post.quoteReferences == references) post
         else {
             changed = true
@@ -36,7 +37,7 @@ internal fun ftutterRelinkQuotes(posts: List<Post>, checkCancelled: () -> Unit =
 
 internal fun ThreadPage.ftutterRelinked(checkCancelled: () -> Unit = {}): ThreadPage = copy(posts = ftutterRelinkQuotes(posts, checkCancelled))
 
-private class FtutterQuoteText(
+internal class FtutterQuoteText(
     val lines: List<String>,
     val body: String,
     val bodyWithoutQuotes: String,
@@ -66,6 +67,7 @@ private fun ftutterQuoteQuery(line: String): String = line.trim().drop(1)
 private fun ftutterResolvePostQuotes(
     posts: List<Post>,
     texts: List<FtutterQuoteText>,
+    search: FtutterQuoteSearch,
     index: Int,
     checkCancelled: () -> Unit = {}
 ): List<QuoteReference> {
@@ -79,7 +81,7 @@ private fun ftutterResolvePostQuotes(
     if (current.isNotEmpty()) blocks += current
     if (blocks.isEmpty()) return emptyList()
     val out = mutableListOf<QuoteReference>()
-    val resolver = FtutterRangeResolver(posts, texts, index, out, checkCancelled)
+    val resolver = FtutterRangeResolver(posts, search, index, out, checkCancelled)
     blocks.forEach { block ->
         if (index == 0) {
             out += QuoteReference(block.joinToString("\n"), emptyList())
@@ -117,7 +119,7 @@ internal const val FTUTTER_QUOTE_RANGE_LOOKUP_BUDGET = 512
  */
 private class FtutterRangeResolver(
     private val posts: List<Post>,
-    private val texts: List<FtutterQuoteText>,
+    private val search: FtutterQuoteSearch,
     private val index: Int,
     private val out: MutableList<QuoteReference>,
     private val checkCancelled: () -> Unit
@@ -128,7 +130,7 @@ private class FtutterRangeResolver(
 
     private fun find(range: List<String>): Int? {
         checkCancelled()
-        return ftutterFindQuoteTarget(posts, texts, index, range.joinToString("\n") { ftutterQuoteQuery(it) })
+        return search.find(index, range.joinToString("\n") { ftutterQuoteQuery(it) })
     }
 
     fun resolve(run: List<String>) {
@@ -170,20 +172,216 @@ private class FtutterRangeResolver(
     }
 }
 
-private fun ftutterFindQuoteTarget(posts: List<Post>, texts: List<FtutterQuoteText>, index: Int, query: String): Int? {
-    if (query.isBlank()) return null
-    val earlier = (index - 1) downTo 0
-    ftutterNoQuotePattern.matchEntire(query)?.let { match ->
-        val id = match.groupValues[1]
-        earlier.firstOrNull { posts[it].id == id }?.let { return it }
+/**
+ * The search of one quote, in the order of the rules above, with the same answer as going through the earlier posts one
+ * by one from the newest. The tables are made the first time a quote needs them (a thread with no quote makes none):
+ * the exact matches (No., file name, whole body) are looked up in tables, and the partial matches only in the posts
+ * that have the quote's rarest pair of characters (see [FtutterJoinedTexts]).
+ */
+internal class FtutterQuoteSearch(
+    private val posts: List<Post>,
+    private val texts: List<FtutterQuoteText>,
+    checkCancelled: () -> Unit = {},
+) {
+    private val ids by lazy(LazyThreadSafetyMode.NONE) { ftutterIndexesBy(posts.size) { posts[it].id } }
+    private val fileNames by lazy(LazyThreadSafetyMode.NONE) { ftutterIndexesBy(posts.size) { texts[it].fileName } }
+    private val bodies by lazy(LazyThreadSafetyMode.NONE) { ftutterIndexesBy(posts.size) { texts[it].body } }
+    // One budget for both: the characters gone through one by one in this whole search (see FtutterScanBudget).
+    private val scanBudget = FtutterScanBudget()
+    private val joinedBodies = FtutterJoinedTexts(texts.map { it.body }, checkCancelled, scanBudget)
+    private val joinedWithoutQuotes = FtutterJoinedTexts(texts.map { it.bodyWithoutQuotes }, checkCancelled, scanBudget)
+
+    /** The post [query] (one quote, its `>` taken off) points at, for the post at [index]; null when none. */
+    fun find(index: Int, query: String): Int? {
+        if (query.isBlank()) return null
+        ftutterNoQuotePattern.matchEntire(query)?.let { match ->
+            ids[match.groupValues[1]]?.ftutterLastBefore(index)?.let { return it }
+        }
+        fileNames[query]?.let { found ->
+            found.ftutterLastBefore(index)?.let { return it }
+            found.ftutterFirstAfter(index)?.let { return it }
+        }
+        bodies[query]?.ftutterLastBefore(index)?.let { return it }
+        joinedWithoutQuotes.lastContaining(query, index)?.let { return it }
+        return joinedBodies.lastContaining(query, index)
     }
-    earlier.firstOrNull { texts[it].fileName == query }?.let { return it }
-    ((index + 1) until posts.size).firstOrNull { texts[it].fileName == query }?.let { return it }
-    earlier.firstOrNull { texts[it].body == query }?.let { return it }
-    earlier.firstOrNull { texts[it].bodyWithoutQuotes.contains(query) }?.let { return it }
-    earlier.firstOrNull { texts[it].body.contains(query) }?.let { return it }
-    return null
 }
+
+/** Post indexes for each key, from the oldest. */
+private fun ftutterIndexesBy(size: Int, key: (Int) -> String?): Map<String, IntArray> {
+    val lists = HashMap<String, MutableList<Int>>()
+    for (i in 0 until size) key(i)?.let { lists.getOrPut(it) { ArrayList(1) } += i }
+    return lists.mapValues { it.value.toIntArray() }
+}
+
+/** The largest index below [index] in this ascending array. */
+private fun IntArray.ftutterLastBefore(index: Int): Int? {
+    var low = 0
+    var high = size - 1
+    var found: Int? = null
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (this[mid] < index) {
+            found = this[mid]
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return found
+}
+
+/** The smallest index above [index] in this ascending array. */
+private fun IntArray.ftutterFirstAfter(index: Int): Int? {
+    var low = 0
+    var high = size - 1
+    var found: Int? = null
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        if (this[mid] > index) {
+            found = this[mid]
+            high = mid - 1
+        } else {
+            low = mid + 1
+        }
+    }
+    return found
+}
+
+/**
+ * Which posts have each pair of neighbouring characters. A post has a quote in it only if it has every pair of the
+ * quote, so only the posts with the quote's rarest pair are looked at, and a quote with a pair no post has is answered
+ * at once (most quotes whose post is gone).
+ *
+ * The table is one sorted array of numbers, a pair and a post in each (8 bytes a character): a table of lists kept
+ * every number boxed and ran a small heap out on long threads of many different letters. It is made the first time a
+ * quote needs it, checking for a cancel as it goes; beyond [FTUTTER_PAIR_INDEX_MAX_PAIRS] pairs, or when the memory is
+ * not there, the posts are gone through one by one as before.
+ */
+internal class FtutterJoinedTexts(
+    private val texts: List<String>,
+    private val checkCancelled: () -> Unit = {},
+    private val scanBudget: FtutterScanBudget = FtutterScanBudget(),
+) {
+    private var built = false
+    private var pairs: LongArray? = null
+    private var pairCount = 0
+
+    private fun table(): LongArray? {
+        if (built) return pairs
+        val total = texts.sumOf { maxOf(it.length - 1, 0).toLong() }
+        val table = if (total == 0L || total > FTUTTER_PAIR_INDEX_MAX_PAIRS) null else try {
+            com.valoser.futacha.shared.util.HeapHeadroom.require(total * 8)
+            LongArray(total.toInt())
+        } catch (refused: com.valoser.futacha.shared.util.NotEnoughMemoryException) {
+            // Not an error: the one-by-one search answers the same, more slowly.
+            com.valoser.futacha.shared.util.Logger.w("FtutterQuotes", "Quote table left out: ${refused.message}")
+            null
+        }
+        if (table != null) {
+            var n = 0
+            texts.forEachIndexed { post, text ->
+                if (post % 64 == 0) checkCancelled()
+                for (k in 0 until text.length - 1) table[n++] = ftutterPairKey(ftutterPair(text, k), post)
+            }
+            checkCancelled()
+            table.sort()
+            // Each pair once per post.
+            var unique = 0
+            for (i in 0 until n) if (unique == 0 || table[unique - 1] != table[i]) table[unique++] = table[i]
+            pairCount = unique
+        }
+        pairs = table
+        built = true
+        return table
+    }
+
+    /** The newest post before [index] whose text has [query] in it. */
+    fun lastContaining(query: String, index: Int): Int? {
+        if (index <= 0) return null
+        val table = if (query.length < 2) null else table()
+        if (table == null) return oneByOne(query, index)
+        var rarestStart = 0
+        var rarestEnd = -1
+        var rarestBase = 0L
+        for (k in 0 until query.length - 1) {
+            val first = ftutterPairKey(ftutterPair(query, k), 0)
+            val from = table.ftutterLowerBound(pairCount, first)
+            val to = table.ftutterLowerBound(pairCount, first + FTUTTER_POST_SPAN)
+            if (from == to) return null
+            if (rarestEnd < 0 || to - from < rarestEnd - rarestStart) {
+                rarestStart = from
+                rarestEnd = to
+                rarestBase = first
+            }
+        }
+        var at = table.ftutterLowerBound(pairCount, rarestBase or index.toLong()).coerceAtMost(rarestEnd) - 1
+        var looked = 0
+        while (at >= rarestStart) {
+            if (++looked % FTUTTER_CANCEL_CHECK_EVERY == 0) checkCancelled()
+            val post = (table[at] and (FTUTTER_POST_SPAN - 1)).toInt()
+            // The posts the table points at are gone through letter by letter too: the same budget (a quote whose every
+            // pair is in every post, but not the quote, looked through all of them each time).
+            if (!scanBudget.take(texts[post].length)) return null
+            if (texts[post].contains(query)) return post
+            at--
+        }
+        return null
+    }
+
+    /**
+     * The posts before [index] gone through from the newest, checking for a cancel as it goes. Each post's characters
+     * are taken from [scanBudget]; once it is spent, nothing more is found (the quote stays as text, not linked).
+     */
+    private fun oneByOne(query: String, index: Int): Int? {
+        for (post in (index - 1) downTo 0) {
+            if ((index - post) % FTUTTER_CANCEL_CHECK_EVERY == 0) checkCancelled()
+            if (!scanBudget.take(texts[post].length)) return null
+            if (texts[post].contains(query)) return post
+        }
+        return null
+    }
+}
+
+/**
+ * How many characters one search of a thread may go through letter by letter (the posts a table points at, or all of
+ * them when there is no table): about a second on a phone. A thread far past that limit (thousands of
+ * quotes into 1,500 posts of 1,400 different letters each) used to take half a second a quote; past the budget its
+ * remaining quotes are left as text. Ordinary threads never come near it.
+ */
+internal class FtutterScanBudget(private var left: Long = FTUTTER_ONE_BY_ONE_SCAN_CHARS) {
+    fun take(chars: Int): Boolean {
+        if (left < chars) {
+            left = 0
+            return false
+        }
+        left -= chars
+        return true
+    }
+}
+
+internal const val FTUTTER_ONE_BY_ONE_SCAN_CHARS = 1_000_000_000L
+private const val FTUTTER_CANCEL_CHECK_EVERY = 64
+
+/** Up to this many pairs (16 MiB of table) a thread's texts are indexed; beyond, they are gone through one by one. */
+internal const val FTUTTER_PAIR_INDEX_MAX_PAIRS = 2L * 1024 * 1024
+
+private const val FTUTTER_POST_SPAN = 1L shl 31
+
+private fun ftutterPairKey(pair: Int, post: Int): Long = (pair.toLong() shl 32) or post.toLong()
+
+/** The first place in the first [size] numbers (ascending) not below [value]. */
+private fun LongArray.ftutterLowerBound(size: Int, value: Long): Int {
+    var low = 0
+    var high = size
+    while (low < high) {
+        val mid = (low + high) ushr 1
+        if (this[mid] < value) low = mid + 1 else high = mid
+    }
+    return low
+}
+
+private fun ftutterPair(text: String, at: Int): Int = (text[at].code shl 16) or text[at + 1].code
 
 /**
  * ポップアップの上端（px）。原作：1枚目は押した所のすぐ上（収まらなければ上部のバーの下）、返信数の一覧と2枚目からは

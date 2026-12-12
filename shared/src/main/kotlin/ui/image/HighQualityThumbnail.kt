@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.image
 
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.State
@@ -33,10 +34,10 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import androidx.compose.ui.layout.ContentScale
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.media.source.OriginalMediaNotCached
 import com.valoser.futacha.shared.media.source.isSharedOriginalImageUrl
-import com.valoser.futacha.shared.ui.compat.compatPreferenceValue
+import com.valoser.futacha.shared.classic.classicPreferenceValue
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import coil3.decode.BitmapFactoryDecoder
 
 /**
  * Futaba serves every thumbnail at no more than 250px (JPEG quality ~65), so a
@@ -90,10 +92,10 @@ internal fun thumbnailGifAnimationEnabled(stored: String?): Boolean =
 val LocalThumbnailGifAnimation = compositionLocalOf { false }
 
 @Composable
-internal fun rememberThumbnailGifAnimation(store: CompatibilityStore?): Boolean {
+internal fun rememberThumbnailGifAnimation(store: ClassicStore?): Boolean {
     val flow = remember(store) {
         store?.preferences
-            ?.map { thumbnailGifAnimationEnabled(it.compatPreferenceValue(HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH, THUMBNAIL_GIF_ANIMATION_PREFERENCE_KEY)) }
+            ?.map { thumbnailGifAnimationEnabled(it.classicPreferenceValue(HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH, THUMBNAIL_GIF_ANIMATION_PREFERENCE_KEY)) }
             ?.distinctUntilChanged()
             ?: flowOf(true)
     }
@@ -213,12 +215,12 @@ internal fun highQualityThumbnailMemoryKey(plan: HighQualityThumbnailPlan): Stri
 val LocalHighQualityThumbnailMode = compositionLocalOf { HighQualityThumbnailMode.OFF }
 
 @Composable
-internal fun rememberHighQualityThumbnailMode(store: CompatibilityStore?): HighQualityThumbnailMode {
+internal fun rememberHighQualityThumbnailMode(store: ClassicStore?): HighQualityThumbnailMode {
     val mode = remember(store) {
         store?.preferences
             ?.map { preferences ->
                 HighQualityThumbnailMode.fromStored(
-                    preferences.compatPreferenceValue(
+                    preferences.classicPreferenceValue(
                         HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH,
                         HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY
                     )
@@ -445,3 +447,21 @@ internal fun isTransientHighQualityFailure(failure: Throwable?): Boolean {
     }
     return true
 }
+
+// The registered animated decoders (ImageDecoder, APNG, GIF) would play the
+// original; BitmapFactory decodes the first frame only.
+/**
+ * Forces a single still frame so an animated original never starts playing
+ * where the thumbnail was still. Platforms whose decoder is already static
+ * leave the request unchanged.
+ */
+internal fun ImageRequest.Builder.staticImageDecoding(): ImageRequest.Builder =
+    decoderFactory(BitmapFactoryDecoder.Factory())
+
+// BitmapFactory and ImageDecoder already subsample to the requested size while decoding.
+/**
+ * Decodes the original straight to the slot size. Platforms whose decoder
+ * already subsamples while decoding (Android) leave the request unchanged; the
+ * Skia decoder on iOS decodes the full-resolution image before scaling it.
+ */
+internal fun ImageRequest.Builder.boundedOriginalDecoding(): ImageRequest.Builder = this

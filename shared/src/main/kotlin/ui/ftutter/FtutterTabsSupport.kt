@@ -6,21 +6,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.ui.board.canonicalThreadSearchText
-
-/**
- * タブ・ドロワー（原作 TabsProvider・Drawer。docs/ftutter-mode-research-round6-2026-10-13.md §3）。
- *
- * タブはスレッドURLの列（`compat.ftutter.tabs`、改行区切り）と、開いているURL（`compat.ftutter.opening`）だけを持つ。
- * 題名・サムネ・件数は共有の履歴から引く。他モードのタブには書かない。
- */
-internal data class FtutterTabs(val urls: List<String>, val opening: String)
-
-internal fun parseFtutterTabs(p: Map<String, String>): FtutterTabs {
-    val urls = decodeFtutterList(p[FtutterKeys.TABS]).orEmpty().map { ftutterCanonicalThreadUrl(it) }.filter { it.isNotBlank() }.distinct()
-    val opening = p[FtutterKeys.OPENING]?.let { ftutterCanonicalThreadUrl(it) }.orEmpty()
-    return FtutterTabs(urls, if (opening in urls) opening else urls.firstOrNull().orEmpty())
-}
+import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
+import com.valoser.futacha.shared.classic.ftutter.FTUTTER_HISTORY_LIMIT_DEFAULT
+import com.valoser.futacha.shared.classic.ftutter.FtutterTabs
 
 /** 開いたスレッドは、まだ無ければ先頭へ入れ、あれば位置を変えない（原作の`pushAndOpen`）。 */
 internal fun ftutterPushTab(urls: List<String>, url: String): List<String> =
@@ -33,20 +24,6 @@ internal fun ftutterTabsAfter(order: List<String>, url: String): List<String> {
     val at = order.indexOf(url)
     return if (at < 0) emptyList() else order.drop(at + 1)
 }
-
-/** 保護したスレッドのURL（`compat.ftutter.protected`）。 */
-internal fun parseFtutterProtected(p: Map<String, String>): Set<String> =
-    decodeFtutterList(p[FtutterKeys.PROTECTED]).orEmpty().map { ftutterCanonicalThreadUrl(it) }.toSet()
-
-// ---- 履歴の保存数（原作 rirekiLimit。docs/ftutter-mode-research-round6-2026-10-13.md §3） ----
-
-internal const val FTUTTER_HISTORY_LIMIT_DEFAULT = 200
-private val FTUTTER_HISTORY_LIMIT_RANGE = 0..1000
-
-/** 設定「履歴の保存数（保護したタブは除く）」。原作のバックアップの実数（"200.0"）も読む。 */
-internal fun ftutterHistoryLimit(p: Map<String, String>): Int =
-    p[FtutterKeys.HISTORY_LIMIT]?.trim()?.toDoubleOrNull()?.takeIf { !it.isNaN() }?.toInt()
-        ?.takeIf { it in FTUTTER_HISTORY_LIMIT_RANGE } ?: FTUTTER_HISTORY_LIMIT_DEFAULT
 
 /**
  * タブを原作の履歴の上限に合わせる。原作は、開くたびに履歴の先頭へ移し、保護していないスレッドが上限を超えると古いものを
@@ -90,7 +67,7 @@ internal fun ftutterFitTabs(
     historyOrder: List<String>,
     protected: Set<String>,
     keep: Set<String>,
-    maxChars: Int = com.valoser.futacha.shared.compat.MAX_COMPAT_PREFERENCE_VALUE_CHARS
+    maxChars: Int = com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
 ): List<String>? {
     var length = encodeFtutterList(urls).length
     if (length <= maxChars) return urls
@@ -445,7 +422,7 @@ internal fun ftutterLimitedHistoryUrls(urls: List<String>, protected: Set<String
 }
 
 /** Shared tabs count replies; this mode's history rows count the opening post too. */
-internal fun com.valoser.futacha.shared.compat.CompatTab.toFtutterHistoryEntry(): ThreadHistoryEntry =
+internal fun com.valoser.futacha.shared.classic.ClassicTab.toFtutterHistoryEntry(): ThreadHistoryEntry =
     ThreadHistoryEntry(threadId = threadNo, boardId = boardKey, title = title,
         titleImageUrl = thumbnailUrl.orEmpty(), boardName = boardName, boardUrl = originalUrl,
         lastVisitedEpochMillis = contentUpdatedAtEpochMillis,

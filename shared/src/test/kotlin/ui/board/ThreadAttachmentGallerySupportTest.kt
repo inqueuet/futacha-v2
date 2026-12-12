@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.buildThreadAttachmentGalleryItems
 
 class ThreadAttachmentGallerySupportTest {
     @Test

@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.shared.ui.board.mixOfferable
+import com.valoser.futacha.shared.ui.board.mix.mixOfferable
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue

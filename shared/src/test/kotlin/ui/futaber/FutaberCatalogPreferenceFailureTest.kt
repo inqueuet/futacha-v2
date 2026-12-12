@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.valoser.futacha.shared.compat.CompatCatalogLayout
-import com.valoser.futacha.shared.compat.CompatCatalogPreference
-import com.valoser.futacha.shared.compat.CompatCatalogSort
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.ClassicCatalogLayout
+import com.valoser.futacha.shared.classic.ClassicCatalogPreference
+import com.valoser.futacha.shared.classic.ClassicCatalogSort
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.util.JvmFileSystem
@@ -17,6 +17,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
 
 /**
  * Audits 97 and 98: a failed read of the board's catalog preference was kept as the defaults, so the next toggle
@@ -28,7 +29,7 @@ class FutaberCatalogPreferenceFailureTest {
 
     private val board = BoardSummary("b", "二次元裏", "", "https://may.2chan.net/b/", "")
 
-    private fun withStore(block: (CompatibilityStore) -> Unit) {
+    private fun withStore(block: (ClassicStore) -> Unit) {
         val root = Files.createTempDirectory("futacha-catalog-pref").toFile()
         val real = androidCompatibilityStore(JvmFileSystem(root))
         try {
@@ -43,16 +44,16 @@ class FutaberCatalogPreferenceFailureTest {
     @Test
     fun aFailedReadNeverSavesTheDefaultsOverTheStoredRow() = withStore { real ->
         val key = futaberNgScopeKey(board)!!
-        val stored = CompatCatalogPreference(key, sort = CompatCatalogSort.NEW, layout = CompatCatalogLayout.LIST, replyPriorityEnabled = false)
+        val stored = ClassicCatalogPreference(key, sort = ClassicCatalogSort.NEW, layout = ClassicCatalogLayout.LIST, replyPriorityEnabled = false)
         var loads = 0
-        val saved = mutableListOf<CompatCatalogPreference>()
-        val store = object : CompatibilityStore by real {
-            override suspend fun loadCatalogPreference(boardKey: String): CompatCatalogPreference {
+        val saved = mutableListOf<ClassicCatalogPreference>()
+        val store = object : ClassicStore by real {
+            override suspend fun loadCatalogPreference(boardKey: String): ClassicCatalogPreference {
                 loads++
                 if (loads == 1) error("database locked")
                 return stored
             }
-            override suspend fun saveCatalogPreference(preference: CompatCatalogPreference) { saved += preference }
+            override suspend fun saveCatalogPreference(preference: ClassicCatalogPreference) { saved += preference }
         }
         var extras: FutaberCatalogExtras? = null
         compose.setContent {
@@ -80,11 +81,11 @@ class FutaberCatalogPreferenceFailureTest {
     @Test
     fun aFailedSaveGoesBackToTheStoredValue() = withStore { real ->
         val key = futaberNgScopeKey(board)!!
-        val stored = CompatCatalogPreference(key, replyPriorityEnabled = false)
+        val stored = ClassicCatalogPreference(key, replyPriorityEnabled = false)
         val notices = mutableListOf<String>()
-        val store = object : CompatibilityStore by real {
-            override suspend fun loadCatalogPreference(boardKey: String): CompatCatalogPreference = stored
-            override suspend fun saveCatalogPreference(preference: CompatCatalogPreference) { error("disk full") }
+        val store = object : ClassicStore by real {
+            override suspend fun loadCatalogPreference(boardKey: String): ClassicCatalogPreference = stored
+            override suspend fun saveCatalogPreference(preference: ClassicCatalogPreference) { error("disk full") }
         }
         var extras: FutaberCatalogExtras? = null
         compose.setContent {

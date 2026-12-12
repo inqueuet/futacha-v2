@@ -6,9 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatToolbarSurface
-import com.valoser.futacha.shared.ui.compat.CompatToolbarEditorScreen
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicToolbarSurface
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiToolbarEditorScreen
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -36,7 +36,7 @@ class CompatToolbarEditorBackInstrumentedTest {
     @Test fun twoQuickBacksLeaveTheEditorOnce() {
         var backs = 0
         rule.setContent { MaterialTheme {
-            CompatToolbarEditorScreen(CompatToolbarSurface.CATALOG, storage, onBack = { backs++ })
+            ToshiakiToolbarEditorScreen(ClassicToolbarSurface.CATALOG, storage, onBack = { backs++ })
         } }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("ツールバー編集").fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()

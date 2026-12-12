@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import android.util.AtomicFile
+import androidx.core.util.writeText
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §5-5, §5-6): the AppState board list's source, `boards_json`, as
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §5-5, §5-6): the AppState board list's source, `boards_json`, as
  * [com.valoser.futacha.shared.state.room.rowset.OwnPostSource] keeps its own.
  *
  * - Moving aside writes `{"present":true,"boards_json":"<raw>"}` (`{"present":false}` when there was no key) to
@@ -56,8 +58,8 @@ internal class AppBoardsSource(
         CompatDatabases.withCopiesLock {
             // A copy cut short before its rename (audit 2026-12-08 G03): may be truncated and is never read back, so it
             // is not the copy. It goes and the copy is made again (the value is still the original one: MOVED is
-            // written only after the copy).
-            root.walkTopDown().filter { it.isFile && it.name.endsWith(PARTIAL) }.toList().forEach { it.delete() }
+            // written only after the copy). `.new` is AtomicFile's; `.partial` is what 15.0 internal builds left.
+            root.walkTopDown().filter { it.isFile && it.isUnfinishedCopy() }.toList().forEach { it.delete() }
             var target = File(root, RELATIVE_COPY)
             if (target.exists()) target = File(target.path + "-" + nowMillis())
             val parent = checkNotNull(target.parentFile)
@@ -66,11 +68,12 @@ internal class AppBoardsSource(
                 restored.exists() -> check(restored.renameTo(target)) { "could not move ${restored.name} aside" }
                 // Cut short after the copy (before or after the value was set to "[]"): the copy is already there and
                 // is not made again (design §5-5).
-                root.walkTopDown().any { it.isFile && !it.name.endsWith(PARTIAL) } -> Unit
+                root.walkTopDown().any { it.isFile && !it.isUnfinishedCopy() } -> Unit
                 else -> {
-                    val partial = File(target.path + PARTIAL)
-                    partial.writeText(encode(Copy(present = value != null, boards_json = value)))
-                    check(partial.renameTo(target)) { "could not keep boards_json" }
+                    // Phase 14 stage 4 (11-4): AtomicFile writes `<copy>.new`, syncs it to storage, then renames it, so
+                    // a power cut can no longer leave an empty copy that the next start takes as done.
+                    AtomicFile(target).writeText(encode(Copy(present = value != null, boards_json = value)))
+                    check(target.isFile) { "could not keep boards_json" }
                 }
             }
         }
@@ -87,6 +90,9 @@ internal class AppBoardsSource(
         /** Under the app's data directory (`filesDir`'s parent), where a restore puts the kept value back. */
         const val RELATIVE_COPY = "files/room-import/boards.json"
         private const val PARTIAL = ".partial"
+        private const val ATOMIC_NEW = ".new"
+
+        private fun File.isUnfinishedCopy() = name.endsWith(PARTIAL) || name.endsWith(ATOMIC_NEW)
         /** What `boards_json` holds once moved. */
         const val MOVED = "[]"
         /** Under noBackupFilesDir, as own_post's. */

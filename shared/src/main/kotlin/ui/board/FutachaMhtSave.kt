@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtSaveRequest
 import com.valoser.futacha.shared.ui.futaber.mht.MhtSaveStep

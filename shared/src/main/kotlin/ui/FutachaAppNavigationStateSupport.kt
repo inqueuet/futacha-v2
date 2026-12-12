@@ -4,8 +4,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.compat.canonicalizeSiteBoardUrl
-import com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy
+import com.valoser.futacha.shared.site.canonicalizeSiteBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 import com.valoser.futacha.shared.ui.board.RegisteredThreadNavigation
 import com.valoser.futacha.shared.mix.MixDefinition
 import com.valoser.futacha.shared.mix.ResolvedMix
@@ -144,7 +144,7 @@ internal fun selectFutachaMix(state: FutachaNavigationState, mixId: String) = Fu
 /** Keep the selection while loading; discard it once a missing definition is confirmed. */
 internal fun reconcileFutachaMixSelection(state: FutachaNavigationState,
     definitions: List<MixDefinition>?,
-    mixEnabled: Boolean = com.valoser.futacha.shared.compat.MixAvailability.enabled): FutachaNavigationState {
+    mixEnabled: Boolean = com.valoser.futacha.shared.site.MixAvailability.enabled): FutachaNavigationState {
     val id = state.selectedMixId ?: return state
     if (!mixEnabled) return state.copy(selectedMixId = null)
     return if (definitions != null && definitions.none { it.id == id }) state.copy(selectedMixId = null) else state
@@ -255,13 +255,13 @@ internal fun resolveFutachaDestination(
     /** Null while the definitions are being read. */
     mixes: List<MixDefinition>? = emptyList(),
     resolveMix: (MixDefinition, List<BoardSummary>) -> ResolvedMix = { def, all ->
-        resolveMixMembers(def, all, com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled, { com.valoser.futacha.shared.service.SiteRefreshPause.sitePausedNow() },
-            { url -> com.valoser.futacha.shared.service.SiteRefreshPause.boardPausedNow(com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(url) ?: url) })
+        resolveMixMembers(def, all, com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled, { com.valoser.futacha.shared.repo.SiteRefreshPause.sitePausedNow() },
+            { url -> com.valoser.futacha.shared.repo.SiteRefreshPause.boardPausedNow(com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(url) ?: url) })
     }
 ): FutachaDestination {
     if (navigationState.selectedBoardId == null) {
         if (!navigationState.isSavedThreadsVisible) navigationState.selectedMixId?.let { id ->
-            if (!com.valoser.futacha.shared.compat.MixAvailability.enabled) return FutachaDestination.BoardManagement
+            if (!com.valoser.futacha.shared.site.MixAvailability.enabled) return FutachaDestination.BoardManagement
             if (mixes == null) return FutachaDestination.MissingMix(id)
             val mix = mixes.find { it.id == id } ?: return FutachaDestination.BoardManagement
             return FutachaDestination.MixCatalog(resolveMix(mix, boards))

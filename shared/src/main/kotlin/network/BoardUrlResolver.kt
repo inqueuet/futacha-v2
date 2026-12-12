@@ -1,17 +1,15 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.compat.BoardSite
-import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
-import com.valoser.futacha.shared.compat.boardSiteOf
-import com.valoser.futacha.shared.compat.siteThreadUrlOf
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.aimogeBoardShapeOf
+import com.valoser.futacha.shared.site.boardSiteOf
+import com.valoser.futacha.shared.site.siteThreadUrlOf
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.describeFailureForLog
-import com.valoser.futacha.shared.util.describeUrlForLog
-import com.valoser.futacha.shared.network.web.URLBuilder
-import com.valoser.futacha.shared.network.web.Url
-import com.valoser.futacha.shared.network.web.encodedPath
-import com.valoser.futacha.shared.network.web.takeFrom
+import com.valoser.futacha.shared.network.describeFailureForLog
+import com.valoser.futacha.shared.network.describeUrlForLog
+import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.Url
 
 internal object BoardUrlResolver {
     private const val TAG = "BoardUrlResolver"

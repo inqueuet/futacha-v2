@@ -4,6 +4,9 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudStatus
+import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenDerivedUiState
 
 /** may 1449174385: a fallen thread's subtitle says 落ち instead of the stale "〜頃消えます". */
 class ThreadFallenStatusLabelTest {

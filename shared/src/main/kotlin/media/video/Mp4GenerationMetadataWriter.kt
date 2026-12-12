@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.video
 
+import com.valoser.futacha.shared.util.lowerHex
 import com.valoser.futacha.shared.media.prompt.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.*
@@ -16,8 +17,8 @@ internal suspend fun preserveEditedVideoMetadata(input: String, output: String, 
     val outputPath = output.toPath(normalize = true)
     // Okio only recognizes a Windows drive root when it uses backslashes; the
     // common editor deliberately uses forward slashes when composing sibling paths.
-    require(com.valoser.futacha.shared.util.isAbsoluteLocalMediaPath(sourcePath.toString()) &&
-        com.valoser.futacha.shared.util.isAbsoluteLocalMediaPath(outputPath.toString()) &&
+    require(com.valoser.futacha.shared.media.isAbsoluteLocalMediaPath(sourcePath.toString()) &&
+        com.valoser.futacha.shared.media.isAbsoluteLocalMediaPath(outputPath.toString()) &&
         sourcePath != outputPath && sourcePath.parent == outputPath.parent)
     val fs = FileSystem.SYSTEM
     val original = fs.openReadOnly(sourcePath).use { handle ->
@@ -169,7 +170,7 @@ private suspend fun readMp4Box(start: Long, end: Long, readAt: suspend (Long, In
 private suspend fun isSourceUuid(box: Mp4Box, readAt: suspend (Long, Int) -> ByteArray): Boolean {
     if (box.type != "uuid") return false
     require(box.end - box.data >= 16)
-    return readAt(box.data, 16).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') } in SOURCE_UUIDS
+    return readAt(box.data, 16).lowerHex() in SOURCE_UUIDS
 }
 private fun videoMetadataBox(record: PreservedVideoMetadata): ByteArray {
     val encoded = record.encode()

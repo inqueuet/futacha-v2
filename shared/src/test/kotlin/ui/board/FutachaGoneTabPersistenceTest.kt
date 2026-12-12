@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.CancellationException
@@ -14,15 +14,17 @@ import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class FutachaGoneTabPersistenceTest {
     private val url = "https://may.2chan.net/b/res/100.htm"
-    private val tab = CompatTab(compatTabKey(url), url, url, compatBoardKey("https://may.2chan.net/b/"), "board", "100", "title",
+    private val tab = ClassicTab(compatTabKey(url), url, url, compatBoardKey("https://may.2chan.net/b/"), "board", "100", "title",
         replyCount = 10, checkedReplyCount = 3, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 2, snapshotRevision = 7)
-    private class FaultStore(val inner: CompatibilityStore) : CompatibilityStore by inner {
+    private class FaultStore(val inner: ClassicStore) : ClassicStore by inner {
         var failure: Exception? = null
-        override suspend fun updateTabIfPresent(tabKey: String, transform: (CompatTab) -> CompatTab?): Boolean {
+        override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean {
             failure?.let { throw it }
             return inner.updateTabIfPresent(tabKey, transform)
         }

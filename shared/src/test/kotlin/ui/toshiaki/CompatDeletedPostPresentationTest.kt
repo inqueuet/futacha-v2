@@ -1,0 +1,163 @@
+package com.valoser.futacha.shared.ui.toshiaki
+
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.toCompatPlainText
+import com.valoser.futacha.shared.model.postDeletionKind
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CompatDeletedPostPresentationTest {
+    @Test
+    fun hidingRowsPreservesNumbersAndPositionsWithoutMutatingSource() = runBlocking {
+        val rows = listOf(post("1"), post("2", isDeleted = true), post("3", isIsolated = true), post("4"))
+        val hidden = presentCompatPostsForDeletedVisibilityOffMain(rows, showDeletedContent = false, hideDeletedRows = true)
+        assertEquals(listOf("1", "4"), hidden.map { it.postNo })
+        assertEquals(listOf(1, 4), hidden.map { it.position })
+        assertEquals(4, rows.size)
+        assertEquals("元の本文", rows[1].messageHtml)
+        assertEquals(rows, presentCompatPostsForDeletedVisibilityOffMain(rows, showDeletedContent = true))
+    }
+
+    @Test
+    fun deletionSettingKeepsLegacyValuesAndOffersIndependentRowHiding() {
+        val entry = ToshiakiSettingEntry("削除されたレスを表示", "OFF", preferenceKey = "threadAdminDeleteShow")
+        assertFalse(toshiakiIsBooleanPreference("thread", entry))
+        assertEquals(listOf("通知のみ", "本文表示", "レス非表示"), toshiakiPreferenceOptions("thread", entry))
+        for ((stored, label) in listOf("OFF" to "通知のみ", "ON" to "本文表示", "HIDE" to "レス非表示")) {
+            assertEquals(label, toshiakiPreferenceDisplayValue(entry.preferenceKey, stored))
+            assertEquals(stored, toshiakiPreferenceStoredValue(entry.preferenceKey, label))
+        }
+    }
+    private fun post(
+        no: String,
+        isDeleted: Boolean = false,
+        isIsolated: Boolean = false
+    ) = ClassicPostSnapshot(
+        position = no.toInt(),
+        postNo = no,
+        timestamp = "now",
+        messageHtml = "元の本文",
+        imageUrl = "https://may.2chan.net/b/src/$no.jpg",
+        thumbnailUrl = "https://may.2chan.net/b/thumb/${no}s.jpg",
+        isDeleted = isDeleted,
+        isIsolated = isIsolated
+    )
+
+    @Test
+    fun hiddenDeletedContentKeepsRowsAndReplacesBodyAndMediaLikeReference() {
+        val visible = post("1")
+        val isolated = post("2", isIsolated = true)
+        val deleted = post("3", isDeleted = true)
+
+        val presented = presentCompatPostsForDeletedVisibility(
+            listOf(visible, isolated, deleted),
+            showDeletedContent = false
+        )
+
+        assertEquals(listOf("1", "2", "3"), presented.map(ClassicPostSnapshot::postNo))
+        assertEquals(TOSHIAKI_ISOLATED_POST_NOTICE, presented[1].messageHtml)
+        assertEquals("削除されました", presented[2].messageHtml)
+        assertNull(presented[1].imageUrl)
+        assertNull(presented[2].thumbnailUrl)
+        assertTrue(presented[1].isContentRedacted)
+        assertFalse(presented[0].isContentRedacted)
+    }
+
+    @Test
+    fun authorAndAdministratorNoticesStayRedAndKeepTheirActualKindWhenHidden() {
+        listOf("書き込みをした人によって削除されました", "管理者によって削除されました").forEach { notice ->
+            val original = post("3", isDeleted = true).copy(messageHtml = "$notice\n元の本文")
+            assertEquals(listOf(ToshiakiDeletedNoticeRange(0, notice.length)), toshiakiDeletedNoticeRanges(original, original.messageHtml))
+            assertEquals(notice, presentCompatPostsForDeletedVisibility(listOf(original), false).single().messageHtml)
+            assertFalse(toshiakiPostBodyUsesAlertColor(original))
+        }
+    }
+
+    @Test
+    fun deletionKindMatchesModelAndUnchangedListsKeepTheirInstance() {
+        val notice = "管理者によって削除されました"
+        val rows = listOf(
+            post("1"),
+            post("2", isIsolated = true),
+            post("3", isDeleted = true).copy(messageHtml = "$notice<br>元の本文"),
+            post("4", isDeleted = true, isIsolated = true),
+            post("5").copy(messageHtml = notice)
+        )
+        rows.forEach { row ->
+            assertEquals(
+                postDeletionKind(
+                    row.messageHtml.toCompatPlainText(),
+                    row.isDeleted,
+                    row.isIsolated
+                ),
+                toshiakiPostDeletionKind(row)
+            )
+        }
+        val plain = listOf(post("1"), post("2"))
+        assertTrue(presentCompatPostsForDeletedVisibility(plain, showDeletedContent = false) === plain)
+        runBlocking {
+            assertTrue(presentCompatPostsForDeletedVisibilityOffMain(plain, false) === plain)
+            assertEquals(
+                presentCompatPostsForDeletedVisibility(rows, false),
+                presentCompatPostsForDeletedVisibilityOffMain(rows, false)
+            )
+        }
+    }
+
+    @Test
+    fun quotedDeletionNoticesDoNotBecomeRed() {
+        val original = post("3", isDeleted = true).copy(messageHtml = ">管理者によって削除されました\n元の本文")
+        assertTrue(toshiakiDeletedNoticeRanges(original, original.messageHtml).isEmpty())
+    }
+
+    @Test
+    fun enabledDeletedContentPreservesOriginalBodyAndMedia() {
+        val original = post("2", isIsolated = true)
+
+        val presented = presentCompatPostsForDeletedVisibility(
+            listOf(original),
+            showDeletedContent = true
+        )
+
+        assertEquals(listOf(original), presented)
+    }
+
+    @Test
+    fun aggregateDeletedResponseNoticeIsNotRenderedAboveTheThread() {
+        assertNull(toshiakiThreadNoticeForDisplay("削除された記事が1件あります.見る"))
+        assertNull(toshiakiThreadNoticeForDisplay(" 削除された記事が 12 件あります。 "))
+        assertEquals(
+            "このスレは管理者により削除されました",
+            toshiakiThreadNoticeForDisplay("このスレは管理者により削除されました")
+        )
+    }
+
+    @Test
+    fun visibleDeletedPostKeepsOriginalBodyColourAndLimitsRedToTheNotice() {
+        val notice = TOSHIAKI_ADMIN_DELETED_POST_NOTICE
+        val originalBody = "元の本文"
+        val visibleDeleted = post("3", isDeleted = true).copy(
+            messageHtml = "$notice\n$originalBody"
+        )
+
+        assertFalse(toshiakiPostBodyUsesAlertColor(visibleDeleted))
+        assertEquals(
+            listOf(ToshiakiDeletedNoticeRange(0, notice.length)),
+            toshiakiDeletedNoticeRanges(visibleDeleted, visibleDeleted.messageHtml)
+        )
+        assertTrue(
+            toshiakiDeletedNoticeRanges(visibleDeleted, visibleDeleted.messageHtml)
+                .all { range -> range.endExclusive <= visibleDeleted.messageHtml.indexOf(originalBody) }
+        )
+
+        val hiddenDeleted = presentCompatPostsForDeletedVisibility(
+            listOf(visibleDeleted),
+            showDeletedContent = false
+        ).single()
+        assertTrue(toshiakiPostBodyUsesAlertColor(hiddenDeleted))
+    }
+}

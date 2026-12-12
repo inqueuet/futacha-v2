@@ -8,7 +8,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.ext.junit.rules.ActivityScenarioRule
-import com.valoser.futacha.shared.ui.compat.CompatPostDrawingScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,7 +33,7 @@ class CompatDrawingOrientationInstrumentedTest {
             originalConfiguration.set(activity.resources.configuration.orientation)
             activity.setContent {
                 MaterialTheme {
-                    CompatPostDrawingScreen(
+                    ToshiakiPostDrawingScreen(
                         onSaved = {},
                         onBack = {},
                         forceLandscape = true

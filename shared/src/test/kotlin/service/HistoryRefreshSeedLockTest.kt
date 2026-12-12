@@ -4,6 +4,9 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
+import com.valoser.futacha.shared.repository.buildThreadStorageLockKey
 
 class HistoryRefreshSeedLockTest {
     private fun seedLockKey(storageId: String) =

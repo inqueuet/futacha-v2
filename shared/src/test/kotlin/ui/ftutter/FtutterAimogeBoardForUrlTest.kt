@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardForUrl
+import com.valoser.futacha.shared.classic.ftutter.ftutterThreadIdFromUrl
 
 /** スレ1件目の報告：ふたったー風のタブ・履歴からあいもげのスレを開くと「登録していない板です」と出た。 */
 class FtutterAimogeBoardForUrlTest {

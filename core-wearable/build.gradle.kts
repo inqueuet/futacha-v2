@@ -1,5 +1,5 @@
 
-// The small part Wear OS shares with the phone (Phase 3, docs/v2-phase3-plan.md): the watch protocol types and the
+// The small part Wear OS shares with the phone (Phase 3, docs/archive/v2-phase3-plan.md): the watch protocol types and the
 // AI deep link. No Compose, no AI runtime, so :app-wear does not have to pull :shared. Package names are unchanged
 // (com.valoser.futacha.shared.watch / .ai) so the serial names and the Data Layer stay the same.
 plugins {

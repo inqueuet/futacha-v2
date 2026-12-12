@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.analysis
 
+import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.*
@@ -267,11 +268,10 @@ internal class ModelStore(
         val cleanupMutex = Mutex()
         val preparedDirectories = mutableSetOf<Path>()
         /** Process-wide, per installed file: per-instance [locks] do not cover other stores. */
-        val downloadLocks = mutableMapOf<Path, Mutex>()
+        val downloadLocks = KeyedMutex<Path>()
 
         suspend fun <T> withDownloadLock(root: Path, spec: AnalysisModelSpec, block: suspend () -> T): T {
-            val lock = cleanupMutex.withLock { downloadLocks.getOrPut(root.resolve(spec.distribution.sha256)) { Mutex() } }
-            return lock.withLock { block() }
+            return downloadLocks.withLock(root.resolve(spec.distribution.sha256), block)
         }
     }
 }

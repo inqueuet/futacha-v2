@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.state
 
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
@@ -78,7 +78,7 @@ data class BoardSettingKeys(val key: String, val legacy: String? = null)
 fun boardSettingKeys(boardId: String?, boardUrl: String?): BoardSettingKeys? {
     val legacy = boardId?.trim()?.takeIf { it.isNotEmpty() } ?: boardUrl?.trim()?.takeIf { it.isNotEmpty() }
     // An official board, or an あいもげ board while あいもげ is on (AM-B5), keeps its settings under its shared key.
-    val shared = boardUrl?.let { com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(it) }?.let { runCatching { compatBoardKey(it) }.getOrNull() }
+    val shared = boardUrl?.let { com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(it) }?.let { runCatching { compatBoardKey(it) }.getOrNull() }
     return when {
         shared != null -> BoardSettingKeys(shared, legacy?.takeIf { it != shared })
         legacy != null -> BoardSettingKeys(legacy)

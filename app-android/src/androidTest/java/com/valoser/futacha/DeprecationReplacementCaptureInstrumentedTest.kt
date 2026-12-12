@@ -31,8 +31,8 @@ import com.valoser.futacha.shared.media.analysis.DetectionSettings
 import com.valoser.futacha.shared.media.edit.EditRegion
 import com.valoser.futacha.shared.media.video.model.MosaicMaskTool
 import com.valoser.futacha.shared.model.defaultThreadMenuEntries
-import com.valoser.futacha.shared.ui.board.CatalogSettingsSheet
-import com.valoser.futacha.shared.ui.board.ThreadSettingsSheet
+import com.valoser.futacha.shared.ui.board.catalog.CatalogSettingsSheet
+import com.valoser.futacha.shared.ui.board.thread.ThreadSettingsSheet
 import com.valoser.futacha.shared.ui.media.DetectionOptionsDialog
 import com.valoser.futacha.shared.ui.media.ImageContourControls
 import com.valoser.futacha.shared.ui.theme.FutachaTheme

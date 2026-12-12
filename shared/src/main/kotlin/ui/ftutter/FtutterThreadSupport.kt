@@ -2,15 +2,16 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import com.valoser.futacha.shared.compat.CompatHeaderExtractionKind
-import com.valoser.futacha.shared.compat.CompatPosterIdentity
-import com.valoser.futacha.shared.compat.compatPosterIdentities
-import com.valoser.futacha.shared.compat.parseCompatPosterIdentity
+import com.valoser.futacha.shared.classic.ClassicHeaderExtractionKind
+import com.valoser.futacha.shared.classic.ClassicPosterIdentity
+import com.valoser.futacha.shared.classic.classicPosterIdentities
+import com.valoser.futacha.shared.classic.parseCompatPosterIdentity
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.buildThreadTreeNodes
-import com.valoser.futacha.shared.ui.board.canonicalThreadSearchText
-import com.valoser.futacha.shared.ui.board.messageHtmlToLines
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.board.thread.buildThreadTreeNodes
+import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
+import com.valoser.futacha.shared.parser.messageHtmlToLines
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /**
  * スレッド画面の設定（原作 Setting_Sure の既定値と範囲。docs/ftutter-mode-research-round6-2026-10-13.md §6・§11）。
@@ -217,10 +218,10 @@ internal fun ftutterThreadIndexOf(posts: List<Post>): FtutterThreadIndex {
 }
 
 /** ID/IP come only from posterId and the date header, never a body quote, name or subject. */
-internal fun ftutterPosterIdentities(post: Post): List<CompatPosterIdentity> =
-    compatPosterIdentities(post.timestamp, post.posterId)
+internal fun ftutterPosterIdentities(post: Post): List<ClassicPosterIdentity> =
+    classicPosterIdentities(post.timestamp, post.posterId)
 
-internal fun ftutterPosterIdentity(post: Post): CompatPosterIdentity? =
+internal fun ftutterPosterIdentity(post: Post): ClassicPosterIdentity? =
     parseCompatPosterIdentity(post.posterId) ?: ftutterPosterIdentities(post).firstOrNull()
 
 private val ftutterHeaderIdentityPattern = Regex("(?:ID|IP):[^\\s<]+", RegexOption.IGNORE_CASE)
@@ -236,7 +237,7 @@ internal fun ftutterTimestampWithoutIdentity(post: Post): String {
 /** ID/IPの (n/m)：同じ種類と表示値の何番目かと全体の件数。 */
 internal data class FtutterIdCount(
     val id: String, val nth: Int, val total: Int,
-    val kind: CompatHeaderExtractionKind = CompatHeaderExtractionKind.ID
+    val kind: ClassicHeaderExtractionKind = ClassicHeaderExtractionKind.ID
 ) {
     val display: String get() = "${kind.name}:$id"
 }
@@ -244,7 +245,7 @@ internal data class FtutterIdCount(
 internal fun ftutterIdCounts(posts: List<Post>): Map<String, FtutterIdCount> {
     val identities = posts.mapNotNull { post -> ftutterPosterIdentity(post)?.let { post.id to it } }
     val totals = identities.groupingBy { it.second }.eachCount()
-    val running = HashMap<CompatPosterIdentity, Int>()
+    val running = HashMap<ClassicPosterIdentity, Int>()
     val result = HashMap<String, FtutterIdCount>()
     identities.forEach { (postId, identity) ->
         val nth = (running[identity] ?: 0) + 1
@@ -626,7 +627,7 @@ internal fun ftutterQuoteLineTargets(posts: List<Post>, index: Int, line: String
             it.kind == identity.kind && it.value.startsWith(identity.value)
         } }
         // 原作：IPの引用は同じIPの最初のレス（多くはOP）だけへ飛ぶ（M6）。IDの引用は同じIDのレス全部。
-        return if (identity.kind == CompatHeaderExtractionKind.IP) matches.take(1) else matches
+        return if (identity.kind == ClassicHeaderExtractionKind.IP) matches.take(1) else matches
     }
     val position = posts.withIndex().associate { (i, p) -> p.id to i }
     return posts[index].quoteReferences

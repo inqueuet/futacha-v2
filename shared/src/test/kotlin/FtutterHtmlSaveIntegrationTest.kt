@@ -10,6 +10,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
+import com.valoser.futacha.shared.util.writeByteStreamReplacingImpl
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import kotlin.test.*
@@ -62,6 +63,9 @@ class FtutterHtmlSaveIntegrationTest {
             expiresAtLabel = null, posts = emptyList(), totalSize = 0)
         fs.writeString(base, "one/metadata.json", Json.encodeToString(metadata)).getOrThrow()
         val failing = object : FileSystem by fs {
+            override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
+                block: suspend (FileWriteSink) -> Unit): Result<String> =
+                writeByteStreamReplacingImpl(base, relativePath, block)
             override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
                 block: suspend (FileWriteSink) -> Unit): Result<Unit> {
                 fs.writeString(base, relativePath, "partial").getOrThrow()
@@ -71,6 +75,30 @@ class FtutterHtmlSaveIntegrationTest {
         assertFailsWith<IllegalStateException> { ftutterZipSavedThread(failing, base, "one", emptySet()) }
         assertFalse(fs.exists(base, "one.zip"))
         assertTrue(fs.exists(base, "one/metadata.json"))
+    }
+
+    /** A ZIP made again that fails keeps the earlier ZIP of the thread as it was (it was written over, then removed). */
+    @Test fun aFailedZipKeepsTheEarlierZip() = runBlocking {
+        val fs = InMemoryFileSystem()
+        val base = SaveLocation.Path("manual")
+        val metadata = SavedThreadMetadata(threadId = "1", boardId = "b", boardName = "b",
+            boardUrl = "https://may.2chan.net/b/", title = "Test", savedAt = 0,
+            expiresAtLabel = null, posts = emptyList(), totalSize = 0)
+        fs.writeString(base, "one/metadata.json", Json.encodeToString(metadata)).getOrThrow()
+        val earlier = fs.readBytes(base, ftutterZipSavedThread(fs, base, "one", emptySet())).getOrThrow()
+        val failing = object : FileSystem by fs {
+            override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
+                block: suspend (FileWriteSink) -> Unit): Result<String> =
+                writeByteStreamReplacingImpl(base, relativePath, block)
+            override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
+                block: suspend (FileWriteSink) -> Unit): Result<Unit> {
+                fs.writeString(base, relativePath, "partial").getOrThrow()
+                return Result.failure(IllegalStateException("simulated write failure"))
+            }
+        }
+        assertFailsWith<IllegalStateException> { ftutterZipSavedThread(failing, base, "one", emptySet()) }
+        assertContentEquals(earlier, fs.readBytes(base, "one.zip").getOrThrow())
+        assertEquals(listOf("one", "one.zip"), fs.listFiles(base, "").sorted())
     }
 
     // Audit 25: each media file went through a whole-file read before it was copied into the ZIP in pieces.

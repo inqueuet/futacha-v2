@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.shared.compat.MixAvailability
+import com.valoser.futacha.shared.site.MixAvailability
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals

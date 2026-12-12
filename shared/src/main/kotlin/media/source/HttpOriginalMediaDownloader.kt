@@ -8,8 +8,8 @@ import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpTimeouts
 import com.valoser.futacha.shared.network.http.readBodyChunk
-import com.valoser.futacha.shared.network.isRetryableImageConnectionFailure
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.media.transport.isRetryableImageConnectionFailure
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -17,7 +17,6 @@ import kotlinx.coroutines.ensureActive
 import okio.BufferedSink
 import okio.IOException
 import kotlin.random.Random
-import com.valoser.futacha.shared.ui.board.logVideoHttpResponse
 
 private class OriginalMediaRejectedResponse(message: String) : IOException(message)
 private class OriginalMediaIncompleteResponse : IOException("Original media response is incomplete")
@@ -56,9 +55,6 @@ class HttpOriginalMediaDownloader(
             // the image client's total timeout. Connect/idle limits stay bounded.
             timeouts = HttpTimeouts(requestMillis = 15 * 60_000L),
         )) { response ->
-            logVideoHttpResponse(response.finalUrl, response.status,
-                listOf(HttpHeaders.ContentType, HttpHeaders.ContentLength, HttpHeaders.AcceptRanges, HttpHeaders.ContentRange)
-                    .associateWith { response.headers[it] })
             if (response.status != 200) {
                 val headers = NetworkHeaders.Builder().apply {
                     response.headers.names.forEach { name -> set(name, response.headers.values(name)) }

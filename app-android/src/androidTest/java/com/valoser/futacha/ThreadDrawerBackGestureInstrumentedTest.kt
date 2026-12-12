@@ -22,13 +22,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
-import com.valoser.futacha.shared.ui.board.ThreadScreen
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.mockBoardSummaries
-import com.valoser.futacha.shared.ui.board.mockThreadHistory
+import com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries
+import com.valoser.futacha.shared.ui.board.boards.mockThreadHistory
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import coil3.ImageLoader
 import kotlinx.coroutines.runBlocking
@@ -41,6 +41,8 @@ import org.junit.Test
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Inject through Android's input dispatcher, including SystemUI's edge recognizer. */
 @SdkSuppress(minSdkVersion = 34)
@@ -60,16 +62,16 @@ class ThreadDrawerBackGestureInstrumentedTest {
         runBlocking {
             store = AndroidCompatibilityStore(context, databaseName = database)
             store.initialize()
-            store.upsertBoard(CompatBoard(boardKey, "Gesture test", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "Gesture test", boardUrl, boardUrl, 0))
             for ((number, title) in listOf("731" to "FIRST", "732" to "SECOND")) {
                 val url = "${boardUrl}res/$number.htm"
                 val key = compatTabKey(url)
-                store.openTab(CompatTab(key = key, canonicalUrl = url, originalUrl = url,
+                store.openTab(ClassicTab(key = key, canonicalUrl = url, originalUrl = url,
                     boardKey = boardKey, boardName = "Gesture test", threadNo = number,
                     title = title, replyCount = 40, insertedAtEpochMillis = number.toLong(),
                     contentUpdatedAtEpochMillis = 1, snapshotRevision = 1))
-                store.saveThreadSnapshot(CompatThreadSnapshot(key, 1, 1,
-                    posts = (0..40).map { index -> CompatPostSnapshot(position = index,
+                store.saveThreadSnapshot(ClassicThreadSnapshot(key, 1, 1,
+                    posts = (0..40).map { index -> ClassicPostSnapshot(position = index,
                         postNo = "$number$index", timestamp = "09/07 12:00",
                         messageHtml = "$title-$index 本文の上から履歴を開く確認") }))
             }
@@ -77,7 +79,7 @@ class ThreadDrawerBackGestureInstrumentedTest {
         rule.runOnUiThread {
             rule.activity.setContent {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null,
+                    ToshiakiApp(store = store, repository = null,
                         initialThreadDeepLink = "${boardUrl}res/732.htm", onExitApplication = {})
                 }
             }

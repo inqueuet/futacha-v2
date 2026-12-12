@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.state.room.history.HistoryTestDatabase.Companion.offMain
 import kotlin.test.AfterTest
 import kotlin.test.Test

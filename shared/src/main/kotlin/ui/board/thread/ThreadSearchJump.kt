@@ -1,0 +1,84 @@
+package com.valoser.futacha.shared.ui.board.thread
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl
+import com.valoser.futacha.shared.model.Post
+import kotlin.time.TimeSource
+import com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState
+
+internal class ThreadSearchJump(
+    val threadUrl: String,
+    val site: BoardSite,
+    val postNumber: String,
+    /**
+     * 12-8: the continue-reading shortcut's post (ふたちゃ mode only): [postNumber] is the post's id on both sites,
+     * the read-aloud continues from it, and a post not on screen is passed over without a message.
+     */
+    val continueReadAloud: Boolean = false
+) {
+    private val created = TimeSource.Monotonic.markNow()
+
+    fun matches(url: String): Boolean =
+        created.elapsedNow().inWholeSeconds < 90 && canonicalizeSiteThreadUrl(url)?.canonicalUrl == threadUrl
+
+    fun matchesPost(id: String, sequence: Int?): Boolean =
+        postNumber == if (site == BoardSite.AIMOGE && !continueReadAloud) sequence?.toString() else id
+
+    fun matchesPost(post: Post): Boolean = matchesPost(post.id, post.displayNumber)
+}
+
+internal class ThreadSearchJumpState {
+    var pending by mutableStateOf<ThreadSearchJump?>(null)
+        private set
+
+    fun select(threadUrl: String, postNumber: String, continueReadAloud: Boolean = false) {
+        val thread = canonicalizeSiteThreadUrl(threadUrl)
+        pending = if (thread != null && postNumber.isNotBlank()) {
+            ThreadSearchJump(thread.canonicalUrl, thread.site, postNumber, continueReadAloud)
+        } else null
+    }
+
+    fun consume(request: ThreadSearchJump): Boolean {
+        if (pending !== request) return false
+        pending = null
+        return true
+    }
+}
+
+internal const val THREAD_SEARCH_JUMP_UNAVAILABLE = "検索結果のレスは現在の表示にありません"
+
+@Composable
+internal fun <T> ThreadSearchJumpEffect(
+    threadUrl: () -> String,
+    rows: List<T>,
+    ready: () -> Boolean,
+    onUnavailable: () -> Unit,
+    matchesPost: (ThreadSearchJump, T) -> Boolean,
+    onJump: (Int) -> Unit,
+    /** 12-8: where a continue-reading request goes instead of [onJump]; only the ふたちゃ mode passes one. */
+    onContinueReadAloud: ((Int) -> Unit)? = null
+) {
+    val state = LocalThreadSearchJumpState.current ?: return
+    val request = state.pending ?: return
+    if (!request.matches(threadUrl())) return
+    val isReady = ready()
+    val index = remember(request, rows, isReady) {
+        if (isReady) rows.indexOfFirst { matchesPost(request, it) } else -1
+    }
+    LaunchedEffect(request, isReady, index) {
+        if (isReady && state.consume(request)) {
+            val continueReadAloud = onContinueReadAloud?.takeIf { request.continueReadAloud }
+            when {
+                index >= 0 && continueReadAloud != null -> continueReadAloud(index)
+                index >= 0 -> onJump(index)
+                !request.continueReadAloud -> onUnavailable()
+            }
+        }
+    }
+}

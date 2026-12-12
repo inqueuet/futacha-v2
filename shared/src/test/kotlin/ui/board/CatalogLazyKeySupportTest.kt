@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.model.CatalogItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogItemLazyKeys
 
 class CatalogLazyKeySupportTest {
     @Test

@@ -29,6 +29,8 @@ import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.THREAD_POST_MENU_ACTION_LABEL
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostCard
 
 /**
  * External review 12-07: futacha's post card opened its menu by a raw long press only, which TalkBack does not offer as

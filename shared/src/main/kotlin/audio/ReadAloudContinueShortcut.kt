@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.audio
 
-import com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf
-import com.valoser.futacha.shared.compat.siteThreadUrlOnBoard
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.siteThreadUrlOnBoard
 
 /** The thread's own URL on its board (Futaba or あいもげ), or null when the board URL is not a site board. */
 fun readAloudThreadUrl(boardUrl: String?, threadId: String): String? {

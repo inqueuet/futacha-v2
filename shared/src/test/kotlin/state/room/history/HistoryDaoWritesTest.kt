@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 12-S7 (docs/v2-phase13-design-12-S7.md 3-1, version 3): a Room write whose parameter is HistoryEntryEntity writes the
+ * 12-S7 (docs/archive/v2-phase13-design-12-S7.md 3-1, version 3): a Room write whose parameter is HistoryEntryEntity writes the
  * whole row, compat_* included, so it would wipe としあき(仮)'s values. Only insertEntries takes one, and only the 12-S3
  * import (into an empty table) calls it.
  */

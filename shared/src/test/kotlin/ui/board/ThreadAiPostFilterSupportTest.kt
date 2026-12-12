@@ -6,6 +6,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.findDuplicatePostIds
+import com.valoser.futacha.shared.ui.board.thread.resolveAiHiddenPostLimit
+import com.valoser.futacha.shared.ui.board.thread.resolveAiHiddenPostState
+import com.valoser.futacha.shared.ui.board.thread.shouldDeferAiPostModeration
+import com.valoser.futacha.shared.ui.board.thread.ThreadSummaryUiState
 
 class ThreadAiPostFilterSupportTest {
     @Test

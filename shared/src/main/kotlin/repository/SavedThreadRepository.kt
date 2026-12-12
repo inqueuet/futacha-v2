@@ -5,18 +5,8 @@ import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.model.SavedThreadMetadata
-import com.valoser.futacha.shared.service.buildThreadStorageLockKey
-import com.valoser.futacha.shared.service.ThreadStorageLockRegistry
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
-import com.valoser.futacha.shared.service.AUTO_SAVE_EVICTION_RECENT_GRACE_MILLIS
-import com.valoser.futacha.shared.service.AUTO_SAVE_MAX_TOTAL_BYTES
-import com.valoser.futacha.shared.service.AutoSaveRetentionRegistry
-import com.valoser.futacha.shared.service.AutoSaveHistoryRegistry
-import com.valoser.futacha.shared.service.withMediaEvicted
-import com.valoser.futacha.shared.service.EVICTABLE_SAVED_MEDIA_FOLDERS
-import com.valoser.futacha.shared.service.withoutEvictableSavedMedia
-import com.valoser.futacha.shared.service.autoSaveRetentionKey
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -33,12 +23,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlinx.serialization.json.Json
-import com.valoser.futacha.shared.state.room.savedthread.RoomSavedThreadIndex
-import com.valoser.futacha.shared.state.room.savedthread.SavedThreadFolderIdentities
 
 /**
  * 保存済みスレッドリポジトリ
  */
+@MustUseReturnValues
 class SavedThreadRepository(
     internal val fileSystem: FileSystem,
     internal val baseDirectory: String = MANUAL_SAVE_DIRECTORY,
@@ -79,7 +68,7 @@ class SavedThreadRepository(
     @Volatile private var indexRouteResolved = indexChooser == null
     private val indexRouteMutex = Mutex()
     /** The tables the index is kept in once decided; null: index.json. Read and written under the index lock. */
-    @Volatile internal var roomIndex: RoomSavedThreadIndex? = null
+    @Volatile internal var roomIndex: SavedThreadIndexTable? = null
     /** The tables' index as last read and as repaired for the callers (the reader's repair, as for index.json). */
     internal var roomIndexReadRaw: SavedThreadIndex? = null
     internal var roomIndexReadRepaired: SavedThreadIndex? = null
@@ -108,7 +97,7 @@ class SavedThreadRepository(
     private val storageIdentityCache = HashMap<String, String>()
     private val orphanScanMutex = Mutex()
     /** 12-S2 (design 4-5): the identities kept in the tables, once this instance's index is on them; under [orphanScanMutex]. */
-    private var folderIdentities: SavedThreadFolderIdentities? = null
+    private var folderIdentities: SavedThreadFolderIdentityTable? = null
 
     companion object {
         private const val INDEX_LOCK_WAIT_TIMEOUT_MILLIS = 30_000L
@@ -253,7 +242,10 @@ class SavedThreadRepository(
      * - インデックス更新とファイル保存は同じトランザクション内で実行
      * - 失敗時は古いインデックスが保持されるため、整合性が保たれる
      */
-    suspend fun addThreadToIndex(thread: SavedThread): Result<Unit> = runSuspendCatchingNonCancellation {
+    suspend fun addThreadToIndex(requested: SavedThread): Result<Unit> = runSuspendCatchingNonCancellation {
+        // Cut to what the list reads back: a longer title (the first line of a long opening post) was saved, then the
+        // whole entry was dropped on the next read.
+        val thread = fitSavedThreadIndexText(requested)
         var lastException: Throwable? = null
         val replacedStorageIds = linkedSetOf<String>()
         val mediaEvictedStorageIds = linkedSetOf<String>()
@@ -722,7 +714,9 @@ class SavedThreadRepository(
                                     // The leftovers stay hidden in this process: a read may have
                                     // loaded one just before the delete. A later save has a newer savedAt.
                                     if (state.mutex.withLock { state.markerGeneration } == generation) {
-                                        fileSystem.delete(purgeMarkerPath)
+                                        // A marker left behind only makes the next start purge the same older
+                                        // leftovers again.
+                                        val _ = fileSystem.delete(purgeMarkerPath)
                                     }
                                 }
                                 purged = true
@@ -1369,7 +1363,7 @@ class SavedThreadRepository(
                 storageIdentityCache.keys.retainAll(children.toSet())
                 // 12-S2 (design 4-5): on the tables, a folder read by an earlier process is not read again while its
                 // metadata.json keeps the time it had then.
-                val kept = roomIndex?.let { room -> folderIdentities ?: SavedThreadFolderIdentities(room.tables).also { folderIdentities = it } }
+                val kept = roomIndex?.let { room -> folderIdentities ?: room.folderIdentities().also { folderIdentities = it } }
                 val found = children.mapNotNullTo(linkedSetOf()) { storageId ->
                     val identity = storageIdentityCache[storageId] ?: run {
                         val metadataMtime = kept?.let { lastModifiedAt("$storageId/metadata.json") }

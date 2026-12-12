@@ -13,19 +13,19 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
-import com.valoser.futacha.shared.compat.compatInlineLinksCached
-import com.valoser.futacha.shared.ui.compat.isCompatApuSmallMediaUrl
-import com.valoser.futacha.shared.ui.compat.isCompatImageMediaUrl
-import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
-import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
+import com.valoser.futacha.shared.classic.classicInlineLinksCached
+import com.valoser.futacha.shared.classic.isCompatApuSmallMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.isCompatImageMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
+import com.valoser.futacha.shared.util.isCompatWifiConnected
 
 internal fun ftutterApuImages(html: String, skipQuotes: Boolean = false): List<String> =
-    compatInlineLinksCached(if (skipQuotes) ftutterWithoutQuoteLines(html) else html).map { it.url }
+    classicInlineLinksCached(if (skipQuotes) ftutterWithoutQuoteLines(html) else html).map { it.url }
         .filter { isCompatApuSmallMediaUrl(it) && isCompatImageMediaUrl(it) }.distinct()
 
 /** レスの中に並べる本文のあぷ・あぷ小：画像に加え動画も（動画はあぷ小のサムネイルを出す。2026-11-12のユーザー指示）。 */
 internal fun ftutterApuMedia(html: String, skipQuotes: Boolean = false): List<String> =
-    compatInlineLinksCached(if (skipQuotes) ftutterWithoutQuoteLines(html) else html).map { it.url }
+    classicInlineLinksCached(if (skipQuotes) ftutterWithoutQuoteLines(html) else html).map { it.url }
         .filter { isCompatApuSmallMediaUrl(it) && (isCompatImageMediaUrl(it) || isCompatVideoMediaUrl(it)) }.distinct()
 
 /**

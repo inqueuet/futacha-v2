@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.util
 
 import com.valoser.futacha.shared.model.SaveLocation
+import android.content.Context
+import java.io.IOException
 
 interface FileWriteSink {
     suspend fun write(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size)
@@ -10,6 +12,28 @@ interface FileReadSource {
     /** Returns -1 at EOF. The supplied buffer is owned by the caller. */
     suspend fun read(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): Int
 }
+
+/**
+ * Waits through reads that give nothing: [read] is called again after a short wait while it returns 0, and a source that
+ * gives nothing [MAX_EMPTY_READS] times in a row (about 5 seconds) fails with an [IOException]. A loop that went on
+ * while a source kept returning 0 never reached its limit nor the end, and never returned. Gives what [read] gives.
+ */
+suspend fun readWaitingThroughEmptyReads(read: suspend () -> Int): Int {
+    var empty = 0
+    while (true) {
+        val count = read()
+        if (count != 0) return count
+        if (++empty >= MAX_EMPTY_READS) throw IOException("読み込みが進まないため中止しました")
+        kotlinx.coroutines.delay(EMPTY_READ_WAIT_MILLIS)
+    }
+}
+
+/** [FileReadSource.read] with [readWaitingThroughEmptyReads] (for a non-empty [length]). */
+suspend fun FileReadSource.readSome(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): Int =
+    if (length == 0) 0 else readWaitingThroughEmptyReads { read(bytes, offset, length) }
+
+const val MAX_EMPTY_READS = 200
+const val EMPTY_READ_WAIT_MILLIS = 25L
 
 /**
  * プラットフォーム非依存のファイルシステムインターフェース
@@ -44,6 +68,7 @@ interface FileReadSource {
  * - ファイルハンドルのリーク防止
  * - メモリマップドファイルの適切な解放
  */
+@MustUseReturnValues
 interface FileSystem {
     /** Resolve a saved file for native sharing without guessing document provider IDs. */
     suspend fun resolveSavedFile(base: SaveLocation, relativePath: String): Result<String> =
@@ -95,48 +120,18 @@ interface FileSystem {
      */
     suspend fun readBytes(path: String): Result<ByteArray>
 
-    /** Platforms override this to keep local media exports independent of file size. */
-    suspend fun <T> readByteStream(path: String, block: suspend (FileReadSource) -> T): Result<T> =
-        runSuspendCatchingPreservingCancellation {
-            // Small in-memory/test implementations can use their existing reader.
-            val payload = readBytes(path).getOrThrow()
-            var position = 0
-            block(object : FileReadSource {
-                override suspend fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                    require(offset >= 0 && length >= 0 && offset <= bytes.size - length)
-                    if (length == 0) return 0
-                    if (position == payload.size) return -1
-                    val count = minOf(length, payload.size - position)
-                    payload.copyInto(bytes, offset, position, position + count)
-                    position += count
-                    return count
-                }
-            })
-        }
-
     /**
-     * Streams a file of a save location (audit 25: archiving a saved thread no longer holds each media file whole).
-     * Platforms override this; the default reads the file at once, which is what small in-memory test file systems do.
+     * Streams a file without holding it whole (12-B4: the whole-file default moved to the tests'
+     * `WholeReadFileSystemDefaults`, so a platform cannot leave it in place by mistake).
      */
+    suspend fun <T> readByteStream(path: String, block: suspend (FileReadSource) -> T): Result<T>
+
+    /** Streams a file of a save location (audit 25: archiving a saved thread no longer holds each media file whole). */
     suspend fun <T> readByteStream(
         base: SaveLocation,
         relativePath: String,
         block: suspend (FileReadSource) -> T
-    ): Result<T> = runSuspendCatchingPreservingCancellation {
-        val payload = readBytes(base, relativePath).getOrThrow()
-        var position = 0
-        block(object : FileReadSource {
-            override suspend fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                require(offset >= 0 && length >= 0 && offset <= bytes.size - length)
-                if (length == 0) return 0
-                if (position == payload.size) return -1
-                val count = minOf(length, payload.size - position)
-                payload.copyInto(bytes, offset, position, position + count)
-                position += count
-                return count
-            }
-        })
-    }
+    ): Result<T>
 
     /**
      * ファイルから文字列を読み込み
@@ -148,12 +143,14 @@ interface FileSystem {
      * ファイルまたはディレクトリを削除
      * @param path ファイル/ディレクトリパス
      */
+    @IgnorableReturnValue // clean-up; a delete that must happen reads its Result (getOrThrow)
     suspend fun delete(path: String): Result<Unit>
 
     /**
      * ディレクトリを再帰的に削除
      * @param path ディレクトリパス
      */
+    @IgnorableReturnValue // clean-up; a delete that must happen reads its Result (getOrThrow)
     suspend fun deleteRecursively(path: String): Result<Unit>
 
     /**
@@ -292,6 +289,7 @@ interface FileSystem {
      * @param base ベース保存先 (Path/TreeUri/Bookmark)
      * @param relativePath ベースからの相対パス (空文字列の場合はベース自体を削除)
      */
+    @IgnorableReturnValue // clean-up; a delete that must happen reads its Result (getOrThrow)
     suspend fun delete(base: SaveLocation, relativePath: String = ""): Result<Unit>
 
     /**
@@ -311,10 +309,7 @@ interface FileSystem {
      * downloading. The source is never modified; thread-save writers delete a
      * media file before rewriting it, so a shared link is not written in place.
      */
-    suspend fun linkOrCopy(fromPath: String, toPath: String): Result<Unit> =
-        runSuspendCatchingPreservingCancellation {
-            writeBytes(toPath, readBytes(fromPath).getOrThrow()).getOrThrow()
-        }
+    suspend fun linkOrCopy(fromPath: String, toPath: String): Result<Unit>
 
     /**
      * Context to run one multi-file save in. Android adds a per-save index of
@@ -342,3 +337,19 @@ interface FileSystem {
         Result.success(null)
 }
 
+/**
+ * Exception thrown when DocumentFile permissions have been revoked
+ * FIX: ユーザーに適切なエラーメッセージを提供するための専用例外クラス
+ */
+class PermissionRevokedException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+class SaveProviderTimeoutException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+
+/**
+ * プラットフォーム固有のFileSystem実装を取得
+ */
+fun createFileSystem(platformContext: Context? = null): FileSystem {
+    require(platformContext != null) { "Android requires Context" }
+    return AndroidFileSystem(platformContext.applicationContext)
+}

@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.repo.aimoge
 
 import com.valoser.futacha.shared.network.aimoge.*
-import com.valoser.futacha.shared.compat.AIMOGE_HOST
-import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
+import com.valoser.futacha.shared.site.AIMOGE_HOST
+import com.valoser.futacha.shared.site.aimogeBoardShapeOf
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.ThreadPage
@@ -31,7 +31,6 @@ import com.valoser.futacha.shared.network.aimoge.AimogeWriteResult
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_POLL_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.network.aimoge.AimogeBoardsDto
 import com.valoser.futacha.shared.network.aimoge.AimogePostDto
-import com.valoser.futacha.shared.network.aimoge.AimogeStateDto
 import com.valoser.futacha.shared.network.aimoge.AimogeThreadDto
 import com.valoser.futacha.shared.network.aimoge.aimogeEpochMillis
 import com.valoser.futacha.shared.network.aimoge.aimogeJson
@@ -59,22 +58,29 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 
-const val AIMOGE_WRITE_UNAVAILABLE_MESSAGE = "この操作は、あいもげの板ではまだ使えません"
 const val AIMOGE_CONSENT_DECLINED_MESSAGE = "削除キーを送らないので、書き込みませんでした。下書きは残っています"
+
 const val AIMOGE_APPROVAL_NEEDED_MESSAGE = "あいもげに書き込むには、設定の「あいもげ」で承認してください。下書きは残っています"
+
 const val AIMOGE_IMAGE_ONLY_DELETE_MESSAGE = "あいもげでは画像だけの削除はできません。レスごと削除してください"
+
 const val AIMOGE_POLL_VOTED_MESSAGE = "アンケートに答えました"
+
 const val AIMOGE_DEL_CANCELLED_MESSAGE = "送りませんでした"
 
 /** A write whose result is not known: never sent again by itself; the screen keeps the draft (the retry sends the same requestId). */
 const val AIMOGE_THREAD_CANCELLED_MESSAGE = "スレ立てをやめました"
+
 const val AIMOGE_CLOSE_CONFIRM_MESSAGE = "このスレを閉じますか？閉じると誰も書き込めなくなります（読むことはできます）。元に戻せません。"
+
 const val AIMOGE_CLOSED_MESSAGE = "スレを閉じました"
 
 class AimogeUnconfirmedWriteException(message: String) : NetworkException(message)
 
 internal const val AIMOGE_POST_NOT_FOUND_MESSAGE = "レスが見つかりませんでした。スレを読み直してください"
+
 private val aimogeUuidRegex = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
 private val aimogeThreadUrlRegex =
     Regex("^https://nijiurachan\\.net/b/([a-z0-9][a-z0-9_-]{0,31})/thread/([0-9a-f-]{36})/?(?:[?#].*)?$")
 
@@ -652,7 +658,7 @@ class AimogeBoardRepository private constructor(
 
     /** Nothing is read or sent for a write while あいもげ is off or before the app is approved. */
     private suspend fun ensureWritable() {
-        if (!com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled) throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SITES_OFF_MESSAGE)
+        if (!com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled) throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SITES_OFF_MESSAGE)
         val auth = AimogeAuthRegistry.auth
         if (auth == null || auth.writeIdentity() == null) {
             AimogePrompts.ask(AimogePromptRequest.Approval)
@@ -729,7 +735,7 @@ class AimogeBoardRepository private constructor(
         val slug = slugOf(board)
         val uuid = uuidOf(threadId)
         val input = attachmentOf(attachment, textOnly)
-        val taken = takenExtraPictures(board, input)
+        val taken = takenExtraPictures(input)
         val extras = attachmentsOf(taken)
         val request = AimogeReplyRequest(
             boardSlug = slug, threadId = uuid, body = comment, sage = email.trim().equals("sage", ignoreCase = true),
@@ -758,7 +764,7 @@ class AimogeBoardRepository private constructor(
         if (r18 && threadLimits(board)?.allowR18ThreadCreation != true) throw NetworkException(AIMOGE_R18_NOT_ALLOWED_MESSAGE)
         val input = attachmentOf(attachment, textOnly)
         checkPolicy(board, comment, input, thread = true, threadId = null)
-        val taken = takenExtraPictures(board, input)
+        val taken = takenExtraPictures(input)
         val extras = attachmentsOf(taken)
         extras.forEach { checkPolicy(board, comment, it, thread = true, threadId = null) }
         val duration = askDuration(board)
@@ -788,10 +794,14 @@ class AimogeBoardRepository private constructor(
     /**
      * The 2nd and 3rd pictures the post screen put beside this call ([AimogeExtraPictures]); none without a first. The
      * held list itself, so the post forgets only that list once it went out (C-4).
+     *
+     * Phase 14 7-6 (12-C2): only what the form fixed when it sent ([AimogePendingExtras.captureForPost] passed with
+     * [withAimogeExtras]). A call without it sends none; it no longer reaches into the shared slot, which may hold
+     * another form's pictures by then.
      */
-    private suspend fun takenExtraPictures(board: String, first: AimogeAttachmentInput?): List<com.valoser.futacha.shared.util.SanitizedAttachment> {
+    private suspend fun takenExtraPictures(first: AimogeAttachmentInput?): List<com.valoser.futacha.shared.util.SanitizedAttachment> {
         if (first == null) return emptyList()
-        return kotlin.coroutines.coroutineContext[AimogeExtraPictures]?.pictures ?: AimogePendingExtras.forPost(board)
+        return kotlin.coroutines.coroutineContext[AimogeExtraPictures]?.pictures.orEmpty()
     }
 
     private fun attachmentsOf(pictures: List<com.valoser.futacha.shared.util.SanitizedAttachment>): List<AimogeAttachmentInput> =

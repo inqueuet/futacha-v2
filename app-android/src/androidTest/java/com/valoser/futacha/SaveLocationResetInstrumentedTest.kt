@@ -10,12 +10,12 @@ import coil3.ImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.theme.FutachaTheme
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.SaveLocation
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.ui.board.ProvideFutachaSharedFeatures
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -35,7 +35,7 @@ class SaveLocationResetInstrumentedTest {
         val modern = createAppStateStore(context)
         val database = "save-reset-${System.nanoTime()}.db"
         val shared = AndroidCompatibilityStore(rule.activity, databaseName = database)
-        val key = compatPreferenceStorageKey("storage", "dummyDownloadDir")
+        val key = classicPreferenceStorageKey("storage", "dummyDownloadDir")
         val images = ImageLoader(rule.activity)
         val custom = SaveLocation.TreeUri("content://test/tree/previous")
         try {

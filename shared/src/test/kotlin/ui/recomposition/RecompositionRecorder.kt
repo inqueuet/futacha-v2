@@ -35,6 +35,9 @@ internal class RecompositionRecorder {
 
     fun stop() = Composer.setTracer(null)
 
+    /** Composable calls counted since the last step (to wait until a step has stopped recomposing). */
+    fun pending(): Int = counts.values.sumOf { it.get() }
+
     /** Ends a step: what ran since the previous one (or since [start]). */
     fun step(name: String) {
         steps += name to counts.mapValues { it.value.get() }.toSortedMap()

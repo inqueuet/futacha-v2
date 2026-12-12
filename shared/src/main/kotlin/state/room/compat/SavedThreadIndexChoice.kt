@@ -4,7 +4,7 @@ import android.content.Context
 import com.valoser.futacha.shared.repository.SavedThreadIndexChooser
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repository.extractSavedThreadOperationBackupTimestamp
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.state.room.history.FileHistorySourceMover
 import com.valoser.futacha.shared.state.room.history.HistoryImportStatus
 import com.valoser.futacha.shared.state.room.history.historyDatabaseDispatcher
@@ -45,6 +45,11 @@ internal object SavedThreadIndexChoice {
 
     private val mutex = Mutex()
     private val decisions = HashMap<String, Decision>()
+
+    /** At app start: the auto-save root's repositories choose their index through [chooser] (SavedThreadIndexRouting). */
+    fun install() {
+        com.valoser.futacha.shared.repository.SavedThreadIndexRouting.tablesChooser = { context -> chooser(context) }
+    }
 
     fun chooser(context: Context, databaseName: String = CompatDatabases.DEFAULT_NAME): SavedThreadIndexChooser =
         SavedThreadIndexChooser { repository -> choose(context.applicationContext, repository, databaseName) }
@@ -131,4 +136,9 @@ internal object SavedThreadIndexChoice {
             lease.release()
         }
     }
+}
+
+/** App start (FutachaApplication.onCreate): see [SavedThreadIndexChoice.install]. Public for the app module. */
+fun installSavedThreadIndexChoice() {
+    SavedThreadIndexChoice.install()
 }

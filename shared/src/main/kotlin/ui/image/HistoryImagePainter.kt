@@ -11,7 +11,7 @@ import coil3.request.crossfade
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
 import com.valoser.futacha.shared.repository.historyThumbnailPath
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.ui.board.historyThumbnailFailureCache
 import com.valoser.futacha.shared.ui.board.HistoryThumbnailFailureCache
 import com.valoser.futacha.shared.util.FileSystem

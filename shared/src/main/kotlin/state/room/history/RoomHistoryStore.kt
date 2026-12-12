@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.state.room.history
 
-import com.valoser.futacha.shared.compat.toCompatHistoryEntry
+import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadStatus
 import com.valoser.futacha.shared.model.ThreadViewedSnapshot
-import com.valoser.futacha.shared.service.AutoSaveHistoryRegistry
+import com.valoser.futacha.shared.repository.AutoSaveHistoryRegistry
 import com.valoser.futacha.shared.state.APP_STATE_HISTORY_MAX_ENTRIES
 import com.valoser.futacha.shared.state.AppStateHistoryStore
 import com.valoser.futacha.shared.state.AppStateHistoryTombstonePersistence

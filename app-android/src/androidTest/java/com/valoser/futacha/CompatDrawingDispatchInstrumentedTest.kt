@@ -23,12 +23,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import com.valoser.futacha.shared.ui.compat.CompatDrawingPoint
-import com.valoser.futacha.shared.ui.compat.CompatDrawingStroke
-import com.valoser.futacha.shared.ui.compat.CompatDrawingStrokeCache
-import com.valoser.futacha.shared.ui.compat.detectCompatDrawingStrokes
-import com.valoser.futacha.shared.ui.compat.drawCompatDrawingStroke
-import com.valoser.futacha.shared.ui.compat.renderCompatDrawingPng
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingPoint
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingStroke
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingStrokeCache
+import com.valoser.futacha.shared.ui.toshiaki.detectCompatDrawingStrokes
+import com.valoser.futacha.shared.ui.toshiaki.drawCompatDrawingStroke
+import com.valoser.futacha.shared.ui.toshiaki.renderCompatDrawingPng
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -45,12 +45,12 @@ class CompatDrawingDispatchInstrumentedTest {
     private val ink = 0xFF800000.toInt()
     private val active = mutableStateListOf<Offset>()
     private val completed = mutableStateListOf<List<Offset>>()
-    private val cache = CompatDrawingStrokeCache()
+    private val cache = ToshiakiDrawingStrokeCache()
     private var downTime = 0L
     private var time = 0L
     private var origin = Offset.Zero
 
-    private fun stroke(points: List<Offset>) = CompatDrawingStroke(ink, 4f, points.map { CompatDrawingPoint(it.x, it.y) })
+    private fun stroke(points: List<Offset>) = ToshiakiDrawingStroke(ink, 4f, points.map { ToshiakiDrawingPoint(it.x, it.y) })
 
     private fun drawing(block: () -> Unit) {
         rule.setContent {

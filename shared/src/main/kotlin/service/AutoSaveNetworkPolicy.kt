@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.service
 
-import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
+import com.valoser.futacha.shared.util.isCompatWifiConnected
 import kotlin.concurrent.Volatile
 
 /**

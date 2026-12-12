@@ -23,13 +23,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 
 class CatalogWatchAlertRefresher(
     private val stateStore: AppStateStore,
     private val repository: BoardRepository,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val maxConcurrency: Int = 2,
-    private val diagnosticsStore: com.valoser.futacha.shared.compat.CompatibilityStore? = null
+    private val diagnosticsStore: com.valoser.futacha.shared.classic.ClassicStore? = null
 ) {
     private val refreshMutex = Mutex()
     private var lastStartedBoardId: String? = null
@@ -75,9 +76,9 @@ class CatalogWatchAlertRefresher(
                 if (store.preferences.first()[CATALOG_WATCH_CURSOR_KEY].orEmpty() != cursor) {
                     store.savePreference(CATALOG_WATCH_CURSOR_KEY, cursor)
                 }
-                com.valoser.futacha.shared.compat.recordWatchRunDiagnostics(store,
-                    com.valoser.futacha.shared.compat.WATCH_RUN_CATALOG_KEY,
-                    com.valoser.futacha.shared.compat.WatchRunDiagnostics(
+                com.valoser.futacha.shared.classic.recordWatchRunDiagnostics(store,
+                    com.valoser.futacha.shared.classic.WATCH_RUN_CATALOG_KEY,
+                    com.valoser.futacha.shared.classic.WatchRunDiagnostics(
                         checkedAt = Clock.System.now().toEpochMilliseconds(),
                         outcome = if (interrupted) "中断" else if (result?.failures.orEmpty().isNotEmpty()) "一部失敗" else "完了",
                         targets = runTargetNames,
@@ -229,20 +230,6 @@ data class CatalogWatchAlertRefreshResult(
 ) {
     val failureCount: Int
         get() = failures.size
-}
-
-data class CatalogWatchAlertMatch(
-    val threadId: String,
-    val boardId: String,
-    val boardName: String,
-    val boardUrl: String,
-    val title: String,
-    val titleImageUrl: String,
-    val replyCount: Int,
-    val detectedAtEpochMillis: Long
-) {
-    val identityKey: String
-        get() = "${boardId.ifBlank { boardUrl }}::$threadId"
 }
 
 data class CatalogWatchAlertFailure(

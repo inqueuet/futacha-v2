@@ -28,6 +28,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudStatus
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenReadAloudCallbacks
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenReadAloudDependencies
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenReadAloudStateBindings
+import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenReadAloudBindings
+import com.valoser.futacha.shared.ui.board.thread.interruptThreadReadAloud
+import com.valoser.futacha.shared.ui.board.thread.ThreadReadAloudRuntimeState
+import com.valoser.futacha.shared.ui.board.thread.buildThreadReadAloudRuntimeBindings
 
 /**
  * M73: Futacha's read-aloud wiring through the real bindings, TextSpeaker and VOICEVOX engine

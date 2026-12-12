@@ -3,6 +3,11 @@ package com.valoser.futacha.shared.ui.board
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewState
+import com.valoser.futacha.shared.ui.board.thread.relocateThreadMediaPreviewState
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewCollection
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewEntry
+import com.valoser.futacha.shared.ui.board.thread.buildMediaPreviewIndexByKey
 
 class ThreadMediaPreviewRelocationTest {
     private fun entry(url: String, type: MediaType = MediaType.Image) =

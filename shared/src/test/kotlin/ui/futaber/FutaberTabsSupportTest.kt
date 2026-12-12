@@ -6,6 +6,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.classic.futaber.decodeFutaberTabs
 
 class FutaberTabsSupportTest {
     private fun key(b: String, t: String) = FutaberTabKey(b, t)

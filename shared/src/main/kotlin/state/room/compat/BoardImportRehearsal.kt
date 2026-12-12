@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import java.io.File
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §5): the board import on throwaway files under [directory] and its own
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §5): the board import on throwaway files under [directory] and its own
  * database, for the kill tests (MigrationKillInstrumentedTest, the debug `:migration_kill_test` process). Touches no
  * user data: `boards_json` is a file there, and the database is named after the directory.
  */

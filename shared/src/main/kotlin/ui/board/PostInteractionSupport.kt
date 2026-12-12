@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
 import kotlinx.coroutines.yield
@@ -44,12 +44,12 @@ internal fun relatedThreadPosts(post: Post, posts: Collection<Post>): List<Post>
     }.distinctBy { it.id }
 }
 
-internal suspend fun relatedCompatPosts(postNo: String, posts: List<CompatPostSnapshot>): List<CompatPostSnapshot> {
+internal suspend fun relatedCompatPosts(postNo: String, posts: List<ClassicPostSnapshot>): List<ClassicPostSnapshot> {
     val selected = posts.firstOrNull { it.postNo == postNo } ?: return emptyList()
-    fun targets(post: CompatPostSnapshot): Set<String> {
+    fun targets(post: ClassicPostSnapshot): Set<String> {
         if (post.isContentRedacted) return emptySet()
         if (post.quoteReferences.isNotEmpty()) return post.quoteReferences.flatMap { it.replyTargetPostIds }.toSet()
-        return post.messageHtml.toCompatPlainText().lineSequence().mapNotNull(::compatQuoteQueryForLine)
+        return post.messageHtml.toCompatPlainText().lineSequence().mapNotNull(::classicQuoteQueryForLine)
             .flatMap { resolveCompatQuotePosts(posts, post.position, it).asSequence().map { match -> match.postNo } }.toSet()
     }
     val parents = targets(selected)

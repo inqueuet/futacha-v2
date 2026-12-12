@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 /** Review controls on the real screen. Local deferred pages, no image requests, network, posts or speech. */
 class FutachaThreadOpeningPositionInstrumentedTest {

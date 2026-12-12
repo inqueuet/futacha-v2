@@ -148,7 +148,18 @@ class OriginalMediaSessionTest {
                 withTimeout(5000) { session.acquire(request.copy(allowNetwork = false)) }
             }
             playing.close()
-            withTimeout(5000) { session.acquire(request.copy(allowNetwork = false)) }.use { assertTrue(it.fromCache) }
+            // The bound above is what this test is about. After the lease is gone the reconfiguration finishes on its
+            // own time: each acquire still waits at most 200 ms, so a loaded machine (the statement-log run, 2026-12-11)
+            // may need a second try. It must succeed from the cache within the 5 s.
+            withTimeout(5000) {
+                var lease: OriginalMediaStore.Lease? = null
+                while (lease == null) {
+                    lease = try { session.acquire(request.copy(allowNetwork = false)) }
+                    catch (notReady: IllegalStateException) { if (notReady.message?.contains("not ready") != true) throw notReady; null }
+                    if (lease == null) delay(20)
+                }
+                lease
+            }.use { assertTrue(it.fromCache) }
         } finally { withTimeout(5000) { session.closeAndAwait() }; directory.deleteRecursively() }
     }
 }

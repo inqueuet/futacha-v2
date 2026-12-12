@@ -111,17 +111,20 @@ internal suspend fun VideoEditSource.export(
     }
 }
 
-internal suspend fun saveEditedVideo(source: VideoEditSource, fs: FileSystem, output: String, location: SaveLocation): String {
-    var destination: String? = null
-    try {
-        return source.useFile { input ->
-            require(output.substringBeforeLast('/') == input.substringBeforeLast('/'))
-            val name = output.substringAfterLast('/')
-            require(name.matches(Regex("edited-[0-9]+-[a-z0-9]+\\.mp4")))
-            val path = "edited_videos/$name"
-            destination = path
-            fs.createDirectory(location, "edited_videos").getOrThrow()
-            fs.readByteStream(output) { reader -> fs.writeByteStream(location, path) { sink ->
+private const val VIDEO_EDIT_SAVE_NAME_TRIES = 50
+
+internal suspend fun saveEditedVideo(source: VideoEditSource, fs: FileSystem, output: String, location: SaveLocation): String =
+    source.useFile { input ->
+        require(output.substringBeforeLast('/') == input.substringBeforeLast('/'))
+        val name = output.substringAfterLast('/')
+        require(name.matches(Regex("edited-[0-9]+-[a-z0-9]+\\.mp4")))
+        fs.createDirectory(location, "edited_videos").getOrThrow()
+        val stem = name.removeSuffix(".mp4")
+        // A file of its own first, then the plain name if free, else the next free one: an earlier save is never
+        // replaced or removed, whatever a lookup answered (see writeNewFile).
+        fs.readByteStream(output) { reader ->
+            fs.writeNewFile(location, "edited_videos", stem, "mp4",
+                listOf(name) + (2..VIDEO_EDIT_SAVE_NAME_TRIES).map { "$stem-$it.mp4" }) { sink ->
                 val buffer = ByteArray(VIDEO_EDIT_COPY_BUFFER)
                 while (true) {
                     currentCoroutineContext().ensureActive(); source.checkActive()
@@ -130,14 +133,8 @@ internal suspend fun saveEditedVideo(source: VideoEditSource, fs: FileSystem, ou
                     check(count in 1..buffer.size)
                     sink.write(buffer, length = count)
                 }
-            }.getOrThrow() }.getOrThrow()
-            currentCoroutineContext().ensureActive(); source.checkActive()
-            path
-        }
-    } catch (failure: Throwable) {
-        // Include the source's final permit check in the transaction, not just the stream copy.
-        try { withContext(NonCancellable) { destination?.let { fs.delete(location, it).getOrThrow() } } }
-        catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
-        throw failure
+                // The source's final permit check is part of the save: a save stopped here leaves nothing.
+                currentCoroutineContext().ensureActive(); source.checkActive()
+            }
+        }.getOrThrow()
     }
-}

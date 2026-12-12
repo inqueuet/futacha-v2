@@ -33,17 +33,17 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
-import com.valoser.futacha.shared.compat.AimogeAvailability
-import com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf
-import com.valoser.futacha.shared.compat.siteThreadUrlOf
+import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.siteThreadUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_API_BASE
 import com.valoser.futacha.shared.network.aimoge.fetchAimogeEvents
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import com.valoser.futacha.shared.util.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.network.web.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.url.encodeURLQueryComponent
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
@@ -189,7 +189,7 @@ fun aimogeEventCalendarAvailable(): Boolean = AimogeAvailability.sitesEnabled
 
 /** The calendar's entries are shown only while あいもげ is on and at least one あいもげ board is registered. */
 fun aimogeEventCalendarAvailable(boardUrls: List<String>): Boolean =
-    aimogeEventCalendarAvailable() && boardUrls.any { com.valoser.futacha.shared.compat.aimogeBoardOnlyShapeOf(it) != null }
+    aimogeEventCalendarAvailable() && boardUrls.any { com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf(it) != null }
 
 /**
  * あいもげのイベントカレンダー：全板の予定を日付ごとに並べる（読むだけ）。開催スレのある回は [onOpenThread] で

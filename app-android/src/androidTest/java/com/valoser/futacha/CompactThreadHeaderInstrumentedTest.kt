@@ -15,14 +15,14 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -31,6 +31,8 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 /** Measures actual Compose layout after changing the persisted user setting. */
 class CompactThreadHeaderInstrumentedTest {
@@ -73,7 +75,7 @@ class CompactThreadHeaderInstrumentedTest {
                 compatStore = it
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "1.0")
-                it.upsertBoard(CompatBoard(compatBoardKey(boardUrl), board.name, boardUrl, boardUrl, 0))
+                it.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), board.name, boardUrl, boardUrl, 0))
             }
         } else null
         rule.runOnUiThread {
@@ -88,7 +90,7 @@ class CompactThreadHeaderInstrumentedTest {
                     MaterialTheme {
                         Box(Modifier.width(320.dp)) {
                             if (compatibility != null) {
-                                CompatibilityApp(store = compatibility, stateStore = store, repository = repository,
+                                ToshiakiApp(store = compatibility, stateStore = store, repository = repository,
                                     initialThreadDeepLink = "${boardUrl}res/1001.htm", onExitApplication = {})
                             } else {
                                 ThreadScreen(board = board, history = emptyList(), threadId = "1001", threadTitle = title,

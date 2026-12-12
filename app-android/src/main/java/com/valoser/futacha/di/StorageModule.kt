@@ -1,14 +1,14 @@
 package com.valoser.futacha.di
 
 import android.content.Context
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
 import com.valoser.futacha.compat.AndroidLauncherAliasManager
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.util.FileSystem

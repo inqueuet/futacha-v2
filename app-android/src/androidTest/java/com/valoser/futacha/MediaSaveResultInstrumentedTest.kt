@@ -15,7 +15,7 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.ThreadScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.runBlocking

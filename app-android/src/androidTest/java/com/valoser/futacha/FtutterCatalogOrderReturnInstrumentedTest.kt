@@ -19,6 +19,7 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** Real catalog callbacks dispose/recreate the screen as thread/settings children do; all data is local. */
 class FtutterCatalogOrderReturnInstrumentedTest {

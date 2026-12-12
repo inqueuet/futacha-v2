@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.model.CatalogMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 class FutaberCatalogSupportTest {
     private fun item(id: String, title: String?, replies: Int = 0) = CatalogItem(

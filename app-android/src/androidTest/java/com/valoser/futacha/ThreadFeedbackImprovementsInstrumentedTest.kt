@@ -18,14 +18,14 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.audio.*
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.AndroidFileSystem
@@ -35,6 +35,11 @@ import kotlinx.serialization.json.Json
 import org.junit.*
 import org.junit.Assert.*
 import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.ui.board.catalog.CatalogUiState
+import com.valoser.futacha.shared.ui.board.catalog.FutachaCatalogFeatureHost
+import com.valoser.futacha.shared.ui.board.catalog.LocalFutachaCatalogTools
+import com.valoser.futacha.shared.ui.board.thread.ThreadMessageText
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 class ThreadFeedbackImprovementsInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -97,12 +102,12 @@ class ThreadFeedbackImprovementsInstrumentedTest {
         rule.onNodeWithText("履歴テスト検索").performClick()
         rule.onNode(hasSetTextAction()).performTextInput("保存する検索語")
         rule.onNodeWithText("検索", useUnmergedTree = true).performClick()
-        rule.waitUntil(10000) { runBlocking { store.preferences.first()[COMPAT_CACHE_SEARCH_HISTORY_KEY] == "保存する検索語" } }
+        rule.waitUntil(10000) { runBlocking { store.preferences.first()[TOSHIAKI_CACHE_SEARCH_HISTORY_KEY] == "保存する検索語" } }
         rule.onNodeWithText("閉じる").performClick()
         rule.onNodeWithText("履歴テスト検索").performClick()
         rule.onNode(hasSetTextAction()).performClick()
         rule.onNodeWithContentDescription("保存する検索語 を検索履歴から削除").assertExists().performClick()
-        rule.waitUntil(5000) { runBlocking { store.preferences.first()[COMPAT_CACHE_SEARCH_HISTORY_KEY].orEmpty().isEmpty() } }
+        rule.waitUntil(5000) { runBlocking { store.preferences.first()[TOSHIAKI_CACHE_SEARCH_HISTORY_KEY].orEmpty().isEmpty() } }
         capture("cache-search-history")
     }
 
@@ -125,7 +130,7 @@ class ThreadFeedbackImprovementsInstrumentedTest {
             if (request.host.endsWith("inqueuet.com")) respond("{\"results\":[]}", status = 200, headers = mapOf("Content-Type" to "application/json"))
             else respond("down", status = 503)
         }.also(clients::add)
-        rule.setContent { MaterialTheme { CompatArchiveSearchDialog(httpClient = client?.http, archiveScope = com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b"), onDismiss = {}, onSelected = {}) } }
+        rule.setContent { MaterialTheme { ToshiakiArchiveSearchDialog(httpClient = client?.http, archiveScope = com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b"), onDismiss = {}, onSelected = {}) } }
         rule.onNode(hasSetTextAction()).performTextInput("test")
         rule.onNodeWithText("検索", useUnmergedTree = true).performClick()
         rule.waitUntil(10000) { rule.onAllNodesWithTag("archive-search-source-failures").fetchSemanticsNodes().isNotEmpty() }
@@ -168,7 +173,7 @@ class ThreadFeedbackImprovementsInstrumentedTest {
             var generation by remember { mutableIntStateOf(0) }
             Column {
                 TextButton(onClick = { generation++ }) { Text("設定を開き直す") }
-                key(generation) { CompatSettingsScreen("speech", store, preferences, null, onNavigate = {}, onBack = {}) }
+                key(generation) { ToshiakiSettingsScreen("speech", store, preferences, null, onNavigate = {}, onBack = {}) }
             }
         } }
         // The voice list arrives asynchronously after each (re)opening and lengthens the page.
@@ -200,7 +205,7 @@ class ThreadFeedbackImprovementsInstrumentedTest {
         }.also(clients::add)
         val preferences = mapOf("compat.storage.dummyDownloadDir" to rule.activity.filesDir.absolutePath + "/feedback-saves")
         runBlocking { store.savePreference("compat.storage.dummyDownloadDir", preferences.getValue("compat.storage.dummyDownloadDir")) }
-        val post = CompatPostSnapshot(position = 0, postNo = "95", timestamp = "now", messageHtml = "本文", imageUrl = "https://media.example.test/test.png", thumbnailUrl = "https://media.example.test/thumb.png")
+        val post = ClassicPostSnapshot(position = 0, postNo = "95", timestamp = "now", messageHtml = "本文", imageUrl = "https://media.example.test/test.png", thumbnailUrl = "https://media.example.test/thumb.png")
         rule.setContent { FutaberTheme(FutaberThemeMode.Light) { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             FutaberViewerScreen(listOf(post), 0, "test", "95", store, preferences, client?.http, AndroidFileSystem(rule.activity), {}, {}, {}, onClose = {})
         } } }

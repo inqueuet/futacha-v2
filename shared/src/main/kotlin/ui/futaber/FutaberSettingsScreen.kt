@@ -41,17 +41,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.LocalExperienceProfileUiController
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.CookieManagementScreen
-import com.valoser.futacha.shared.ui.compat.CompatChangeLogScreen
-import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
-import com.valoser.futacha.shared.ui.compat.CompatLicenseScreen
-import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
-import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiChangeLogScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiHelpScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiLicenseScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSettingsScreen
+import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
 import androidx.activity.compose.BackHandler
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 internal enum class FutaberSettingsRoute(val title: String) {
     Root("設定"), Theme("テーマ"), Catalog("カタログ"), Thread("スレッド"), Gesture("ジェスチャー"), Mode("モード"),
@@ -138,18 +139,18 @@ internal fun FutaberSettingsScreen(
     appVersion: String = "1.0",
     stateStore: AppStateStore? = null,
     /** The NG threads registered in any mode (catalog long press "スレッドをNG"); they can be taken back here. */
-    catalogThreadRules: List<com.valoser.futacha.shared.compat.CompatNgRule> = emptyList(),
+    catalogThreadRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
     /** The host's own handling of the watch-word alert switch (it asks for the notification permission); null = just store it. */
     onWatchAlertSettingChangeRequested: ((Boolean) -> Unit)? = null,
     onDeleteNgRule: (String) -> Unit = {},
     onDeleteNgRules: (Collection<String>) -> Unit = { ids -> ids.forEach(onDeleteNgRule) },
     /** The image NG rules (registered from a picture's long press in any mode). */
-    imageNgRules: List<com.valoser.futacha.shared.compat.CompatNgRule> = emptyList(),
+    imageNgRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
     /** The catalog rules of the other modes that hide threads by a word of the title / by their picture. */
-    catalogWordRules: List<com.valoser.futacha.shared.compat.CompatNgRule> = emptyList(),
-    catalogImageRules: List<com.valoser.futacha.shared.compat.CompatNgRule> = emptyList(),
+    catalogWordRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
+    catalogImageRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
     /** The thread rules of the other modes (post number, poster id, words, picture address) that hide posts here, and the titles their scopes stand for. */
-    threadDetailRules: List<com.valoser.futacha.shared.compat.CompatNgRule> = emptyList(),
+    threadDetailRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
     /** The titles of the given rule scopes; called off the main thread (L110). */
     threadNgScopeTitles: (wanted: Set<String>) -> Map<String, String> = { emptyMap() },
     /** Tells the person something went wrong (a setting that could not be saved). */
@@ -314,8 +315,9 @@ internal fun FutaberSettingsScreen(
         val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsStateWithLifecycle(null)
         FutaberAppLockDialog(
             enabled = !lockHash.isNullOrBlank(),
-            onSetPassword = { password -> store { it.setAppLockPassword(password) } },
-            onClear = { store { it.clearAppLockPassword() } },
+            // Not saved: thrown, so the helper says 「保存できませんでした」 instead of nothing.
+            onSetPassword = { password -> store { check(it.setAppLockPassword(password)) { "the password was not saved" } } },
+            onClear = { store { check(it.clearAppLockPassword()) { "the lock was not cleared" } } },
             onDismiss = { lockDialog = false }
         )
     }
@@ -555,11 +557,11 @@ private fun FutaberSettingsNgPage(
     ngWords: List<String>,
     ngHeaders: List<String>,
     catalogNgWords: List<String>,
-    catalogThreadRules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
-    imageNgRules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
-    catalogWordRules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
-    catalogImageRules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
-    threadDetailRules: List<com.valoser.futacha.shared.compat.CompatNgRule>,
+    catalogThreadRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    imageNgRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    catalogWordRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    catalogImageRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    threadDetailRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
     onOpen: (FutaberNgListKind) -> Unit
 ) {
     fun count(kind: FutaberNgListKind): Int = when (kind) {
@@ -632,17 +634,18 @@ private fun FutaberSettingsExtrasPage(
     val colors = LocalFutaberColors.current
     // Shared by every mode, so not under "スレッド" (L26).
     SettingsSection("板一覧") {
-        SwitchRow("板一覧を下寄せ", "boards-from-bottom", com.valoser.futacha.shared.ui.board.boardsFromBottom(boardPlacementPreferences), last = true) {
-            onSettingChange(com.valoser.futacha.shared.ui.board.BOARDS_FROM_BOTTOM_KEY, it.toString())
+        SwitchRow("板一覧を下寄せ", "boards-from-bottom", com.valoser.futacha.shared.ui.board.boards.boardsFromBottom(boardPlacementPreferences), last = true) {
+            onSettingChange(com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_KEY, it.toString())
         }
         Text(
-            com.valoser.futacha.shared.ui.board.BOARDS_FROM_BOTTOM_NOTE, color = colors.meta, fontSize = 13.sp,
+            com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_NOTE, color = colors.meta, fontSize = 13.sp,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).testTag("futaber-settings-boards-from-bottom-note")
         )
     }
+    FutaberUnreadableAsideSection(mediaServices)
     SettingsSection("文字の大きさ") {
-        com.valoser.futacha.shared.ui.board.SettingsFontScaleSetting(boardPlacementPreferences, colors.meta) {
-            onSettingChange(com.valoser.futacha.shared.ui.board.SETTINGS_FONT_SCALE_KEY, it)
+        com.valoser.futacha.shared.ui.board.settings.SettingsFontScaleSetting(boardPlacementPreferences, colors.meta) {
+            onSettingChange(com.valoser.futacha.shared.ui.board.settings.SETTINGS_FONT_SCALE_KEY, it)
         }
     }
     SettingsSection("ダイス") {
@@ -1011,7 +1014,7 @@ private fun FutaberSettingsCatalogPage(settings: FutaberDisplaySettings, onSetti
             }
         )
     }
-    // B9 (C06, FutaberParityB9.kt): the grid's own adjustments (shown only while the extension is on).
+    // B9 (C06, FutaberCatalogFineTune.kt): the grid's own adjustments (shown only while the extension is on).
     if (settings.extCatalogFineTune) SettingsSection("カタログの細かな調整") {
         val fine = settings.catalogFine
         futaberGridStyles.forEach { style ->
@@ -1373,20 +1376,20 @@ internal fun FutaberSharedSettingsHost(
                 Surface(Modifier.fillMaxSize().testTag("futaber-viewer-settings"), color = colors.background) {
                     BackHandler(onBack = back)
                     when (val path = paths.last()) {
-                        "help" -> CompatHelpScreen(appVersion = appVersion, onBack = back, onOpenChangeLog = { paths = paths + "changelog" })
-                        "changelog" -> CompatChangeLogScreen(
+                        "help" -> ToshiakiHelpScreen(appVersion = appVersion, onBack = back, onOpenChangeLog = { paths = paths + "changelog" })
+                        "changelog" -> ToshiakiChangeLogScreen(
                             appVersion = appVersion, store = services.store,
                             onOpenHelp = { paths = paths + "help" }, onBack = back
                         )
-                        "license" -> CompatLicenseScreen(onBack = back)
+                        "license" -> ToshiakiLicenseScreen(onBack = back)
                         "cookies" -> services.cookieRepository?.let { CookieManagementScreen(onBack = back, repository = it) }
-                            ?: CompatHelpScreen(appVersion = appVersion, onBack = back)
+                            ?: ToshiakiHelpScreen(appVersion = appVersion, onBack = back)
                         "aimoge" -> com.valoser.futacha.shared.ui.aimoge.AimogeSettingsDialog(services.store, onDismiss = back)
                         // L-B11 (M34・C04): futaber's 「画像ビューア」 page; its last row opens the shared columns / preloading page.
                         "viewer" -> FutaberViewerSettingsStorePage(
                             services.store, onDone = back, onOpenShared = { paths = paths + FUTABER_VIEWER_SHARED_PATH }
                         )
-                        else -> CompatSettingsScreen(
+                        else -> ToshiakiSettingsScreen(
                             path = futaberSharedSettingsPath(path),
                             store = services.store,
                             preferences = preferences,
@@ -1417,3 +1420,94 @@ internal fun FutaberSharedSettingsHost(
 /** The app's notice of this mode, for a result that comes after a settings page is left (L58). */
 internal fun futaberLastingNotice(tasks: FutaberAppTasks?): (String) -> Unit = { message -> tasks?.notify?.invoke(message) }
 
+
+/**
+ * 読めなかった保存値: shown only while values of the drafts or the pasteboard that did not read whole are kept aside
+ * (none in normal use). They can be copied out, and let go only after the user confirms; while every slot of a list is
+ * taken its changes are refused, so this is the way back to saving.
+ */
+@Composable
+private fun FutaberUnreadableAsideSection(mediaServices: FutaberMediaServices?) {
+    val store = mediaServices?.store ?: return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
+    var reload by remember { mutableStateOf(0) }
+    var kept by remember { mutableStateOf(emptyList<com.valoser.futacha.shared.classic.ClassicUnreadableAsideValue>()) }
+    var asking by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var changed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(store, reload) {
+        kept = try {
+            com.valoser.futacha.shared.classic.classicUnreadableAsideValues(store::loadPreference)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            com.valoser.futacha.shared.util.Logger.e(FUTABER_TAG, "Failed to read the values kept aside", error)
+            emptyList()
+        }
+    }
+    if (kept.isEmpty()) return
+    SettingsSection("読めなかった保存値") {
+        NavRow("読めなかった保存値", "unreadable-aside", last = true, detail = "${kept.size}件") { asking = true }
+    }
+    if (asking) {
+        FutaberAlert(
+            title = "読めなかった保存値",
+            message = "下書きやペーストボードのうち読めなかった値を${kept.size}件残しています。コピーして取っておけます。" +
+                "残せる数がいっぱいになると、その一覧の変更は保存されません。",
+            buttons = listOf(
+                FutaberAlertButton("unreadable-aside-copy", "コピー") {
+                    asking = false
+                    clipboard.setText(com.valoser.futacha.shared.classic.classicUnreadableAsideText(kept))
+                },
+                FutaberAlertButton("unreadable-aside-forget", "削除", FutaberAlertStyle.Destructive) {
+                    asking = false
+                    confirming = true
+                },
+                FutaberAlertButton("unreadable-aside-cancel", "キャンセル", FutaberAlertStyle.Cancel) { asking = false },
+            ),
+            onDismiss = { asking = false }
+        )
+    }
+    if (confirming) {
+        FutaberAlert(
+            title = "読めなかった保存値を削除しますか？",
+            message = "${kept.size}件を削除します。元に戻せません。",
+            buttons = listOf(
+                FutaberAlertButton("unreadable-aside-forget-confirm", "削除", FutaberAlertStyle.Destructive) {
+                    confirming = false
+                    val shown = kept
+                    scope.launch {
+                        try {
+                            // A value that changed after it was shown stays; the list is read again to show it.
+                            if (!com.valoser.futacha.shared.classic.classicForgetUnreadableAside(store, shown)) changed = true
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            com.valoser.futacha.shared.util.Logger.e(FUTABER_TAG, "Failed to let the kept values go", error)
+                            failed = true
+                        }
+                        reload++
+                    }
+                },
+                FutaberAlertButton("unreadable-aside-forget-cancel", "キャンセル", FutaberAlertStyle.Cancel) { confirming = false },
+            ),
+            onDismiss = { confirming = false }
+        )
+    }
+    if (changed) {
+        FutaberAlert(
+            title = "読めなかった保存値が変わっていたため、変わった分は削除しませんでした",
+            buttons = listOf(FutaberAlertButton("unreadable-aside-changed-ok", "OK") { changed = false }),
+            onDismiss = { changed = false }
+        )
+    }
+    if (failed) {
+        FutaberAlert(
+            title = FUTABER_STORE_FAILURE_NOTICE,
+            buttons = listOf(FutaberAlertButton("unreadable-aside-failed-ok", "OK") { failed = false }),
+            onDismiss = { failed = false }
+        )
+    }
+}

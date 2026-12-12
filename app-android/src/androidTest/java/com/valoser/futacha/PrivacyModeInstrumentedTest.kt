@@ -17,10 +17,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
-import com.valoser.futacha.shared.ui.board.ThreadTopBar
+import com.valoser.futacha.shared.ui.board.thread.ThreadTopBar
 import com.valoser.futacha.shared.ui.privacy.*
 import com.valoser.futacha.shared.ui.theme.FutachaTheme
 import kotlinx.coroutines.flow.first
@@ -63,7 +63,7 @@ class PrivacyModeInstrumentedTest {
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
-                            if (compat) com.valoser.futacha.shared.ui.compat.CompatTopBar("周囲に見せたくないタイトル", "板", {},
+                            if (compat) com.valoser.futacha.shared.ui.toshiaki.ToshiakiTopBar("周囲に見せたくないタイトル", "板", {},
                                 titleAppearance = LocalPrivacyMode.current?.options?.compatTitle ?: PrivateTitle.NORMAL)
                             else ThreadTopBar("板", "周囲に見せたくないタイトル", 1, null, false,
                                 remember { mutableStateOf("") }, 0, 0, {}, {}, {}, {}, {}, {}, {}, {}, {})

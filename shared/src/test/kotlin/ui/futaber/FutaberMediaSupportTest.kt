@@ -3,14 +3,15 @@ package com.valoser.futacha.shared.ui.futaber
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
-import com.valoser.futacha.shared.ui.compat.compatViewerMediaPosts
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiViewerMediaPosts
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryThreadUrl
 
 class FutaberMediaSupportTest {
     private fun contrast(foreground: Color, background: Color): Float {
@@ -92,7 +93,7 @@ class FutaberMediaSupportTest {
         val hidden = futaberNgHiddenIds(posts, listOf("禁止ワード"), emptyList(), emptyList(), "tab", "board")
         val snapshot = ThreadPage("1", null, null, null, posts).toCompatThreadSnapshot("tab", 0L).posts
         // The numbers NG hides in the thread are the ones the gallery is told to drop (the same ids on both sides).
-        assertEquals(listOf("1", "3"), compatViewerMediaPosts(snapshot, hiddenPostNos = hidden).map { it.postNo })
-        assertEquals(listOf("1", "2", "3"), compatViewerMediaPosts(snapshot).map { it.postNo })
+        assertEquals(listOf("1", "3"), toshiakiViewerMediaPosts(snapshot, hiddenPostNos = hidden).map { it.postNo })
+        assertEquals(listOf("1", "2", "3"), toshiakiViewerMediaPosts(snapshot).map { it.postNo })
     }
 }

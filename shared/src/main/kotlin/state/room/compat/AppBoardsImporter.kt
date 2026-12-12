@@ -1,15 +1,15 @@
 package com.valoser.futacha.shared.state.room.compat
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.compat.APP_BOARDS_IMPORT_MAX_FAILURES
-import com.valoser.futacha.compat.AppBoardsImportOutcome
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.APP_BOARDS_IMPORT_MAX_FAILURES
+import com.valoser.futacha.shared.state.classicstore.AppBoardsImportOutcome
 import com.valoser.futacha.shared.state.room.rowset.RowSetImportStatus
 import com.valoser.futacha.shared.state.room.history.CheckpointStop
 import com.valoser.futacha.shared.util.Logger
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §5): the AppState board list moves into compat_board's rows, once.
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §5): the AppState board list moves into compat_board's rows, once.
  *
  * 1. [AppBoardsSource.read] (a restored copy taken into `boards_json` first).
  * 2. [AndroidCompatibilityStore.importAppBoards]: one transaction under the store's Mutex (rows, comparison, marks).

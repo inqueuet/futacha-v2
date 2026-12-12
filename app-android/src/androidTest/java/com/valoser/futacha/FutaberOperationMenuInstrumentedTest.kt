@@ -24,7 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository

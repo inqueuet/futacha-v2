@@ -15,6 +15,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog
 
 /**
  * The futacha form removes the place from an attachment it did not process itself (a draft's). S-5's switch
@@ -121,7 +122,7 @@ class ThreadFormStripAfterAttachTest {
 
     // Gemini 12-07 r2 R2-H1: on あいもげ the reopened draft's picture was skipped and went with its place.
     @Test fun anAimogeFormOpenedWithTheBoxOnTakesThePlaceToo() {
-        com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
+        com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true
         try {
             val selections = mutableListOf<SanitizedAttachment?>()
             val kept = ImageData(gpsJpeg(), "draft.jpg")
@@ -131,7 +132,7 @@ class ThreadFormStripAfterAttachTest {
             assertFalse(located.bytes.has(latitude))
             assertEquals(kept.bytes.size, located.bytes.size, "not re-encoded")
         } finally {
-            com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = false
+            com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false
         }
     }
 
@@ -155,14 +156,14 @@ class ThreadFormStripAfterAttachTest {
     // stays; the expectation changed with the behaviour.
     @Test fun aReopenedPictureWhosePlaceOneStripCannotFinishIsKeptWithoutIt() {
         val picture = ImageData(manyGpsEntriesJpeg(), "draft.jpg")
-        assertTrue(com.valoser.futacha.shared.ui.compat.compatLocationLeft(
-            com.valoser.futacha.shared.ui.compat.stripCompatLocationOnly(picture)), "one removal cannot finish it")
+        assertTrue(com.valoser.futacha.shared.util.compatLocationLeft(
+            com.valoser.futacha.shared.util.stripCompatLocationOnly(picture)), "one removal cannot finish it")
         val selections = mutableListOf<SanitizedAttachment?>()
         val selected = mutableStateOf<SanitizedAttachment?>(null)
         showForm(selected, selections, pending = mutableStateOf(picture))
         idleUntil { selections.isNotEmpty() }
         val kept = assertNotNull(selections.last(), "kept")
-        assertFalse(com.valoser.futacha.shared.ui.compat.compatLocationLeft(kept.image), "without its place")
+        assertFalse(com.valoser.futacha.shared.util.compatLocationLeft(kept.image), "without its place")
         assertEquals(kept, selected.value)
     }
 
@@ -176,7 +177,7 @@ class ThreadFormStripAfterAttachTest {
         val app13 = byteArrayOf(0xFF.toByte(), 0xED.toByte()) + be16(body.size + 2) + body
         val scan = byteArrayOf(0xFF.toByte(), 0xDA.toByte(), 0, 4, 1, 2) + ByteArray(16) { it.toByte() } + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
         val picture = ImageData(byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + app13 + scan, "draft.jpg")
-        assertTrue(com.valoser.futacha.shared.ui.compat.compatLocationLeft(picture))
+        assertTrue(com.valoser.futacha.shared.util.compatLocationLeft(picture))
         val selections = mutableListOf<SanitizedAttachment?>()
         val selected = mutableStateOf<SanitizedAttachment?>(null)
         // Design 4-2 (b): a restored picture that cannot be processed goes from the pending input too (else the draft's
@@ -210,14 +211,14 @@ class ThreadFormStripAfterAttachTest {
     }
 
     @Test fun aPictureWithItsPlaceTakenHasNoneLeft() {
-        val located = com.valoser.futacha.shared.ui.compat.stripCompatLocationOnly(ImageData(gpsJpeg(), "a.jpg"))
-        assertFalse(com.valoser.futacha.shared.ui.compat.compatLocationLeft(located))
-        assertTrue(com.valoser.futacha.shared.ui.compat.compatLocationLeft(ImageData(gpsJpeg(), "a.jpg")))
+        val located = com.valoser.futacha.shared.util.stripCompatLocationOnly(ImageData(gpsJpeg(), "a.jpg"))
+        assertFalse(com.valoser.futacha.shared.util.compatLocationLeft(located))
+        assertTrue(com.valoser.futacha.shared.util.compatLocationLeft(ImageData(gpsJpeg(), "a.jpg")))
     }
 
     // SanitizedAttachment step 3: the switch is gone from the form.
     @Test fun theFormHasNoLocationSwitch() {
-        val form = java.io.File("src/main/kotlin/ui/board/ThreadFormComponents.kt").readText()
+        val form = java.io.File("src/main/kotlin/ui/board/thread/ThreadFormComponents.kt").readText()
         assertFalse(form.contains("thread-form-strip-metadata"))
         assertFalse(form.contains("stripImageMetadata"))
         assertFalse(java.io.File("src/main/kotlin/ui/board/FutachaPostToolbar.kt").readText().contains("stripOn"))
@@ -227,9 +228,9 @@ class ThreadFormStripAfterAttachTest {
     // reopened. Since step 5 it is not processed again at all (it is a SanitizedAttachment already).
     @Test fun aReopenedFormLeavesAPictureWithoutAPlaceAsItIs() {
         val processed = SanitizedAttachment.forTest(
-            com.valoser.futacha.shared.ui.compat.stripCompatLocationOnly(ImageData(gpsJpeg(), "a.jpg"))
+            com.valoser.futacha.shared.util.stripCompatLocationOnly(ImageData(gpsJpeg(), "a.jpg"))
         )
-        assertFalse(com.valoser.futacha.shared.ui.compat.compatLocationLeft(processed.image))
+        assertFalse(com.valoser.futacha.shared.util.compatLocationLeft(processed.image))
         val selections = mutableListOf<SanitizedAttachment?>()
         val selected = mutableStateOf<SanitizedAttachment?>(processed)
         showForm(selected, selections)

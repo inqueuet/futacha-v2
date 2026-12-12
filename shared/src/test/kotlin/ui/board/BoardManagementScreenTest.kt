@@ -14,6 +14,55 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.isVideoAttachmentName
+import com.valoser.futacha.shared.ui.board.boards.HISTORY_DISMISS_THRESHOLD_FRACTION
+import com.valoser.futacha.shared.ui.board.boards.historyDismissThresholdDistance
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementAddBoardSuccessMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementBulkAddSuccessMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementDeleteBoardSuccessMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementDialogCallbacks
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryBatchDeleteMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryDrawerCallbacks
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryRefreshBusyMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryRefreshFailureMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryRefreshSuccessMessage
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementMenuActionCallbacks
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementMenuAction
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementBoardInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementHistoryInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementOverlayInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementStateInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementInteractionBindingsBundle
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementBackAction
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementMutableStateBundle
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementOverlayState
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementLifecycleBindings
+import com.valoser.futacha.shared.ui.board.boards.closeBoardManagementCookieManagement
+import com.valoser.futacha.shared.ui.board.boards.closeBoardManagementGlobalSettings
+import com.valoser.futacha.shared.ui.board.boards.dismissBoardManagementAddDialog
+import com.valoser.futacha.shared.ui.board.boards.dismissBoardManagementDeleteDialog
+import com.valoser.futacha.shared.ui.board.boards.openBoardManagementAddDialog
+import com.valoser.futacha.shared.ui.board.boards.openBoardManagementCookieManagement
+import com.valoser.futacha.shared.ui.board.boards.openBoardManagementDeleteDialog
+import com.valoser.futacha.shared.ui.board.boards.openBoardManagementGlobalSettings
+import com.valoser.futacha.shared.ui.board.boards.performBoardManagementBackAction
+import com.valoser.futacha.shared.ui.board.boards.resolveBoardManagementBackAction
+import com.valoser.futacha.shared.ui.board.boards.resolveBoardManagementDrawerOpenState
+import com.valoser.futacha.shared.ui.board.boards.resolveBoardManagementMutableStateRefs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementOverlayBindings
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementScaffoldBindings
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementChromeState
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementEditModeState
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementMenuActionState
+import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
+import com.valoser.futacha.shared.ui.board.boards.clearBoardManagementEditModes
+import com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary
+import com.valoser.futacha.shared.ui.board.boards.moveBoardSummary
+import com.valoser.futacha.shared.ui.board.boards.resolveBoardManagementChromeState
+import com.valoser.futacha.shared.ui.board.boards.resolveBoardManagementMenuActionState
+import com.valoser.futacha.shared.ui.board.boards.shouldShowBoardManagementScreenAction
+import com.valoser.futacha.shared.ui.board.boards.toggleBoardSummaryPinned
+import com.valoser.futacha.shared.ui.board.boards.incrementSaidaneLabel
 
 class BoardManagementScreenTest {
     @Test
@@ -550,8 +599,8 @@ class BoardManagementScreenTest {
         var snackbarMessage: String? = null
         val callbacks = buildBoardManagementDialogCallbacks(
             coroutineScope = this,
-            onAddBoard = { name, url -> added += name to url },
-            onBoardDeleted = { deletedBoard = it },
+            onAddBoard = { name, url -> added += name to url; true },
+            onBoardDeleted = { deletedBoard = it; true },
             setIsAddDialogVisible = { isAddDialogVisible = it },
             clearBoardToDelete = { clearedDeleteTarget = true },
             showSnackbar = { snackbarMessage = it }
@@ -681,10 +730,10 @@ class BoardManagementScreenTest {
                 hasCookieRepository = true
             ),
             boardInputs = BoardManagementBoardInteractionInputs(
-                onAddBoard = { _, _ -> },
-                onBoardDeleted = { deletedBoard = it },
+                onAddBoard = { _, _ -> true },
+                onBoardDeleted = { deletedBoard = it; true },
                 onBoardSelected = { selectedBoard = it },
-                onBoardsReordered = { reorderedBoards = it }
+                onBoardsReordered = { reorderedBoards = it; true }
             )
         )
         val board = board(name = "delete")
@@ -777,10 +826,10 @@ class BoardManagementScreenTest {
                 hasCookieRepository = false
             ),
             boardInputs = BoardManagementBoardInteractionInputs(
-                onAddBoard = { _, _ -> },
-                onBoardDeleted = {},
+                onAddBoard = { _, _ -> true },
+                onBoardDeleted = { true },
                 onBoardSelected = {},
-                onBoardsReordered = {}
+                onBoardsReordered = { true }
             )
         )
         val onHistoryDismissed: (ThreadHistoryEntry) -> Unit = {}

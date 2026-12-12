@@ -1,13 +1,13 @@
 package com.valoser.futacha.shared.ui
 
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.board.BoardManagementBoardInteractionInputs
-import com.valoser.futacha.shared.ui.board.BoardManagementHistoryInteractionInputs
-import com.valoser.futacha.shared.ui.board.BoardManagementOverlayInteractionInputs
-import com.valoser.futacha.shared.ui.board.BoardManagementOverlayState
-import com.valoser.futacha.shared.ui.board.BoardManagementStateInteractionInputs
-import com.valoser.futacha.shared.ui.board.BoardManagementBoardListCallbacks
-import com.valoser.futacha.shared.ui.board.buildBoardManagementInteractionBindingsBundle
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementBoardInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementHistoryInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementOverlayInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementOverlayState
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementStateInteractionInputs
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementBoardListCallbacks
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementInteractionBindingsBundle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -32,7 +32,7 @@ class FutachaBoardListConsecutiveEditsTest {
                 inputs = FutachaBoardScreenCallbackInputs(
                     currentNavigationState = { FutachaNavigationState() },
                     setNavigationState = {},
-                    updateBoards = { transform -> mutex.withLock { delay(5); stored = transform(stored) } }
+                    updateBoards = { transform -> mutex.withLock { delay(5); stored = transform(stored) }; true }
                 )
             )
             callbacks = buildBoardManagementInteractionBindingsBundle(
@@ -49,7 +49,7 @@ class FutachaBoardListConsecutiveEditsTest {
                     currentOverlayState = { BoardManagementOverlayState() }, setOverlayState = {}, hasCookieRepository = false
                 ),
                 boardInputs = BoardManagementBoardInteractionInputs(
-                    onAddBoard = { _, _ -> }, onBoardDeleted = {}, onBoardSelected = {},
+                    onAddBoard = { _, _ -> true }, onBoardDeleted = { true }, onBoardSelected = {},
                     onBoardsReordered = app.onBoardsReordered
                 )
             ).boardListCallbacks
@@ -96,7 +96,7 @@ class FutachaBoardListConsecutiveEditsTest {
             inputs = FutachaBoardScreenCallbackInputs(
                 currentNavigationState = { FutachaNavigationState() },
                 setNavigationState = {},
-                updateBoards = { transform -> harness.stored = transform(harness.stored) }
+                updateBoards = { transform -> harness.stored = transform(harness.stored); true }
             )
         ).onBoardsReordered(listOf(board("b"), board("a")))
         delay(10)

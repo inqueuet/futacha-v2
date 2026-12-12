@@ -11,7 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.printToLog
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import org.junit.After

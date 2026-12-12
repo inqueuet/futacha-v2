@@ -5,20 +5,20 @@ import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatBuildDraft
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ScrollAnchor
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicBuildDraft
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.classic.ScrollAnchor
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.first
@@ -68,7 +68,7 @@ class StorageReadApiYardstickInstrumentedTest {
     private suspend fun operate(store: AndroidCompatibilityStore) {
         // Boards: three added, reordered, one deleted.
         val boards = listOf("may" to "https://may.2chan.net/b/", "img" to "https://img.2chan.net/b/", "dat" to "https://dat.2chan.net/b/")
-            .mapIndexed { i, (name, url) -> CompatBoard(compatBoardKey(url), name, url, url, i) }
+            .mapIndexed { i, (name, url) -> ClassicBoard(compatBoardKey(url), name, url, url, i) }
         store.upsertBoards(boards)
         store.reorderBoards(boards.reversed().map { it.key })
         store.deleteBoard(boards[2].key)
@@ -87,24 +87,24 @@ class StorageReadApiYardstickInstrumentedTest {
         store.deleteHistories(listOf(204L, 203L).map { threadUrl(board, (2_000_000_000L + it).toString()) })
 
         // Drafts.
-        store.saveDraft(CompatReplyDraft(tabs[0].key, name = "名前", comment = "下書き本文", deleteKey = "dk", updatedAtEpochMillis = clock()))
-        store.saveDraft(CompatReplyDraft(tabs[3].key, comment = "消す下書き", updatedAtEpochMillis = clock()))
+        store.saveDraft(ClassicReplyDraft(tabs[0].key, name = "名前", comment = "下書き本文", deleteKey = "dk", updatedAtEpochMillis = clock()))
+        store.saveDraft(ClassicReplyDraft(tabs[3].key, comment = "消す下書き", updatedAtEpochMillis = clock()))
         store.deleteDraft(tabs[3].key)
-        store.saveBuildDraft(CompatBuildDraft(board.key, subject = "題", comment = "スレ立ての下書き", updatedAtEpochMillis = clock()))
+        store.saveBuildDraft(ClassicBuildDraft(board.key, subject = "題", comment = "スレ立ての下書き", updatedAtEpochMillis = clock()))
 
         // A thread snapshot (what "保存" and the reading cache keep).
-        store.saveThreadSnapshot(CompatThreadSnapshot(
+        store.saveThreadSnapshot(ClassicThreadSnapshot(
             tabKey = tabs[0].key, revision = 1, fetchedAtEpochMillis = clock(), boardTitle = "二次元裏",
             posts = listOf(
-                CompatPostSnapshot(position = 0, postNo = tabs[0].threadNo, timestamp = "25/11/08(土)13:42:53", messageHtml = "本文<br>1"),
-                CompatPostSnapshot(position = 1, postNo = "1000000099", timestamp = "25/11/08(土)13:43:10", messageHtml = "&gt;引用")
+                ClassicPostSnapshot(position = 0, postNo = tabs[0].threadNo, timestamp = "25/11/08(土)13:42:53", messageHtml = "本文<br>1"),
+                ClassicPostSnapshot(position = 1, postNo = "1000000099", timestamp = "25/11/08(土)13:43:10", messageHtml = "&gt;引用")
             )
         ))
 
         // NG: three kinds added, one deleted.
-        store.upsertNgRule(CompatNgRule("ng-1", CompatNgKind.CATALOG_WORD, board.key, "あああ", clock()))
-        store.upsertNgRule(CompatNgRule("ng-2", CompatNgKind.CATALOG_THREAD, board.key, "1000000004", clock(), memo = "メモ"))
-        store.upsertNgRule(CompatNgRule("ng-3", CompatNgKind.entries.last(), board.key, "い+", clock(), isRegex = true))
+        store.upsertNgRule(ClassicNgRule("ng-1", ClassicNgKind.CATALOG_WORD, board.key, "あああ", clock()))
+        store.upsertNgRule(ClassicNgRule("ng-2", ClassicNgKind.CATALOG_THREAD, board.key, "1000000004", clock(), memo = "メモ"))
+        store.upsertNgRule(ClassicNgRule("ng-3", ClassicNgKind.entries.last(), board.key, "い+", clock(), isRegex = true))
         store.deleteNgRule("ng-2")
 
         // Per mode: a preference and one tab closed by that mode (its undo record), as each mode's screens do.
@@ -139,18 +139,18 @@ class StorageReadApiYardstickInstrumentedTest {
         section("sharedData", store.loadSharedData().toSortedMap().map { (k, v) -> "$k=$v" })
     }
 
-    private fun threadUrl(board: CompatBoard, no: String) = "${board.canonicalUrl}res/$no.htm"
+    private fun threadUrl(board: ClassicBoard, no: String) = "${board.canonicalUrl}res/$no.htm"
 
-    private fun tab(board: CompatBoard, no: Long, title: String): CompatTab {
+    private fun tab(board: ClassicBoard, no: Long, title: String): ClassicTab {
         val url = threadUrl(board, no.toString())
         val t = clock()
-        return CompatTab(compatTabKey(url), url, url, board.key, board.name, no.toString(), title,
+        return ClassicTab(compatTabKey(url), url, url, board.key, board.name, no.toString(), title,
             insertedAtEpochMillis = t, contentUpdatedAtEpochMillis = t)
     }
 
-    private fun history(board: CompatBoard, no: String, title: String): CompatHistoryEntry {
+    private fun history(board: ClassicBoard, no: String, title: String): ClassicHistoryEntry {
         val url = threadUrl(board, no)
-        return CompatHistoryEntry(url, url, board.key, board.name, no, title, contentUpdatedAtEpochMillis = clock())
+        return ClassicHistoryEntry(url, url, board.key, board.name, no, title, contentUpdatedAtEpochMillis = clock())
     }
 
     private companion object {

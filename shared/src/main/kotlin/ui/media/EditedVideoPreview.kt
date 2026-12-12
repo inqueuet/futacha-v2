@@ -26,7 +26,7 @@ internal fun EditedVideoPreview(source: VideoEditSource, playback: VideoEditPlay
         finally { ready = false }
     }
     if (!ready) Box(modifier) else NativePlatformVideoPlayer(
-        videoUrl = com.valoser.futacha.shared.util.localMediaFileUri(source.path), playback = null, modifier = modifier,
+        videoUrl = com.valoser.futacha.shared.media.localMediaFileUri(source.path), playback = null, modifier = modifier,
         onStateChanged = { if (playback.isActive) {
             if (it == VideoPlayerState.Error) error("編集プレビューを再生できません。コマ表示へ戻ります。") else onState(it)
         } },

@@ -16,6 +16,7 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
 
 /**
  * Phase 14 stage 1, design 3-10: what the save locks do today, pinned before 11-S7 (stage 4) merges the per-key locks
@@ -113,14 +114,14 @@ class SaveLockPinningTest {
         val writing = CompletableDeferred<Unit>()
         val finishWrite = CompletableDeferred<Unit>()
         screen.launch {
-            ZipResumeLocks.lock("pin-zip").withLock {
+            ZipResumeLocks.withLock("pin-zip") {
                 withContext(NonCancellable) { events += "zip 1 starts"; writing.complete(Unit); finishWrite.await(); events += "zip 1 ends" }
             }
         }
         writing.await()
         screen.cancel()
-        val next = launch(Dispatchers.Default) { ZipResumeLocks.lock("pin-zip").withLock { events += "zip 2 runs" } }
-        val other = launch(Dispatchers.Default) { ZipResumeLocks.lock("pin-zip-other").withLock { events += "other zip runs" } }
+        val next = launch(Dispatchers.Default) { ZipResumeLocks.withLock("pin-zip") { events += "zip 2 runs" } }
+        val other = launch(Dispatchers.Default) { ZipResumeLocks.withLock("pin-zip-other") { events += "other zip runs" } }
         withTimeout(5_000) { other.join() }
         kotlinx.coroutines.delay(100)
         assertEquals(listOf("zip 1 starts", "other zip runs"), events.toList(), "another key does not wait; the same key does")

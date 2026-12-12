@@ -21,12 +21,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isEnabled
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.ui.compat.compatPostAttachmentContainer
-import com.valoser.futacha.shared.ui.compat.persistCompatPostAttachment
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.state.classicstore.classicPostAttachmentContainer
+import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.CompatPostScreen
-import com.valoser.futacha.shared.ui.compat.CompatibilityProfileTheme
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiProfileTheme
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
 import androidx.test.espresso.Espresso
@@ -34,16 +34,16 @@ import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.runBlocking
@@ -77,7 +77,7 @@ class MemoryRecordInstrumentedTest {
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/100.htm"
     private val boardKey = compatBoardKey(boardUrl)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "test board", "100", "Memory record",
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "test board", "100", "Memory record",
         replyCount = 10, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1)
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var client: FakeHttp
@@ -89,9 +89,9 @@ class MemoryRecordInstrumentedTest {
         rule.activity.deleteDatabase(db)
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
-            store.initialize(); store.upsertBoard(CompatBoard(boardKey, "test board", boardUrl, boardUrl, 0)); store.openTab(tab)
-            store.saveThreadSnapshot(CompatThreadSnapshot(tab.key, 1, 1, posts = (1..10).map { number ->
-                CompatPostSnapshot(number - 1, "$number", timestamp = "", messageHtml = "body-$number",
+            store.initialize(); store.upsertBoard(ClassicBoard(boardKey, "test board", boardUrl, boardUrl, 0)); store.openTab(tab)
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..10).map { number ->
+                ClassicPostSnapshot(number - 1, "$number", timestamp = "", messageHtml = "body-$number",
                     imageUrl = "https://may.2chan.net/b/src/$number.jpg", thumbnailUrl = "https://may.2chan.net/b/thumb/${number}s.jpg")
             }))
         }
@@ -203,11 +203,11 @@ class MemoryRecordInstrumentedTest {
 
     @Test fun draftAttachmentOpenAndClose10Times() {
         val fs = createFileSystem(rule.activity)
-        val board = CompatBoard(boardKey, "test board", boardUrl, boardUrl, 0)
+        val board = ClassicBoard(boardKey, "test board", boardUrl, boardUrl, 0)
         val container = runBlocking {
             val locator = persistCompatPostAttachment(fs, tab.key, ImageData(largePhoto(), "photo.jpg")).getOrThrow()
-            store.saveDraft(CompatReplyDraft(tab.key, comment = "draft", attachmentUri = locator, updatedAtEpochMillis = 1))
-            checkNotNull(compatPostAttachmentContainer(locator))
+            store.saveDraft(ClassicReplyDraft(tab.key, comment = "draft", attachmentUri = locator, updatedAtEpochMillis = 1))
+            checkNotNull(classicPostAttachmentContainer(locator))
         }
         // Read back: the preview is there and its remove button is on (it is off while the attachment is read).
         val readBack = { rule.onAllNodes(hasContentDescription("添付削除") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -221,8 +221,8 @@ class MemoryRecordInstrumentedTest {
                     open = {
                         rule.runOnUiThread {
                             rule.activity.setContent {
-                                CompositionLocalProvider(LocalFutachaImageLoader provides loader) { CompatibilityProfileTheme("mono") {
-                                    CompatPostScreen(tab, board, FakeBoardRepository(), store = store, preferences = emptyMap(), appVersion = "test",
+                                CompositionLocalProvider(LocalFutachaImageLoader provides loader) { ToshiakiProfileTheme("mono") {
+                                    ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = store, preferences = emptyMap(), appVersion = "test",
                                         fileSystem = fs, onToolbarEdit = {}, onPostSent = {}, onBack = {})
                                 } }
                             }
@@ -245,7 +245,7 @@ class MemoryRecordInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
-                    CompatibilityApp(store, repository = null, httpClient = client.http, imageLoader = loader, catalogImageLoader = loader,
+                    ToshiakiApp(store, repository = null, httpClient = client.http, imageLoader = loader, catalogImageLoader = loader,
                         initialThreadDeepLink = threadUrl, onExitApplication = {})
                 }
             }

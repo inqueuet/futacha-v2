@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.model.Post
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.buildThreadAttachmentGalleryItems
+import com.valoser.futacha.shared.ui.board.thread.buildThreadGalleryItemKeys
 
 /** U-5: duplicated posts must not give the attachment grid duplicate keys. */
 class ThreadGalleryItemKeysTest {

@@ -132,7 +132,3 @@ object FutachaAiCommandBridge {
         }
     }
 }
-
-fun enqueueFutachaAiDeepLink(raw: String): Boolean {
-    return FutachaAiCommandBridge.enqueueDeepLink(raw, source = "platform")
-}

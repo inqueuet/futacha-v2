@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.network.http.HopTimeoutException
-import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.http.MimeType
 import com.valoser.futacha.shared.network.http.MultipartPart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
@@ -371,13 +371,13 @@ class HttpBoardApiSupportTest {
             sanitizeHttpBoardApiUploadFileName("   ", "upload.bin")
         )
         assertEquals(
-            ContentType.Video.MP4,
+            MimeType.Mp4,
             guessHttpBoardApiMediaContentType(
                 fileName = "video.mp4",
-                webpContentType = ContentType.parse("image/webp"),
-                webmContentType = ContentType.parse("video/webm"),
-                bmpContentType = ContentType.parse("image/bmp"),
-                mp4ContentType = ContentType.parse("video/mp4")
+                webpContentType = MimeType.parse("image/webp"),
+                webmContentType = MimeType.parse("video/webm"),
+                bmpContentType = MimeType.parse("image/bmp"),
+                mp4ContentType = MimeType.parse("video/mp4")
             )
         )
     }

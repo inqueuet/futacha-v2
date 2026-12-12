@@ -38,6 +38,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.time.ExperimentalTime
 import kotlin.time.Clock
+import com.valoser.futacha.shared.repo.SiteRefreshPause
 
 private const val HISTORY_REFRESH_TAG = "HistoryRefresher"
 private const val SKIP_THREAD_TTL_MILLIS = 12 * 60 * 60 * 1000L
@@ -541,7 +542,7 @@ class HistoryRefresher(
     }
 
     private fun isAimogeHistoryRow(entry: ThreadHistoryEntry): Boolean =
-        com.valoser.futacha.shared.compat.boardSiteOf(entry.boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE
+        com.valoser.futacha.shared.site.boardSiteOf(entry.boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE
 
     /**
      * The あいもげ rows of this run: `summary` per board ([SiteRefreshRouter]), starting at the saved あいもげ cursor.

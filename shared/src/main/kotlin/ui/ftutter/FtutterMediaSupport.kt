@@ -1,10 +1,11 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.toCompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.toCompatPostSnapshot
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.compat.CompatibilityPalette
-import com.valoser.futacha.shared.ui.compat.compatViewerMediaPosts
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPalette
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiViewerMediaPosts
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /**
  * 画像一覧・ビューアの設定（原作 Setting_ImgMovieViewer と、画面側で保存する値）。
@@ -38,7 +39,7 @@ internal fun parseFtutterMediaSettings(p: Map<String, String>) = FtutterMediaSet
 )
 
 /** 画像の縦横比（幅÷高さ）。大きさが分からない時は1（正方形）。 */
-internal fun ftutterGalleryImageRatio(post: CompatPostSnapshot): Float {
+internal fun ftutterGalleryImageRatio(post: ClassicPostSnapshot): Float {
     val w = post.thumbnailWidth?.takeIf { it > 0 } ?: return 1f
     val h = post.thumbnailHeight?.takeIf { it > 0 } ?: return 1f
     return w.toFloat() / h
@@ -48,7 +49,7 @@ internal fun ftutterGalleryImageRatio(post: CompatPostSnapshot): Float {
  * M85：原作の画像一覧のセルの高さ÷幅。各画像は列の幅に収めて全体を出す（高さ＝幅×min(高さ÷幅, 1)）。行の高さは
  * その行で一番高い画像に合わせ、画像は縦の中央に置く。[index]のセルが入る行の値を返す。
  */
-internal fun ftutterGalleryRowHeightFraction(media: List<CompatPostSnapshot>, index: Int, columns: Int): Float {
+internal fun ftutterGalleryRowHeightFraction(media: List<ClassicPostSnapshot>, index: Int, columns: Int): Float {
     val cols = columns.coerceAtLeast(1)
     val start = (index / cols) * cols
     val end = minOf(start + cols, media.size)
@@ -58,7 +59,7 @@ internal fun ftutterGalleryRowHeightFraction(media: List<CompatPostSnapshot>, in
 }
 
 /**
- * 一覧・ビューアに並べる画像（本体ファイルと、本文中の「あぷ・あぷ小」のリンク。共有の`compatViewerMediaPosts`）。
+ * 一覧・ビューアに並べる画像（本体ファイルと、本文中の「あぷ・あぷ小」のリンク。共有の`toshiakiViewerMediaPosts`）。
  * [position]は0始まりの通し番号（OPが0）で、番号カードに出る。
  * - [onlyPostId]：そのレスの画像だけ（「スレ内の画像を全て繋げて表示する」がOFFの時）。
  * - [keepPostId]：削除レスを除く時も、開いた画像のレスは残す（原作のビューア）。NGの非表示には適用しない。
@@ -69,20 +70,20 @@ internal fun ftutterMediaPosts(
     keepPostId: String? = null,
     onlyPostId: String? = null,
     hiddenPostIds: Set<String> = emptySet()
-): List<CompatPostSnapshot> {
+): List<ClassicPostSnapshot> {
     val snapshots = posts.mapIndexed { i, post -> post.toCompatPostSnapshot(i) }
         .filter { onlyPostId == null || it.postNo == onlyPostId }
     val deleted = if (excludeDeleted) posts.filter { it.isDeleted && it.id != keepPostId }.map { it.id }.toSet() else emptySet()
-    return compatViewerMediaPosts(snapshots, hiddenPostNos = deleted + hiddenPostIds)
+    return toshiakiViewerMediaPosts(snapshots, hiddenPostNos = deleted + hiddenPostIds)
 }
 
 /** A late NG/AI/image-hash result must also hide an already-held gallery/viewer snapshot. */
 internal fun ftutterVisibleMedia(
-    media: List<CompatPostSnapshot>, hiddenPostIds: Set<String>
-): List<CompatPostSnapshot> = if (hiddenPostIds.isEmpty()) media else media.filterNot { it.postNo in hiddenPostIds }
+    media: List<ClassicPostSnapshot>, hiddenPostIds: Set<String>
+): List<ClassicPostSnapshot> = if (hiddenPostIds.isEmpty()) media else media.filterNot { it.postNo in hiddenPostIds }
 
 /** 共有の画面（画像検索など）の色を、このモードの色に合わせる。 */
-internal fun ftutterMediaPalette(colors: FtutterColors): CompatibilityPalette = CompatibilityPalette(
+internal fun ftutterMediaPalette(colors: FtutterColors): ToshiakiPalette = ToshiakiPalette(
     chrome = colors.toolBar,
     chromeContent = colors.onToolBar,
     statusBarChrome = colors.toolBar,

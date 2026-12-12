@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.analytics.CrashReporter
 import com.valoser.futacha.shared.analytics.analyticsFailureCategory
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
@@ -43,7 +43,7 @@ internal fun rememberFutachaBindingsRuntimeState(
     historyRefresher: HistoryRefresher,
     effectiveAutoSavedThreadRepository: SavedThreadRepository?,
     fileSystem: FileSystem?,
-    compatibilityStore: CompatibilityStore? = null,
+    compatibilityStore: ClassicStore? = null,
     navigationState: FutachaNavigationState,
     updateNavigationState: (FutachaNavigationState) -> Unit,
     onWatchAlertSettingChangeRequested: ((Boolean) -> Unit)? = null,

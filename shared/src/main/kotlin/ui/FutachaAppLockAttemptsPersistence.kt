@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -9,7 +9,7 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * Preference holding the start lock's wrong-password counter and remaining cool-down, so that a
  * force-stop does not reset them. Shared by every mode (they all pass the same
- * [CompatibilityStore] to `FutachaApp`) and left out of settings backups.
+ * [ClassicStore] to `FutachaApp`) and left out of settings backups.
  */
 internal const val APP_LOCK_ATTEMPTS_PREFERENCE_KEY = "compat.appLock.attempts"
 
@@ -83,7 +83,7 @@ internal class AppLockAttemptsStorage(
     }
 }
 
-internal fun createAppLockAttemptsStorage(store: CompatibilityStore): AppLockAttemptsStorage =
+internal fun createAppLockAttemptsStorage(store: ClassicStore): AppLockAttemptsStorage =
     AppLockAttemptsStorage(
         read = {
             store.isLoaded.first { it }

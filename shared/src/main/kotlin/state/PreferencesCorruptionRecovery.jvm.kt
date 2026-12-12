@@ -78,14 +78,39 @@ internal fun restorePendingSettingsRecoveryNotice(settingsFile: File) {
 
 private fun recoveryNoticeFile(settingsFile: File) = File(settingsFile.path + RECOVERY_NOTICE_SUFFIX)
 
-private fun backUpCorruptFile(file: File, nowMillis: Long): File? {
+/**
+ * Phase 14 stage 3 (12-B2): a file over [MAX_RECOVERY_INPUT_BYTES] is neither read nor copied (it was copied whole);
+ * the oldest copies go before the new one is written, so a nearly full disk has their room; a copy that fails half
+ * way is removed.
+ */
+internal fun backUpCorruptFile(
+    file: File,
+    nowMillis: Long,
+    maxBytes: Long = MAX_RECOVERY_INPUT_BYTES,
+    copy: (from: File, to: File) -> Unit = { from, to -> from.copyTo(to, overwrite = true) },
+): File? {
     if (!file.isFile) return null
+    if (file.length() > maxBytes) {
+        Logger.e(RECOVERY_LOG_TAG, "The damaged settings file is over $maxBytes bytes; no copy is kept")
+        return null
+    }
     val backup = File(file.parentFile, "${file.name}$CORRUPT_BACKUP_INFIX$nowMillis")
-    file.copyTo(backup, overwrite = true)
-    file.parentFile?.listFiles { candidate -> candidate.name.startsWith("${file.name}$CORRUPT_BACKUP_INFIX") }
-        ?.sortedByDescending { it.name.substringAfterLast(CORRUPT_BACKUP_INFIX).toLongOrNull() ?: 0L }
-        ?.drop(MAX_CORRUPT_BACKUPS)
-        ?.forEach { it.delete() }
+    val earlier = file.parentFile?.listFiles { candidate ->
+        candidate.name.startsWith("${file.name}$CORRUPT_BACKUP_INFIX") && candidate.name != backup.name
+    }.orEmpty().sortedByDescending { it.name.substringAfterLast(CORRUPT_BACKUP_INFIX).toLongOrNull() ?: 0L }
+    // The oldest copy is always kept: it may be the only whole one (later copies are of files already recovered
+    // in part). The newest others make up the rest.
+    (earlier.dropLast(1).drop(MAX_CORRUPT_BACKUPS - 2)).forEach { it.delete() }
+    // A copy that fails half way is removed. Then the damaged file itself is moved aside (a rename needs no room),
+    // so the recovered settings written next never go over the only copy of it.
+    val copied = runCatching { copy(file, backup) }.onFailure { backup.delete() }
+    if (copied.isFailure) {
+        if (file.renameTo(backup)) {
+            Logger.e(RECOVERY_LOG_TAG, "Could not copy the damaged settings file; moved it aside", copied.exceptionOrNull())
+            return backup
+        }
+        copied.getOrThrow()
+    }
     return backup
 }
 

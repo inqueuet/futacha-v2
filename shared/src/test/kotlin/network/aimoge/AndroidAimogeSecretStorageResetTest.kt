@@ -37,16 +37,26 @@ class AndroidAimogeSecretStorageResetTest {
     }
 
     // Audit 47: the whole file was read before its size was checked, so an oversized file was held in memory first.
+    // One byte over the limit on disk (a 3 GiB sparse file here wrote gigabytes on some file systems and ran out of
+    // space when the tests ran side by side).
     @Test fun anOversizedFileIsRefusedWithoutBeingRead() {
         val name = "aimoge-oversized.enc"
         val file = File(context.noBackupFilesDir, name)
         try {
-            // Sparse: three gigabytes on paper, nothing on disk; reading it whole cannot succeed.
-            java.io.RandomAccessFile(file, "rw").use { it.setLength(3L shl 30) }
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(AndroidAimogeSecretStorage.FILE_LIMIT_BYTES + 1L) }
             val storage = AndroidAimogeSecretStorage(context, name, deleteKeyEntry = {})
-            kotlin.test.assertFailsWith<IllegalStateException> { storage.read() }
+            val refused = kotlin.test.assertFailsWith<IllegalStateException> { storage.read() }
+            assertEquals("The secret file is larger than it can be", refused.message)
         } finally {
             file.delete()
         }
+    }
+
+    /** A length past Int's range is judged as a Long, with no file (it was the 3 GiB file's case). */
+    @Test fun aLengthPastIntsRangeIsRefusedByItsLength() {
+        assertFalse(AndroidAimogeSecretStorage.fitsOnDisk(3L shl 30))
+        assertFalse(AndroidAimogeSecretStorage.fitsOnDisk(Long.MAX_VALUE))
+        assertFalse(AndroidAimogeSecretStorage.fitsOnDisk(AndroidAimogeSecretStorage.FILE_LIMIT_BYTES + 1L))
+        kotlin.test.assertTrue(AndroidAimogeSecretStorage.fitsOnDisk(AndroidAimogeSecretStorage.FILE_LIMIT_BYTES.toLong()))
     }
 }

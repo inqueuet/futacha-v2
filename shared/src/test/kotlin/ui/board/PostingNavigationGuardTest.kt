@@ -8,6 +8,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadReplyActionCallbacks
+import com.valoser.futacha.shared.ui.board.thread.runUnlessPosting
+import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDialogState
+import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDraft
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenActionBindings
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenActionDependencies
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenActionStateBindings
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenReplySubmitDependencies
+import com.valoser.futacha.shared.ui.board.thread.handleThreadScreenReplySubmit
 
 class PostingNavigationGuardTest {
     @Test

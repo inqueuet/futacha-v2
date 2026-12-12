@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.audio.*
 import com.valoser.futacha.shared.audio.voicevox.*
 import com.valoser.futacha.shared.download.*
 import com.valoser.futacha.shared.media.analysis.CpuInferenceContract
-import com.valoser.futacha.shared.ui.compat.VoiceAssetSettings
+import com.valoser.futacha.shared.ui.toshiaki.VoiceAssetSettings
 import kotlinx.coroutines.*
 import okio.*
 import okio.Path.Companion.toPath

@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.ui.board
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.THREAD_AUTO_SAVE_INITIAL_SETTLE_DELAY_MS
+import com.valoser.futacha.shared.ui.board.thread.awaitThreadAutoSaveStartupWindow
 
 class ThreadAutoSaveStartupSupportTest {
     @Test

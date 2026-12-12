@@ -16,8 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.ui.compat.applyCompatMailPreset
-import com.valoser.futacha.shared.ui.compat.compatPostMailPresets
+import com.valoser.futacha.shared.ui.toshiaki.applyCompatMailPreset
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostMailPresets
 import androidx.activity.compose.BackHandler
 
 /** The sections of futaber's 書き込み設定 (`P/out-post/90-12`), then this app's own. */
@@ -126,7 +126,7 @@ internal fun FutaberPostSettingsScreen(
                     if (LocalFutaberDisplaySettings.current.extMailPresets) {
                         // The same buttons and values ふたちゃ and としあき(仮) offer for the mail field.
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            compatPostMailPresets(true).forEach { preset ->
+                            toshiakiPostMailPresets(true).forEach { preset ->
                                 val applied = applyCompatMailPreset(email, preset, true)
                                 TextButton(
                                     onClick = {

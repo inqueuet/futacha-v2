@@ -1,11 +1,13 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.fnv1a64OfUtf16Units
+import com.valoser.futacha.shared.util.hex16
 import com.valoser.futacha.shared.model.HistoryArchiveEntry
 import com.valoser.futacha.shared.model.HistoryArchiveFile
 import com.valoser.futacha.shared.model.HistoryArchiveManifest
 import com.valoser.futacha.shared.model.HistoryArchivePayloadStatus
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.ensureActive
@@ -371,11 +373,4 @@ private fun normalizeHistoryArchivePathSegment(value: String): String {
 private const val HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH = 120
 
 /** FNV-1a 64-bit, as 16 hex digits. */
-internal fun historyArchiveSegmentHash(value: String): String {
-    var hash = 1469598103934665603UL
-    value.forEach { ch ->
-        hash = hash xor ch.code.toULong()
-        hash *= 1099511628211UL
-    }
-    return hash.toString(16).padStart(16, '0')
-}
+internal fun historyArchiveSegmentHash(value: String): String = fnv1a64OfUtf16Units(value).hex16()

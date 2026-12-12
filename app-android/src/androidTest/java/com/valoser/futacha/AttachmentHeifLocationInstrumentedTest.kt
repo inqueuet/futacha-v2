@@ -6,11 +6,11 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.ui.compat.CompatPostImageFormat
-import com.valoser.futacha.shared.ui.compat.compatLocationLeft
-import com.valoser.futacha.shared.ui.compat.detectCompatPostImageFormat
-import com.valoser.futacha.shared.ui.compat.stripCompatLocationChecked
-import com.valoser.futacha.shared.ui.compat.stripCompatLocationOnly
+import com.valoser.futacha.shared.util.CompatPostImageFormat
+import com.valoser.futacha.shared.util.compatLocationLeft
+import com.valoser.futacha.shared.util.detectCompatPostImageFormat
+import com.valoser.futacha.shared.util.stripCompatLocationChecked
+import com.valoser.futacha.shared.util.stripCompatLocationOnly
 import com.valoser.futacha.shared.util.ImageData
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.runBlocking
@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * SanitizedAttachment step 1 (docs/v2-phase13-design-SanitizedAttachment.md 7-1, version 3's N5): the HEIF and AVIF
+ * SanitizedAttachment step 1 (docs/archive/v2-phase13-design-SanitizedAttachment.md 7-1, version 3's N5): the HEIF and AVIF
  * rows, which need the device's decoder. The samples (assets/attachment-location) were made on macOS with `sips` from
  * a 64x48 JPEG carrying GPS 35°41'N 139°41'E (gps.*) or none (plain.*).
  *

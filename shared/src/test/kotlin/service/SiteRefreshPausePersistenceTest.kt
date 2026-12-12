@@ -6,6 +6,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlin.test.*
+import com.valoser.futacha.shared.repo.SITE_BOARD_PAUSE_MILLIS
+import com.valoser.futacha.shared.repo.SiteRefreshPause
 
 class SiteRefreshPausePersistenceTest {
     @Test fun concurrentPersistsCannotReplaceANewerPauseWithAnOlderSnapshot() = runTest {

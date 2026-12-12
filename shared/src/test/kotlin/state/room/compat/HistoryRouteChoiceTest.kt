@@ -2,10 +2,10 @@ package com.valoser.futacha.shared.state.room.compat
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.compat.COMPAT_HISTORY_IMPORT_MAX_FAILURES
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.registerTestBoard
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.CLASSIC_HISTORY_IMPORT_MAX_FAILURES
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.registerTestBoard
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.state.AppStateHistoryFileStore
 import com.valoser.futacha.shared.state.AppStateStore
@@ -28,7 +28,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 
 /**
- * 12-S7 step 6 (docs/v2-phase13-design-12-S7.md 6-1): the history's place is chosen once - the rows only when
+ * 12-S7 step 6 (docs/archive/v2-phase13-design-12-S7.md 6-1): the history's place is chosen once - the rows only when
  * futacha's history is on the tables and としあき(仮)'s import is done (now or before); today's sync otherwise; no
  * history sync when the choice fails. A store tied to the statement log never imports.
  */
@@ -61,7 +61,7 @@ class HistoryRouteChoiceTest {
     private suspend fun seed() {
         compat.initialize()
         compat.registerTestBoard("b1")
-        compat.upsertHistory(CompatHistoryEntry("https://may.2chan.net/b/res/1.htm", "https://may.2chan.net/b/res/1.htm", "b1", "板", "1", "題", contentUpdatedAtEpochMillis = 5))
+        compat.upsertHistory(ClassicHistoryEntry("https://may.2chan.net/b/res/1.htm", "https://may.2chan.net/b/res/1.htm", "b1", "板", "1", "題", contentUpdatedAtEpochMillis = 5))
         compat.withSqlForTest { it.execSQL("INSERT INTO room_import(source, imported_at, rows) VALUES('history', 1, 0)") }
     }
 
@@ -84,9 +84,9 @@ class HistoryRouteChoiceTest {
 
     @Test fun anImportThatGaveUpKeepsTodaysSyncAndIsTold() = runBlocking<Unit> {
         seed()
-        compat.withSqlForTest { it.execSQL("INSERT INTO row_set_meta(source, import_failures) VALUES('compat_history', $COMPAT_HISTORY_IMPORT_MAX_FAILURES)") }
+        compat.withSqlForTest { it.execSQL("INSERT INTO row_set_meta(source, import_failures) VALUES('compat_history', $CLASSIC_HISTORY_IMPORT_MAX_FAILURES)") }
         assertEquals(HistoryRoute.Sync, HistoryRouteChoice.choose(compat, onTables))
-        assertEquals(RowSetImportStatus.Failure(COMPAT_HISTORY_IMPORT_MAX_FAILURES, gaveUp = true), RowSetImportStatus.failure.value)
+        assertEquals(RowSetImportStatus.Failure(CLASSIC_HISTORY_IMPORT_MAX_FAILURES, gaveUp = true), RowSetImportStatus.failure.value)
         assertTrue(RowSetImportStatus.retry())
         assertEquals(HistoryRoute.Table, HistoryRouteChoice.choose(compat, onTables))
     }

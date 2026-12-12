@@ -1,27 +1,27 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.model.CatalogItem
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 
 /** The site's own read-only search (the same mode=search endpoint as its search form), not a post. */
 internal fun futabaServerSearchBase(boardUrl: String): String? =
-    if (com.valoser.futacha.shared.compat.aimogeBoardShapeOf(boardUrl) != null) null
+    if (com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl) != null) null
     else canonicalizeBoardUrl(boardUrl)?.trimEnd('/')
 
 /** The あいもげ board slug whose post search the menu offers, or null (not あいもげ, or あいもげ is off in this build). */
 internal fun aimogePostSearchSlug(boardUrl: String): String? {
-    if (!com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled) return null
-    return com.valoser.futacha.shared.compat.aimogeBoardShapeOf(boardUrl)?.trimEnd('/')?.substringAfterLast('/')
+    if (!com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled) return null
+    return com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl)?.trimEnd('/')?.substringAfterLast('/')
 }
 
 /** The name of the board's post search in the 4 modes' menus, or null when the board has none. */

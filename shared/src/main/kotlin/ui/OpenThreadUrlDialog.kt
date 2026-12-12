@@ -31,7 +31,9 @@ fun OpenThreadUrlDialog(onDismiss: () -> Unit) {
         if (prefilled) return@LaunchedEffect
         prefilled = true
         val copied = runCatching { clipboard.getPlainText() }.getOrNull().orEmpty()
-        InAppThreadLinks.firstIn(copied)?.let { if (text.isEmpty()) text = it }
+        // Looked for off the main thread: the dialog takes input while a long clipboard is read.
+        val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { InAppThreadLinks.firstIn(copied) }
+        found?.let { if (text.isEmpty()) text = it }
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,

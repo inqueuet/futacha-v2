@@ -14,6 +14,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogExecutionBindings
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogInitialLoadBindings
+import com.valoser.futacha.shared.ui.board.catalog.CatalogPastSearchRuntimeState
+import com.valoser.futacha.shared.ui.board.catalog.CatalogUiState
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogRefreshFailureMessage
 
 /** A load that ends in its own withTimeout must reach Error/failure, never stay "Loading". */
 class CatalogLoadTimeoutTest {

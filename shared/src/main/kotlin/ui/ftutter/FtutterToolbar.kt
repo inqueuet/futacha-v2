@@ -19,6 +19,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.ui.util.TOOLBAR_MIN_ITEM_WIDTH_DP
 import com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 /**
  * 原作のツールバーの項目。並び・ON/OFFは `catTBOrderName`／`catTBOrderBool`（スレッドは `sureTB…`）に保存する。
@@ -73,11 +76,6 @@ internal val FTUTTER_THREAD_TOOLBAR_DEFAULT: List<FtutterToolbarEntry<FtutterThr
     FtutterThreadTool.GALLERY to true, FtutterThreadTool.REPLY to true, FtutterThreadTool.SEARCH to true,
     FtutterThreadTool.REFRESH to true, FtutterThreadTool.MENU to true
 ).map { (tool, enabled) -> FtutterToolbarEntry(tool, enabled) }
-
-/** 文字列のリストの保存形式（改行区切り）。 */
-internal fun encodeFtutterList(values: List<String>): String = values.joinToString("\n")
-internal fun decodeFtutterList(raw: String?): List<String>? =
-    raw?.takeIf { it.isNotEmpty() }?.split("\n")
 
 /**
  * 保存された並びを読む。原作どおり、名前とON/OFFの数がそろっている時だけ採用する。さらに、未知の名前・重複は落とし、
@@ -144,6 +142,7 @@ internal fun parseFtutterThreadToolbar(p: Map<String, String>) = parseFtutterToo
 
 /** 並び順の欄（カタログだけ）の幅。原作は DropdownButton2 に64を取る。 */
 internal const val FTUTTER_TOOLBAR_ORDER_WIDTH = 64
+
 /** スペース項目がONの時に最低限残す幅。 */
 internal const val FTUTTER_TOOLBAR_SPACE_MIN = 20
 

@@ -7,6 +7,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewCollection
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewEntry
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewKey
+import com.valoser.futacha.shared.ui.board.thread.buildMediaPreviewEntry
+import com.valoser.futacha.shared.ui.board.thread.buildMediaPreviewIndexByKey
+import com.valoser.futacha.shared.ui.board.thread.buildStableMediaPreviewCollection
+import com.valoser.futacha.shared.ui.board.thread.resolveMediaPreviewDisplayTitle
+import com.valoser.futacha.shared.ui.board.thread.resolvePostDisplayMediaUrl
+import com.valoser.futacha.shared.ui.board.thread.resolvePostTargetMediaType
+import com.valoser.futacha.shared.ui.board.thread.resolvePostTargetMediaUrl
 
 class ThreadMediaSupportTest {
     @Test

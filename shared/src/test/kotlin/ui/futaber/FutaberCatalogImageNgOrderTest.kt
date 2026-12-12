@@ -1,14 +1,14 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatImageNgSource
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.classic.ClassicImageNgSource
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.board.registerFutachaImageNgRule
 import com.valoser.futacha.shared.util.JvmFileSystem
@@ -48,10 +48,10 @@ class FutaberCatalogImageNgOrderTest {
     fun aBoardOnlyRuleWaitsForTheBoardsToBeShared() = withStore { store ->
         // The board is only in this mode's list, as before the dialog's import has finished.
         assertTrue(store.boards.first().isEmpty())
-        registerFutachaImageNgRule(store, CompatImageNgSource.CATALOG, boardKey, "${mayUrl}src/1.jpg", "No.1",
+        registerFutachaImageNgRule(store, ClassicImageNgSource.CATALOG, boardKey, "${mayUrl}src/1.jpg", "No.1",
             localOnly = true, fetchHash = { hash }, prepareBoardScope = futaberCatalogImageNgPreparation(store, boards))
         val rule = store.ngRules.first().single()
-        assertEquals(CompatNgKind.CATALOG_IMAGE_PHASH, rule.kind)
+        assertEquals(ClassicNgKind.CATALOG_IMAGE_PHASH, rule.kind)
         assertEquals(boardKey, rule.scopeKey)
         assertEquals(hash, rule.normalizedValue)
     }
@@ -59,11 +59,11 @@ class FutaberCatalogImageNgOrderTest {
     @Test
     fun aFailedShareIsReportedWithItsReasonAndWritesNothing() = withStore { desktop ->
         var hashFetched = false
-        val failing = object : CompatibilityStore by desktop {
+        val failing = object : ClassicStore by desktop {
             override suspend fun importModernBoards(modernBoards: List<BoardSummary>): Int = throw IOException("disk full")
         }
         val failure = assertFailsWith<IllegalStateException> {
-            registerFutachaImageNgRule(failing, CompatImageNgSource.CATALOG, boardKey, "${mayUrl}src/1.jpg", "No.1",
+            registerFutachaImageNgRule(failing, ClassicImageNgSource.CATALOG, boardKey, "${mayUrl}src/1.jpg", "No.1",
                 localOnly = true, fetchHash = { hashFetched = true; hash },
                 prepareBoardScope = futaberCatalogImageNgPreparation(failing, boards))
         }
@@ -77,13 +77,13 @@ class FutaberCatalogImageNgOrderTest {
     @Test
     fun aRuleForEveryBoardNeedsNoShare() = withStore { desktop ->
         var shared = 0
-        val counting = object : CompatibilityStore by desktop {
+        val counting = object : ClassicStore by desktop {
             override suspend fun importModernBoards(modernBoards: List<BoardSummary>): Int {
                 shared++
                 return desktop.importModernBoards(modernBoards)
             }
         }
-        registerFutachaImageNgRule(counting, CompatImageNgSource.CATALOG, boardKey, "${mayUrl}src/1.jpg", "No.1",
+        registerFutachaImageNgRule(counting, ClassicImageNgSource.CATALOG, boardKey, "${mayUrl}src/1.jpg", "No.1",
             localOnly = false, fetchHash = { hash }, prepareBoardScope = futaberCatalogImageNgPreparation(counting, boards))
         assertEquals("*", desktop.ngRules.first().single().scopeKey)
         assertEquals(0, shared)

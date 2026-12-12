@@ -1,7 +1,7 @@
 package com.valoser.futacha
 
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ModeSwitchRecoveryException
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ModeSwitchRecoveryException
 
 /**
  * The durable thread link a mode switch hands to the target profile. The new

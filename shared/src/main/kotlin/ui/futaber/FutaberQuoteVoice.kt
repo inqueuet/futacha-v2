@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.ReadAloudSegment
-import com.valoser.futacha.shared.ui.board.containsDeletionNotice
-import com.valoser.futacha.shared.ui.board.messageHtmlToLines
-import com.valoser.futacha.shared.ui.board.stripUrlsForReadAloud
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
+import com.valoser.futacha.shared.ui.board.thread.containsDeletionNotice
+import com.valoser.futacha.shared.parser.messageHtmlToLines
+import com.valoser.futacha.shared.ui.board.thread.stripUrlsForReadAloud
 
 /*
  * L-B12 (C24): futaber reads the quoted lines of a post (the lines that begin with ＞), in a voice of their own pitch

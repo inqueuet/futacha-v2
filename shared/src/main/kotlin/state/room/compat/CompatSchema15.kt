@@ -13,7 +13,7 @@ package com.valoser.futacha.shared.state.room.compat
  */
 internal object CompatSchema15 {
     /**
-     * 12-S6 (docs/v2-phase13-design-12-S6.md §2), version 16: the AppState board list in compat_board's rows. A
+     * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §2), version 16: the AppState board list in compat_board's rows. A
      * version-15 file never has these columns, so ADD COLUMN cannot fail; the NOT NULL ones carry the DEFAULT Room's
      * schema expects. Run by Room's migration 15 -> 16 ([CompatDatabaseOpener.MIGRATION_15_16]) on a file at 15, and
      * after [migration14To15] in the same transaction on a file at 14 ([migration14To16]).
@@ -42,7 +42,7 @@ internal object CompatSchema15 {
     val migration14To16 = migration14To15 + migration15To16
 
     /**
-     * 12-S7 (docs/v2-phase13-design-12-S7.md 2-1, 7), version 17: としあき(仮)'s history columns on history_entry and
+     * 12-S7 (docs/archive/v2-phase13-design-12-S7.md 2-1, 7), version 17: としあき(仮)'s history columns on history_entry and
      * history_position, empty (their rows come from the import, design 5). Version 16 is frozen as recorded. Run by
      * Room's migration 16 -> 17 ([CompatDatabaseOpener.MIGRATION_16_17]) on a file at 16, and after [migration14To16]
      * in the same transaction on a file at 14 ([migration14To17]).

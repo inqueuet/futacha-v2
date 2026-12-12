@@ -1,9 +1,10 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.COMPAT_WATCH_ENABLED_KEY
-import com.valoser.futacha.shared.compat.CompatWatchResult
-import com.valoser.futacha.shared.compat.compatWatchRules
+import com.valoser.futacha.shared.classic.CLASSIC_WATCH_ENABLED_KEY
+import com.valoser.futacha.shared.classic.ClassicWatchResult
+import com.valoser.futacha.shared.classic.classicWatchRules
 import com.valoser.futacha.shared.model.BoardSummary
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 
 /** Keys under which the shared patrol keeps its results (one row per slot). */
 internal const val FUTABER_WATCH_RESULT_PREFIX = "compat.watcher.result."
@@ -17,8 +18,8 @@ internal fun futaberWatchResultSlots(preferences: Map<String, String>): Map<Stri
 
 /** Why the list may stay empty: patrol switched off, no keyword yet, or running. */
 internal fun futaberNotificationsStatus(preferences: Map<String, String>): String = when {
-    preferences[COMPAT_WATCH_ENABLED_KEY] == "OFF" -> "自動巡回が無効です。キーワード管理で有効にできます"
-    compatWatchRules(preferences).none { it.enabled && it.word.isNotBlank() } ->
+    preferences[CLASSIC_WATCH_ENABLED_KEY] == "OFF" -> "自動巡回が無効です。キーワード管理で有効にできます"
+    classicWatchRules(preferences).none { it.enabled && it.word.isNotBlank() } ->
         "キーワードが登録されていません。キーワード管理で追加できます"
     else -> "キーワードに一致したスレッド"
 }
@@ -28,14 +29,14 @@ internal fun futaberNotificationsStatus(preferences: Map<String, String>): Strin
  * (the canonical address), so a result found by another mode opens here too; null when
  * that board is not registered.
  */
-internal fun futaberRefForWatchResult(result: CompatWatchResult, boards: List<BoardSummary>): FutaberThreadRef? {
+internal fun futaberRefForWatchResult(result: ClassicWatchResult, boards: List<BoardSummary>): FutaberThreadRef? {
     val entry = result.history
     val board = boards.firstOrNull { futaberCompatBoardKey(it) == entry.boardKey } ?: return null
     return FutaberThreadRef(board.id, entry.threadNo, entry.title.ifBlank { "(無題)" }, entry.thumbnailUrl.orEmpty(), entry.replyCount)
 }
 
 /** Second line of a result row: the word it matched, the board, and whether the thread has gone. */
-internal fun futaberWatchSubtitle(result: CompatWatchResult, openable: Boolean): String =
+internal fun futaberWatchSubtitle(result: ClassicWatchResult, openable: Boolean): String =
     "「${result.keyword}」  ${result.history.boardName}" +
         (if (result.active) "" else "（落ちました）") +
         (if (openable) "" else "（板が未登録）")
@@ -44,7 +45,7 @@ internal fun futaberWatchSubtitle(result: CompatWatchResult, openable: Boolean):
  * Provider IDs and internal thread URLs have separate key spaces. A malformed provider may omit/repeat an ID;
  * keep every displayed row without letting that become a duplicate LazyColumn key. The ID still governs deletion.
  */
-internal fun futaberNotificationRowKeys(results: List<CompatWatchResult>): List<String> {
+internal fun futaberNotificationRowKeys(results: List<ClassicWatchResult>): List<String> {
     val occurrences = mutableMapOf<String, Int>()
     return results.mapIndexed { index, result ->
         val external = result.externalEntryKey

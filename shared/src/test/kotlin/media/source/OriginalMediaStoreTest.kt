@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.media.source
 
-import com.valoser.futacha.shared.network.createOriginalMediaDownloader
+import com.valoser.futacha.shared.media.source.createOriginalMediaDownloader
 import com.valoser.futacha.shared.network.http.imageUse
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack

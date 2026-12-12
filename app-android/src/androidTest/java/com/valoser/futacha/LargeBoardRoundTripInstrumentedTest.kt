@@ -2,14 +2,15 @@ package com.valoser.futacha
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import com.valoser.futacha.shared.site.compatTabKey
 
 @RunWith(AndroidJUnit4::class)
 class LargeBoardRoundTripInstrumentedTest {
@@ -36,11 +37,11 @@ class LargeBoardRoundTripInstrumentedTest {
             assertEquals(201, decodeCompatSettingsBackup(backup).boards.size)
             val last = store.boards.first().last()
             val thread = "${last.canonicalUrl}res/123456.htm"
-            val tab = CompatTab(compatTabKey(thread), thread, thread, last.key, last.name, "123456", "末尾の板のスレ",
+            val tab = ClassicTab(compatTabKey(thread), thread, thread, last.key, last.name, "123456", "末尾の板のスレ",
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
             store.openTab(tab)
-            store.upsertHistory(CompatHistoryEntry(thread, thread, last.key, last.name, "123456", "履歴", contentUpdatedAtEpochMillis = 1))
-            val preference = compatCatalogExtraModePreferenceKey(last.key)
+            store.upsertHistory(ClassicHistoryEntry(thread, thread, last.key, last.name, "123456", "履歴", contentUpdatedAtEpochMillis = 1))
+            val preference = classicCatalogExtraModePreferenceKey(last.key)
             store.savePreference(preference, "WATCH")
             store.closeForTest()
             store = AndroidCompatibilityStore(context, databaseName = database)

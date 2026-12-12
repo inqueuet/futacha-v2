@@ -16,8 +16,8 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.AppStateSeedDefaults
 import com.valoser.futacha.shared.ui.FutachaApp
-import com.valoser.futacha.shared.ui.board.mockBoardSummaries
-import com.valoser.futacha.shared.ui.board.mockThreadHistory
+import com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries
+import com.valoser.futacha.shared.ui.board.boards.mockThreadHistory
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking

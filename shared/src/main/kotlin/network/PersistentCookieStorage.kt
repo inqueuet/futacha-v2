@@ -7,11 +7,11 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
 import com.valoser.futacha.shared.network.http.CookieStore
-import com.valoser.futacha.shared.network.web.Cookie
-import com.valoser.futacha.shared.network.web.CookieEncoding
-import com.valoser.futacha.shared.network.web.Url
-import com.valoser.futacha.shared.network.web.parseServerSetCookieHeader
-import com.valoser.futacha.shared.network.web.GMTDate
+import com.valoser.futacha.shared.network.cookie.Cookie
+import com.valoser.futacha.shared.network.cookie.CookieEncoding
+import com.valoser.futacha.shared.network.url.Url
+import com.valoser.futacha.shared.network.cookie.parseServerSetCookieHeader
+import com.valoser.futacha.shared.network.cookie.GMTDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex

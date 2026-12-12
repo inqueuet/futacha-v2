@@ -213,15 +213,11 @@ class ImageZipResumeTest {
 
         val session = ZipResumeSession.open(fileSystem, "busy", "h") { false }
         session.record(ZipResumeItem(urls[0], "m0.jpg", 6, "$ZIP_RESUME_DIRECTORY/busy/i0-1.media"))
-        val lock = ZipResumeLocks.lock("busy")
-        lock.lock()
-        try {
+        ZipResumeLocks.withLock("busy") {
             kotlinx.coroutines.withTimeout(2_000) {
                 sweepStaleZipResumeFolders(fileSystem, nowMillis = System.currentTimeMillis() + 30L * 24 * 3600 * 1000)
             }
             assertTrue(fileSystem.exists("$ZIP_RESUME_DIRECTORY/busy/manifest.json"))
-        } finally {
-            lock.unlock()
         }
         // Resumed after a week or more, the folder counts as used now.
         ZipResumeSession.open(fileSystem, "busy", "h") { false }

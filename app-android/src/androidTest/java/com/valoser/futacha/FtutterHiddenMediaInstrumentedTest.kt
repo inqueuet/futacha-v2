@@ -19,6 +19,8 @@ import com.valoser.futacha.shared.ui.image.*
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
 
 /** Real thread -> gallery/viewer/popup paths; all image requests intercepted and saves recorded only. */
 class FtutterHiddenMediaInstrumentedTest {

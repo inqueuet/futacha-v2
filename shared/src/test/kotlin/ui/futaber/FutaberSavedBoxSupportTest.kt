@@ -12,6 +12,7 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 
 class FutaberSavedBoxSupportTest {
     private val may = BoardSummary(id = "may-b", name = "may/b", category = "", url = "https://may.2chan.net/b/futaba.php", description = "")

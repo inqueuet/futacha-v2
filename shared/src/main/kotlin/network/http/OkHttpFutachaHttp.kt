@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.network.http
 import com.valoser.futacha.shared.network.AmbiguousRequestUrlException
 import com.valoser.futacha.shared.network.currentCookieTransaction
 import com.valoser.futacha.shared.network.isAmbiguousRequestUrl
-import com.valoser.futacha.shared.network.web.URLBuilder
+import com.valoser.futacha.shared.network.url.URLBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -11,10 +11,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
-import okhttp3.Callback
+import okhttp3.coroutines.executeAsync
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -25,12 +24,9 @@ import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSink
 import okio.BufferedSource
-import java.io.IOException
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * [FutachaHttp] over an [OkHttpClient] (Phase 10 design 10-4 step 8). The client is expected to carry
@@ -58,7 +54,8 @@ class OkHttpFutachaHttp(
         while (true) {
             call = clientFor(request.timeouts).newCall(okRequest)
             try {
-                response = call.await()
+                // OkHttp's own suspend call: cancelled with the coroutine, a response that arrives late is closed.
+                response = call.executeAsync()
                 break
             } catch (pending: HopRetryPendingException) {
                 // The pause before an automatic retry is waited out here, cancellable, not on an OkHttp thread (audit 27).
@@ -139,19 +136,6 @@ class OkHttpFutachaHttp(
             }
         }
     }
-}
-
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { continuation ->
-    continuation.invokeOnCancellation { val _ = runCatching { cancel() } }
-    enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) {
-            continuation.resume(response) { _, value, _ -> value.close() }
-        }
-
-        override fun onFailure(call: Call, e: IOException) {
-            if (!continuation.isCancelled) continuation.resumeWithException(e)
-        }
-    })
 }
 
 private class OkHttpResponseView(private val response: Response) : HttpResponseView {

@@ -37,6 +37,107 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.catalog.CatalogOverlayState
+import com.valoser.futacha.shared.ui.board.catalog.resetCatalogPastSearchOverlayState
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogCookieManagementVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogCookieRecoveryGuideVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogCreateThreadDialogVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogDisplayStyleDialogVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogGlobalSettingsVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogModeDialogVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogNgManagementVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogPastSearchSheetVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogPastThreadSearchDialogVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogPastThreadSearchNoticeDialogVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogSettingsMenuVisible
+import com.valoser.futacha.shared.ui.board.catalog.setCatalogWatchWordsVisible
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogNavigationCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogPastThreadSearchResultCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenDisplaySettings
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogScreenDisplaySettings
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogScreenInitialMutableStateInputs
+import com.valoser.futacha.shared.ui.board.catalog.CatalogVisibleItemsResult
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogVisibleItemsRequest
+import com.valoser.futacha.shared.ui.board.catalog.resolveDisplayedCatalogVisibleItems
+import com.valoser.futacha.shared.ui.board.catalog.shouldResetCatalogVisibleItemsForSourceChange
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogCreateThreadDialogCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogDisplayStyleDialogCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogGlobalSettingsCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogModeDialogCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogNgManagementCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogPastThreadSearchDialogCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogWatchWordsCallbacks
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogDebouncedSearchQuery
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogModeSyncValue
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogPastSearchResetState
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogSearchDebounceMillis
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogCreateThreadBindings
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogHistoryRefreshBusyMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogHistoryRefreshFailureMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogHistoryRefreshSuccessMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogInitialLoadBindings
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogPastThreadSearchClientUnavailableMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogPersistenceBindings
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogRefreshSuccessMessage
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenOverlayHostBindings
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenScaffoldBindings
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogScreenLifecycleBindings
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenOverlayDialogInputs
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenOverlaySearchInputs
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenOverlaySettingsInputs
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogScreenOverlayBindingsBundle
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogScreenRuntimeBindingsBundle
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreenMutableStateBundle
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogScreenMutableStateRefs
+import com.valoser.futacha.shared.ui.board.catalog.resolveInitialCatalogMode
+import com.valoser.futacha.shared.ui.board.catalog.CATALOG_LOAD_TIMEOUT_MS
+import com.valoser.futacha.shared.ui.board.catalog.CatalogBackAction
+import com.valoser.futacha.shared.ui.board.catalog.CatalogMenuAction
+import com.valoser.futacha.shared.ui.board.catalog.CatalogNgFilterToggleState
+import com.valoser.futacha.shared.ui.board.catalog.CatalogNgManagementSheetState
+import com.valoser.futacha.shared.ui.board.catalog.CatalogNgMutationState
+import com.valoser.futacha.shared.ui.board.catalog.CatalogPastSearchRuntimeState
+import com.valoser.futacha.shared.ui.board.catalog.CatalogRefreshAvailability
+import com.valoser.futacha.shared.ui.board.catalog.CatalogSettingsActionState
+import com.valoser.futacha.shared.ui.board.catalog.CatalogSettingsMenuItem
+import com.valoser.futacha.shared.ui.board.catalog.CatalogUiState
+import com.valoser.futacha.shared.ui.board.catalog.WatchWordMutationState
+import com.valoser.futacha.shared.ui.board.catalog.addCatalogNgWord
+import com.valoser.futacha.shared.ui.board.catalog.addWatchWord
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogExternalAppUrl
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogLoadErrorMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogRefreshFailureMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCreateThreadBoardMissingMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCreateThreadFailureMessage
+import com.valoser.futacha.shared.ui.board.catalog.buildCreateThreadSuccessMessage
+import com.valoser.futacha.shared.ui.board.catalog.canSubmitCreateThread
+import com.valoser.futacha.shared.ui.board.catalog.emptyCreateThreadDraft
+import com.valoser.futacha.shared.ui.board.catalog.lateCreateThreadDeleteKeyAutofill
+import com.valoser.futacha.shared.ui.board.catalog.nextCatalogRequestGeneration
+import com.valoser.futacha.shared.ui.board.catalog.normalizeCreateThreadPasswordForSubmit
+import com.valoser.futacha.shared.ui.board.catalog.removeCatalogNgWord
+import com.valoser.futacha.shared.ui.board.catalog.removeWatchWord
+import com.valoser.futacha.shared.ui.board.catalog.resetCatalogPastSearchRuntimeState
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogBackAction
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogNavBarEntries
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogNgManagementSheetState
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogRefreshAvailability
+import com.valoser.futacha.shared.ui.board.catalog.resolveCatalogSettingsActionState
+import com.valoser.futacha.shared.ui.board.catalog.resolveCreateThreadDialogOpenPassword
+import com.valoser.futacha.shared.ui.board.catalog.restoreCreateThreadDraft
+import com.valoser.futacha.shared.ui.board.catalog.saveCreateThreadDraft
+import com.valoser.futacha.shared.ui.board.catalog.shouldApplyCatalogRequestResult
+import com.valoser.futacha.shared.ui.board.catalog.shouldFinalizeCatalogRefresh
+import com.valoser.futacha.shared.ui.board.catalog.toMeta
+import com.valoser.futacha.shared.ui.board.catalog.toggleCatalogNgFiltering
+import com.valoser.futacha.shared.ui.board.catalog.updateCreateThreadDraftComment
+import com.valoser.futacha.shared.ui.board.catalog.updateCreateThreadDraftEmail
+import com.valoser.futacha.shared.ui.board.catalog.updateCreateThreadDraftName
+import com.valoser.futacha.shared.ui.board.catalog.updateCreateThreadDraftPassword
+import com.valoser.futacha.shared.ui.board.catalog.updateCreateThreadDraftTitle
+import com.valoser.futacha.shared.ui.board.catalog.FutachaCatalogProjection
+import com.valoser.futacha.shared.ui.board.catalog.resolveFutachaCatalogProjectedItems
+import com.valoser.futacha.shared.ui.board.thread.toMeta
 
 class CatalogScreenSupportTest {
     @Test
@@ -1608,7 +1709,7 @@ class CatalogScreenSupportTest {
     }
 }
 
-private class NoOpFileSystem : FileSystem {
+private class NoOpFileSystem : com.valoser.futacha.shared.util.WholeReadFileSystemDefaults {
     override suspend fun createDirectory(path: String): Result<Unit> = Result.success(Unit)
 
     override suspend fun writeBytes(path: String, bytes: ByteArray): Result<Unit> = Result.success(Unit)

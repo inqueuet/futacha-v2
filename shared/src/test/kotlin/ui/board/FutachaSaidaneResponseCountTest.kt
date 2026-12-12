@@ -4,6 +4,9 @@ import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostOverlayState
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreenPostActionInputs
+import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenPostActionHandlers
 
 class FutachaSaidaneResponseCountTest {
     private fun labelAfter(response: Any?, fail: Boolean = false): String {

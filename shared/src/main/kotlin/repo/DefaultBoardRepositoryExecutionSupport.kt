@@ -10,7 +10,7 @@ import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.isWithinEpochInterval
 import com.valoser.futacha.shared.util.safeEpochElapsedMillis
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException

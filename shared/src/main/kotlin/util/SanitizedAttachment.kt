@@ -1,17 +1,17 @@
 package com.valoser.futacha.shared.util
 
-import com.valoser.futacha.shared.ui.board.isVideoAttachmentName
-import com.valoser.futacha.shared.ui.compat.compressCompatPostImage
-import com.valoser.futacha.shared.ui.compat.ensureNoCompatLocationReporting
-import com.valoser.futacha.shared.ui.compat.stripCompatLocationOnly
-import com.valoser.futacha.shared.ui.compat.stripCompatPickedPicture
-import com.valoser.futacha.shared.ui.compat.stripCompatVideoLocation
+import com.valoser.futacha.shared.util.isVideoAttachmentName
+import com.valoser.futacha.shared.util.compressCompatPostImage
+import com.valoser.futacha.shared.util.ensureNoCompatLocationReporting
+import com.valoser.futacha.shared.util.stripCompatLocationOnly
+import com.valoser.futacha.shared.util.stripCompatPickedPicture
+import com.valoser.futacha.shared.util.stripCompatVideoLocation
 
 /** How a [SanitizedAttachment] was made (design 2: for logs and tests; the bytes say the rest). */
 enum class AttachmentPolicy { LOCATION_ONLY, METADATA_DROPPED, VIDEO_LOCATION, REDRAWN_FOR_LOCATION, TEST_ONLY }
 
 /**
- * SanitizedAttachment (docs/v2-phase13-design-SanitizedAttachment.md 2): an attachment that went through a strip and
+ * SanitizedAttachment (docs/archive/v2-phase13-design-SanitizedAttachment.md 2): an attachment that went through a strip and
  * then the location check (owner 2026-12-07: no mode sends the place a picture or video was taken). Only the factories
  * below make one, and every factory but [forTest] ends with that check: what is left is stripped again in place,
  * redrawn, or the factory fails (the caller shows its path's existing message).
@@ -71,7 +71,7 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
     internal companion object {
         /** The location-only strip (としあき(仮), futacha's restored draft and its あいもげ pictures, handwriting). */
         suspend fun locationOnly(image: ImageData): Result<SanitizedAttachment> =
-            checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatLocationOnly(image) }, AttachmentPolicy.LOCATION_ONLY)
+            compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatLocationOnly(image) }, AttachmentPolicy.LOCATION_ONLY)
 
         /** A picked picture or video (futacha, ふたばー風, ふたったー風: the 2nd and 3rd pictures and あぷ小). */
         suspend fun picked(image: ImageData, forceJpeg: Boolean = false): Result<SanitizedAttachment> {
@@ -85,7 +85,7 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
 
         /** A video's location boxes (a picture named like a video loses its GPS in place). */
         suspend fun video(image: ImageData): Result<SanitizedAttachment> =
-            checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatVideoLocation(image) }, AttachmentPolicy.VIDEO_LOCATION)
+            compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatVideoLocation(image) }, AttachmentPolicy.VIDEO_LOCATION)
 
         /**
          * [compressCompatPostImage]'s output (a redraw, or a PNG/WebP/GIF that fits with its extra chunks dropped). It

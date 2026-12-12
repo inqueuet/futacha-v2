@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui
 
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -20,7 +20,7 @@ internal fun buildScreenServiceDependencies(
     cookieRepository: CookieRepository? = null,
     fileSystem: FileSystem? = null,
     httpClient: FutachaHttp? = null,
-    compatibilityStore: CompatibilityStore? = null
+    compatibilityStore: ClassicStore? = null
 ): ScreenServiceDependencies {
     return ScreenServiceDependencies(
         stateStore = stateStore,
@@ -77,7 +77,7 @@ internal fun buildThreadScreenDependencies(
     cookieRepository: CookieRepository?,
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,
-    compatibilityStore: CompatibilityStore? = null,
+    compatibilityStore: ClassicStore? = null,
     longRunningScope: CoroutineScope? = null
 ): ThreadScreenDependencies {
     return ThreadScreenDependencies(

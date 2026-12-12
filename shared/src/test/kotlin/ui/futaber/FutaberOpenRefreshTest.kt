@@ -13,6 +13,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 
 /** L-B7「開く・更新・タップ」 (look doc §1.2 S22・G21・F03・G20): the pure parts. */
 @OptIn(ExperimentalCoroutinesApi::class)

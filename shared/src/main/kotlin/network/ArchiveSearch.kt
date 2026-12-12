@@ -8,8 +8,8 @@ import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.RetryOwner
 import com.valoser.futacha.shared.network.http.urlWithQuery
-import com.valoser.futacha.shared.network.web.HttpHeaders
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -131,8 +131,8 @@ private data class InqueuetArchiveSearchResult(
  */
 fun extractPastSearchScope(boardUrl: String?): ArchiveSearchScope? {
     if (boardUrl.isNullOrBlank()) return null
-    com.valoser.futacha.shared.compat.aimogeBoardShapeOf(boardUrl)?.let { board ->
-        if (!com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled) return null
+    com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl)?.let { board ->
+        if (!com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled) return null
         val slug = board.trimEnd('/').substringAfterLast('/')
         return ArchiveSearchScope(server = "aimoge", board = slug, aimogeSlug = slug)
     }
@@ -148,7 +148,7 @@ fun extractArchiveSearchScope(board: BoardSummary?): ArchiveSearchScope? {
 fun extractArchiveSearchScope(boardUrl: String?): ArchiveSearchScope? {
     if (boardUrl.isNullOrBlank()) return null
     // あいもげ boards are never sent to the Futaba archive search services.
-    if (com.valoser.futacha.shared.compat.aimogeBoardShapeOf(boardUrl) != null) return null
+    if (com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl) != null) return null
     return runCatching {
         if (!boardUrl.contains("://")) return null
         val normalizedUrl = resolveBaseUrlFromThreadUrl(boardUrl) ?: boardUrl

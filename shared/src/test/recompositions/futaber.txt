@@ -1,15 +1,15 @@
 == catalog total=200
-2 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+2 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
 2 com.valoser.futacha.shared.ui.PushPopTransition
 2 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
 12 com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 2 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
-1 com.valoser.futacha.shared.ui.compat.CompatForegroundLifecycleEffect
-2 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamily
-2 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamilyFile
-2 com.valoser.futacha.shared.ui.compat.rememberCompatExternalWatcher
-2 com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+1 com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
+2 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamily
+2 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamilyFile
+2 com.valoser.futacha.shared.ui.toshiaki.rememberCompatExternalWatcher
+2 com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 1 com.valoser.futacha.shared.ui.futaber.ApplyFutaberNavigationBar
 1 com.valoser.futacha.shared.ui.futaber.ComposableSingletons$FutaberAppKt.<get-lambda$-21576629>.<anonymous>
 1 com.valoser.futacha.shared.ui.futaber.FutaberAiCatalogReceiver
@@ -77,7 +77,7 @@
 2 com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
 6 com.valoser.futacha.shared.util.rememberUrlLauncher
 == thread total=244
-10 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+10 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.ui.PushPopTransition
 2 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
 1 com.valoser.futacha.shared.ui.ReadAloudMediaControlEffect
@@ -89,12 +89,12 @@
 3 com.valoser.futacha.shared.ui.board.rememberManualSaveDestinationLauncher
 1 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
 3 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
-3 com.valoser.futacha.shared.ui.compat.CompatForegroundLifecycleEffect
-1 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamily
-1 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamilyFile
-1 com.valoser.futacha.shared.ui.compat.rememberCompatExternalWatcher
-3 com.valoser.futacha.shared.ui.compat.rememberCompatManualSaveDestinationLauncher
-13 com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+3 com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamily
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamilyFile
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatExternalWatcher
+3 com.valoser.futacha.shared.ui.toshiaki.rememberCompatManualSaveDestinationLauncher
+13 com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 1 com.valoser.futacha.shared.ui.futaber.FutaberAiCatalogReceiver
 1 com.valoser.futacha.shared.ui.futaber.FutaberAiCommandHost
 1 com.valoser.futacha.shared.ui.futaber.FutaberApp
@@ -170,7 +170,7 @@
 2 com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
 18 com.valoser.futacha.shared.util.rememberUrlLauncher
 == scroll total=78
-4 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+4 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.ui.PushPopTransition
 1 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
 1 com.valoser.futacha.shared.ui.board.ThreadStatusObservationEffect
@@ -179,11 +179,11 @@
 1 com.valoser.futacha.shared.ui.board.rememberManualSaveDestinationLauncher
 1 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
 1 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
-1 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamily
-1 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamilyFile
-1 com.valoser.futacha.shared.ui.compat.rememberCompatExternalWatcher
-1 com.valoser.futacha.shared.ui.compat.rememberCompatManualSaveDestinationLauncher
-3 com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamily
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamilyFile
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatExternalWatcher
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatManualSaveDestinationLauncher
+3 com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 1 com.valoser.futacha.shared.ui.futaber.FutaberAiCommandHost
 1 com.valoser.futacha.shared.ui.futaber.FutaberApp
 2 com.valoser.futacha.shared.ui.futaber.FutaberApp.<anonymous>
@@ -233,7 +233,7 @@
 2 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
 6 com.valoser.futacha.shared.util.rememberUrlLauncher
 == back total=186
-4 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+4 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
 1 com.valoser.futacha.shared.ui.PushPopTransition
 2 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
@@ -242,11 +242,11 @@
 1 com.valoser.futacha.shared.ui.board.rememberManualSaveDestinationLauncher
 1 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
 1 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
-1 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamily
-1 com.valoser.futacha.shared.ui.compat.rememberCompatCustomFontFamilyFile
-1 com.valoser.futacha.shared.ui.compat.rememberCompatExternalWatcher
-1 com.valoser.futacha.shared.ui.compat.rememberCompatManualSaveDestinationLauncher
-3 com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamily
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamilyFile
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatExternalWatcher
+1 com.valoser.futacha.shared.ui.toshiaki.rememberCompatManualSaveDestinationLauncher
+3 com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 1 com.valoser.futacha.shared.ui.futaber.FutaberAiCatalogReceiver
 1 com.valoser.futacha.shared.ui.futaber.FutaberAiCommandHost
 1 com.valoser.futacha.shared.ui.futaber.FutaberApp

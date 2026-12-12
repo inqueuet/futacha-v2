@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.media.source
 
 import coil3.network.HttpException
-import com.valoser.futacha.shared.network.createOriginalMediaDownloader
+import com.valoser.futacha.shared.media.source.createOriginalMediaDownloader
 import com.valoser.futacha.shared.network.http.imageUse
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeHttpScope

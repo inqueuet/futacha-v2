@@ -21,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.catalog.CatalogNavigationBar
 
 /**
  * Owner 2026-12-09 (standard parts): ふたちゃ's check and radio rows are one toggleable / selectable row (a tap on the

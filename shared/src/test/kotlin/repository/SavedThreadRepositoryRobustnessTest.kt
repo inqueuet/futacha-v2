@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadMetadata
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString

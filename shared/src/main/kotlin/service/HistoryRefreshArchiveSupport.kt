@@ -11,9 +11,9 @@ import com.valoser.futacha.shared.network.extractArchiveSearchScope
 import com.valoser.futacha.shared.network.isInqueuetArchiveUrl
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.resolveThreadTitle
+import com.valoser.futacha.shared.parser.resolveThreadTitle
 import com.valoser.futacha.shared.network.http.FutachaHttp
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlin.coroutines.cancellation.CancellationException

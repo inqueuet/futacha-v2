@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
-import com.valoser.futacha.shared.network.FutachaImageTransport
-import com.valoser.futacha.shared.network.createAndroidImageTransport
+import com.valoser.futacha.shared.media.transport.FutachaImageTransport
+import com.valoser.futacha.shared.media.transport.createAndroidImageTransport
 import com.valoser.futacha.shared.network.http.createRootOkHttpClient
 import com.valoser.futacha.shared.network.memoryCookies
 import mockwebserver3.MockResponse

@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.mix.*
 import com.valoser.futacha.shared.model.*
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.mix.filterMixEntriesByQuery
+import com.valoser.futacha.shared.ui.board.mix.MixModePolicy
 
 /** The まとめカタログ's thread search. */
 class MixSearchTest {

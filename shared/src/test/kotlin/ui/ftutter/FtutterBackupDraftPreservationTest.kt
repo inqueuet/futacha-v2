@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** The actual import plan API; safe to run against the unchanged importer as the before regression. */
 class FtutterBackupDraftPreservationTest {

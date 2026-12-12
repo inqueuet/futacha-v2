@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot

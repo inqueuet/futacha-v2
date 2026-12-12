@@ -18,8 +18,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.core.content.FileProvider
 import coil3.ImageLoader
 import coil3.disk.DiskCache
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.prompt.PromptMediaSource
 import com.valoser.futacha.shared.media.prompt.readLocalGenerationMetadata
@@ -28,8 +28,8 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.ThreadScreen
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
@@ -44,6 +44,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** Exercises real post cards and Android selection/clipboard without external board traffic. */
 class PromptDisplayInstrumentedTest {
@@ -99,7 +100,7 @@ class PromptDisplayInstrumentedTest {
             AndroidCompatibilityStore(context, databaseName = database).also {
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "1.0")
-                it.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "生成情報確認", boardUrl, boardUrl, 0))
+                it.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "生成情報確認", boardUrl, boardUrl, 0))
             }
         }
         rule.runOnUiThread {
@@ -114,7 +115,7 @@ class PromptDisplayInstrumentedTest {
                 ) {
                     MaterialTheme {
                         if (compatStore != null) {
-                            CompatibilityApp(store = compatStore!!, repository = repository, imageLoader = images, catalogImageLoader = images,
+                            ToshiakiApp(store = compatStore!!, repository = repository, imageLoader = images, catalogImageLoader = images,
                                 initialThreadDeepLink = "${boardUrl}res/1001.htm", onExitApplication = {})
                         } else {
                             ThreadScreen(board = BoardSummary("prompt", "生成情報確認", "test", boardUrl, ""),

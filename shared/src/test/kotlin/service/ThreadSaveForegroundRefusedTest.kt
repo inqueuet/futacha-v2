@@ -45,4 +45,55 @@ class ThreadSaveForegroundRefusedTest {
             job.cancel()
         }
     }
+
+    /**
+     * The progress notification and the one for the next save refused by the system: the saves go on, the next one
+     * is taken up, and when none is left the service stops and lets go of the locks.
+     */
+    @Test fun refusedNotificationsLeaveTheSavesRunningAndTheLocksAreLetGoAtTheEnd() {
+        val first = Job()
+        val second = Job()
+        val firstProgress = MutableStateFlow<SaveProgress?>(null)
+        val firstId = AndroidProtectedThreadSaveRegistry.register(AndroidProtectedThreadSave("スレ1", firstProgress, first))
+        val secondId = AndroidProtectedThreadSaveRegistry.register(
+            AndroidProtectedThreadSave("スレ2", MutableStateFlow<SaveProgress?>(null), second)
+        )
+        val controller = Robolectric.buildService(AndroidThreadSaveForegroundService::class.java).create()
+        val service = controller.get()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        try {
+            var refused = 0
+            service.postNotification = { _, _ -> refused++; throw SecurityException("refused by the system") }
+            service.onStartCommand(
+                Intent(service, AndroidThreadSaveForegroundService::class.java)
+                    .setAction(AndroidThreadSaveForegroundService.ACTION_START)
+                    .putExtra(AndroidThreadSaveForegroundService.EXTRA_SESSION_ID, firstId),
+                0, 1
+            )
+            looper.idle()
+            // A progress update whose notification is refused.
+            firstProgress.value = SaveProgress(com.valoser.futacha.shared.model.SavePhase.DOWNLOADING, current = 1, total = 3, currentItem = "1.jpg")
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5))
+            looper.idle()
+            assertTrue(first.isActive && second.isActive, "the saves go on")
+            assertTrue(ShadowPowerManager.getLatestWakeLock()?.isHeld == true, "the save is still protected")
+            // The first save ends: the notification for the next one is refused, and the next one is taken up.
+            AndroidProtectedThreadSaveRegistry.remove(firstId)
+            looper.idle()
+            assertTrue(refused > 0, "the system refused the notifications")
+            assertTrue(!shadowOf(service).isStoppedBySelf, "the next save keeps the service")
+            assertTrue(ShadowPowerManager.getLatestWakeLock()?.isHeld == true, "the next save is protected")
+            // The last save ends: the service stops and lets go of the locks.
+            AndroidProtectedThreadSaveRegistry.remove(secondId)
+            looper.idle()
+            assertTrue(shadowOf(service).isStoppedBySelf, "the service stops")
+            assertTrue(ShadowPowerManager.getLatestWakeLock()?.isHeld != true, "no wake lock is held")
+        } finally {
+            controller.destroy()
+            AndroidProtectedThreadSaveRegistry.remove(firstId)
+            AndroidProtectedThreadSaveRegistry.remove(secondId)
+            first.cancel()
+            second.cancel()
+        }
+    }
 }

@@ -10,9 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.ui.compat.COMPAT_DRAWING_RECOVERY_PATH
-import com.valoser.futacha.shared.ui.compat.CompatDrawingRecovery
-import com.valoser.futacha.shared.ui.compat.CompatPostDrawingScreen
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_DRAWING_RECOVERY_PATH
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingRecovery
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
@@ -32,7 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 internal fun clearCompatDrawingRecovery(context: Context) {
     runBlocking {
-        val recovery = CompatDrawingRecovery(createFileSystem(context))
+        val recovery = ToshiakiDrawingRecovery(createFileSystem(context))
         recovery.discard()
         // Read after the delete (and any write handed over before it) has been done.
         recovery.load()
@@ -51,7 +51,7 @@ class CompatDrawingRecoveryInstrumentedTest {
         clearCompatDrawingRecovery(rule.activity)
         rule.setContent {
             MaterialTheme {
-                if (shown.value) CompatPostDrawingScreen(
+                if (shown.value) ToshiakiPostDrawingScreen(
                     onSaved = { saved += it; shown.value = false },
                     onBack = { shown.value = false },
                     forceLandscape = false,
@@ -67,7 +67,7 @@ class CompatDrawingRecoveryInstrumentedTest {
         clearCompatDrawingRecovery(rule.activity)
     }
 
-    private fun kept(): Boolean = runBlocking { fileSystem.exists(COMPAT_DRAWING_RECOVERY_PATH) }
+    private fun kept(): Boolean = runBlocking { fileSystem.exists(TOSHIAKI_DRAWING_RECOVERY_PATH) }
 
     private fun waitForCanvas() {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-drawing-canvas").fetchSemanticsNodes().isNotEmpty() }

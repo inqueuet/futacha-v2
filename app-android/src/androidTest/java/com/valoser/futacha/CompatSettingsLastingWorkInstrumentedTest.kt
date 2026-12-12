@@ -10,9 +10,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import java.io.IOException
@@ -51,11 +51,11 @@ class CompatSettingsLastingWorkInstrumentedTest {
         rule.activity.deleteDatabase(db)
     }
 
-    private fun show(store: CompatibilityStore) {
+    private fun show(store: ClassicStore) {
         rule.setContent {
             val lasting = rememberCoroutineScope()
             MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                if (shown.value) CompatSettingsScreen("storage", store, emptyMap(), null, onNavigate = {}, onBack = {},
+                if (shown.value) ToshiakiSettingsScreen("storage", store, emptyMap(), null, onNavigate = {}, onBack = {},
                     lastingScope = lasting, onLastingNotice = { notices += it })
             } }
         }
@@ -69,7 +69,7 @@ class CompatSettingsLastingWorkInstrumentedTest {
 
     @Test fun aCacheClearGoesOnAfterTheScreenIsLeft() {
         val cleared = AtomicBoolean(false)
-        show(object : CompatibilityStore by storage {
+        show(object : ClassicStore by storage {
             override suspend fun clearThreadSnapshotCache(): Long {
                 started.complete(Unit); release.await()
                 return storage.clearThreadSnapshotCache().also { cleared.set(true) }
@@ -85,8 +85,8 @@ class CompatSettingsLastingWorkInstrumentedTest {
     }
 
     @Test fun aFailureAfterTheScreenIsLeftIsToldAsTheAppsNotice() {
-        val directoryKey = compatPreferenceStorageKey("storage", "dummyDownloadDir")
-        show(object : CompatibilityStore by storage {
+        val directoryKey = classicPreferenceStorageKey("storage", "dummyDownloadDir")
+        show(object : ClassicStore by storage {
             override suspend fun savePreference(key: String, value: String) {
                 if (key == directoryKey) { started.complete(Unit); release.await(); throw IOException("L58 test: disk full") }
                 storage.savePreference(key, value)
@@ -105,7 +105,7 @@ class CompatSettingsLastingWorkInstrumentedTest {
     /** L165: the settings screen opened again knows its cache clear is still running and does not start another. */
     @Test fun aCacheClearStillRunningIsShownAsSuchWhenTheScreenIsOpenedAgain() {
         val clears = java.util.concurrent.atomic.AtomicInteger()
-        show(object : CompatibilityStore by storage {
+        show(object : ClassicStore by storage {
             override suspend fun clearThreadSnapshotCache(): Long {
                 clears.incrementAndGet(); started.complete(Unit); release.await()
                 return storage.clearThreadSnapshotCache()

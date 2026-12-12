@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.ui.board
 
+import kotlinx.datetime.format
+import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.resolveHistoryReplyCount
 import com.valoser.futacha.shared.network.BoardUrlResolver
-import com.valoser.futacha.shared.util.resolveThreadTitle
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.parser.resolveThreadTitle
+import com.valoser.futacha.shared.network.url.Url
 import kotlin.time.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -20,9 +22,7 @@ import kotlin.time.ExperimentalTime
 fun formatLastVisited(epochMillis: Long): String {
     val instant = Instant.fromEpochMilliseconds(epochMillis)
     val localDateTime = instant.toLocalDateTime(TimeZone.currentSystemDefault())
-    val monthValue = localDateTime.month.ordinal + 1
-    return "${localDateTime.year}/${monthValue.toString().padStart(2, '0')}/${localDateTime.day.toString().padStart(2, '0')} " +
-            "${localDateTime.hour.toString().padStart(2, '0')}:${localDateTime.minute.toString().padStart(2, '0')}"
+    return localDateTime.format(DateText.SLASH_DATE_MINUTE)
 }
 
 /**
@@ -181,8 +181,8 @@ internal fun resolveThreadScreenEffectiveBoardUrl(threadUrlOverride: String?, bo
  */
 fun resolveEffectiveBoardUrl(threadUrlOverride: String?, fallbackBoardUrl: String): String {
     if (threadUrlOverride.isNullOrBlank()) return fallbackBoardUrl
-    if (com.valoser.futacha.shared.compat.boardSiteOf(threadUrlOverride) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE) {
-        return com.valoser.futacha.shared.compat.aimogeBoardShapeOf(threadUrlOverride)!!
+    if (com.valoser.futacha.shared.site.boardSiteOf(threadUrlOverride) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
+        return com.valoser.futacha.shared.site.aimogeBoardShapeOf(threadUrlOverride)!!
     }
     return runCatching {
         val url = Url(threadUrlOverride)

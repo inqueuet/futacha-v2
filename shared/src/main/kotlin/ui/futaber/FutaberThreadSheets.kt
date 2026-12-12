@@ -10,9 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
-import com.valoser.futacha.shared.ui.compat.CompatReverseImageSearchScreen
-import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiReverseImageSearchScreen
+import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 
@@ -128,7 +128,7 @@ private fun FutaberDirectImageSearchHost(
     onDone: () -> Unit
 ) {
     val colors = LocalFutaberColors.current
-    var result by remember(search) { mutableStateOf<CompatImageSearchResult?>(null) }
+    var result by remember(search) { mutableStateOf<ToshiakiImageSearchResult?>(null) }
     // Leaving (Back, or the thread closing) cancels the search with this effect.
     LaunchedEffect(search) {
         futaberRunDirectImageSearch(mediaServices?.httpClient, search, preferences)
@@ -146,7 +146,7 @@ private fun FutaberDirectImageSearchHost(
     } else {
         FutachaAppLockAwareWindow {
             CompositionLocalProvider(LocalCompatibilityPalette provides futaberMediaPalette(colors)) {
-                CompatReverseImageSearchScreen(
+                ToshiakiReverseImageSearchScreen(
                     result = shown,
                     cookieRepository = mediaServices?.cookieRepository,
                     onClose = onDone,

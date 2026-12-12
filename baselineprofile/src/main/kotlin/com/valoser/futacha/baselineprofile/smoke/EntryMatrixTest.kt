@@ -19,7 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Phase 12, 12-3 (c): the entry points that had no test in some mode (docs/v2-phase12-entry-matrix.md), black box on
+ * Phase 12, 12-3 (c): the entry points that had no test in some mode (docs/archive/v2-phase12-entry-matrix.md), black box on
  * benchmarkRelease. Each test fixes today's behaviour as it is; what it saw also goes to the runner's output
  * (`futacha entry|…`).
  *

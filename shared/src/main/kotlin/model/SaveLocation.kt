@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.model
 
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
+import com.valoser.futacha.shared.text.decodeBase64Lenient
 import kotlinx.serialization.Serializable
 
 internal const val MAX_SAVE_LOCATION_BOOKMARK_BASE64_CHARS = 1024 * 1024
@@ -74,36 +73,23 @@ sealed class SaveLocation {
             is Bookmark -> "$BOOKMARK_PREFIX$bookmarkData"
         }
 
-        @OptIn(ExperimentalEncodingApi::class)
         private fun looksLikeLegacyBookmark(raw: String): Boolean {
             if (raw.isBlank() || raw.length > MAX_SAVE_LOCATION_BOOKMARK_BASE64_CHARS) return false
-            val decoded = decodeBase64Lenient(raw) ?: return false
+            val decoded = decodeBookmarkBase64(raw) ?: return false
             if (decoded.size < 8) return false
             val isBookmarkHeader = decoded.startsWithAscii("book")
             val isBinaryPlist = decoded.startsWithAscii("bplist00")
             return isBookmarkHeader || isBinaryPlist
         }
 
-        @OptIn(ExperimentalEncodingApi::class)
-        private fun decodeBase64Lenient(raw: String): ByteArray? {
+        private fun decodeBookmarkBase64(raw: String): ByteArray? {
             if (raw.length > MAX_SAVE_LOCATION_BOOKMARK_BASE64_CHARS) return null
             val normalized = raw
                 .trim()
                 .replace("\n", "")
                 .replace("\r", "")
             if (normalized.isEmpty() || normalized.length > MAX_SAVE_LOCATION_BOOKMARK_BASE64_CHARS) return null
-
-            fun decode(candidate: String): ByteArray? = runCatching { Base64.decode(candidate) }.getOrNull()
-
-            decode(normalized)?.let { return it }
-
-            val standardAlphabet = normalized
-                .replace('-', '+')
-                .replace('_', '/')
-            decode(standardAlphabet)?.let { return it }
-
-            val padded = standardAlphabet + "=".repeat((4 - standardAlphabet.length % 4) % 4)
-            return decode(padded)
+            return decodeBase64Lenient(normalized)
         }
 
         private fun ByteArray.startsWithAscii(prefix: String): Boolean {

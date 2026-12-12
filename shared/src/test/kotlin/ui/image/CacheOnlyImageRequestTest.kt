@@ -2,8 +2,8 @@ package com.valoser.futacha.shared.ui.image
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import coil3.PlatformContext
 import coil3.memory.MemoryCache
@@ -33,7 +33,7 @@ class CacheOnlyImageRequestTest {
         memoryCache = MemoryCache.Builder().maxSizeBytes(1024 * 1024L).build(),
         diskCache = null,
         pressureGate = AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)),
-        imageHttpClient = com.valoser.futacha.shared.network.CoilImageNetwork(client.okHttpClient!!.asNetworkClient(), null)
+        imageHttpClient = com.valoser.futacha.shared.media.transport.CoilImageNetwork(client.okHttpClient!!.asNetworkClient(), null)
     )
 
     @Test fun cacheOnlyMissNeverReachesTheHttpEngineAndIsNotRetried() = runBlocking {

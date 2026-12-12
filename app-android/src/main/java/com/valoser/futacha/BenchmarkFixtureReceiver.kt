@@ -8,9 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -23,7 +23,7 @@ import kotlinx.coroutines.runBlocking
 internal interface BenchmarkFixtureEntryPoint {
     fun appStateStore(): com.valoser.futacha.shared.state.AppStateStore
     fun modeSwitchCoordinator(): com.valoser.futacha.compat.AndroidModeSwitchCoordinator
-    fun compatibilityStore(): com.valoser.futacha.compat.AndroidCompatibilityStore
+    fun compatibilityStore(): com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 }
 
 class BenchmarkFixtureReceiver : BroadcastReceiver() {
@@ -61,10 +61,12 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
                 writeLargeThreadPostCount(context, intent.getIntExtra(EXTRA_LARGE_THREAD_POSTS, 0))
                 writeSecondTutorialThread(context, intent.getBooleanExtra(EXTRA_SECOND_TUTORIAL_THREAD, false))
                 runBlocking(Dispatchers.IO) {
-                    graph.appStateStore().setBoards(
+                    // A fixture whose boards were not saved would measure the wrong screen: stopped instead.
+                    val saved = graph.appStateStore().setBoards(
                         if (intent.getBooleanExtra(EXTRA_WITH_MIX_BOARDS, false)) listOf(TUTORIAL_BOARD) + MIX_BOARDS
                         else listOf(TUTORIAL_BOARD)
                     )
+                    check(saved) { "the benchmark boards were not saved" }
                     val _ = graph.modeSwitchCoordinator().switchTo(
                         target = targetProfile,
                         // As the real switch does (MainActivity): the icon chosen in the settings is kept. After
@@ -137,7 +139,7 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
             BoardSummary("bench-img", "img", "", "https://img.2chan.net/b/", "")
         )
 
-        val TUTORIAL_COMPAT_BOARD = CompatBoard(
+        val TUTORIAL_COMPAT_BOARD = ClassicBoard(
             key = compatBoardKey("https://img.2chan.net/b/"),
             name = "チュートリアル＠ふたちゃ",
             // Keep navigation URLs valid for the compatibility URL parser while

@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.state.room
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseOpener
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseStoppedException
 import com.valoser.futacha.shared.state.room.compat.CompatDatabases
@@ -623,9 +623,12 @@ class CompatDatabaseOpenerTest {
         val old = assertIs<CompatOpenedDatabase.OnHelper>(first.database).helper.writableDatabase
         first.release()
         assertTrue(old.isOpen, "held for the process")
-        // The file goes from under the entry; the next look-up drops the entry and its held lease.
+        // The file goes from under the entry; the next look-up drops the entry and its held lease. A look-up that
+        // checks the file (status() hands out its flow only and reads no file, so a screen asking does no disk work).
         context.deleteDatabase(name)
         CompatDatabases.status(context, name)
+        assertTrue(old.isOpen, "following the status alone does not look at the file")
+        CompatDatabases.gate(context, name)
         assertFalse(old.isOpen, "the old connection is closed with the dropped entry")
         // The new file's entry is held without another start(): released by its store, it stays open.
         val second = CompatDatabases.acquire(context, name, forceHelper = false)

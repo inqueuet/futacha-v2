@@ -14,7 +14,7 @@ import com.valoser.futacha.shared.model.ThreadPostImageSize
 import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
 import com.valoser.futacha.shared.model.defaultCatalogNavEntries
 import com.valoser.futacha.shared.model.defaultThreadMenuEntries
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import com.valoser.futacha.shared.ai.AiAvailability
@@ -62,8 +62,8 @@ data class ScreenPreferencesCallbacks(
     val onThreadSummaryModeChanged: (Boolean) -> Unit = {},
     val onAiPostFilterChanged: (Boolean) -> Unit = {},
     val onAiCommandChanged: (Boolean) -> Unit = {},
-    val onAppLockPasswordChanged: (String) -> Unit = {},
-    val onAppLockCleared: () -> Unit = {},
+    val onAppLockPasswordChanged: suspend (String) -> Boolean = { true },
+    val onAppLockCleared: suspend () -> Boolean = { true },
     val onManualSaveDirectoryChanged: (String) -> Unit = {},
     val onAttachmentPickerPreferenceChanged: (AttachmentPickerPreference) -> Unit = {},
     val onSaveDirectorySelectionChanged: (SaveDirectorySelection) -> Unit = {},

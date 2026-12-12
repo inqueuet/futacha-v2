@@ -15,6 +15,8 @@ import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.image.*
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.ui.board.thread.ThreadContent
+import com.valoser.futacha.shared.ui.board.thread.applyNgFilters
 
 class FutachaNgQuoteInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()

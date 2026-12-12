@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.SavedPost
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.model.toThreadPage
+import com.valoser.futacha.shared.service.toThreadPage
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repository.selectAutoSaveEviction
@@ -20,6 +20,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.repository.AutoSaveHistoryRegistry
+import com.valoser.futacha.shared.repository.evictableSavedMediaBytes
+import com.valoser.futacha.shared.repository.isEvictableSavedMediaPath
+import com.valoser.futacha.shared.repository.withMediaEvicted
+import com.valoser.futacha.shared.repository.withoutEvictableSavedMedia
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 
 /**
  * 12-S2 (design part 2, 4-6): the repository cases of [AutoSaveMediaEvictionTest] (R-2b, and the removal taken up again,

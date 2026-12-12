@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.network.aimoge
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
-import com.valoser.futacha.shared.network.web.encodeURLPathPart
+import com.valoser.futacha.shared.network.url.encodeURLPathPart
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

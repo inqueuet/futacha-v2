@@ -10,6 +10,9 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.recordForegroundThreadView
+import com.valoser.futacha.shared.ui.board.thread.knownViewedPostCount
+import com.valoser.futacha.shared.ui.board.thread.ThreadNewPostTracker
 
 class ThreadViewedSnapshotPersistenceTest {
     private fun entry() = ThreadHistoryEntry("100", "may", "題名", "", "板", "https://may.2chan.net/b/", 1, 500)

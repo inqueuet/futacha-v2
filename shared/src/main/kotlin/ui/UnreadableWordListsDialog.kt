@@ -39,7 +39,8 @@ internal fun UnreadableWordListsDialog(stateStore: AppStateStore?) {
                     resetting = true
                     scope.launch {
                         // Once reset (or readable again) the list leaves the set and the dialog closes.
-                        try { stateStore.resetUnreadableWordList(list) } finally { resetting = false }
+                        // Not reset: the list stays in the set, so the dialog stays open for another try.
+                        try { val _ = stateStore.resetUnreadableWordList(list) } finally { resetting = false }
                     }
                 }) { Text("初期化する") }
             },

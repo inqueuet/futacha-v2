@@ -1,6 +1,6 @@
 import java.security.MessageDigest
 
-// An ordinary Android library (Phase 2, docs/v2-phase2-plan.md): sources in src/main, tests in src/test.
+// An ordinary Android library (Phase 2, docs/archive/v2-phase2-plan.md): sources in src/main, tests in src/test.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
@@ -64,6 +64,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.serialization.core)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.guava)
     implementation(libs.kotlinx.datetime)
     implementation(libs.coil3.compose)
     implementation(libs.coil3.core)
@@ -81,6 +82,8 @@ dependencies {
     // Align Coil's transitive EXIF decoder with instrumentation.
     implementation(libs.androidx.exifinterface)
     implementation(libs.okhttp)
+    implementation(libs.okhttp.coroutines)
+    implementation(libs.reorderable)
     implementation(libs.guava)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.biometric)
@@ -120,8 +123,8 @@ dependencies {
     implementation(libs.mlkit.genai.prompt)
     implementation(libs.mlkit.common)
     implementation(libs.mlkit.genai.common)
-    implementation(libs.play.services.tasks)
     implementation(libs.google.play.billing)
+    implementation(libs.google.play.billing.ktx)
     // 11-7: the developer model probe (AnalysisModelArtifactProbe) finds the ORT runtime by name, as the app does.
     testRuntimeOnly(project(":ai-ort"))
 
@@ -392,6 +395,15 @@ val recordedSteps = tasks.register<Test>("recordedSteps") {
     if (recompositions.get() == "record") outputs.upToDateWhen { false }
 }
 tasks.named("check") { dependsOn(recordedSteps) }
+// The counts depend on the CPU being free: with every core busy, toshiaki's steps recomposed 10-40 % more in each of
+// 5 runs (2026-12-10; loading arrives in more pieces). In a full check they run alone, after the heavy tasks.
+recordedSteps.configure {
+    mustRunAfter(
+        "testDebugUnitTest", "compatSqlLogFramework", "compatSqlLogRoom", "lintAnalyzeDebug", "detekt",
+        ":app-android:testDebugUnitTest", ":app-android:lintAnalyzeDebug", ":app-android:assembleDebug", ":app-android:detekt",
+        ":app-wear:testDebugUnitTest", ":app-wear:lintAnalyzeDebug", ":app-wear:detekt", ":core-wearable:test"
+    )
+}
 val kspAndroidTest = configurations.maybeCreate("kspAndroidTest")
 val kspTest = configurations.maybeCreate("kspTest")
 // 12-S0 (design 8-2): the unit tests declare their own small Room databases to check Room's behaviour.
@@ -409,7 +421,10 @@ androidComponents {
     onVariants(selector().all()) { variant ->
         (listOf(variant) + variant.nestedComponents).forEach { component ->
             val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
-            val roots = listOfNotNull(component.sources.java?.all, component.sources.kotlin?.all)
+            // Phase 14 11-B3: the static (hand-written) source folders. `all` also holds generated folders, KSP's own
+            // among them, and with buildSrc gone from the build classpath kspXKotlin depended on itself through it
+            // ("Circular dependency"). KSP generates from the written sources only.
+            val roots = listOfNotNull(component.sources.java?.static, component.sources.kotlin?.static)
             tasks.withType<com.google.devtools.ksp.gradle.KspAATask>()
                 .matching { it.name == taskName }
                 .configureEach { roots.forEach { kspConfig.sourceRoots.from(it) } }

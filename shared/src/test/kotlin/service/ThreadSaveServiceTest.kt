@@ -11,6 +11,7 @@ import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
 import com.valoser.futacha.shared.network.http.testing.FakeResponse
 import com.valoser.futacha.shared.network.http.testing.HttpStack
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -19,6 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 
 class ThreadSaveServiceTest {
     @Test
@@ -133,6 +135,127 @@ class ThreadSaveServiceTest {
         assertNull(metadata.posts[1].localImagePath)
         assertEquals("b/thumb/2s.jpg", metadata.posts[1].localThumbnailPath)
         assertTrue(fileSystem.exists("auto/$storageId/b/src/1.jpg"))
+    }
+
+    /**
+     * Saved again as "HTML only" (no pictures asked for) into the same folder after a full save: the pictures of the
+     * full save stay (they used to be removed as no longer listed).
+     */
+    @Test
+    fun saveThread_aLaterSaveWithFewerPicturesKeepsTheEarlierOnes() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val service = ThreadSaveService(httpClient = createClient(), fileSystem = fileSystem)
+        val storageId = buildThreadStorageId("b", "556")
+        suspend fun save(maxMediaItems: Int) = service.saveThread(
+            threadId = "556",
+            boardId = "b",
+            boardName = "may/b",
+            boardUrl = "https://may.2chan.net/b/futaba.php",
+            title = "title",
+            expiresAtLabel = null,
+            posts = listOf(samplePost()),
+            baseDirectory = "manual",
+            writeMetadata = true,
+            rawHtmlOptions = RawHtmlSaveOptions(enable = false),
+            limits = ThreadSaveLimits(maxMediaItems = maxMediaItems),
+            storageOptions = ThreadSaveStorageOptions(
+                storageIdOverride = storageId,
+                clearExistingOutput = false,
+                reuseExistingMedia = true,
+                pruneUnreferencedExistingMedia = true
+            )
+        ).getOrThrow()
+        save(ThreadSaveService.DEFAULT_MAX_MEDIA_ITEMS)
+        assertTrue(fileSystem.exists("manual/$storageId/b/src/1.jpg"))
+        save(0)
+        assertTrue(fileSystem.exists("manual/$storageId/b/src/1.jpg"), "the earlier full picture was removed")
+        assertTrue(fileSystem.exists("manual/$storageId/b/thumb/1s.jpg"), "the earlier thumbnail was removed")
+    }
+
+    /**
+     * The earlier save's record is there but cannot be read just now: the save stops instead of writing its own record
+     * over it (with no backup). Once it reads, the save goes on and keeps a backup of it.
+     */
+    @Test
+    fun saveThread_anUnreadableEarlierRecordIsNotWrittenOver() = runBlocking {
+        val backing = InMemoryFileSystem()
+        var unreadable = false
+        val fileSystem = object : com.valoser.futacha.shared.util.FileSystem by backing {
+            override suspend fun readString(path: String): Result<String> =
+                if (unreadable && path.endsWith("metadata.json")) Result.failure(java.io.IOException("busy"))
+                else backing.readString(path)
+            override suspend fun <T> readByteStream(
+                path: String,
+                block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T
+            ): Result<T> =
+                if (unreadable && path.endsWith("metadata.json")) Result.failure(java.io.IOException("busy"))
+                else backing.readByteStream(path, block)
+            override suspend fun readBytes(path: String): Result<ByteArray> =
+                if (unreadable && path.endsWith("metadata.json")) Result.failure(java.io.IOException("busy"))
+                else backing.readBytes(path)
+        }
+        val service = ThreadSaveService(httpClient = createClient(), fileSystem = fileSystem)
+        val storageId = buildThreadStorageId("b", "557")
+        suspend fun save() = service.saveThread(
+            threadId = "557",
+            boardId = "b",
+            boardName = "may/b",
+            boardUrl = "https://may.2chan.net/b/futaba.php",
+            title = "title",
+            expiresAtLabel = null,
+            posts = listOf(samplePost()),
+            baseDirectory = "auto",
+            writeMetadata = true,
+            rawHtmlOptions = RawHtmlSaveOptions(enable = false),
+            storageOptions = ThreadSaveStorageOptions(
+                storageIdOverride = storageId,
+                clearExistingOutput = false,
+                reuseExistingMedia = true,
+                pruneUnreferencedExistingMedia = true
+            )
+        )
+        save().getOrThrow()
+        val earlier = backing.readString("auto/$storageId/metadata.json").getOrThrow()
+        unreadable = true
+        assertTrue(save().isFailure)
+        assertEquals(earlier, backing.readString("auto/$storageId/metadata.json").getOrThrow())
+        unreadable = false
+        save().getOrThrow()
+        assertTrue(backing.exists("auto/$storageId/metadata.json.backup"))
+    }
+
+    /**
+     * A picture fetched again into the same saved folder (not reused this time) that breaks off partway: the earlier
+     * file stays as it was (it used to be deleted before the fetch and again when it failed).
+     */
+    @Test
+    fun saveThread_aPictureThatBreaksOffKeepsTheEarlierFile() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val storageId = buildThreadStorageId("b", "558")
+        suspend fun save(client: FutachaHttp) = ThreadSaveService(httpClient = client, fileSystem = fileSystem).saveThread(
+            threadId = "558",
+            boardId = "b",
+            boardName = "may/b",
+            boardUrl = "https://may.2chan.net/b/futaba.php",
+            title = "title",
+            expiresAtLabel = null,
+            posts = listOf(samplePost()),
+            baseDirectory = "manual",
+            writeMetadata = true,
+            rawHtmlOptions = RawHtmlSaveOptions(enable = false),
+            storageOptions = ThreadSaveStorageOptions(
+                storageIdOverride = storageId,
+                clearExistingOutput = false,
+                reuseExistingMedia = false
+            )
+        )
+        save(createClient()).getOrThrow()
+        val earlier = fileSystem.readBytes("manual/$storageId/b/src/1.jpg").getOrThrow()
+        val breaking = fake { _ ->
+            respond("cut".encodeToByteArray(), 200, mapOf("Content-Type" to "image/jpeg", "Content-Length" to "4096"))
+        }
+        save(breaking)
+        assertContentEquals(earlier, fileSystem.readBytes("manual/$storageId/b/src/1.jpg").getOrThrow())
     }
 
     @Test
@@ -299,6 +422,73 @@ class ThreadSaveServiceTest {
         assertEquals("b/src/1.jpg", metadata.posts.single().localImagePath)
         assertEquals("b/thumb/1s.jpg", metadata.posts.single().localThumbnailPath)
         assertFalse(fileSystem.exists("auto/$storageId/media-reuse.partial.json"))
+    }
+
+    /**
+     * Phase 14 11-D5 (measured, then fixed): a manual save cancelled while a file is still downloading (the notification's
+     * キャンセル, or the system stopping the service) keeps what finished, and the next save of the thread continues
+     * from it instead of fetching it again.
+     */
+    @Test
+    fun saveThread_cancelledMidMediaKeepsFinishedFilesAndTheNextSaveContinues() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val storageId = buildThreadStorageId("b", "459")
+        val started = java.util.concurrent.CountDownLatch(1)
+        val cutFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        val blockingSource = object : okio.Source {
+            override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                started.countDown()
+                while (!cutFlag.get()) Thread.sleep(10)
+                throw okio.IOException("connection closed")
+            }
+            override fun timeout() = okio.Timeout.NONE
+            override fun close() {}
+        }
+        val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
+        fun client(blockSecond: Boolean) = fake { request ->
+            requested += request.encodedPath
+            when {
+                request.encodedPath.endsWith("/src/2.jpg") && blockSecond -> respondStream(blockingSource, 200, mapOf("Content-Type" to "image/jpeg"))
+                request.encodedPath.endsWith("s.jpg") -> binaryResponse("thumb-${request.encodedPath}".encodeToByteArray(), "image/jpeg")
+                request.encodedPath.endsWith(".jpg") -> binaryResponse("image-${request.encodedPath}".encodeToByteArray(), "image/jpeg")
+                else -> error("Unexpected request: ${request.url}")
+            }
+        }
+        val posts = listOf(
+            samplePost("1"),
+            samplePost("2", imageUrl = "https://may.2chan.net/b/src/2.jpg", thumbnailUrl = "https://may.2chan.net/b/thumb/2s.jpg")
+        )
+        suspend fun save(http: FutachaHttp) = ThreadSaveService(httpClient = http, fileSystem = fileSystem).saveThread(
+            threadId = "459", boardId = "b", boardName = "may/b", boardUrl = "https://may.2chan.net/b/futaba.php",
+            title = "title", expiresAtLabel = null, posts = posts, baseDirectory = "manual", writeMetadata = true,
+            rawHtmlOptions = RawHtmlSaveOptions(enable = false),
+            storageOptions = com.valoser.futacha.shared.ui.board.buildManualThreadSaveStorageOptions("b", "459")
+        )
+
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { save(client(blockSecond = true)) }
+        assertTrue(started.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        // Let the other files finish first, as a real save would before the slow one is cut.
+        while (requested.size < 3) Thread.sleep(10)
+        Thread.sleep(200)
+        job.cancel()
+        cutFlag.set(true)
+        job.join()
+        suspend fun walk(dir: String): List<String> = fileSystem.listFiles(dir).flatMap { name ->
+            val path = "$dir/${name.substringAfterLast('/')}"
+            if (fileSystem.exists(path) && fileSystem.listFiles(path).isEmpty()) listOf(path) else walk(path)
+        }
+        val left = walk("manual/$storageId").map { it.removePrefix("manual/$storageId/") }.sorted()
+        println("11-D5 after cancel: $left")
+        println("11-D5 partial record: ${fileSystem.readString("manual/$storageId/media-reuse.partial.json").getOrNull()}")
+        assertTrue("media-reuse.partial.json" in left, left.toString())
+        assertFalse(left.any { it.endsWith("src/2.jpg") }, "the cut file must not be kept as if whole: $left")
+
+        requested.clear()
+        val second = save(client(blockSecond = false)).getOrThrow()
+        println("11-D5 second run fetched: ${requested.sorted()}")
+        assertEquals(SaveStatus.COMPLETED, second.status)
+        assertEquals(listOf("/b/src/2.jpg"), requested.sorted(), "only the cut file is fetched again")
+        assertFalse(fileSystem.exists("manual/$storageId/media-reuse.partial.json"))
     }
 
     @Test

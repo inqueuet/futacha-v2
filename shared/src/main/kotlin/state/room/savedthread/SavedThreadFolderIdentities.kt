@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state.room.savedthread
 
+import com.valoser.futacha.shared.repository.SavedThreadFolderIdentityTable
+
 import com.valoser.futacha.shared.state.room.history.historyDatabaseDispatcher
 import com.valoser.futacha.shared.util.Logger
 import kotlin.coroutines.cancellation.CancellationException
@@ -14,19 +16,19 @@ import kotlinx.coroutines.withContext
  *
  * Used under SavedThreadRepository's orphan scan Mutex, one instance per repository.
  */
-internal class SavedThreadFolderIdentities(private val tables: SavedThreadTablesAccess) {
+internal class SavedThreadFolderIdentities(private val tables: SavedThreadTablesAccess) : SavedThreadFolderIdentityTable {
     private var known: HashMap<String, SavedThreadFolderIdentityEntity>? = null
     private val changed = LinkedHashMap<String, SavedThreadFolderIdentityEntity>()
 
     /** The identity kept for [storageId], when its metadata.json's time is still [metadataMtime]. */
-    suspend fun identityIfUnchanged(storageId: String, metadataMtime: Long?): String? {
+    override suspend fun identityIfUnchanged(storageId: String, metadataMtime: Long?): String? {
         if (metadataMtime == null) return null
         val row = loaded()[storageId] ?: return null
         return row.purgeIdentity.takeIf { row.metadataMtime == metadataMtime }
     }
 
     /** [storageId]'s metadata.json was read: [identity], as of [metadataMtime] (null: the time is not known, nothing kept). */
-    fun learnt(storageId: String, identity: String, metadataMtime: Long?) {
+    override fun learnt(storageId: String, identity: String, metadataMtime: Long?) {
         if (metadataMtime == null) return
         val row = SavedThreadFolderIdentityEntity(storageId, identity, metadataMtime)
         if (known?.get(storageId) != row) changed[storageId] = row
@@ -36,7 +38,7 @@ internal class SavedThreadFolderIdentities(private val tables: SavedThreadTables
      * After a scan that listed [children] (every folder when [complete]): writes what changed, and drops the folders
      * that are gone, in one transaction.
      */
-    suspend fun finishScan(children: Set<String>, complete: Boolean) {
+    override suspend fun finishScan(children: Set<String>, complete: Boolean) {
         val current = loaded()
         val gone = if (complete) current.keys.filterNot(children::contains) else emptyList()
         if (changed.isEmpty() && gone.isEmpty()) return

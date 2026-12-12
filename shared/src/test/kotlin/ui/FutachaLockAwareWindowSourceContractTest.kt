@@ -14,14 +14,17 @@ class FutachaLockAwareWindowSourceContractTest {
     private val windowCall = Regex("""(?<![A-Za-z0-9_.])(AlertDialog|Dialog|Popup|ModalBottomSheet)\(""")
     private val wrapper = "FutachaAppLockAwareWindow {"
 
-    /** Not app-screen windows: the lock overlay itself, and FutachaApp's windows gated on isAppUnlocked. */
-    private val excludedFiles = setOf("FutachaAppLockScreen.kt", "FutachaApp.kt", "UpdateNotificationDialog.kt")
+    /**
+     * Not app-screen windows: the lock overlay itself, and FutachaApp's windows gated on isAppUnlocked (some now in
+     * FutachaAppDialogs.kt, split out of FutachaAppContent with the same takeIf { isAppUnlocked } gates).
+     */
+    private val excludedFiles = setOf("FutachaAppLockScreen.kt", "FutachaApp.kt", "FutachaAppDialogs.kt", "UpdateNotificationDialog.kt")
 
     @Test
     fun everyFutachaWindowIsLockAware() {
         val root = File("src/main/kotlin/ui")
         assertTrue(root.isDirectory, "ui sources not found from ${File(".").absolutePath}")
-        val compat = File(root, "compat")
+        val compat = File(root, "toshiaki")
         val unwrapped = mutableListOf<String>()
         var windows = 0
         root.walkTopDown()

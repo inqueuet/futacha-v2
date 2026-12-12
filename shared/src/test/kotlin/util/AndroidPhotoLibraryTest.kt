@@ -19,6 +19,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.picker.AndroidPhotoLibrary
+import com.valoser.futacha.shared.ui.picker.photoLibrarySaveAvailable
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

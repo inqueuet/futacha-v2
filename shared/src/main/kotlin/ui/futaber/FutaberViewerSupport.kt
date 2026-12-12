@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 
 /**
  * L-B11: the pure parts of futaber's picture list and viewer (the list's title, the viewer's caption, the control that

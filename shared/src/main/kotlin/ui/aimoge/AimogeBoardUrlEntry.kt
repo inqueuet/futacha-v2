@@ -13,16 +13,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import com.valoser.futacha.shared.compat.AimogeAvailability
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
-import com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared
+import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.aimogeBoardShapeOf
+import com.valoser.futacha.shared.repo.aimoge.loadAimogeBoardsShared
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.classic.AimogeBoardIcons
 
 /** The reason shown when an あいもげ board URL is entered while あいもげ is off. */
 const val AIMOGE_BOARD_URL_DISABLED_MESSAGE = "あいもげの板は、この版では使えません"
@@ -79,7 +80,7 @@ data class AimogeBoardLookup(val url: String, val name: String, val r18: Boolean
 suspend fun lookupAimogeBoard(
     url: String,
     loadBoards: (suspend () -> List<AimogeBoardInfo>)? = null,
-    store: CompatibilityStore? = null
+    store: ClassicStore? = null
 ): AimogeBoardLookup {
     val slug = url.removeSuffix("/").substringAfterLast('/')
     val list = try {
@@ -102,7 +103,7 @@ suspend fun lookupAimogeBoard(
 class AimogeBoardUrlAdder internal constructor(
     private val scope: CoroutineScope,
     private val loadBoards: (suspend () -> List<AimogeBoardInfo>)?,
-    private val store: CompatibilityStore?
+    private val store: ClassicStore?
 ) {
     var busy by mutableStateOf(false)
         private set
@@ -133,7 +134,7 @@ class AimogeBoardUrlAdder internal constructor(
 fun rememberAimogeBoardUrlAdder(
     onAdd: (name: String, url: String) -> Unit,
     loadBoards: (suspend () -> List<AimogeBoardInfo>)? = null,
-    store: CompatibilityStore? = null,
+    store: ClassicStore? = null,
     registeredUrls: Set<String> = emptySet(),
     onAddBoards: ((List<AimogeBoardInfo>) -> Unit)? = null
 ): AimogeBoardUrlAdder {

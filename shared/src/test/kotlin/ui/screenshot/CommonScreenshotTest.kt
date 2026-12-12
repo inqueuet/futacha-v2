@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.screenshot
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.ui.board.BugReportDialog
 import com.valoser.futacha.shared.ui.board.ModeOperationGuideDialog
 import com.valoser.futacha.shared.ui.board.SaveResultDialog

@@ -41,7 +41,7 @@ class BackgroundDatabaseGateArchitectureTest {
         entries.forEach { entry ->
             assertTrue(
                 "${entry.name}: every entry of the watch listener checks the database gate before serving",
-                "databaseOpenForWatch()" in entry.text || "BackgroundDatabaseGate." in entry.text,
+                "databaseOpenForWatch(" in entry.text || "BackgroundDatabaseGate." in entry.text,
             )
         }
     }

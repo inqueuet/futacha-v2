@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 class FutaberPostSupportTest {
     private fun post(id: String, html: String) = Post(
@@ -32,6 +33,13 @@ class FutaberPostSupportTest {
         assertTrue(decodeFutaberDrafts(null).isEmpty())
         assertTrue(decodeFutaberDrafts("not json").isEmpty())
         assertTrue(decodeFutaberDrafts("""[{"key":""}]""").isEmpty())
+    }
+
+    /** One draft that does not read is left out; the others are kept (they used to be lost with it). */
+    @Test
+    fun oneBadDraftDoesNotCostTheOthers() {
+        val stored = """[{"key":"r:b:1","comment":"残る"},{"key":"r:b:2","updatedAt":"壊れた"},{"key":"r:b:3","comment":"これも"}]"""
+        assertEquals(listOf("r:b:1", "r:b:3"), decodeFutaberDrafts(stored).map { it.key })
     }
 
     @Test

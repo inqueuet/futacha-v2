@@ -6,6 +6,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.futachaAutoReloadConfirmsGone
+import com.valoser.futacha.shared.ui.board.thread.isFutachaThreadConfirmedGone
+import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
 
 /** C5: the auto-scroll reload of a dead thread whose archive was not found. */
 class FutachaAutoReloadGoneTest {

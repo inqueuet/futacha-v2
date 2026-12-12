@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.util.AppDispatchers
-import com.valoser.futacha.shared.network.web.Headers
+import com.valoser.futacha.shared.network.http.ResponseHeaders
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -201,7 +201,7 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
     suspend fun attempts(tokens: Int, keyId: String) = update { keyAttempted(attempted(it, tokens), keyId, tokens) }
 
     /** A response's overall (moderation only) and per-key records, in one update and one write (audit 95). */
-    suspend fun responses(keyId: String, moderation: Boolean, status: Int, headers: Headers, permanentQuota: Boolean) =
+    suspend fun responses(keyId: String, moderation: Boolean, status: Int, headers: ResponseHeaders, permanentQuota: Boolean) =
         update { s ->
             val overall = if (moderation) responded(s, status, headers, permanentQuota) else s
             keyResponded(overall, keyId, status, headers, permanentQuota)
@@ -241,9 +241,9 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         // An explicit retry may clear a billing/authentication hold, never Retry-After.
         s.copy(keys = s.keys + (id to key.copy(blockedReason = "")))
     }
-    suspend fun keyResponse(id: String, status: Int, headers: Headers, permanentQuota: Boolean) =
+    suspend fun keyResponse(id: String, status: Int, headers: ResponseHeaders, permanentQuota: Boolean) =
         update { keyResponded(it, id, status, headers, permanentQuota) }
-    private fun keyResponded(s: OpenAiUsageState, id: String, status: Int, headers: Headers, permanentQuota: Boolean): OpenAiUsageState = run {
+    private fun keyResponded(s: OpenAiUsageState, id: String, status: Int, headers: ResponseHeaders, permanentQuota: Boolean): OpenAiUsageState = run {
         val key = s.keys[id] ?: OpenAiKeyUsage()
         val time = now()
         fun count(name: String) = headers[name]?.toLongOrNull()?.takeIf { it >= 0 }
@@ -270,9 +270,9 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         if (until > s.waitUntil) s.copy(waitUntil = until, waitReason = reason) else s
     }
 
-    suspend fun response(status: Int, headers: Headers, permanentQuota: Boolean) =
+    suspend fun response(status: Int, headers: ResponseHeaders, permanentQuota: Boolean) =
         update { responded(it, status, headers, permanentQuota) }
-    private fun responded(s: OpenAiUsageState, status: Int, headers: Headers, permanentQuota: Boolean): OpenAiUsageState = run {
+    private fun responded(s: OpenAiUsageState, status: Int, headers: ResponseHeaders, permanentQuota: Boolean): OpenAiUsageState = run {
         val time = now()
         fun count(name: String) = headers[name]?.toLongOrNull()?.takeIf { it >= 0 }
         fun reset(name: String) = openAiResetMillis(headers[name])?.let { time + it }

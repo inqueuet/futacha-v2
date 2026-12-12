@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.model.QuoteReference
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.buildThreadTreeNodes
 
 class ThreadTreeContentSupportTest {
     @Test

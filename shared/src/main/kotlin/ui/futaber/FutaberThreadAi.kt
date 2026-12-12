@@ -21,21 +21,21 @@ import com.valoser.futacha.shared.ai.PostModerationResult
 import com.valoser.futacha.shared.ai.detectCopyPastePosts
 import com.valoser.futacha.shared.ai.getAiConnectionStore
 import com.valoser.futacha.shared.ai.searchQueryParameter
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.AiCommandEffectKey
 import com.valoser.futacha.shared.ui.board.OpenAiLimitNotice
-import com.valoser.futacha.shared.ui.board.rememberModerationViewport
+import com.valoser.futacha.shared.ui.board.thread.rememberModerationViewport
 import com.valoser.futacha.shared.ui.board.rememberSelectedAiService
-import com.valoser.futacha.shared.ui.compat.CompatThreadAiModerationPart
-import com.valoser.futacha.shared.ui.compat.CompatThreadAiPanel
-import com.valoser.futacha.shared.ui.compat.CompatThreadAiSession
-import com.valoser.futacha.shared.ui.compat.CompatThreadAiState
-import com.valoser.futacha.shared.ui.compat.CompatThreadAiSummaryPart
-import com.valoser.futacha.shared.ui.compat.buildCompatThreadAiSourceKey
-import com.valoser.futacha.shared.ui.compat.resolveVisibility
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiModerationPart
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiPanel
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiSession
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiState
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiSummaryPart
+import com.valoser.futacha.shared.ui.toshiaki.buildCompatThreadAiSourceKey
+import com.valoser.futacha.shared.ui.toshiaki.resolveVisibility
 import com.valoser.futacha.shared.ui.isAiCommandForThread
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.coroutineScope
@@ -55,7 +55,7 @@ import kotlinx.coroutines.withContext
 @Stable
 internal class FutaberThreadAiHolder {
     var hidden by mutableStateOf(emptySet<String>())
-    var state by mutableStateOf(CompatThreadAiState())
+    var state by mutableStateOf(ToshiakiThreadAiState())
     var retry by mutableIntStateOf(0)
 }
 
@@ -119,7 +119,7 @@ internal fun FutaberThreadAiByIds(
     if (!summaryEnabled && !moderationEnabled) {
         LaunchedEffect(holder) {
             holder.hidden = emptySet()
-            holder.state = CompatThreadAiState()
+            holder.state = ToshiakiThreadAiState()
         }
         return
     }
@@ -143,19 +143,19 @@ private fun FutaberThreadAiRunner(
     OpenAiLimitNotice(moderationEnabled)
     val platformContext = LocalPlatformContext.current
     val service = rememberSelectedAiService(platformContext)
-    val session = remember(service) { CompatThreadAiSession(service) }
+    val session = remember(service) { ToshiakiThreadAiSession(service) }
     LaunchedEffect(session, moderationEnabled) { if (!moderationEnabled) session.clearModerationRetries() }
     // An API key retry in the settings resumes moderation paused by that key's failure.
     val keyRetries = remember(platformContext) { getAiConnectionStore(platformContext).keyRetries.drop(1) }
     // The snapshot the shared session reads, built off the main thread (it walks every post).
-    val snapshot by produceState<CompatThreadSnapshot?>(null, page, tabKey) {
+    val snapshot by produceState<ClassicThreadSnapshot?>(null, page, tabKey) {
         value = page?.let { withContext(AppDispatchers.parsing) { it.toCompatThreadSnapshot(tabKey, 0) } }
     }
     var moderationPart by remember(tabKey, service, moderationEnabled) {
-        mutableStateOf(CompatThreadAiModerationPart(running = moderationEnabled && page != null))
+        mutableStateOf(ToshiakiThreadAiModerationPart(running = moderationEnabled && page != null))
     }
     var summaryPart by remember(tabKey, service, summaryEnabled) {
-        mutableStateOf(CompatThreadAiSummaryPart(running = summaryEnabled && page != null))
+        mutableStateOf(ToshiakiThreadAiSummaryPart(running = summaryEnabled && page != null))
     }
     val nearbyIds = rememberModerationViewport(listState, orderedIds, itemKeys, moderationEnabled)
     val sourceKey = remember(snapshot) { snapshot?.let(::buildCompatThreadAiSourceKey) }
@@ -184,7 +184,7 @@ private fun FutaberThreadAiRunner(
         } else emptyList()
     }
     val merged = remember(moderationPart, summaryPart, summaryEnabled, moderationEnabled) {
-        CompatThreadAiState(
+        ToshiakiThreadAiState(
             summaryEnabled = summaryEnabled,
             moderationEnabled = moderationEnabled,
             running = moderationPart.running || summaryPart.running,
@@ -198,7 +198,7 @@ private fun FutaberThreadAiRunner(
     val automaticallyHide = service.automaticallyHideModeratedPosts
     // Working out the hidden posts walks every post; the previous value stays while it runs.
     val resolved by produceState(
-        CompatThreadAiState(summaryEnabled, moderationEnabled), merged, copyPasteResults, selfPostIds, automaticallyHide
+        ToshiakiThreadAiState(summaryEnabled, moderationEnabled), merged, copyPasteResults, selfPostIds, automaticallyHide
     ) {
         value = withContext(AppDispatchers.parsing) { merged.resolveVisibility(selfPostIds, automaticallyHide, copyPasteResults) }
     }
@@ -213,7 +213,7 @@ private fun FutaberThreadAiRunner(
 internal fun FutaberThreadAiPanel(holder: FutaberThreadAiHolder) {
     val state = holder.state
     if (!state.summaryEnabled) return
-    CompatThreadAiPanel(state, onRetry = { holder.retry += 1 })
+    ToshiakiThreadAiPanel(state, onRetry = { holder.retry += 1 })
 }
 
 // ---- X10-1: the commands carried out by the thread screen ----

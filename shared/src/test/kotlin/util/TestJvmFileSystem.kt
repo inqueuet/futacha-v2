@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
  * systems: desktop UI coroutines run on the Swing event thread, and a caller
  * saving an attachment or reading a font there must not freeze the window.
  */
-internal class JvmFileSystem(private val rootDirectory: File) : FileSystem {
+internal class JvmFileSystem(private val rootDirectory: File) : WholeReadFileSystemDefaults {
 
     override suspend fun createDirectory(path: String): Result<Unit> = withContext(Dispatchers.IO) { runCatching {
         validateFileSystemPath(path)
@@ -319,6 +319,23 @@ internal class JvmFileSystem(private val rootDirectory: File) : FileSystem {
         val to = File(resolveAbsolutePath(join(path.path, toRelative))).toPath()
         moveReplacingWithRetry(from, to)
     } }
+
+    /** As on the devices: a hard link refuses a name that is taken; then the old name goes. */
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
+        withContext(Dispatchers.IO) { runCatching {
+            val path = base as? SaveLocation.Path ?: return@runCatching null
+            validateFileSystemPath(fromRelative)
+            validateFileSystemPath(toRelative)
+            val from = File(resolveAbsolutePath(join(path.path, fromRelative))).toPath()
+            val to = File(resolveAbsolutePath(join(path.path, toRelative))).toPath()
+            try {
+                java.nio.file.Files.createLink(to, from)
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                return@runCatching null
+            }
+            java.nio.file.Files.delete(from)
+            toRelative
+        } }
 
     private fun join(base: String, relativePath: String): String =
         if (relativePath.isBlank()) base else "$base/$relativePath"

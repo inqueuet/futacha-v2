@@ -38,7 +38,10 @@ class SpeechBackgroundInstrumentedTest {
             it.notification.channelId == "read_aloud" &&
                 it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0
         }
-        val lease = AndroidSpeechPlaybackService.acquire(context) { stopped.complete(Unit) }
+        // Pausable like both real readers (TextSpeaker, VOICEVOX): since S16-01 a "may duck" focus loss pauses a pausable
+        // session and ends one that cannot pause. A fresh API 30 emulator's systemui asks for that focus when the
+        // screen goes off, which ended a non-pausable lease before the screen-off check (stage 6 gate, 2026-12-11).
+        val lease = AndroidSpeechPlaybackService.acquire(context, onFocusPause = {}, onFocusResume = {}) { stopped.complete(Unit) }
         try {
             shell("input keyevent 223")
             // Keep the app in the actual stopped/screen-off lifecycle, beyond startup.

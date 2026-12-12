@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.model.SaveLocation
-import com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.ui.isDefaultManualSaveRoot
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 

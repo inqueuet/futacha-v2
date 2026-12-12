@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.aimoge
 
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -8,6 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.AimogeBoardIcons
 
 class AimogeBoardIconsTest {
     @AfterTest fun reset() { AimogeBoardIcons.resetForTest(); AimogeAvailability.sitesEnabled = false }

@@ -93,7 +93,7 @@ class DatabaseEntryActivitiesTest {
         val lock = main.indexOf("DatabaseStopLockScreen(")
         assertTrue("in the stop screen's theme", main.lastIndexOf("DatabaseStopLockFrame {", lock) in main.lastIndexOf("if (awaiting != null", lock) until lock)
         val lockScreen = java.io.File("../shared/src/main/kotlin/ui/DatabaseStopLock.kt").readText()
-        assertTrue(lockScreen.contains("onMigrateLegacyHash = { password, hash -> stateStore.migrateAppLockPasswordHash(password, hash) }"))
+        assertTrue(lockScreen.contains("onMigrateLegacyHash = { password, hash -> val _ = stateStore.migrateAppLockPasswordHash(password, hash) }"))
         assertTrue(lock in 0 until main.indexOf("DatabaseStopScreen(\n", lock))
         assertTrue(main.substring(lock, main.indexOf("return@setContent", lock)).contains("onUnlocked = {\n                            restoreAwaitingUnlock = null\n                            runRestore(awaiting.first)"))
     }

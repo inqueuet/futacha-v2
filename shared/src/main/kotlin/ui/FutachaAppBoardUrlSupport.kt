@@ -1,12 +1,11 @@
 package com.valoser.futacha.shared.ui
 
-import com.valoser.futacha.shared.compat.upgradeOfficialFutabaHttpUrl
+import com.valoser.futacha.shared.site.upgradeOfficialFutabaHttpUrl
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.network.web.URLBuilder
-import com.valoser.futacha.shared.network.web.Url
-import com.valoser.futacha.shared.network.web.encodedPath
+import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.Url
 
 private const val FUTACHA_APP_RUNTIME_LOG_TAG = "FutachaApp"
 
@@ -36,8 +35,8 @@ private fun stripBoardUrlDocument(url: String): String {
 
 internal fun normalizeBoardUrl(raw: String): String {
     val trimmed = raw.trim()
-    if (com.valoser.futacha.shared.compat.boardSiteOf(trimmed) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE) {
-        return com.valoser.futacha.shared.compat.aimogeBoardShapeOf(trimmed)!!
+    if (com.valoser.futacha.shared.site.boardSiteOf(trimmed) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
+        return com.valoser.futacha.shared.site.aimogeBoardShapeOf(trimmed)!!
     }
     val withScheme = stripBoardUrlDocument(when {
         trimmed.startsWith("https://", ignoreCase = true) -> trimmed

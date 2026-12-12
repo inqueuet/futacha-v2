@@ -2,6 +2,8 @@ package com.valoser.futacha.shared.ui.board
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.catalog.FutachaTitleNgResult
+import com.valoser.futacha.shared.ui.board.catalog.futachaAddCatalogNgWord
 
 /** may 1449174385: "題名からNGワードを登録" saves the trimmed words and refuses an empty one. */
 class FutachaCatalogTitleNgTest {

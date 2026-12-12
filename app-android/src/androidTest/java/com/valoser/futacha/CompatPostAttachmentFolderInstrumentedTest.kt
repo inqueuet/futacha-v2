@@ -10,10 +10,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
@@ -23,6 +23,10 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.classicPostAttachmentContainer
+import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
 
 /** L64: removing an attachment on としあき(仮)'s post screen removes its folder too, not only the file. */
 class CompatPostAttachmentFolderInstrumentedTest {
@@ -37,8 +41,8 @@ class CompatPostAttachmentFolderInstrumentedTest {
     private val threadUrl = "${boardUrl}res/864.htm"
     private val boardKey = compatBoardKey(boardUrl)
     private val tabKey = compatTabKey(threadUrl)
-    private val board = CompatBoard(boardKey, "L64", boardUrl, boardUrl, 0)
-    private val tab = CompatTab(tabKey, threadUrl, threadUrl, boardKey, "L64", "864", "L64",
+    private val board = ClassicBoard(boardKey, "L64", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "L64", "864", "L64",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private lateinit var storage: AndroidCompatibilityStore
     private lateinit var fs: FileSystem
@@ -53,8 +57,8 @@ class CompatPostAttachmentFolderInstrumentedTest {
         runBlocking {
             storage.initialize(); storage.upsertBoard(board); storage.openTab(tab)
             val locator = persistCompatPostAttachment(fs, tabKey, ImageData(png, "l64.png")).getOrThrow()
-            container = checkNotNull(compatPostAttachmentContainer(locator))
-            storage.saveDraft(CompatReplyDraft(tabKey, comment = "keep", attachmentUri = locator, updatedAtEpochMillis = 1))
+            container = checkNotNull(classicPostAttachmentContainer(locator))
+            storage.saveDraft(ClassicReplyDraft(tabKey, comment = "keep", attachmentUri = locator, updatedAtEpochMillis = 1))
         }
     }
 
@@ -68,8 +72,8 @@ class CompatPostAttachmentFolderInstrumentedTest {
     }
 
     @Test fun removingTheAttachmentRemovesItsFolder() {
-        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { CompatibilityProfileTheme("mono") {
-            CompatPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { ToshiakiProfileTheme("mono") {
+            ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
                 fileSystem = fs, onToolbarEdit = {}, onPostSent = {}, onBack = {})
         } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-post-attachment-preview").fetchSemanticsNodes().isNotEmpty() }

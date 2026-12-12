@@ -2,12 +2,12 @@ package com.valoser.futacha.shared.ui.image
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.network.createOriginalMediaDownloader
+import com.valoser.futacha.shared.media.source.createOriginalMediaDownloader
 import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
 import com.valoser.futacha.shared.network.http.createRootOkHttpClient
 import com.valoser.futacha.shared.network.http.imageUse
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import coil3.ColorImage
 import coil3.ImageLoader

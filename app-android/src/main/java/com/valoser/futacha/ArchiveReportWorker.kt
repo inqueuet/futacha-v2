@@ -11,21 +11,21 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.await
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_CONFIG_HOLD_MILLIS
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENDPOINT
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_MAX_RESPONSE_BYTES
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_SEND_DELAY_MILLIS
-import com.valoser.futacha.shared.compat.ArchiveReportDisposition
-import com.valoser.futacha.shared.compat.ArchiveReportOutboxBatch
-import com.valoser.futacha.shared.compat.ArchiveReportPayload
-import com.valoser.futacha.shared.compat.ArchiveReportResponse
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.NormalizedArchiveThread
-import com.valoser.futacha.shared.compat.archiveReportNetworkFailureDisposition
-import com.valoser.futacha.shared.compat.buildArchiveReportPayload
-import com.valoser.futacha.shared.compat.classifyArchiveReportResponse
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_CONFIG_HOLD_MILLIS
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENDPOINT
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_HTTP_TIMEOUT_MILLIS
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_MAX_RESPONSE_BYTES
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_SEND_DELAY_MILLIS
+import com.valoser.futacha.shared.classic.ArchiveReportDisposition
+import com.valoser.futacha.shared.classic.ArchiveReportOutboxBatch
+import com.valoser.futacha.shared.classic.ArchiveReportPayload
+import com.valoser.futacha.shared.classic.ArchiveReportResponse
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.NormalizedArchiveThread
+import com.valoser.futacha.shared.classic.archiveReportNetworkFailureDisposition
+import com.valoser.futacha.shared.classic.buildArchiveReportPayload
+import com.valoser.futacha.shared.classic.classifyArchiveReportResponse
 import com.valoser.futacha.shared.network.MainThreadSafeResponseCloseInterceptor
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -56,7 +56,7 @@ import kotlin.random.Random
 class ArchiveReportWorker @dagger.assisted.AssistedInject constructor(
     @dagger.assisted.Assisted appContext: Context,
     @dagger.assisted.Assisted params: WorkerParameters,
-    private val compatibilityStoreProvider: dagger.Lazy<com.valoser.futacha.compat.AndroidCompatibilityStore>
+    private val compatibilityStoreProvider: dagger.Lazy<com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore>
 ) : CoroutineWorker(appContext, params) {
 
     // 12-S1 (design part 2, 1-4): nothing before the compatibility database opened. A stop or a slow open retries
@@ -114,7 +114,7 @@ class ArchiveReportWorker @dagger.assisted.AssistedInject constructor(
     }
 
     private suspend fun processBatch(
-        store: CompatibilityStore,
+        store: ClassicStore,
         sender: ArchiveReportSender,
         batch: ArchiveReportOutboxBatch,
         splitDepth: Int
@@ -191,7 +191,7 @@ class ArchiveReportWorker @dagger.assisted.AssistedInject constructor(
     }
 
     private suspend fun splitAndProcess(
-        store: CompatibilityStore,
+        store: ClassicStore,
         sender: ArchiveReportSender,
         original: ArchiveReportOutboxBatch,
         splitDepth: Int,
@@ -224,7 +224,7 @@ class ArchiveReportWorker @dagger.assisted.AssistedInject constructor(
     }
 
     /** Schedules the retry work for the outbox's next due row; false when nothing is due. */
-    private suspend fun scheduleNextDue(store: CompatibilityStore): Boolean {
+    private suspend fun scheduleNextDue(store: ClassicStore): Boolean {
         val next = store.archiveReportNextAttemptAt() ?: return false
         if (next == Long.MAX_VALUE) return false
         enqueueRetry(applicationContext, next, calledFromRetryWork = RETRY_WORK_TAG in tags)

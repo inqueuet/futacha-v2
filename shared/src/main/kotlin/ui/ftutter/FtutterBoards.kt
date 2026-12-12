@@ -54,12 +54,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.board.buildAddBoardValidationState
+import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
 import com.valoser.futacha.shared.ui.futaber.futaberDefaultBoardName
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardBaseUrl
 
 /** 板の追加ダイアログの入力の種類。 */
 internal sealed interface FtutterBoardInput {
@@ -84,7 +85,7 @@ internal fun classifyFtutterBoardInput(raw: String, existing: List<BoardSummary>
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Refused ->
             return FtutterBoardInput.Invalid(aimoge.message)
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board ->
-            return if (existing.any { com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf(it.url) == aimoge.url }) {
+            return if (existing.any { com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) == aimoge.url }) {
                 FtutterBoardInput.Invalid("この板は登録済みです")
             } else FtutterBoardInput.OneBoard(aimoge.url)
     }
@@ -139,7 +140,7 @@ internal suspend fun fetchFtutterBoardName(
     boardUrl: String,
     aimogeBoards: (suspend () -> List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>)? = null
 ): String? {
-    if (com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE) {
+    if (com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
         return fetchFtutterAimogeBoardName(boardUrl, aimogeBoards)
     }
     val fallback = futaberDefaultBoardName(boardUrl)
@@ -150,7 +151,7 @@ internal suspend fun fetchFtutterBoardName(
             client.get(ftutterBoardBaseUrl(boardUrl) + "futaba.htm") { response ->
                 if (!response.isSuccess) return@get null
                 val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, FTUTTER_BOARD_PAGE_MAX_BYTES)
-                TextEncoding.decodeToString(bytes, response.headers[com.valoser.futacha.shared.network.web.HttpHeaders.ContentType])
+                TextEncoding.decodeToString(bytes, response.headers[com.valoser.futacha.shared.network.http.HttpHeaders.ContentType])
             }
         } ?: return null
         ftutterBoardNameFromPage(html, boardUrl) ?: fallback
@@ -169,10 +170,10 @@ internal suspend fun fetchFtutterAimogeBoardName(
     boardUrl: String,
     aimogeBoards: (suspend () -> List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>)? = null
 ): String? {
-    val canonical = com.valoser.futacha.shared.compat.aimogeBoardOnlyShapeOf(boardUrl) ?: return null
+    val canonical = com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf(boardUrl) ?: return null
     val slug = canonical.removeSuffix("/").substringAfterLast('/')
     val list = try {
-        if (aimogeBoards != null) aimogeBoards() else com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared()
+        if (aimogeBoards != null) aimogeBoards() else com.valoser.futacha.shared.repo.aimoge.loadAimogeBoardsShared()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
@@ -183,7 +184,7 @@ internal suspend fun fetchFtutterAimogeBoardName(
 
 /** The section heading of a board in the board list: 「nijiurachan.net」 for an あいもげ board, else 「2chan.net」. */
 internal fun ftutterBoardSection(board: BoardSummary): String =
-    if (com.valoser.futacha.shared.compat.boardSiteOf(board.url) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE) {
+    if (com.valoser.futacha.shared.site.boardSiteOf(board.url) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
         FTUTTER_AIMOGE_SECTION
     } else {
         "2chan.net"
@@ -214,6 +215,7 @@ internal fun FtutterBoardListScreen(
     onOpenBoard: (BoardSummary) -> Unit,
     onOpenSettings: () -> Unit,
     onEditBoards: ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
+    onSaveBoards: ((List<BoardSummary>) -> List<BoardSummary>, (Boolean) -> Unit) -> Unit,
     onBulkAdd: (suspend () -> Result<Int>)?,
     onOpenUrl: (String) -> Unit,
     onNotice: (String) -> Unit,
@@ -296,8 +298,9 @@ internal fun FtutterBoardListScreen(
             httpClient = httpClient,
             onDismiss = { adding = false },
             onAdd = { board ->
-                onEditBoards { latest -> if (latest.any { ftutterBoardBaseUrl(it.url) == ftutterBoardBaseUrl(board.url) }) latest else latest + board }
-                onNotice("板を追加しました")
+                onSaveBoards({ latest -> if (latest.any { ftutterBoardBaseUrl(it.url) == ftutterBoardBaseUrl(board.url) }) latest else latest + board }) { saved ->
+                    onNotice(if (saved) "板を追加しました" else "板を追加できませんでした")
+                }
                 adding = false
             },
             onBulkAdd = onBulkAdd,
@@ -456,10 +459,10 @@ internal fun FtutterAddBoardDialog(
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val aimogeAdder = com.valoser.futacha.shared.ui.aimoge.rememberAimogeBoardUrlAdder(
-        registeredUrls = existing.mapNotNull { com.valoser.futacha.shared.compat.storeCanonicalBoardUrlOf(it.url) }.toSet(),
+        registeredUrls = existing.mapNotNull { com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) }.toSet(),
         loadBoards = loadAimogeBoards,
         onAdd = { name, boardUrl ->
-            onAdd(com.valoser.futacha.shared.ui.board.createCustomBoardSummary(name = name, url = boardUrl, existingBoards = existing))
+            onAdd(com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary(name = name, url = boardUrl, existingBoards = existing))
         }
     )
     FutachaAppLockAwareWindow { AlertDialog(
@@ -512,7 +515,7 @@ internal fun FtutterAddBoardDialog(
                             }
                         }
                         is FtutterBoardInput.OneBoard -> {
-                            if (com.valoser.futacha.shared.compat.aimogeBoardOnlyShapeOf(kind.url) == kind.url) {
+                            if (com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf(kind.url) == kind.url) {
                                 aimogeAdder.start(kind.url)
                                 return@TextButton
                             }
@@ -526,7 +529,7 @@ internal fun FtutterAddBoardDialog(
                                     return@launch
                                 }
                                 onAdd(
-                                    com.valoser.futacha.shared.ui.board.createCustomBoardSummary(
+                                    com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary(
                                         name = name,
                                         url = kind.url,
                                         existingBoards = existing

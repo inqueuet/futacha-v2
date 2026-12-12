@@ -35,6 +35,9 @@ import androidx.compose.material3.TextButton
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterProtected
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterTabs
 
 /** 設定の分類（原作の設定ルート。有料・広告とベータは移さない）。 */
 /** 設定トップの原作の行（M27：名前・並び・アイコンは原作どおり。原作の「有料オプション・広告」「ご意見…」「ベータテスト…」は置かない）。 */

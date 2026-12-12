@@ -1,14 +1,14 @@
 package com.valoser.futacha.shared.network.aimoge
 
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.aimogeArchiveSearcher
 import com.valoser.futacha.shared.network.extractArchiveSearchScope
 import com.valoser.futacha.shared.network.extractPastSearchScope
 import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
-import com.valoser.futacha.shared.ui.compat.buildCompatArchiveSourceThreadUrl
-import com.valoser.futacha.shared.ui.compat.filterCompatArchiveSearchItems
+import com.valoser.futacha.shared.ui.toshiaki.buildCompatArchiveSourceThreadUrl
+import com.valoser.futacha.shared.ui.toshiaki.filterCompatArchiveSearchItems
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
 import com.valoser.futacha.shared.network.http.testing.HttpStack
@@ -55,12 +55,12 @@ class AimogeArchiveSearchTest {
 
     @Test fun archiveBodyHitsSurviveTheTitleFilter() {
         val rows = parseAimogeArchiveSearch(body, "aimg")
-        assertEquals(rows, com.valoser.futacha.shared.ui.compat.filterCompatArchiveSearchItems(rows, "まとめ", "OR", rows.associate { it.threadId to setOf("まとめ") }))
+        assertEquals(rows, com.valoser.futacha.shared.ui.toshiaki.filterCompatArchiveSearchItems(rows, "まとめ", "OR", rows.associate { it.threadId to setOf("まとめ") }))
     }
 
     @Test fun archiveBooleanSearchUsesRemoteBodyMatches() = runTest {
         val rows = parseAimogeArchiveSearch(body, "aimg")
-        val matches = com.valoser.futacha.shared.ui.compat.searchCompatAimogeTerms(listOf("赤", "青")) { term ->
+        val matches = com.valoser.futacha.shared.ui.toshiaki.searchCompatAimogeTerms(listOf("赤", "青")) { term ->
             if (term == "赤") rows else rows.take(1)
         }
         assertEquals(rows, filterCompatArchiveSearchItems(matches.rows, "赤 青", "OR", matches.termsByThread))

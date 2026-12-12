@@ -8,14 +8,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.*
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.*
@@ -23,6 +23,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
+import com.valoser.futacha.shared.ui.board.thread.THREAD_OPEN_SUMMARY_KEY
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 /** All repositories are local fixtures. No posting or audio. */
 class ThreadOpeningReadBaselineInstrumentedTest {
@@ -82,7 +89,7 @@ class ThreadOpeningReadBaselineInstrumentedTest {
     }
 
     @Test fun toshiakiCatalogCountDoesNotReplaceThePreOpenReadBoundary() {
-        rule.setContent { Images { CompatibilityApp(store = store, repository = repo, stateStore = state, onExitApplication = {}) } }
+        rule.setContent { Images { ToshiakiApp(store = store, repository = repo, stateStore = state, onExitApplication = {}) } }
         rule.waitUntil(15_000) { rule.onAllNodesWithText(board.url).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText(board.url).performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-catalog-item-100").fetchSemanticsNodes().isNotEmpty() }
@@ -100,12 +107,12 @@ class ThreadOpeningReadBaselineInstrumentedTest {
         val tabKey = compatTabKey(url)
         page = page.copy(posts = (100..106).map { post(it.toString()) })
         runBlocking {
-            store.openTab(CompatTab(tabKey, url, url, compatBoardKey(board.url), board.name, "100", entry.title,
+            store.openTab(ClassicTab(tabKey, url, url, compatBoardKey(board.url), board.name, "100", entry.title,
                 replyCount = 1, checkedReplyCount = 1, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
-            store.savePreferences(compatOwnPostMarkerSave(emptyMap(), tabKey, "100"))
+            store.savePreferences(classicOwnPostMarkerSave(emptyMap(), tabKey, "100"))
             store.savePreference(THREAD_OPEN_SUMMARY_KEY, if (enabled) "ON" else "OFF")
         }
-        rule.setContent { Images { CompatibilityApp(store = store, repository = repo, stateStore = state, onExitApplication = {}) } }
+        rule.setContent { Images { ToshiakiApp(store = store, repository = repo, stateStore = state, onExitApplication = {}) } }
         rule.onNodeWithContentDescription("ドロワー").performClick()
         rule.onNodeWithContentDescription("開いているタブ").performClick()
         rule.onNodeWithTag("compat-drawer-tab-row-$tabKey").performClick()

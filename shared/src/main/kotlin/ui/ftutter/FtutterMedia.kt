@@ -77,19 +77,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveLocation
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
-import com.valoser.futacha.shared.ui.compat.CompatViewerImagePage
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerImagePage
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
-import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
-import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiUniqueMediaKeys
+import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -123,7 +123,7 @@ private fun FtutterIndexCard(position: Int, modifier: Modifier = Modifier, onTap
 
 /** 一覧・帯の1枚。動画には再生の印を重ねる。 */
 @Composable
-private fun FtutterMediaCell(post: CompatPostSnapshot, privacyAlpha: Float, modifier: Modifier = Modifier, thumbnailPixels: Int = 250, useOriginal: Boolean = false) {
+private fun FtutterMediaCell(post: ClassicPostSnapshot, privacyAlpha: Float, modifier: Modifier = Modifier, thumbnailPixels: Int = 250, useOriginal: Boolean = false) {
     val url = resolveCompatViewerMediaUrl(post)
     Box(modifier) {
         if (useOriginal) {
@@ -166,7 +166,7 @@ private fun FtutterDestinationButton(tools: FtutterMediaSaveTools, modifier: Mod
 internal fun FtutterGalleryScreen(
     gesture: FtutterGestureSettings = FtutterGestureSettings(enabled = false),
     onRefresh: () -> Unit = {},
-    media: List<CompatPostSnapshot>,
+    media: List<ClassicPostSnapshot>,
     columns: Int,
     settings: FtutterMediaSettings = FtutterMediaSettings(),
     privacyAlpha: Float,
@@ -188,7 +188,7 @@ internal fun FtutterGalleryScreen(
     var selecting by remember { mutableStateOf(false) }
     // 選んだ画像は位置でなく画像のアドレスで持つ（監査L5：選んでいる間にスレを取り直すと並びがずれ、別の画像を保存していた）。
     val selected = remember { mutableStateMapOf<String, Boolean>() }
-    fun keyOf(post: CompatPostSnapshot): String = resolveCompatViewerMediaUrl(post) ?: "#${post.position}"
+    fun keyOf(post: ClassicPostSnapshot): String = resolveCompatViewerMediaUrl(post) ?: "#${post.position}"
     var confirm by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var saveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -338,7 +338,7 @@ internal fun FtutterGalleryScreen(
  */
 @Composable
 internal fun FtutterViewerScreen(
-    media: List<CompatPostSnapshot>,
+    media: List<ClassicPostSnapshot>,
     initialIndex: Int,
     settings: FtutterMediaSettings,
     privacyAlpha: Float,
@@ -361,7 +361,7 @@ internal fun FtutterViewerScreen(
     val scope = rememberCoroutineScope()
     var destinationDialog by remember { mutableStateOf(false) }
     var searchDialog by remember { mutableStateOf(false) }
-    val keys = remember(media) { compatUniqueMediaKeys(media) }
+    val keys = remember(media) { toshiakiUniqueMediaKeys(media) }
     val pager = rememberPagerState(initialPage = initialIndex.coerceIn(0, (media.size - 1).coerceAtLeast(0))) { media.size }
     var zoomed by remember { mutableStateOf(false) }
     var conversation by remember { mutableStateOf<List<Pair<Int, Int>>?>(null) }
@@ -443,7 +443,7 @@ internal fun FtutterViewerScreen(
                                     privacyAlpha = privacyAlpha, onOpenBrowser = onOpenBrowser)
                             }
                         } else {
-                            CompatViewerImagePage(
+                            ToshiakiViewerImagePage(
                                 post = post,
                                 mediaUrl = url,
                                 reloadSuffix = "",
@@ -555,7 +555,7 @@ internal fun FtutterViewerScreen(
 private fun FtutterViewerConversationPopup(
     items: List<Pair<Int, Int>>,
     posts: List<Post>,
-    media: List<CompatPostSnapshot>,
+    media: List<ClassicPostSnapshot>,
     privacyAlpha: Float,
     onDismiss: () -> Unit,
     onImage: (index: Int) -> Unit

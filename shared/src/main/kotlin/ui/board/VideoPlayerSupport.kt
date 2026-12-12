@@ -1,7 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
+
+
 /** The viewer opens media ready for a deliberate user tap, never autoplaying. */
 internal const val FUTACHA_VIDEO_PREVIEW_AUTOPLAY: Boolean = false
+
 /** Keep the visible transport buttons and double-tap gesture on the same interval. */
 internal const val REFERENCE_VIDEO_SEEK_STEP_MILLIS: Long = 10_000L
 
@@ -137,13 +140,6 @@ internal fun formatVideoPlaybackError(error: VideoPlaybackError?): String? {
         message.takeIf(String::isNotBlank)
     ).joinToString(" / ").ifBlank { null }
 }
-
-internal fun sanitizeVideoHtmlUrl(videoUrl: String): String =
-    videoUrl
-        .replace("<", "%3C")
-        .replace(">", "%3E")
-        .replace("\"", "%22")
-
 
 internal fun formatVideoMediaInfoLines(info: VideoMediaInfo): List<String> = buildList {
     info.videoCodec?.let { add("映像コーデック: $it") }

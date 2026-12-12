@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.ui.compat.COMPAT_SAIDANE_NONZERO_LABEL
-import com.valoser.futacha.shared.ui.compat.COMPAT_SAIDANE_NONZERO_RIGHT_LABEL
-import com.valoser.futacha.shared.ui.compat.compatPreferenceOptions
-import com.valoser.futacha.shared.ui.compat.compatPreferenceDisplayValue
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStoredValue
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_SAIDANE_NONZERO_LABEL
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_SAIDANE_NONZERO_RIGHT_LABEL
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceOptions
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceDisplayValue
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceStoredValue
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.FutachaSaidaneDisplay
+import com.valoser.futacha.shared.ui.board.thread.futachaSaidaneDisplay
 
 /** may 1449174385: ふたちゃ ignored the "(右寄せ)" そうだね variants. */
 class FutachaSaidaneDisplayTest {
@@ -31,20 +33,20 @@ class FutachaSaidaneDisplayTest {
 
     @Test
     fun theNewOptionRoundTrips() {
-        assertEquals("nonzero", compatPreferenceStoredValue("threadHeaderSoudaneDisplay", COMPAT_SAIDANE_NONZERO_LABEL))
-        assertEquals(COMPAT_SAIDANE_NONZERO_LABEL, compatPreferenceDisplayValue("threadHeaderSoudaneDisplay", "nonzero"))
+        assertEquals("nonzero", toshiakiPreferenceStoredValue("threadHeaderSoudaneDisplay", TOSHIAKI_SAIDANE_NONZERO_LABEL))
+        assertEquals(TOSHIAKI_SAIDANE_NONZERO_LABEL, toshiakiPreferenceDisplayValue("threadHeaderSoudaneDisplay", "nonzero"))
     }
 
     @Test
     fun theRightAlignedNonZeroOptionHidesZeroAndAlignsRight() {
-        assertEquals("nonzero|right", compatPreferenceStoredValue("threadHeaderSoudaneDisplay", COMPAT_SAIDANE_NONZERO_RIGHT_LABEL))
-        assertEquals(COMPAT_SAIDANE_NONZERO_RIGHT_LABEL, compatPreferenceDisplayValue("threadHeaderSoudaneDisplay", "nonzero|right"))
+        assertEquals("nonzero|right", toshiakiPreferenceStoredValue("threadHeaderSoudaneDisplay", TOSHIAKI_SAIDANE_NONZERO_RIGHT_LABEL))
+        assertEquals(TOSHIAKI_SAIDANE_NONZERO_RIGHT_LABEL, toshiakiPreferenceDisplayValue("threadHeaderSoudaneDisplay", "nonzero|right"))
         assertEquals(FutachaSaidaneDisplay("そうだねx2", true), futachaSaidaneDisplay("nonzero|right", "そうだねx2"))
         assertEquals(FutachaSaidaneDisplay(null, false), futachaSaidaneDisplay("nonzero|right", "+"))
-        val options = compatPreferenceOptions("thread",
-            com.valoser.futacha.shared.ui.compat.CompatSettingEntry("そうだねの表示方法", "通常", preferenceKey = "threadHeaderSoudaneDisplay"))
-        kotlin.test.assertTrue(COMPAT_SAIDANE_NONZERO_RIGHT_LABEL in options, options.toString())
+        val options = toshiakiPreferenceOptions("thread",
+            com.valoser.futacha.shared.ui.toshiaki.ToshiakiSettingEntry("そうだねの表示方法", "通常", preferenceKey = "threadHeaderSoudaneDisplay"))
+        kotlin.test.assertTrue(TOSHIAKI_SAIDANE_NONZERO_RIGHT_LABEL in options, options.toString())
         // としあき(仮) right-aligns only labels ending in "(右寄せ)"; this one must not change it.
-        kotlin.test.assertFalse(COMPAT_SAIDANE_NONZERO_RIGHT_LABEL.endsWith("(右寄せ)"))
+        kotlin.test.assertFalse(TOSHIAKI_SAIDANE_NONZERO_RIGHT_LABEL.endsWith("(右寄せ)"))
     }
 }

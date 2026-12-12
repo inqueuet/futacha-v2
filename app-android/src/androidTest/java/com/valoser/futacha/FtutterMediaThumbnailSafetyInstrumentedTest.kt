@@ -17,7 +17,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.Dimension
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.*
 import org.junit.After
@@ -49,7 +49,7 @@ class FtutterMediaThumbnailSafetyInstrumentedTest {
                 SuccessResult(ColorImage(if (isOriginal) Color.BLUE else Color.GREEN, 250, 250), request)
             })
         }.build().also { loader = it }
-        val post = CompatPostSnapshot(0, "1", timestamp = "", messageHtml = "", imageUrl = original,
+        val post = ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "", imageUrl = original,
             thumbnailUrl = thumbnail, thumbnailWidth = 250, thumbnailHeight = 250, imageFileSizeBytes = sizeBytes)
         rule.setContent {
             FtutterTheme(null, FtutterBrightness.LIGHT) {

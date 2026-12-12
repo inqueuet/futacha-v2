@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.network.web.Cookie
-import com.valoser.futacha.shared.network.web.GMTDate
+import com.valoser.futacha.shared.network.cookie.Cookie
+import com.valoser.futacha.shared.network.cookie.GMTDate
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -219,6 +219,24 @@ class PersistentCookieSupportTest {
             fileSystem.readString("private/cookies/test.json.backup").getOrThrow()
         )
         assertTrue(fileSystem.readString("private/cookies/test.json").getOrThrow().contains("next"))
+    }
+
+    /** A damaged file (the cookies came from the backup) never replaces the good backup. */
+    @Test
+    fun snapshotHelpers_aDamagedFileDoesNotReplaceTheGoodBackup() = kotlinx.coroutines.runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val good = """{"version":1,"cookies":[{"name":"ok","value":"1","domain":"dec.2chan.net","path":"/"}]}"""
+        fileSystem.writeString("private/cookies/test.json", "{broken").getOrThrow()
+        fileSystem.writeString("private/cookies/test.json.backup", good).getOrThrow()
+        val failingWrite = object : com.valoser.futacha.shared.util.FileSystem by fileSystem {
+            override suspend fun writeString(path: String, content: String): Result<Unit> =
+                if (path == "private/cookies/test.json") Result.failure(java.io.IOException("disk full"))
+                else fileSystem.writeString(path, content)
+        }
+        runCatching {
+            persistPersistentCookieSnapshot(failingWrite, "private/cookies/test.json", good, logTag = "PersistentCookieSupportTest")
+        }
+        assertEquals(good, fileSystem.readString("private/cookies/test.json.backup").getOrThrow())
     }
 
     @Test

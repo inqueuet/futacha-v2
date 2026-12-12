@@ -14,9 +14,9 @@ import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
-import com.valoser.futacha.shared.model.toThreadPage
+import com.valoser.futacha.shared.service.toThreadPage
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
@@ -338,7 +338,8 @@ class WatchSyncManager(
         }
     }
 
-    suspend fun stopAndAwait(timeoutMillis: Long = WATCH_STOP_TIMEOUT_MILLIS) {
+    /** Stops the sync and waits up to [timeoutMillis] for its work to end. False when some was still running then. */
+    suspend fun stopAndAwait(timeoutMillis: Long = WATCH_STOP_TIMEOUT_MILLIS): Boolean {
         val jobs = listOfNotNull(
             startCheckJob,
             synchronized(collectorLock) { snapshotCollectorJob },
@@ -346,11 +347,11 @@ class WatchSyncManager(
             synchronized(watchRefreshJobLock) { watchRefreshJob }
         ).distinct()
         stop()
-        if (jobs.isNotEmpty()) {
-            withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
-                jobs.joinAll()
-            }
-        }
+        if (jobs.isEmpty()) return true
+        return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
+            jobs.joinAll()
+            true
+        } ?: false
     }
 
     fun requestSnapshot() {

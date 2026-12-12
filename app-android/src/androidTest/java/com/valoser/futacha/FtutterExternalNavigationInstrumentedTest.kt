@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterTabs
 
 /** Calls the real mode entry API used by browser, single watch-alert and watch-to-phone routing. No network. */
 class FtutterExternalNavigationInstrumentedTest {
@@ -67,19 +70,40 @@ class FtutterExternalNavigationInstrumentedTest {
             val loadedHistory by stateStore.observedHistory.collectAsState<List<ThreadHistoryEntry>, List<ThreadHistoryEntry>?>(null)
             val history = loadedHistory ?: return@setContent
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                FtutterApp(boards = boards, history = history, repository = repository, stateStore = stateStore,
-                    preferences = preferences, ngRules = emptyList(), mediaServices = null, autoSavedThreadRepository = null,
-                    appVersion = "audit", initialThreadDeepLink = threadLink,
-                    onThreadDeepLinkConsumed = { value ->
+                FtutterApp(
+                    data = FtutterAppData(
+                        boards = boards,
+                        history = history,
+                        preferences = preferences,
+                        ngRules = emptyList(),
+                        appVersion = "audit",
+                        initialThreadDeepLink = threadLink,
+                        initialBoardDeepLink = boardLink,
+                        externalNotice = null,
+                    ),
+                    actions = FtutterAppActions(
+                        onThreadDeepLinkConsumed = { value ->
                         consumedThreads += value; android.util.Log.i("AuditM62", "thread consumed=$value calls=$calls")
                         if (threadLink == value) threadLink = null
-                    }, initialBoardDeepLink = boardLink,
-                    onBoardDeepLinkConsumed = { value -> consumedBoards += value; if (boardLink == value) boardLink = null },
-                    onWatchAlertSettingChangeRequested = null, externalNotice = null, onExternalNoticeShown = {},
-                    onArchiveReportEnqueued = null, onArchiveReportEnabledChanged = {}, aiInbox = null,
-                    mediaHost = { content -> content() }, onRefreshHistory = {},
-                    savePreference = { key, value -> preferences = preferences + (key to value) },
-                    editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } })
+                    },
+                        onBoardDeepLinkConsumed = { value -> consumedBoards += value; if (boardLink == value) boardLink = null },
+                        onWatchAlertSettingChangeRequested = null,
+                        onExternalNoticeShown = {},
+                        onArchiveReportEnqueued = null,
+                        onArchiveReportEnabledChanged = {},
+                        onRefreshHistory = {},
+                        savePreference = { key, value -> preferences = preferences + (key to value) },
+                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } },
+                    ),
+                    parts = FtutterAppParts(
+                        repository = repository,
+                        stateStore = stateStore,
+                        mediaServices = null,
+                        autoSavedThreadRepository = null,
+                        aiInbox = null,
+                        mediaHost = { content -> content() },
+                    ),
+                )
             }
         }
     }
@@ -150,7 +174,7 @@ class FtutterExternalNavigationInstrumentedTest {
     }
     /** NAV-02 (owner decision 2026-12-06): an あいもげ thread link said 「スレッドURLを解釈できませんでした」. */
     @Test fun anAimogeBrowserLinkOpensItsThread() {
-        com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
+        com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true
         try {
             val aimoge = BoardSummary("aimoge-aimg", "あいもげ", "test", "https://nijiurachan.net/b/aimg/", "")
             val uuid = "01a1cd5d-1f35-7211-95fd-169bc7e91c39"
@@ -159,7 +183,7 @@ class FtutterExternalNavigationInstrumentedTest {
             assertEquals(listOf(aimoge.url to uuid), calls.toList())
             assertExistingDataKept()
         } finally {
-            com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = false
+            com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false
         }
     }
     @Test fun aLoadedEmptyBoardListReportsTheUnregisteredBoardInsteadOfDiscardingOrWaiting() {

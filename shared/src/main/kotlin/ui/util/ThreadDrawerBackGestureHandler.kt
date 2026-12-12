@@ -7,31 +7,31 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import com.valoser.futacha.shared.compat.CompatBackGestureBus
-import com.valoser.futacha.shared.ui.compat.CompatForegroundLifecycleEffect
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
 
 /** The Android host supplies edge information unavailable to ordinary BackHandler. */
 @Composable
 internal fun ThreadDrawerBackGestureHandler(enabled: Boolean, onOpenDrawer: () -> Unit) {
     val owner = remember { Any() }
+    val bus = com.valoser.futacha.shared.mode.backGestureBus()
     var foreground by remember { mutableStateOf(false) }
-    CompatForegroundLifecycleEffect { visible ->
+    ToshiakiForegroundLifecycleEffect { visible ->
         // Invalidate a captured gesture immediately on Activity pause; don't
         // leave a background thread registered until the next recomposition.
-        if (!visible) CompatBackGestureBus.unregister(owner)
+        if (!visible) bus.unregister(owner)
         foreground = visible
     }
     val latestEnabled = rememberUpdatedState(enabled && foreground)
     val latestOpenDrawer = rememberUpdatedState(onOpenDrawer)
     DisposableEffect(owner, enabled, foreground) {
         if (enabled && foreground) {
-            CompatBackGestureBus.register(owner) {
+            bus.register(owner) {
                 if (latestEnabled.value) {
                     latestOpenDrawer.value()
                     true
                 } else false
             }
         }
-        onDispose { CompatBackGestureBus.unregister(owner) }
+        onDispose { bus.unregister(owner) }
     }
 }

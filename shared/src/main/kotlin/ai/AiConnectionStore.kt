@@ -11,9 +11,21 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 enum class AiProvider { DEVICE, OPENAI, BOTH }
+
 internal const val MAX_OPENAI_KEYS = 16
+
 internal const val MAX_AI_CREDENTIAL_BYTES = 65_536
 
 data class AiApiKeyInfo(val id: String, val name: String, val enabled: Boolean, val maskedKey: String)
@@ -21,7 +33,6 @@ data class AiApiKeyInfo(val id: String, val name: String, val enabled: Boolean, 
 /** Not a data class: toString must never expose credentials. */
 @Serializable
 internal class StoredOpenAiKey(val id: String, val name: String, val key: String, val enabled: Boolean = true)
-
 
 data class AiConnectionState(
     val loaded: Boolean = false,
@@ -39,7 +50,7 @@ data class AiConnectionState(
 )
 
 const val DEFAULT_OPENAI_SUMMARY_MODEL = "gpt-6-luna"
-val OPENAI_SUMMARY_MODELS = listOf("gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini")
+
 const val OPENAI_MODERATION_MODEL = "omni-moderation-latest"
 
 /** Kept out of normal preferences, backups, analytics and saveable Compose state. */
@@ -68,8 +79,11 @@ internal interface AiConnectionStorage {
     fun write(value: String)
     fun readUsage(): String? = null
     fun writeUsage(value: String) = Unit
-    fun readCache(): String? = null
-    fun writeCache(value: String) = Unit
+    /** The analysis cache's table, or null where the platform has none (the results then live in memory). */
+    fun analysisCacheBackend(): AiAnalysisCacheBackend? = null
+    /** The JSON file the analysis cache used before 11-S10, if it is still there. */
+    fun readLegacyCache(): String? = null
+    fun deleteLegacyCache() = Unit
 }
 
 class AiConnectionStore internal constructor(
@@ -285,7 +299,7 @@ class AiConnectionStore internal constructor(
      * unrelated settings changed during the request; a deleted/replaced key is ignored.
      */
     internal suspend fun recordResponse(credentialId: String, moderation: Boolean, status: Int,
-        headers: com.valoser.futacha.shared.network.web.Headers, permanentQuota: Boolean) = mutex.withLock {
+        headers: com.valoser.futacha.shared.network.http.ResponseHeaders, permanentQuota: Boolean) = mutex.withLock {
         if (stored.apiKeys.none { it.id == credentialId }) return@withLock
         usage.responses(credentialId, moderation, status, headers, permanentQuota)
     }
@@ -318,3 +332,59 @@ internal fun knownModerationCategories(saved: Set<String>): Set<String> =
 
 internal const val AI_CONNECTION_LOAD_ERROR = "AI接続設定を読み込めません。再読み込みしても解消しない場合は、設定を初期化してキーを再登録してください。"
 
+private var connectionStore: AiConnectionStore? = null
+
+@Synchronized
+fun getAiConnectionStore(platformContext: Context? = null): AiConnectionStore = connectionStore
+    ?: AiConnectionStore(AndroidAiConnectionStorage(platformContext!!.applicationContext)).also { connectionStore = it }
+
+internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorage {
+    private val appContext = context.applicationContext
+    private val file = AtomicFile(File(context.noBackupFilesDir, "openai-connection.enc"))
+    private val usageFile = AtomicFile(File(context.noBackupFilesDir, "openai-usage-v1.json"))
+    /** The analysis cache before 11-S10: read once into the table, then deleted. */
+    private val legacyCacheFile = AtomicFile(File(context.cacheDir, "openai-analysis-v1.json"))
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+    }
+    override fun read(): String? {
+        if (!file.baseFile.exists()) return null
+        val bytes = file.readFully()
+        check(bytes.size in 29..(MAX_AI_CREDENTIAL_BYTES + 28))
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+            doFinal(bytes.copyOfRange(12, bytes.size)).decodeToString()
+        }
+    }
+    override fun write(value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        writeAtomic(file, cipher.iv + cipher.doFinal(value.encodeToByteArray()))
+    }
+    override fun readUsage(): String? = if (usageFile.baseFile.exists() && usageFile.baseFile.length() <= OPENAI_USAGE_MAX_BYTES) usageFile.readFully().decodeToString() else null
+    override fun writeUsage(value: String) {
+        val bytes = value.encodeToByteArray()
+        // Audit 94: never a file the read above would refuse.
+        check(bytes.size <= OPENAI_USAGE_MAX_BYTES) { "usage record too large" }
+        writeAtomic(usageFile, bytes)
+    }
+    override fun analysisCacheBackend(): AiAnalysisCacheBackend? = runCatching {
+        val database = androidx.room.Room.databaseBuilder(
+            appContext, AiAnalysisCacheDatabase::class.java,
+            File(appContext.cacheDir, AiAnalysisCacheDatabase.FILE_NAME).absolutePath,
+        ).build()
+        RoomAiAnalysisCacheBackend(database.results())
+    }.getOrNull()
+    override fun readLegacyCache(): String? = if (legacyCacheFile.baseFile.exists() && legacyCacheFile.baseFile.length() <= 4_000_000) legacyCacheFile.readFully().decodeToString() else null
+    override fun deleteLegacyCache() = legacyCacheFile.delete()
+    private fun writeAtomic(target: AtomicFile, value: ByteArray) {
+        val stream = target.startWrite()
+        try { stream.write(value); target.finishWrite(stream) }
+        catch (e: Exception) { target.failWrite(stream); throw e }
+    }
+    private companion object { const val ALIAS = "futacha.openai.credentials.v1" }
+}

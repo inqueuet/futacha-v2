@@ -296,7 +296,7 @@ class ImageZipSaveServiceTest {
     }
 
     @Test
-    fun nonAtomicLocationWithoutRenameKeepsTheNewArchiveUnderItsAlternateName() = runBlocking {
+    fun nonAtomicLocationWithoutRenameStillKeepsTheNewArchiveUnderItsName() = runBlocking {
         val fileSystem = ReplaceTestFileSystem(atomic = false, renameSupported = false)
         fileSystem.writeBytes("manual/b_7_media.zip", OLD_ARCHIVE).getOrThrow()
         val client = zipTestClient()
@@ -308,7 +308,9 @@ class ImageZipSaveServiceTest {
             baseDirectory = "manual"
         ).getOrThrow()
 
-        assertTrue(saved.fileName.matches(Regex("b_7_media-\\d{8}-\\d{6}\\.zip")), saved.fileName)
+        // Without a rename the whole new file is copied into the name (the earlier one went once the new one was
+        // whole), so the archive keeps its usual name.
+        assertEquals("b_7_media.zip", saved.fileName)
         assertEquals(listOf(saved.fileName), zipTestFileNames(fileSystem))
         client.close()
     }

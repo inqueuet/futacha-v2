@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -24,13 +24,13 @@ import kotlin.test.assertNull
  */
 class FutaberCatalogSharedCacheTest {
     @Test fun aFutaberCatalogFetchLeavesTheSharedCatalogCacheAlone() = runBlocking {
-        val store = Proxy.newProxyInstance(CompatibilityStore::class.java.classLoader, arrayOf(CompatibilityStore::class.java)) { _, method, _ ->
+        val store = Proxy.newProxyInstance(ClassicStore::class.java.classLoader, arrayOf(ClassicStore::class.java)) { _, method, _ ->
             when (method.name) {
                 "getPreferences" -> MutableStateFlow<Map<String, String>>(emptyMap())
                 "loadCatalogSnapshot" -> null
                 else -> error("Unexpected call: ${method.name}")
             }
-        } as CompatibilityStore
+        } as ClassicStore
         val titleLetters = mutableListOf<Int?>()
         val source = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getCatalogFetchSettings(): CatalogFetchSettings = CatalogFetchSettings(rows = 60)

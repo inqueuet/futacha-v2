@@ -18,7 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.model.SaveLocation.Companion.toRawString
 import com.valoser.futacha.shared.service.AndroidProtectedThreadSaveRegistry
@@ -26,7 +26,7 @@ import com.valoser.futacha.shared.service.AndroidThreadSaveForegroundService
 import com.valoser.futacha.shared.service.ThreadSaveAlreadyRunningException
 import com.valoser.futacha.shared.service.runExclusiveUserThreadSave
 import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.ui.ftutter.FtutterHtmlSaveDialog
 import com.valoser.futacha.shared.util.*
 import kotlinx.coroutines.*
@@ -77,7 +77,7 @@ class FtutterHtmlSaveProgressInstrumentedTest {
         rule.activity.contentResolver.call(control, "seed", "0", null)
     }
     private fun open() {
-        val preferences = mapOf(compatPreferenceStorageKey("storage", "dummyDownloadDir") to location.toRawString())
+        val preferences = mapOf(classicPreferenceStorageKey("storage", "dummyDownloadDir") to location.toRawString())
         val features = FutachaSharedFeatures(store, mutableStateOf(preferences), client?.http,
             repository = null, fileSystem = fs, cookieRepository = null, appVersion = "test", openSettings = {})
         val page = ThreadPage("100", null, null, null, listOf(

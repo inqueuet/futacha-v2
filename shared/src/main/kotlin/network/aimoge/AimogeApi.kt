@@ -6,9 +6,9 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpResponseView
-import com.valoser.futacha.shared.network.web.HttpHeaders
-import com.valoser.futacha.shared.network.web.encodeURLPathPart
-import com.valoser.futacha.shared.network.web.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.network.url.encodeURLPathPart
+import com.valoser.futacha.shared.network.url.encodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
 
 const val AIMOGE_API_BASE = "https://api.nijiurachan.net"

@@ -7,7 +7,7 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
+import com.valoser.futacha.shared.repository.buildCompatManualImageFolderName
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
 import kotlinx.coroutines.flow.MutableStateFlow

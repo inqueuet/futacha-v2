@@ -1,24 +1,26 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.util.imageSignatureOf
+import com.valoser.futacha.shared.util.ImageSignature
+import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.util.readResponseBody
-import com.valoser.futacha.shared.compat.AimogeAvailability
-import com.valoser.futacha.shared.compat.aimogeUnverifiedDelEnabled
-import com.valoser.futacha.shared.compat.aimogeUnverifiedPostingEnabled
+import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.site.aimogeUnverifiedDelEnabled
+import com.valoser.futacha.shared.site.aimogeUnverifiedPostingEnabled
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpBodySpec
 import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpResponseView
-import com.valoser.futacha.shared.network.web.HttpHeaders
-import com.valoser.futacha.shared.network.web.Url
-import com.valoser.futacha.shared.network.web.encodeURLParameter
-import com.valoser.futacha.shared.network.web.encodeURLPathPart
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.network.url.Url
+import com.valoser.futacha.shared.network.url.encodeURLParameter
+import com.valoser.futacha.shared.network.url.encodeURLPathPart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -43,28 +45,49 @@ import kotlin.uuid.Uuid
 // ---------------------------------------------------------------------------------------------------------------
 
 const val AIMOGE_UNCONFIRMED_POST_LEAD = "送信結果を確認できませんでした。スレッドを確認してから再送してください。"
+
 const val AIMOGE_UNVERIFIED_POSTING_MESSAGE = "あいもげの板では、まだ添付・スレ立てを使えません"
+
 const val AIMOGE_UNVERIFIED_DEL_MESSAGE = "あいもげの板では、まだdelを使えません"
+
 const val AIMOGE_SITES_OFF_MESSAGE = "あいもげの板は今は使えません"
-const val AIMOGE_CONSENT_NEEDED_MESSAGE = "あいもげの削除キーの説明に同意すると使えます"
+
 const val AIMOGE_APPROVAL_NEEDED_MESSAGE = "あいもげで書き込むには、アプリの承認が要ります"
+
 const val AIMOGE_EMPTY_BODY_MESSAGE = "本文を入力してください"
+
 const val AIMOGE_THREAD_NEEDS_ATTACHMENT_MESSAGE = "スレ立てには画像か動画が要ります"
+
 const val AIMOGE_BODY_TOO_LONG_MESSAGE = "本文は4000文字以内で入力してください"
+
 const val AIMOGE_DELETE_KEY_LENGTH_MESSAGE = "あいもげの削除キーは1〜64文字で入力してください"
+
 const val AIMOGE_SENDING_MESSAGE = "送信中です。終わるまでお待ちください"
+
 const val AIMOGE_LEDGER_FULL_MESSAGE = "前の書き込みの結果を確かめてください"
+
 const val AIMOGE_CHECK_PREVIOUS_SUFFIX = "前の書き込みがスレに出ていないか確かめてください"
+
 const val AIMOGE_CONFIRM_NEW_POST_MESSAGE = "新しい書き込みとして送ります。よろしいですか"
+
 const val AIMOGE_SAME_AS_BEFORE_MESSAGE = "前の書き込みと同じ内容として扱われました（新しくは書き込まれていません）"
+
 const val AIMOGE_SHADOWED_MESSAGE = "書き込みは受け付けられましたが、表示が保留されています。今はほかの人には見えないことがあります"
+
 const val AIMOGE_ATTACHMENT_FAILED_MESSAGE = "添付を送れませんでした。もう一度お試しください"
+
 const val AIMOGE_ATTACHMENT_TYPE_MESSAGE = "この形式のファイルはあいもげに送れません"
+
 const val AIMOGE_DELETE_KEY_MISMATCH_MESSAGE = "削除キーが違います"
+
 const val AIMOGE_POST_NOT_FOUND_MESSAGE = "レスが見つかりません。スレを読み直してください"
+
 const val AIMOGE_DELETE_KEY_CHANGED_MESSAGE = "削除キーが変わったので、前回の内容では送り直せません。スレを確かめてください"
+
 private const val TIMEOUT_KIND = "（時間切れ）"
+
 private const val NETWORK_KIND = "（通信の失敗）"
+
 private const val UNREADABLE_KIND = "（応答を読めませんでした）"
 
 /**
@@ -76,7 +99,9 @@ val AIMOGE_DEFINITE_POST_FAILURES: Set<String> = setOf(
     "POST_RATE_LIMITED", "RATE_LIMITED", "POLL_CREATION_RATE_LIMITED", "NOT_FOUND", "THREAD_ARCHIVED", "THREAD_CLOSED",
     "IMAGE_REPLIES_DISABLED", "THREAD_FULL", "DUPLICATE_POST", "INVALID_DURATION", "THREAD_NG_REJECTED", "INVALID_REQUEST"
 )
+
 private const val IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
+
 private val TOKEN_ERRORS = setOf("TOKEN_EXPIRED", "TOKEN_NOT_FOUND", "TOKEN_INVALID")
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -101,11 +126,12 @@ class AimogeAttachmentInput private constructor(val bytes: ByteArray, val fileNa
 fun aimogeAttachmentMime(bytes: ByteArray): String? {
     fun at(i: Int) = if (i < bytes.size) bytes[i].toInt() and 0xFF else -1
     fun ascii(from: Int, text: String) = text.indices.all { at(from + it) == text[it].code }
+    val picture = imageSignatureOf(bytes)
     return when {
-        at(0) == 0xFF && at(1) == 0xD8 && at(2) == 0xFF -> "image/jpeg"
-        ascii(0, "\u0089PNG\r\n\u001A\n") -> "image/png"
-        ascii(0, "GIF87a") || ascii(0, "GIF89a") -> "image/gif"
-        ascii(0, "RIFF") && ascii(8, "WEBP") -> "image/webp"
+        picture == ImageSignature.JPEG -> "image/jpeg"
+        picture == ImageSignature.PNG -> "image/png"
+        picture == ImageSignature.GIF -> "image/gif"
+        picture == ImageSignature.WEBP -> "image/webp"
         at(0) == 0x1A && at(1) == 0x45 && at(2) == 0xDF && at(3) == 0xA3 -> "video/webm"
         ascii(4, "ftyp") && !ascii(8, "qt  ") && !ascii(8, "heic") && !ascii(8, "heix") && !ascii(8, "mif1") -> "video/mp4"
         else -> null
@@ -160,8 +186,6 @@ data class AimogeWriteResult(val threadId: String, val postId: String, val seq: 
     /** The post was taken but is not shown to others yet. */
     val shadowed: Boolean get() = status == "shadowed"
 }
-
-data class AimogeDeleteResult(val postId: String, val threadDeleted: Boolean)
 
 sealed interface AimogeWriteOutcome {
     /** Sent and taken. [message] is what to show (also for an earlier result or a held post), or null. */
@@ -243,8 +267,11 @@ sealed interface AimogePollOutcome {
 }
 
 const val AIMOGE_REPORT_DETAIL_MAX = 200
+
 const val AIMOGE_REPORT_DUPLICATE_MESSAGE = "この範囲はもう通報しています"
+
 const val AIMOGE_POLL_CLOSED_MESSAGE = "このアンケートは終わっています"
+
 const val AIMOGE_POLL_ALREADY_MESSAGE = "このアンケートにはもう答えています"
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -532,37 +559,28 @@ class AimogeRequestLedger(
         else -> state.copy(confirmAllUntilMillis = nowMillis() + AIMOGE_LEDGER_LIFETIME_MILLIS)
     }
 
-    private val keyLocks = mutableMapOf<String, Mutex>()
-    private val keyLocksGuard = Mutex()
+    private val keyLocks = KeyedMutex<String>()
 
-    internal suspend fun withSendLock(key: String, block: suspend () -> AimogeWriteOutcome): AimogeWriteOutcome {
-        // The lock is taken and released under the guard, and dropped from the table once free (no growth).
-        val lock = keyLocksGuard.withLock {
-            val lock = keyLocks.getOrPut(key) { Mutex() }
-            if (!lock.tryLock()) null else lock
+    /** One send per key at a time: a second one is refused at once (the table drops a key once free). */
+    internal suspend fun withSendLock(key: String, block: suspend () -> AimogeWriteOutcome): AimogeWriteOutcome =
+        when (val result = keyLocks.tryWithLock(key, block)) {
+            KeyedMutex.TryLock.Busy -> AimogeWriteOutcome.Refused(AIMOGE_SENDING_MESSAGE)
+            is KeyedMutex.TryLock.Ran -> result.value
         }
-        if (lock == null) return AimogeWriteOutcome.Refused(AIMOGE_SENDING_MESSAGE)
-        try {
-            return block()
-        } finally {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                keyLocksGuard.withLock {
-                    lock.unlock()
-                    if (keyLocks[key] === lock) keyLocks.remove(key)
-                }
-            }
-        }
-    }
 
-    internal suspend fun heldKeyLockCount(): Int = keyLocksGuard.withLock { keyLocks.size }
+    internal suspend fun heldKeyLockCount(): Int = keyLocks.keysInUse().size
 
     internal suspend fun size(): Int = mutex.withLock { pruned(load()).entries.size }
 }
 
 const val AIMOGE_LEDGER_MAX_BYTES = 262_144
+
 const val AIMOGE_LEDGER_UNAVAILABLE_MESSAGE = "送信記録を読み書きできません。端末のロックを解いてからやり直してください"
+
 const val AIMOGE_LEDGER_CLEANUP_MESSAGE = "投稿しましたが、端末の送信記録を更新できませんでした"
+
 const val AIMOGE_LEDGER_MAX_ENTRIES = 200
+
 const val AIMOGE_LEDGER_LIFETIME_MILLIS = 24 * 60 * 60 * 1000L
 
 /** The host sets the store of the request record at launch (Android `aimoge-requests.enc`, iOS its own Keychain service). */
@@ -573,9 +591,10 @@ object AimogeWriteRegistry {
     }
 
     private val registration = kotlin.concurrent.atomics.AtomicReference(Registration(null))
+    /** Set only by this module's installer (Phase 14 11-D8); one ledger per process, as every screen shares it. */
     var ledgerStorage: AimogeSecretStorage?
         get() = registration.load().storage
-        set(value) { registration.store(Registration(value)) }
+        internal set(value) { registration.store(Registration(value)) }
 
     /** The app-lifetime scope writes run on, so closing a screen never stops a send half way. */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -1086,7 +1105,9 @@ private fun targetOf(boardSlug: String, threadId: String?): String =
 
 /** Up to 3 pictures in one post (`attachmentIds`, OpenAPI 2026-11-11; the capability `ordered-multi-attachments-v1`). */
 const val AIMOGE_MAX_ATTACHMENTS = 3
+
 const val AIMOGE_TOO_MANY_ATTACHMENTS_MESSAGE = "あいもげに添付できるのは3個までです"
+
 internal const val EXTRA_ATTACHMENTS_FIELD = "_extraAttachments"
 
 private suspend fun describeAttachment(it: AimogeAttachmentInput, mime: String): JsonObject = buildJsonObject {

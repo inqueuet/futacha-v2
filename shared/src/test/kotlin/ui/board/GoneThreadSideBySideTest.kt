@@ -12,6 +12,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadLoadRunnerCallbacks
+import com.valoser.futacha.shared.ui.board.thread.buildThreadLoadRunnerConfig
+import com.valoser.futacha.shared.ui.board.thread.performThreadLoadWithOfflineFallback
+import com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome
+import com.valoser.futacha.shared.ui.board.thread.ARCHIVE_FALLBACK_TIMEOUT_MS
+import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
 
 /**
  * v1 review R-2a: a fallen thread (404/410) opens from its local copy even when the archive is slow and the

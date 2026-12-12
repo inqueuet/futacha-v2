@@ -8,6 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterGestureSupportTest {
     private fun track(vararg moves: Pair<Float, Float>, steps: Int = 8): String {

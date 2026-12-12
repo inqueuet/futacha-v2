@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -19,7 +17,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 
 /** Where [FutaberToast] sits on the screen it is drawn over. */
 internal enum class FutaberToastPosition {
@@ -60,12 +57,8 @@ internal fun FutaberToast(
     durationMillis: Long = FUTABER_TOAST_MILLIS
 ) {
     val colors = LocalFutaberColors.current
-    val hide = rememberUpdatedState(onHidden)
     if (message == null) return
-    LaunchedEffect(message) {
-        delay(durationMillis)
-        hide.value()
-    }
+    com.valoser.futacha.shared.ui.board.HideNoticeAfter(message, durationMillis, hide = onHidden)
     Box(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp + bottomOffset),
         contentAlignment = futaberToastAlignment(position)) {
         Box(

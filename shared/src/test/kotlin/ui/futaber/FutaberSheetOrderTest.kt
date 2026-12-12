@@ -2,16 +2,16 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.compat.buildCompatThreadNgRuleIndex
-import com.valoser.futacha.shared.compat.matchesCompatThreadNg
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.buildCompatThreadNgRuleIndex
+import com.valoser.futacha.shared.classic.matchesCompatThreadNg
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
-import com.valoser.futacha.shared.ui.board.CanonicalNgRules
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
-import com.valoser.futacha.shared.ui.compat.DEFAULT_COMPAT_ASCII2D_ENDPOINT
-import com.valoser.futacha.shared.ui.compat.compatCommonNgFilterRules
+import com.valoser.futacha.shared.ui.board.thread.CanonicalNgRules
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchTarget
+import com.valoser.futacha.shared.ui.toshiaki.DEFAULT_COMPAT_ASCII2D_ENDPOINT
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiCommonNgFilterRules
 import com.valoser.futacha.shared.ui.ftutter.ftutterCommonNgPosts
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -244,7 +244,7 @@ class FutaberSheetOrderTest {
         assertEquals(setOf(0, 2), ftutterCommonNgPosts(posts, emptyList(), headers))
         val futacha = CanonicalNgRules.of(headers, emptyList())
         assertEquals(listOf(true, false, true, false), posts.map { futacha.matchesHeader(it) })
-        val index = buildCompatThreadNgRuleIndex(compatCommonNgFilterRules(headers, emptyList(), emptyList()), "tab", "board")
+        val index = buildCompatThreadNgRuleIndex(toshiakiCommonNgFilterRules(headers, emptyList(), emptyList()), "tab", "board")
         val snapshots = ThreadPage("1", null, null, null, posts).toCompatThreadSnapshot("tab", 0).posts
         assertEquals(listOf(true, false, true, false), snapshots.map { it.matchesCompatThreadNg(index) })
         // The ID entries other modes add keep working beside it.
@@ -295,9 +295,9 @@ class FutaberSheetOrderTest {
         try {
             val url = "https://may.2chan.net/b/src/1792153182260.jpg"
             val ascii2d = futaberAscii2dSearch(url)
-            assertEquals(CompatImageSearchTarget.ASCII2D_URL, ascii2d.target)
+            assertEquals(ToshiakiImageSearchTarget.ASCII2D_URL, ascii2d.target)
             assertTrue(requests.isEmpty(), "nothing is sent before the search runs")
-            val found = assertIs<CompatImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client.http, ascii2d, emptyMap()).getOrThrow())
+            val found = assertIs<ToshiakiImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client.http, ascii2d, emptyMap()).getOrThrow())
             assertEquals("https://ascii2d.net/search/color/abc123", found.url)
             assertEquals(1, requests.size)
             assertEquals(DEFAULT_COMPAT_ASCII2D_ENDPOINT, requests.single().url)
@@ -306,7 +306,7 @@ class FutaberSheetOrderTest {
             assertEquals(url, requests.single().bodyText.split('&').map { it.split('=', limit = 2) }
                 .single { it[0] == "uri" }[1].let { java.net.URLDecoder.decode(it, "UTF-8") })
             // Lens: its address with the picture's, and no request.
-            val lens = assertIs<CompatImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client.http, futaberLensSearch(url), emptyMap()).getOrThrow())
+            val lens = assertIs<ToshiakiImageSearchResult.RemoteUrl>(futaberRunDirectImageSearch(client.http, futaberLensSearch(url), emptyMap()).getOrThrow())
             assertEquals("https://lens.google.com/uploadbyurl?url=https%3A%2F%2Fmay.2chan.net%2Fb%2Fsrc%2F1792153182260.jpg", lens.url)
             assertEquals(1, requests.size)
             // ascii2d cannot take a GIF: told why, nothing sent.

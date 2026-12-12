@@ -1,12 +1,16 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.resolveReadAloudContinueIndex
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudStatus
+import com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpState
 
 class ThreadSearchJumpTest {
     @Test

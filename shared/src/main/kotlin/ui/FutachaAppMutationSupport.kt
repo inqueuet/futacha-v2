@@ -27,8 +27,8 @@ internal data class FutachaPreferenceMutationInputs(
     val setThreadSummaryModeEnabled: suspend (Boolean) -> Unit = {},
     val setAiPostFilterEnabled: suspend (Boolean) -> Unit = {},
     val setAiCommandEnabled: suspend (Boolean) -> Unit = {},
-    val setAppLockPassword: suspend (String) -> Unit = {},
-    val clearAppLockPassword: suspend () -> Unit = {},
+    val setAppLockPassword: suspend (String) -> Boolean = { true },
+    val clearAppLockPassword: suspend () -> Boolean = { true },
     val setManualSaveDirectory: suspend (String) -> Unit,
     val setAttachmentPickerPreference: suspend (AttachmentPickerPreference) -> Unit,
     val setSaveDirectorySelection: suspend (SaveDirectorySelection) -> Unit,
@@ -56,8 +56,9 @@ internal data class FutachaPreferenceMutationCallbacks(
     val onThreadSummaryModeChanged: (Boolean) -> Unit,
     val onAiPostFilterChanged: (Boolean) -> Unit,
     val onAiCommandChanged: (Boolean) -> Unit,
-    val onAppLockPasswordChanged: (String) -> Unit,
-    val onAppLockCleared: () -> Unit,
+    /** True when the password was saved; the lock screen says so when it was not. */
+    val onAppLockPasswordChanged: suspend (String) -> Boolean,
+    val onAppLockCleared: suspend () -> Boolean,
     val onManualSaveDirectoryChanged: (String) -> Unit,
     val onAttachmentPickerPreferenceChanged: (AttachmentPickerPreference) -> Unit,
     val onSaveDirectorySelectionChanged: (SaveDirectorySelection) -> Unit,
@@ -127,14 +128,10 @@ internal fun buildFutachaPreferenceMutationCallbacks(
             }
         },
         onAppLockPasswordChanged = { password ->
-            launchFutachaCallbackMutation(coroutineScope) {
-                inputs.setAppLockPassword(password)
-            }
+            awaitFutachaBoardSave(coroutineScope) { inputs.setAppLockPassword(password) }
         },
         onAppLockCleared = {
-            launchFutachaCallbackMutation(coroutineScope) {
-                inputs.clearAppLockPassword()
-            }
+            awaitFutachaBoardSave(coroutineScope) { inputs.clearAppLockPassword() }
         },
         onManualSaveDirectoryChanged = { directory ->
             launchFutachaCallbackMutation(coroutineScope) {

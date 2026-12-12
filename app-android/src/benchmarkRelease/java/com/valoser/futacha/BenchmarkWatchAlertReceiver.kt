@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 
 /**
  * Phase 12, 12-1 (journey 8): posts one watch-word match through the real [WatchAlertNotifier], as the background

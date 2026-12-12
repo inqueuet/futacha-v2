@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.state.room
 
 import android.content.Context
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.createAppStateStore

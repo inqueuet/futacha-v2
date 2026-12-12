@@ -18,8 +18,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
@@ -33,6 +33,8 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.*
+import com.valoser.futacha.shared.ui.board.settings.GlobalSettingsScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 class FutachaSharedFeaturesInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -55,7 +57,7 @@ class FutachaSharedFeaturesInstrumentedTest {
 
     private fun openThread(
         preferences: Map<String, String> = emptyMap(),
-        ngRules: List<CompatNgRule> = emptyList(),
+        ngRules: List<ClassicNgRule> = emptyList(),
         awaitContent: Boolean = true,
         ngRulesDelayMillis: Long = 0L
     ): AndroidCompatibilityStore {
@@ -76,7 +78,7 @@ class FutachaSharedFeaturesInstrumentedTest {
         val images = ImageLoader(rule.activity).also { loader = it }
         // A slow store delivers its NG rules late; screens must not show posts meanwhile.
         // Built outside composition so recomposing does not restart the delayed flow.
-        val sharedStore: CompatibilityStore = if (ngRulesDelayMillis <= 0L) storage else object : CompatibilityStore by storage {
+        val sharedStore: ClassicStore = if (ngRulesDelayMillis <= 0L) storage else object : ClassicStore by storage {
             // Real time: composition coroutines here run on the test's virtual clock.
             override val ngRules = storage.ngRules.onStart {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(ngRulesDelayMillis) }
@@ -299,7 +301,7 @@ class FutachaSharedFeaturesInstrumentedTest {
     @Test fun sharedNgChangeFiltersTheOpenFutachaThreadAndRegistersItsTab() {
         val storage = openThread()
         rule.onNodeWithText("共通で隠れる投稿").assertExists()
-        runBlocking { storage.upsertNgRule(CompatNgRule("ui-global-ng", CompatNgKind.THREAD_IGNORE, "*",
+        runBlocking { storage.upsertNgRule(ClassicNgRule("ui-global-ng", ClassicNgKind.THREAD_IGNORE, "*",
             "共通で隠れる", System.currentTimeMillis())) }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("共通で隠れる投稿").fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithText("通常の投稿です").assertExists()
@@ -308,7 +310,7 @@ class FutachaSharedFeaturesInstrumentedTest {
     }
 
     @Test fun lateSharedNgRulesNeverLetTheirPostShow() {
-        openThread(ngRules = listOf(CompatNgRule("ui-late-ng", CompatNgKind.THREAD_IGNORE, "*",
+        openThread(ngRules = listOf(ClassicNgRule("ui-late-ng", ClassicNgKind.THREAD_IGNORE, "*",
             "共通で隠れる", System.currentTimeMillis())), awaitContent = false, ngRulesDelayMillis = 1_500L)
         val start = System.currentTimeMillis()
         var shown = false
@@ -327,7 +329,7 @@ class FutachaSharedFeaturesInstrumentedTest {
 
     @Test fun existingSharedNgNeverShowsItsPostWhenTheThreadOpens() {
         rule.mainClock.autoAdvance = false
-        openThread(ngRules = listOf(CompatNgRule("ui-initial-ng", CompatNgKind.THREAD_IGNORE, "*",
+        openThread(ngRules = listOf(ClassicNgRule("ui-initial-ng", ClassicNgKind.THREAD_IGNORE, "*",
             "共通で隠れる", System.currentTimeMillis())), awaitContent = false)
         var shown = false
         repeat(600) {

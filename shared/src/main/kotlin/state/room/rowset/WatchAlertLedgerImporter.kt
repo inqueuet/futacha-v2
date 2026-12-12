@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.state.room.rowset
 
-import com.valoser.futacha.shared.service.WatchAlertNotificationLedger
+import com.valoser.futacha.shared.state.WatchAlertNotificationLedger
 import com.valoser.futacha.shared.state.room.history.CheckpointStop
 import com.valoser.futacha.shared.state.room.history.HistorySourceMover
 import com.valoser.futacha.shared.util.Logger

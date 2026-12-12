@@ -39,13 +39,9 @@ internal suspend fun FileSystem.writeByteStreamReplacingImpl(
         }
         relativePath
     } else {
-        val alternate = uniqueAlternateSavedFilePath(base, relativePath)
-        try {
-            writeByteStream(base, alternate, block).getOrThrow()
-        } catch (failure: Throwable) {
-            withContext(NonCancellable) { delete(base, alternate) }
-            throw failure
-        }
+        // Under a dated name, written so that it never goes over a file that is there (a lookup that wrongly said
+        // "free" used to let a failed write remove that file; see writeNewFile).
+        val alternate = writeNewAlternateSavedFile(base, relativePath, block)
         // The new file is complete; only now may the previous one go away.
         if (exists(base, relativePath)) {
             val removed = delete(base, relativePath)
@@ -58,9 +54,41 @@ internal suspend fun FileSystem.writeByteStreamReplacingImpl(
                 return@runSuspendCatchingPreservingCancellation alternate
             }
         }
-        renameIfAbsent(base, alternate, relativePath).getOrNull() ?: alternate
+        renameIfAbsent(base, alternate, relativePath).getOrNull()
+            ?: copyIntoTheNameOrKeep(base, alternate, relativePath)
     }
 }
+
+/**
+ * The provider would not rename: the whole new file is copied into [relativePath] (whose earlier file is gone by now),
+ * so readers that look for that name still find it, and the dated copy is removed. When the copy fails, the cut file is
+ * removed and the whole new file stays under [alternate], which is returned.
+ */
+private suspend fun FileSystem.copyIntoTheNameOrKeep(base: SaveLocation, alternate: String, relativePath: String): String {
+    val copied = runSuspendCatchingPreservingCancellation {
+        readByteStream(base, alternate) { source ->
+            writeByteStream(base, relativePath) { sink ->
+                val buffer = ByteArray(COPY_INTO_NAME_BUFFER_BYTES)
+                while (true) {
+                    val count = readWaitingThroughEmptyReads { source.read(buffer, 0, buffer.size) }
+                    if (count < 0) break
+                    sink.write(buffer, 0, count)
+                }
+            }.getOrThrow()
+        }.getOrThrow()
+    }
+    if (copied.isFailure) {
+        Logger.w("FileReplace", "Kept the new file as $alternate: ${copied.exceptionOrNull()?.message}")
+        withContext(NonCancellable) { delete(base, relativePath) }
+        return alternate
+    }
+    withContext(NonCancellable) {
+        delete(base, alternate).onFailure { Logger.w("FileReplace", "Could not remove the copied $alternate: ${it.message}") }
+    }
+    return relativePath
+}
+
+private const val COPY_INTO_NAME_BUFFER_BYTES = 64 * 1024
 
 private const val STALE_PARTIAL_FILE_AGE_MILLIS = 60L * 60L * 1000L
 
@@ -98,25 +126,26 @@ internal fun siblingSavedFilePath(relativePath: String, fileName: String): Strin
     return if (parent.isEmpty()) fileName else "$parent/$fileName"
 }
 
-/** `thread_media.zip` becomes `thread_media-20260924-112233.zip`, with a counter if taken. */
-internal suspend fun FileSystem.uniqueAlternateSavedFilePath(
+/**
+ * `thread_media.zip` written as a new file named `thread_media-20260924-112233.zip`, with a counter if taken (where the
+ * storage cannot rename, `thread_media-20260924-112233-w<random>.zip`). Never over a file that is there.
+ */
+private suspend fun FileSystem.writeNewAlternateSavedFile(
     base: SaveLocation,
     relativePath: String,
-    nowEpochMillis: Long = Clock.System.now().toEpochMilliseconds()
+    block: suspend (FileWriteSink) -> Unit,
 ): String {
     val fileName = relativePath.substringAfterLast('/')
     val dot = fileName.lastIndexOf('.').takeIf { it > 0 }
     val stem = if (dot == null) fileName else fileName.substring(0, dot)
-    val extension = if (dot == null) "" else fileName.substring(dot)
-    val stamp = formatAlternateSavedFileStamp(nowEpochMillis)
-    var attempt = 1
-    while (true) {
-        val suffix = if (attempt == 1) stamp else "$stamp-$attempt"
-        val candidate = siblingSavedFilePath(relativePath, "$stem-$suffix$extension")
-        if (!exists(base, candidate)) return candidate
-        attempt += 1
-    }
+    val extension = if (dot == null) "" else fileName.substring(dot + 1)
+    val dotExtension = if (dot == null) "" else ".$extension"
+    val stamped = "$stem-${formatAlternateSavedFileStamp(Clock.System.now().toEpochMilliseconds())}"
+    val names = (1..ALTERNATE_SAVED_FILE_NAME_TRIES).map { if (it == 1) "$stamped$dotExtension" else "$stamped-$it$dotExtension" }
+    return writeNewFile(base, relativePath.substringBeforeLast('/', missingDelimiterValue = ""), stamped, extension, names, block)
 }
+
+private const val ALTERNATE_SAVED_FILE_NAME_TRIES = 50
 
 internal fun formatAlternateSavedFileStamp(epochMillis: Long): String {
     val time = kotlin.time.Instant.fromEpochMilliseconds(epochMillis)

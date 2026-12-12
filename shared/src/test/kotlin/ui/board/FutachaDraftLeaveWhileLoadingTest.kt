@@ -4,13 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -44,10 +44,10 @@ class FutachaDraftLeaveWhileLoadingTest {
         try {
             runBlocking {
                 store.initialize()
-                store.upsertBoard(CompatBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
-                store.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "may/b", "1001", "スレ",
+                store.upsertBoard(ClassicBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
+                store.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "may/b", "1001", "スレ",
                     insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L))
-                store.saveDraft(CompatReplyDraft(tabKey, comment = "保存済み", updatedAtEpochMillis = 1L))
+                store.saveDraft(ClassicReplyDraft(tabKey, comment = "保存済み", updatedAtEpochMillis = 1L))
             }
             // An earlier write (a picture, say) still in the queue: the screen's read waits behind it.
             FutachaDraftWriter.enqueue { queueHeld.await() }

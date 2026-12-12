@@ -8,10 +8,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
 import com.valoser.futacha.compat.AndroidLauncherAliasReconciler
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ExperienceProfileResultGate
-import com.valoser.futacha.shared.compat.ExperienceProfileUiController
-import com.valoser.futacha.shared.compat.ModeSwitchPhase
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfileResultGate
+import com.valoser.futacha.shared.mode.ExperienceProfileUiController
+import com.valoser.futacha.shared.mode.ModeSwitchPhase
 import com.valoser.futacha.shared.model.AppIconVariant
 import java.io.File
 import java.util.Collections

@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Phase 12, 12-1. Journey numbers follow the design (docs/v2-phase12-design.md, 3). */
+/** Phase 12, 12-1. Journey numbers follow the design (docs/archive/v2-phase12-design.md, 3). */
 @RunWith(AndroidJUnit4::class)
 class SmokeJourneysTest {
     // 1: start and see the board list, in every mode.

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogMode
@@ -223,11 +224,7 @@ class DefaultBoardRepository(
     private val boardInitializationMutexes = mutableMapOf<String, DefaultBoardRepositoryBoardInitLock>()
     private val cookieSetupFailures = mutableMapOf<String, DefaultBoardRepositoryCookieSetupFailure>()
     private val authRefreshLimiter = DefaultBoardRepositoryAuthRefreshLimiter()
-    private val catalogLayoutLocksGuard = Mutex()
-    private val catalogLayoutLocks = mutableMapOf<String, Mutex>()
-
-    private suspend fun catalogLayoutLock(board: String): Mutex =
-        catalogLayoutLocksGuard.withLock { catalogLayoutLocks.getOrPut(board) { Mutex() } }
+    private val catalogLayoutLocks = KeyedMutex<String>()
 
     private val opImageCacheMutex = Mutex()
     private val opImageCache = createDefaultBoardRepositoryOpImageCache(opImageCacheMaxEntries)
@@ -418,7 +415,7 @@ class DefaultBoardRepository(
         // other caller's layout.
         // Only the cookie setup and the GET need the lock: parsing a large
         // catalog under it made every other request for the board wait.
-        val html = catalogLayoutLock(board).withLock {
+        val html = catalogLayoutLocks.withLock(board) {
             withRetryOnAuthFailure(board, settingsOverride = settings, layoutSensitive = true) {
                 withContext(AppDispatchers.io) {
                     api.fetchCatalog(board, mode)

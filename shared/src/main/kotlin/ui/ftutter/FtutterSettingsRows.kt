@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** 設定の1画面：上のバーと一覧。 */
 @Composable

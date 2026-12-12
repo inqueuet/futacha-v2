@@ -13,7 +13,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.lazy.LazyListState
 import kotlinx.coroutines.launch
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 
 internal val LocalFutachaScrollRefreshEnabled = staticCompositionLocalOf { true }
 internal val LocalFutachaPostTap = compositionLocalOf<(() -> Unit)?> { null }
@@ -52,10 +52,10 @@ internal class FutachaTouchScroll(
 
     private fun scrollFor(downY: Float) {
         if (downY.isNaN() || listHeight <= 0) return
-        val direction = when (compatTouchScrollAction(downY, listHeight.toFloat())) {
-            CompatTouchScrollAction.PAGE_UP -> -1
-            CompatTouchScrollAction.PAGE_DOWN -> 1
-            CompatTouchScrollAction.NONE -> 0
+        val direction = when (toshiakiTouchScrollAction(downY, listHeight.toFloat())) {
+            ToshiakiTouchScrollAction.PAGE_UP -> -1
+            ToshiakiTouchScrollAction.PAGE_DOWN -> 1
+            ToshiakiTouchScrollAction.NONE -> 0
         }
         if (direction != 0) scope.launch { listState.scrollBy(direction * listHeight * 0.82f) }
     }

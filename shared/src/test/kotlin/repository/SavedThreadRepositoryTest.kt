@@ -6,8 +6,8 @@ import com.valoser.futacha.shared.model.SavedPost
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.model.SavedThreadMetadata
-import com.valoser.futacha.shared.service.buildLegacyThreadStorageId
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildLegacyThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.runBlocking
@@ -17,7 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
-import com.valoser.futacha.shared.service.ThreadStorageLockRegistry
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -1419,7 +1419,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
 
 }
 
-internal class InMemoryFileSystem : FileSystem {
+internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFileSystemDefaults {
     // Saves write media in parallel on the IO dispatcher, so every access is synchronized.
     private val files: MutableMap<String, ByteArray> =
         java.util.Collections.synchronizedMap(linkedMapOf<String, ByteArray>())
@@ -1595,6 +1595,19 @@ internal class InMemoryFileSystem : FileSystem {
             files[to] = bytes
         }
     }
+
+    /** As on the devices: the rename refuses a name that is taken. */
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
+        runCatching {
+            val from = normalize(resolvePath(base, fromRelative))
+            val to = normalize(resolvePath(base, toRelative))
+            synchronized(files) {
+                if (to in files || to in directories) return@runCatching null
+                val bytes = files.remove(from) ?: error("Missing file: $fromRelative")
+                files[to] = bytes
+            }
+            toRelative
+        }
 
     private fun resolvePath(base: SaveLocation, relativePath: String): String {
         val root = when (base) {

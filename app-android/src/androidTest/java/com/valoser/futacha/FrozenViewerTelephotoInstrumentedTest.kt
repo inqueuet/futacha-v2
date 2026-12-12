@@ -14,8 +14,8 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
@@ -153,7 +153,7 @@ class FrozenViewerTelephotoInstrumentedTest {
 
     private fun ftutter() {
         val media = (1..3).map { n ->
-            CompatPostSnapshot(position = n, postNo = "6$n", timestamp = "", messageHtml = "image $n",
+            ClassicPostSnapshot(position = n, postNo = "6$n", timestamp = "", messageHtml = "image $n",
                 imageUrl = "https://may.2chan.net/b/src/6$n.jpg", thumbnailUrl = "https://may.2chan.net/b/thumb/6${n}s.jpg")
         }
         rule.setContent {

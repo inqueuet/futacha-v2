@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.mix
 
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.board.mixFailureText
+import com.valoser.futacha.shared.ui.board.mix.mixFailureText
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertNull

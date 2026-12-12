@@ -9,7 +9,7 @@ import androidx.navigation3.scene.SceneStrategyScope
 import kotlinx.serialization.Serializable
 
 /**
- * The futacha mode's Navigation 3 destinations (11-4 (b), docs/v2-phase11-design-11-4.md). The back stack is derived
+ * The futacha mode's Navigation 3 destinations (11-4 (b), docs/archive/v2-phase11-design-11-4.md). The back stack is derived
  * from [FutachaNavigationState], which stays the one saved source of truth, so the two never disagree.
  */
 @Serializable

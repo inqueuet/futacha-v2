@@ -14,7 +14,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.ai.*
-import com.valoser.futacha.shared.util.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt

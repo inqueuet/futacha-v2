@@ -129,6 +129,67 @@ class FutaberMhtLibraryHardeningTest {
         assertNull(opened.page.posts[1].thumbnailUrl)
     }
 
+    /** A file with a picture past the size that is never checked (8 MiB), imported into a fresh library. */
+    private suspend fun bigPictureFile(): Pair<FutaberMhtLibrary, FutaberMhtEntry> {
+        val boundary = FutaberMhtWriter.newBoundary(5)
+        val url = "https://may.2chan.net/27/res/324989.htm"
+        val html = FutaberMhtThreadHtml.build("題", url, "ねこ", page.posts)
+        val big = ByteArray(9 * 1024 * 1024) { (it * 31).toByte() }
+        val bytes = FutaberMhtWriter.header(boundary, "題", "Tue, 06 Oct 2026 11:04:00 +0000", url, listOf("Thread" to "324989")) +
+            FutaberMhtWriter.part(boundary, "text/html", url, html.encodeToByteArray(), "utf-8") +
+            FutaberMhtWriter.part(boundary, "image/jpeg", "https://may.2chan.net/27/src/1.jpg", big) +
+            FutaberMhtWriter.end(boundary)
+        val library = FutaberMhtLibrary(MhtTestFileSystem())
+        return library to library.import(bytes, "big.mht", 1L).getOrThrow()
+    }
+
+    private fun bigPictureFileBytes(): ByteArray {
+        val boundary = FutaberMhtWriter.newBoundary(5)
+        val url = "https://may.2chan.net/27/res/324989.htm"
+        val html = FutaberMhtThreadHtml.build("題", url, "ねこ", page.posts)
+        return FutaberMhtWriter.header(boundary, "題", "Tue, 06 Oct 2026 11:04:00 +0000", url, listOf("Thread" to "324989")) +
+            FutaberMhtWriter.part(boundary, "text/html", url, html.encodeToByteArray(), "utf-8") +
+            FutaberMhtWriter.part(boundary, "image/jpeg", "https://may.2chan.net/27/src/1.jpg", full) +
+            FutaberMhtWriter.end(boundary)
+    }
+
+    /** Memory for the file's own array (the first thing asked for when it is opened), and for nothing after it. */
+    private fun fileFitsNothingElse(): () -> Long {
+        var asked = 0
+        return { if (asked++ == 0) Long.MAX_VALUE else 0L }
+    }
+
+    /** A picture too big for the memory left is left out like a broken one; the file still opens with its address. */
+    @Test
+    fun aPictureTooBigForTheMemoryLeftIsLeftOutAndTheFileStillOpens() = runBlocking {
+        val (library, entry) = bigPictureFile()
+        val real = com.valoser.futacha.shared.util.HeapHeadroom.available
+        try {
+            com.valoser.futacha.shared.util.HeapHeadroom.available = fileFitsNothingElse()
+            val opened = library.open(entry).getOrThrow()
+            assertEquals("https://may.2chan.net/27/src/1.jpg", opened.page.posts[0].imageUrl)
+        } finally {
+            com.valoser.futacha.shared.util.HeapHeadroom.available = real
+        }
+    }
+
+    /** The second open of the same file uses the pictures already written, without decoding them (or asking for memory). */
+    @Test
+    fun aSecondOpenUsesThePicturesAlreadyWrittenWithoutDecodingThem() = runBlocking {
+        val (library, entry) = bigPictureFile()
+        val first = library.open(entry).getOrThrow()
+        val local = first.page.posts[0].imageUrl!!
+        assertFalse(local.startsWith("http"))
+        val real = com.valoser.futacha.shared.util.HeapHeadroom.available
+        try {
+            // A decode would ask and be refused, leaving the address; the picture on file needs neither.
+            com.valoser.futacha.shared.util.HeapHeadroom.available = fileFitsNothingElse()
+            assertEquals(local, library.open(entry).getOrThrow().page.posts[0].imageUrl)
+        } finally {
+            com.valoser.futacha.shared.util.HeapHeadroom.available = real
+        }
+    }
+
     @Test
     fun aPictureThatCannotBeDecodedLeavesTheFileOpenableWithItsAddressKept() = runBlocking {
         val boundary = FutaberMhtWriter.newBoundary(4)
@@ -255,5 +316,28 @@ class FutaberMhtLibraryHardeningTest {
         assertFalse(FutaberMhtLibrary.isOfficialMediaUrl("https://evil.com\\@may.2chan.net/x.jpg"))
         assertFalse(FutaberMhtLibrary.isOfficialMediaUrl("file:///etc/passwd"))
         assertFalse(FutaberMhtLibrary.isOfficialMediaUrl("/data/user/0/app/files/0.jpg"))
+    }
+
+    /**
+     * A folder written for another version of the file that cannot be emptied stops the open: a picture already in the
+     * folder is shown without decoding, so a picture of the old version would be shown for this one.
+     */
+    @Test
+    fun aFolderOfAnOlderVersionThatCannotBeEmptiedIsNotUsed() = runBlocking {
+        val inner = MhtTestFileSystem()
+        var refuseDeletes = false
+        val fs = object : com.valoser.futacha.shared.util.FileSystem by inner {
+            override suspend fun deleteRecursively(path: String): Result<Unit> =
+                if (refuseDeletes) Result.failure(java.io.IOException("refused")) else inner.deleteRecursively(path)
+        }
+        val library = FutaberMhtLibrary(fs)
+        val entry = library.import(bigPictureFileBytes(), "big.mht", 1L).getOrThrow()
+        assertTrue(library.open(entry).isSuccess)
+        // Another version of the file: the folder's mark no longer matches it.
+        inner.writeString("$FUTABER_MHT_CACHE_DIRECTORY/big/.extracted", "another version").getOrThrow()
+        refuseDeletes = true
+        assertTrue(library.open(entry).isFailure, "the old folder is not used")
+        refuseDeletes = false
+        assertTrue(library.open(entry).isSuccess, "and the next open writes it again")
     }
 }

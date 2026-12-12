@@ -5,9 +5,11 @@ import com.valoser.futacha.shared.network.aimoge.AimogePollDto
 import com.valoser.futacha.shared.network.aimoge.AimogePollOptionDto
 import com.valoser.futacha.shared.network.aimoge.aimogeMessageHtml
 import com.valoser.futacha.shared.network.aimoge.aimogePollHtml
-import com.valoser.futacha.shared.compat.toCompatPlainTextCached
+import com.valoser.futacha.shared.classic.toCompatPlainTextCached
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.URL_ANNOTATION_TAG
+import com.valoser.futacha.shared.ui.board.thread.buildAnnotatedMessageBase
 
 /** Thread 01a1cd5d #74: in ふたちゃ the poll options looked like plain text and could not be pressed. */
 class FutachaPollOptionLinkTest {
@@ -35,7 +37,7 @@ class CompatPollOptionLinkTest {
             options = listOf(AimogePollOptionDto("a", "はい"), AimogePollOptionDto("b", "いいえ")))
         val html = aimogeMessageHtml("はいかいいえ") + aimogePollHtml(poll, postId = "p", now = now)
         val text = html.toCompatPlainTextCached()
-        val links = com.valoser.futacha.shared.compat.compatInlineLinks(html).map { text.substring(it.start, it.endExclusive) to it.url }
+        val links = com.valoser.futacha.shared.classic.classicInlineLinks(html).map { text.substring(it.start, it.endExclusive) to it.url }
         assertEquals(listOf("はい" to "https://nijiurachan.net/#futacha-poll/p/a", "いいえ" to "https://nijiurachan.net/#futacha-poll/p/b"), links)
     }
 }

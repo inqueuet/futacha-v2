@@ -53,10 +53,13 @@ internal class FtutterAes(key: ByteArray) {
      * CTR：[iv] を128ビットの数としてブロックごとに1ずつ増やし、その暗号化と排他的論理和をとる（暗号化も復号も同じ）。
      * 作業用の配列は使い回す（以前はブロックごとに3つ作っていた）。[ensureActive]は大きなデータの途中で取り消しを見る。
      */
-    fun ctr(data: ByteArray, iv: ByteArray, ensureActive: () -> Unit = {}): ByteArray {
+    fun ctr(data: ByteArray, iv: ByteArray, ensureActive: () -> Unit = {}): ByteArray =
+        data.copyOf().also { ctrInPlace(it, iv, ensureActive) }
+
+    /** [ctr] written over [data] itself: a big file is not held twice. */
+    fun ctrInPlace(data: ByteArray, iv: ByteArray, ensureActive: () -> Unit = {}) {
         require(iv.size == 16)
         val counter = iv.copyOf()
-        val out = ByteArray(data.size)
         val s = IntArray(16)
         val row = IntArray(4)
         var offset = 0
@@ -67,7 +70,7 @@ internal class FtutterAes(key: ByteArray) {
             for (i in 0 until 16) s[i] = counter[i].toInt() and 0xFF
             encryptState(s, row)
             val n = minOf(16, data.size - offset)
-            for (i in 0 until n) out[offset + i] = (data[offset + i].toInt() xor s[i]).toByte()
+            for (i in 0 until n) data[offset + i] = (data[offset + i].toInt() xor s[i]).toByte()
             offset += n
             for (i in 15 downTo 0) {
                 val v = (counter[i].toInt() and 0xFF) + 1
@@ -75,7 +78,6 @@ internal class FtutterAes(key: ByteArray) {
                 if (v <= 0xFF) break
             }
         }
-        return out
     }
 
     /**
@@ -166,10 +168,13 @@ internal class FtutterAes(key: ByteArray) {
 }
 
 /** PKCS#7 の詰め物を外す。正しくなければ null（鍵が違う・壊れたファイル）。 */
-internal fun ftutterStripPkcs7(data: ByteArray): ByteArray? {
+internal fun ftutterStripPkcs7(data: ByteArray): ByteArray? = ftutterPkcs7Length(data)?.let { data.copyOf(it) }
+
+/** PKCS#7 の詰め物を除いた長さ（写しを作らない）。正しくなければ null。 */
+internal fun ftutterPkcs7Length(data: ByteArray): Int? {
     if (data.isEmpty() || data.size % 16 != 0) return null
     val pad = data.last().toInt() and 0xFF
     if (pad !in 1..16) return null
     for (i in data.size - pad until data.size) if ((data[i].toInt() and 0xFF) != pad) return null
-    return data.copyOf(data.size - pad)
+    return data.size - pad
 }

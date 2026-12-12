@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.ScrollAnchor
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ScrollAnchor
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.flow.first
@@ -27,7 +27,7 @@ class FutaberGalleryStoreTest {
             val url = "${board}res/123.htm"
             desktop.importModernBoards(listOf(BoardSummary("may-b", "may", "", "${board}futaba.php", "")))
             // としあき(仮) has a tab of the same thread (the key the ふたばー風 gallery uses too).
-            desktop.openTab(CompatTab(compatTabKey(url), url, url, compatBoardKey(board), "may", "123", "スレ",
+            desktop.openTab(ClassicTab(compatTabKey(url), url, url, compatBoardKey(board), "may", "123", "スレ",
                 insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L))
             val shown = mutableListOf<String>()
             val store = FutaberGalleryStore(desktop) { shown += it }

@@ -39,7 +39,7 @@ class AiBindWaitersTest {
     @Test fun anAbortedRequestWithItsBindPendingLetsTheLateConnectionBeReleased() {
         val source = java.io.File(
             generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, "settings.gradle.kts").exists() },
-            "shared/src/main/kotlin/ai/OnDeviceAiService.android.kt"
+            "shared/src/main/kotlin/ai/OnDeviceAiService.kt"
         ).readText()
         val finish = source.substringAfter("fun finish(bundle: Bundle?) {").substringBefore("continuation.resume(bundle)")
         assertTrue("waitingForBind?.let(bindWaiters::withdraw)" in finish, "finish() must withdraw the request's bind waiter")

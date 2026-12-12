@@ -8,7 +8,7 @@ import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION
 import com.valoser.futacha.shared.watch.WATCH_COMMAND_PATH
 import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
@@ -40,9 +40,12 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
         when (phoneWatchCapabilityAction(capabilityInfo.name, capabilityInfo.nodes.isEmpty())) {
             // The event itself says a v2 watch is reachable: no second lookup that could time out (audit B4).
             // Gemini 12-07 Low: the mode first, so another mode never waits up to 5 s on the database gate.
-            PhoneWatchCapabilityAction.Start ->
-                if (isFutachaMode() && databaseOpenForWatch()) activeManagerOrNull()?.start(watchKnownReachable = true)
-            PhoneWatchCapabilityAction.Stop -> activeManagerOrNull()?.stop()
+            // The database and the sync are waited for within one limit, not one each.
+            PhoneWatchCapabilityAction.Start -> {
+                val deadline = watchWaitDeadline()
+                if (isFutachaMode() && databaseOpenForWatch(deadline)) activeManagerOrNull(deadline)?.start(watchKnownReachable = true)
+            }
+            PhoneWatchCapabilityAction.Stop -> activeManagerOrNull(watchWaitDeadline())?.stop()
             PhoneWatchCapabilityAction.Ignore -> Unit
         }
     }
@@ -51,8 +54,9 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         if (!isFutachaMode()) return
         // DB-GATE-WATCH: as the messages below, nothing starts while the database is stopped or still opening.
-        if (!databaseOpenForWatch()) return
-        val manager = activeManagerOrNull() ?: return
+        val deadline = watchWaitDeadline()
+        if (!databaseOpenForWatch(deadline)) return
+        val manager = activeManagerOrNull(deadline) ?: return
         manager.start()
         dataEvents.forEach { event ->
             if (event.type != DataEvent.TYPE_CHANGED) return@forEach
@@ -94,10 +98,13 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
             OutdatedWatchNotice.report(applicationContext, messageEvent.sourceNodeId)
             return
         }
+        // A path this phone does nothing with: no waiting for the database or the sync.
+        if (route == PhoneWatchRoute.Ignore) return
         // 12-S1 (design part 2, 1-4): the watch is told "not served" (the same answer as a phone not ready yet) while
-        // the compatibility database is stopped or still opening.
-        val databaseOpen = databaseOpenForWatch()
-        val manager = if (databaseOpen) activeManagerOrNull() else null
+        // the compatibility database is stopped or still opening. The two waits share one limit.
+        val deadline = watchWaitDeadline()
+        val databaseOpen = databaseOpenForWatch(deadline)
+        val manager = if (databaseOpen) activeManagerOrNull(deadline) else null
         if (manager == null) {
             // The phone was not ready in time: tell the watch its command was dropped instead of leaving it at
             // "requested" (audit 06).
@@ -157,12 +164,15 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
         }
     }
 
-    /** 12-S1 / DB-GATE-WATCH: the compatibility database is open (waits [BackgroundDatabaseGate.WATCH_WAIT_MILLIS]). */
-    private fun databaseOpenForWatch(): Boolean = runCatching {
-        runBlocking { BackgroundDatabaseGate.isOpen(applicationContext, BackgroundDatabaseGate.WATCH_WAIT_MILLIS) }
+    /** One limit for an entry's waits (the database, then the sync), [BackgroundDatabaseGate.WATCH_WAIT_MILLIS] together. */
+    private fun watchWaitDeadline() = WaitDeadline(BackgroundDatabaseGate.WATCH_WAIT_MILLIS)
+
+    /** 12-S1 / DB-GATE-WATCH: the compatibility database is open (waits for what is left of [deadline]). */
+    private fun databaseOpenForWatch(deadline: WaitDeadline): Boolean = runCatching {
+        runBlocking { BackgroundDatabaseGate.isOpen(applicationContext, deadline.remainingMillis().coerceAtLeast(1L)) }
     }.getOrDefault(false)
 
-    private fun activeManagerOrNull(): WatchSyncManager? {
+    private fun activeManagerOrNull(deadline: WaitDeadline): WatchSyncManager? {
         if (experienceProfileStoreProvider.get().readActiveProfile() != ExperienceProfile.FUTACHA) return null
         val networkServices = networkServicesProvider.get()
         networkServices.watchSyncManager?.let { return it }
@@ -172,7 +182,7 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
         // on return, so wait here (bounded) instead of dropping the command.
         return runCatching {
             runBlocking {
-                withTimeoutOrNull(WATCH_MANAGER_INIT_WAIT_MILLIS) { networkServices.awaitWatchSyncManagerOrNull() }
+                withTimeoutOrNull(deadline.remainingMillis().coerceAtLeast(1L)) { networkServices.awaitWatchSyncManagerOrNull() }
             }
         }.getOrNull()
     }
@@ -180,7 +190,6 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
     private companion object {
         private const val WATCH_COMMAND_PAYLOAD_MAX_BYTES = 4 * 1024
         private const val WATCH_SNAPSHOT_ACK_DATA_ITEM_MAX_BYTES = 4 * 1024
-        private const val WATCH_MANAGER_INIT_WAIT_MILLIS = 5_000L
     }
 }
 

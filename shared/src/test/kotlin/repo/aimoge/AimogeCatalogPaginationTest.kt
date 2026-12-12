@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.repo.aimoge
 
 import com.valoser.futacha.shared.model.CatalogMode
-import com.valoser.futacha.shared.ui.compat.compatCatalogFetchSettings
+import com.valoser.futacha.shared.classic.classicCatalogFetchSettings
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
 import com.valoser.futacha.shared.network.http.testing.HttpStack
@@ -27,7 +27,7 @@ class AimogeCatalogPaginationTest {
         }
         val repo = AimogeBoardRepository(client.http)
         try {
-            val result = repo.getCatalogPageWithSettings("https://nijiurachan.net/b/ai2/", CatalogMode.Catalog, compatCatalogFetchSettings(500))
+            val result = repo.getCatalogPageWithSettings("https://nijiurachan.net/b/ai2/", CatalogMode.Catalog, classicCatalogFetchSettings(500))
             assertEquals(listOf(1, 2), pages)
             assertEquals(500, result.items.size)
             assertEquals(500, result.items.map { it.id }.toSet().size)
@@ -39,7 +39,7 @@ class AimogeCatalogPaginationTest {
         val client = FakeHttp(HttpStack.OkHttp) { calls++; respond(AimogeFixtures.CATALOG, 200, mapOf("Content-Type" to "application/json")) }
         val repo = AimogeBoardRepository(client.http)
         try {
-            val page = repo.getCatalogPageWithSettings("https://nijiurachan.net/b/ai2/", CatalogMode.Catalog, compatCatalogFetchSettings(2000))
+            val page = repo.getCatalogPageWithSettings("https://nijiurachan.net/b/ai2/", CatalogMode.Catalog, classicCatalogFetchSettings(2000))
             assertEquals(1, calls)
             assertTrue(page.items.size < 2000)
         } finally { repo.close(); client.close() }

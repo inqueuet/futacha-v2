@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.ftutter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterToolbarLayoutTest {
     @Test fun legacyWidthPreferencesAreClampedWithoutRewritingThem() {

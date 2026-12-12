@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.isAimogeNewsBoard
+import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,6 +110,9 @@ import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
 
 /** 取得したカタログ（板と並び順ごと）。スレから戻っても取り直さないよう、画面の外で持つ。 */
 internal data class FtutterCatalogLoad(
@@ -136,7 +139,7 @@ internal data class FtutterCatalogLoad(
 @Composable
 internal fun rememberFtutterVisibleCatalog(items: List<CatalogItem>, maxCount: Int, viewedFirstId: String?): List<CatalogItem> =
     remember(items, maxCount, viewedFirstId) {
-        com.valoser.futacha.shared.ui.board.catalogWithViewedThreadFirst(items.take(maxCount), viewedFirstId)
+        com.valoser.futacha.shared.ui.board.thread.catalogWithViewedThreadFirst(items.take(maxCount), viewedFirstId)
     }
 
 /**
@@ -399,7 +402,7 @@ internal fun FtutterCatalogScreen(
                 ftutterFetchCatalogPage(repository, board.url, mode, settings.maxThreadCount).items
             }
             holder.load = FtutterCatalogLoad(key = key, tick = tick, items = items, fetchCount = settings.maxThreadCount, pickupInputs = pickupInputs,
-                viewedFirstId = if (holder.manualRefreshKey == key && preferences[com.valoser.futacha.shared.ui.board.viewedThreadFirstKey(board.url)] == "ON")
+                viewedFirstId = if (holder.manualRefreshKey == key && preferences[com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url)] == "ON")
                     history.filter { it.boardId == board.id }.maxByOrNull { it.lastVisitedEpochMillis }?.threadId
                 else current?.takeIf { it.key == key }?.viewedFirstId)
             holder.manualRefreshKey = null
@@ -487,7 +490,7 @@ internal fun FtutterCatalogScreen(
     }
     var archiveQuery by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(computedNg) { computedNg?.let { holder.ngRemoved = it.ngRemoved } }
-    val viewedFirstKey = com.valoser.futacha.shared.ui.board.viewedThreadFirstKey(board.url)
+    val viewedFirstKey = com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url)
     val viewedFirstEnabled = preferences[viewedFirstKey] == "ON"
     LaunchedEffect(viewedFirstEnabled, key) {
         if (!viewedFirstEnabled) holder.load?.takeIf { it.key == key && it.viewedFirstId != null }?.let {
@@ -971,7 +974,7 @@ private fun FtutterCatalogGrid(
             LazyVerticalGrid(
                 state = holder.gridState,
                 columns = GridCells.Fixed(columns),
-                modifier = Modifier.fillMaxSize().then(blur).ftutterPullRefresh(binding, settings, isRefreshing, onRefresh)
+                modifier = Modifier.fillMaxSize().then(blur).ftutterPullRefresh(binding, settings.pullTop, settings.pullBottom, isRefreshing, onRefresh)
                     .testTag("ftutter-catalog-grid")
             ) {
                 items(items, key = { it.threadUrl }) { cell(it) }
@@ -983,7 +986,7 @@ private fun FtutterCatalogGrid(
             LazyVerticalStaggeredGrid(
                 state = holder.staggeredState,
                 columns = StaggeredGridCells.Fixed(columns),
-                modifier = Modifier.fillMaxSize().then(blur).ftutterPullRefresh(binding, settings, isRefreshing, onRefresh)
+                modifier = Modifier.fillMaxSize().then(blur).ftutterPullRefresh(binding, settings.pullTop, settings.pullBottom, isRefreshing, onRefresh)
                     .testTag("ftutter-catalog-grid")
             ) {
                 items(items, key = { it.threadUrl }) { cell(it) }
@@ -1001,18 +1004,22 @@ private fun rememberStaggeredRefreshBinding(state: LazyStaggeredGridState, isRef
     return remember(edge, metrics, visual) { EdgeSwipeRefreshBinding(edge, metrics, visual) }
 }
 
-/** 上・下の引っ張り更新。原作は上・下を別々にON/OFFできる。下で更新した時は、取得の後に先頭へ戻る。 */
-private fun Modifier.ftutterPullRefresh(
+/**
+ * 上・下の引っ張り更新（カタログとスレで同じ。Phase 14 7-5 で、スレの同じ書き写しをこれに寄せた）。原作は上・下を別々に
+ * ON/OFFできる。下で更新した時は、取得の後に先頭へ戻る。
+ */
+internal fun Modifier.ftutterPullRefresh(
     binding: EdgeSwipeRefreshBinding,
-    settings: FtutterCatalogSettings,
+    pullTop: Boolean,
+    pullBottom: Boolean,
     isRefreshing: Boolean,
     onRefresh: (fromBottom: Boolean) -> Unit
 ): Modifier = this
     .offset { IntOffset(0, binding.visualState.overscrollOffset.value.toInt()) }
     .edgeSwipeRefresh(
         isRefreshing = isRefreshing,
-        isAtTop = { settings.pullTop && binding.edgeState.isAtTop() },
-        isAtBottom = { settings.pullBottom && binding.edgeState.isAtBottom() },
+        isAtTop = { pullTop && binding.edgeState.isAtTop() },
+        isAtBottom = { pullBottom && binding.edgeState.isAtBottom() },
         maxOverscrollPx = binding.metrics.maxOverscrollPx,
         refreshTriggerPx = binding.metrics.refreshTriggerPx,
         onOverscrollTargetChanged = binding.visualState::onOverscrollTargetChanged,
@@ -1310,4 +1317,4 @@ internal fun ftutterCatalogFailureNeedsNotice(shownItems: List<CatalogItem>): Bo
 /** Fetch the requested count and the complete catalog text before display/NG/pickup truncation. */
 internal suspend fun ftutterFetchCatalogPage(repository: BoardRepository, board: String,
     mode: com.valoser.futacha.shared.model.CatalogMode, count: Int): com.valoser.futacha.shared.model.CatalogPageContent =
-    repository.getCatalogPageWithSettings(board, mode, com.valoser.futacha.shared.ui.compat.compatCatalogFetchSettings(count))
+    repository.getCatalogPageWithSettings(board, mode, com.valoser.futacha.shared.classic.classicCatalogFetchSettings(count))

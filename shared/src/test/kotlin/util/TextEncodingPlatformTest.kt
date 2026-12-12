@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.util
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.text.canonicalCp932Text
+import com.valoser.futacha.shared.text.normalizeCompatSearchText
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class TextEncodingPlatformTest {
@@ -14,8 +16,8 @@ class TextEncodingPlatformTest {
         assertEquals(0, sanitized.escapedCodePointCount)
         assertEquals(canonical, canonicalCp932Text(TextEncoding.decodeToString(
             TextEncoding.encodeToShiftJis(sanitized.sanitizedText), "text/plain; charset=Shift_JIS")))
-        assertEquals(com.valoser.futacha.shared.compat.normalizeCompatSearchText(canonical),
-            com.valoser.futacha.shared.compat.normalizeCompatSearchText(aliases))
+        assertEquals(com.valoser.futacha.shared.text.normalizeCompatSearchText(canonical),
+            com.valoser.futacha.shared.text.normalizeCompatSearchText(aliases))
     }
 
     @Test

@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.valoser.futacha.shared.ui.compat.CompatLicenseScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiLicenseScreen
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 internal val mediaHelpSections = listOf(
@@ -42,7 +42,7 @@ internal fun MediaHelpButton() {
     }
     if (open) FutachaAppLockAwareWindow { Dialog(onDismissRequest = { if (licenses) licenses = false else open = false }, properties = mediaEditorDialogProperties()) {
         Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
-            if (licenses) CompatLicenseScreen(onBack = { licenses = false })
+            if (licenses) ToshiakiLicenseScreen(onBack = { licenses = false })
             else Scaffold(topBar = {
                 TopAppBar(title = { Text("メディア機能の使い方") }, actions = {
                     TextButton(onClick = { open = false }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) { Text("閉じる") }

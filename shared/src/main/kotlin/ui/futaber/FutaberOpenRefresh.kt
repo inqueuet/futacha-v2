@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 
 // L-B7「開く・更新・タップ」 (look doc §1.2 S22・G21・F03・G20): the pieces kept apart from the big screens.
 

@@ -1,10 +1,15 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.ui.board.thread.futachaThreadRuleApplies
 
 /** L38: ふたばー風・ふたったー風's "del＋レスNG" (scoped to the thread's address) hides the post in ふたちゃ too. */
 class FutachaThreadRuleScopeTest {
@@ -13,7 +18,7 @@ class FutachaThreadRuleScopeTest {
     private val tabKey = compatTabKey("${boardUrl}res/123.htm")
     private val boardKey = compatBoardKey(boardUrl)
 
-    private fun postNo(scope: String) = CompatNgRule("r", CompatNgKind.THREAD_POST_NO, scope, "5", 1)
+    private fun postNo(scope: String) = ClassicNgRule("r", ClassicNgKind.THREAD_POST_NO, scope, "5", 1)
 
     @Test fun anotherModesDelAndNgAppliesToTheSameThreadOnly() {
         val sameThread = requireNotNull(canonicalizeThreadUrl("https://may.2chan.net/b/res/123.htm")).canonicalUrl
@@ -25,6 +30,6 @@ class FutachaThreadRuleScopeTest {
         assertTrue(futachaThreadRuleApplies(postNo(tabKey), tabKey, boardKey))
         assertTrue(futachaThreadRuleApplies(postNo("*"), tabKey, boardKey))
         // Only the post-number rule reads an address scope.
-        assertFalse(futachaThreadRuleApplies(postNo(sameThread).copy(kind = CompatNgKind.THREAD_WORD), tabKey, boardKey))
+        assertFalse(futachaThreadRuleApplies(postNo(sameThread).copy(kind = ClassicNgKind.THREAD_WORD), tabKey, boardKey))
     }
 }

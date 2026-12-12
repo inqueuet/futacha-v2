@@ -4,6 +4,8 @@ import com.valoser.futacha.shared.mix.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.util.CatalogTitleCompletionPolicy
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.catalog.buildCatalogHeadMetadataCacheKey
+import com.valoser.futacha.shared.ui.board.mix.planMixHeadMetadata
 
 class MixHeadMetadataPlanTest {
     private fun entry(boardUrl: String, id: String) = MixEntry(

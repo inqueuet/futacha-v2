@@ -2,8 +2,8 @@ package com.valoser.futacha.shared.ui
 
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.toCompatHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateHistoryScrollUpdateRequest
@@ -305,7 +305,7 @@ internal suspend fun dismissHistoryEntry(
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,
     importedHistoryRepository: SavedThreadRepository? = null,
-    compatibilityStore: CompatibilityStore? = null,
+    compatibilityStore: ClassicStore? = null,
     entry: ThreadHistoryEntry,
     onAutoSavedThreadDeleteFailure: (Throwable) -> Unit = {}
 ) = withContext(NonCancellable) {
@@ -344,7 +344,7 @@ internal suspend fun dismissHistoryEntries(
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,
     importedHistoryRepository: SavedThreadRepository? = null,
-    compatibilityStore: CompatibilityStore? = null,
+    compatibilityStore: ClassicStore? = null,
     entries: Collection<ThreadHistoryEntry>,
     removeFromState: Boolean = true,
     onAutoSavedThreadDeleteFailure: (Throwable) -> Unit = {}
@@ -393,7 +393,7 @@ internal suspend fun clearHistory(
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,
     importedHistoryRepository: SavedThreadRepository? = null,
-    compatibilityStore: CompatibilityStore? = null,
+    compatibilityStore: ClassicStore? = null,
     onSkippedThreadsCleared: () -> Unit,
     onAutoSavedThreadDeleteFailure: (Throwable) -> Unit = {}
 ) = withContext(NonCancellable) {

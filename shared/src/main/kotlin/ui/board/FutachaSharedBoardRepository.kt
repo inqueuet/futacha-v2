@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
@@ -17,6 +17,12 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.TimeSource
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.boardSiteOf
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 @Composable
 internal fun rememberFutachaSharedRepository(repository: BoardRepository): BoardRepository {
@@ -32,12 +38,12 @@ private val SUPPLEMENT_SOURCE_THREAD_ID_REGEX = Regex("""/res/(\d+)\.html?""", R
 /** Reads common preferences at the start of each request; no profile-specific copy is stored. */
 internal class FutachaSharedBoardRepository(
     private val delegate: BoardRepository,
-    private val store: CompatibilityStore,
+    private val store: ClassicStore,
     private val httpClient: FutachaHttp?,
     private val catalogCache: FutachaCatalogMemoryCache = FutachaCatalogMemoryCache()
 ) : BoardRepository by delegate {
     override suspend fun getCatalogFetchSettings(): CatalogFetchSettings =
-        compatCatalogFetchSettingsFromPreferences(store.preferences.first()) ?: delegate.getCatalogFetchSettings()
+        classicCatalogFetchSettingsFromPreferences(store.preferences.first()) ?: delegate.getCatalogFetchSettings()
 
     /**
      * あいもげ boards go straight to [delegate]: no cache server, supplement, Futaba address or cxyl (AM-B4). The
@@ -54,7 +60,7 @@ internal class FutachaSharedBoardRepository(
         val preferences = store.preferences.first()
         val cacheKey = "$board|$mode"
         val firstOpen = catalogMutex.withLock { openedCatalogs.add(cacheKey) }
-        val reloadSetting = preferences.compatPreferenceValue("catalog", "catalogOpenWithReload")
+        val reloadSetting = preferences.classicPreferenceValue("catalog", "catalogOpenWithReload")
         if (firstOpen && reloadSetting != "ON") {
             // Returning within this session reuses the list the user just saw.
             catalogCache.get(cacheKey)?.let { return it }
@@ -68,7 +74,7 @@ internal class FutachaSharedBoardRepository(
                 }
             }
         }
-        val settings = compatCatalogFetchSettingsFromPreferences(preferences)
+        val settings = classicCatalogFetchSettingsFromPreferences(preferences)
         val page = if (settings == null || canonicalizeBoardUrl(board) == null) delegate.getCatalogPage(board, mode)
             else delegate.getCatalogPageWithSettings(board, mode, settings)
         catalogCache.put(cacheKey, page)
@@ -83,7 +89,7 @@ internal class FutachaSharedBoardRepository(
     // catalog screen, or each call switches the board's catalog setup.
     override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> {
         if (isAimoge(board)) return delegate.getCatalog(board, mode)
-        val settings = compatCatalogFetchSettingsFromPreferences(store.preferences.first())
+        val settings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
         if (settings == null || canonicalizeBoardUrl(board) == null) return delegate.getCatalog(board, mode)
         return delegate.getCatalogWithSettings(board, mode, settings)
     }
@@ -103,10 +109,10 @@ internal class FutachaSharedBoardRepository(
     private suspend fun load(source: String, primary: suspend () -> ThreadPageContent): ThreadPageContent {
         val preferences = store.preferences.first()
         val expected = store.tabs.first().firstOrNull { it.key == compatTabKey(source) }?.replyCount
-        val useCache = canUseCompatCacheServer(preferences[COMPAT_CACHE_ENABLED_KEY] == "ON",
-            preferences[COMPAT_CACHE_AVAILABLE_KEY] == "ON", source, expected ?: 0,
-            preferences[COMPAT_CACHE_RESPONSE_THRESHOLD_KEY]?.toIntOrNull() ?: DEFAULT_COMPAT_CACHE_RESPONSE_THRESHOLD)
-        val cached = if (useCache) buildCompatCacheThreadUrl(source, preferences[COMPAT_CACHE_BASE_URL_KEY])?.let { url ->
+        val useCache = canUseCompatCacheServer(preferences[TOSHIAKI_CACHE_ENABLED_KEY] == "ON",
+            preferences[TOSHIAKI_CACHE_AVAILABLE_KEY] == "ON", source, expected ?: 0,
+            preferences[TOSHIAKI_CACHE_RESPONSE_THRESHOLD_KEY]?.toIntOrNull() ?: DEFAULT_COMPAT_CACHE_RESPONSE_THRESHOLD)
+        val cached = if (useCache) buildCompatCacheThreadUrl(source, preferences[TOSHIAKI_CACHE_BASE_URL_KEY])?.let { url ->
             try { withTimeoutOrNull(4_000) { delegate.getThreadContentByUrl(url) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
@@ -179,17 +185,17 @@ internal class FutachaCatalogMemoryCache {
 }
 
 private suspend fun fetchMixCatalogPageWith(
-    repository: BoardRepository, store: CompatibilityStore, board: String, mode: CatalogMode
+    repository: BoardRepository, store: ClassicStore, board: String, mode: CatalogMode
 ): CatalogPageContent {
     if (boardSiteOf(board) == BoardSite.AIMOGE) return repository.getCatalogPage(board, mode)
-    val settings = compatCatalogFetchSettingsFromPreferences(store.preferences.first())
+    val settings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
     return if (settings == null || canonicalizeBoardUrl(board) == null) repository.getCatalogPage(board, mode)
     else repository.getCatalogPageWithSettings(board, mode, settings)
 }
 
 /** The MIX fetch for any repository: the wrapper's own entry when present, otherwise the same branches. */
 internal suspend fun fetchMixCatalogPage(
-    repository: BoardRepository, store: CompatibilityStore, board: String, mode: CatalogMode
+    repository: BoardRepository, store: ClassicStore, board: String, mode: CatalogMode
 ): CatalogPageContent =
     (repository as? FutachaSharedBoardRepository)?.fetchCatalogPageForMix(board, mode)
         ?: fetchMixCatalogPageWith(repository, store, board, mode)

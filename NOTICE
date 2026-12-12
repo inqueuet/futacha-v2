@@ -13,9 +13,11 @@ license texts are shown in the app (Settings > ライセンス) and are kept in:
   (FUTACHA_LICENSE_ASSETS: Kotlin, AndroidX, Compose, Ktor, Coil, OkHttp,
    Protocol Buffers, SLF4J, Reactive Streams and the other libraries)
 
-- shared/src/main/kotlin/network/web/
-  (URL, header, cookie and HTTP date helpers derived from Ktor 3.6.2 ktor-http /
-   ktor-utils, Copyright 2014-2026 JetBrains s.r.o and contributors, Apache License 2.0)
+- shared/src/main/kotlin/network/url/WebUrl.kt, network/url/UrlCodec.kt,
+  network/cookie/SetCookie.kt, network/http/MimeType.kt
+  (URL, percent-encoding, Set-Cookie, HTTP date and media type reading derived from
+   Ktor 3.6.2 ktor-http / ktor-utils, Copyright 2014-2026 JetBrains s.r.o and
+   contributors, Apache License 2.0)
 
 Firebase, ML Kit, Google Play Billing and Google Play services are provided
 under Google's own terms, not under the Apache License.

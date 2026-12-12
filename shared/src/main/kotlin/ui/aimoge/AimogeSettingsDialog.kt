@@ -25,9 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.AimogeAvailability
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.aimogeBoardOnlyShapeOf
+import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_UNSUPPORTED_MESSAGE
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_UNREADABLE_MESSAGE
@@ -66,7 +66,7 @@ fun aimogeSettingsVisible(): Boolean = AimogeAvailability.sitesEnabled && Aimoge
  * (shown and copied only on a tap) and the J7 consent. Nothing is sent after approving.
  */
 @Composable
-fun AimogeSettingsDialog(store: CompatibilityStore, onDismiss: () -> Unit) {
+fun AimogeSettingsDialog(store: ClassicStore, onDismiss: () -> Unit) {
     val auth = AimogeAuthRegistry.auth ?: return
     // The shared store holds the 4 modes' boards (D-B1), so every mode approves with the same board list.
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())

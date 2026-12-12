@@ -2,8 +2,8 @@ package com.valoser.futacha.shared.repository
 
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
-import com.valoser.futacha.shared.service.buildLegacyThreadStorageId
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildLegacyThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -112,6 +112,17 @@ internal data class SavedThreadIndexSanitizeResult(
 
 private const val MAX_SAVED_THREAD_INDEX_TEXT_CHARS = 8_192
 private const val MAX_SAVED_THREAD_STORAGE_ID_CHARS = 255
+
+/** [thread] with its title and board name no longer than the list reads back (see [isValidSavedThreadIndexEntry]). */
+internal fun fitSavedThreadIndexText(thread: SavedThread): SavedThread =
+    if (thread.title.length <= MAX_SAVED_THREAD_INDEX_TEXT_CHARS && thread.boardName.length <= MAX_SAVED_THREAD_INDEX_TEXT_CHARS) {
+        thread
+    } else {
+        thread.copy(
+            title = thread.title.take(MAX_SAVED_THREAD_INDEX_TEXT_CHARS),
+            boardName = thread.boardName.take(MAX_SAVED_THREAD_INDEX_TEXT_CHARS)
+        )
+    }
 
 internal fun isValidSavedThreadIndexEntry(thread: SavedThread): Boolean {
     if (thread.totalSize < 0L || thread.postCount < 0 || thread.imageCount < 0 || thread.videoCount < 0) {

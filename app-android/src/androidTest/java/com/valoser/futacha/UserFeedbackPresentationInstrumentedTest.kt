@@ -17,18 +17,21 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidLauncherAliasManager
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.PostDeletionKind
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
-import com.valoser.futacha.shared.ui.compat.FUTACHA_CHANGE_LOG_ENTRIES
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
+import com.valoser.futacha.shared.ui.toshiaki.FUTACHA_CHANGE_LOG_ENTRIES
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.mode.ExperienceProfile
 
 class UserFeedbackPresentationInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -58,7 +61,7 @@ class UserFeedbackPresentationInstrumentedTest {
             store.savePreference("compat.commonUsedVersion", "1.0")
         }
         rule.setContent {
-            MaterialTheme { CompatibilityApp(store = store, repository = null, appVersion = "99.0", onExitApplication = {}) }
+            MaterialTheme { ToshiakiApp(store = store, repository = null, appVersion = "99.0", onExitApplication = {}) }
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("更新履歴").fetchSemanticsNodes(false).isNotEmpty() }
         rule.onNodeWithText("更新履歴").assertIsDisplayed()
@@ -125,7 +128,7 @@ class UserFeedbackPresentationInstrumentedTest {
         try {
             rule.setContent {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, httpClient = client?.http,
+                    ToshiakiApp(store = store, repository = null, httpClient = client?.http,
                         fileSystem = com.valoser.futacha.shared.util.AndroidFileSystem(context),
                         initialThreadDeepLink = url, onExitApplication = {})
                 }
@@ -174,15 +177,15 @@ class UserFeedbackPresentationInstrumentedTest {
         store.savePreference("compat.thread.threadAdminDeleteShow", if (showDeleted) "ON" else "OFF")
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
-        store.upsertBoard(CompatBoard(boardKey, "検証", boardUrl, boardUrl, 0))
-        store.openTab(CompatTab(key = tabKey, canonicalUrl = url, originalUrl = url, boardKey = boardKey,
+        store.upsertBoard(ClassicBoard(boardKey, "検証", boardUrl, boardUrl, 0))
+        store.openTab(ClassicTab(key = tabKey, canonicalUrl = url, originalUrl = url, boardKey = boardKey,
             boardName = "検証", threadNo = "100", title = "スレ本文", replyCount = if (includeDeleted) 4 else 0,
             insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1))
-        store.saveThreadSnapshot(CompatThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
+        store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
             deletedNotice = "削除された記事が${serverCount}件あります.見る",
-            posts = listOf(CompatPostSnapshot(0, "100", timestamp = "", messageHtml = "スレ本文")) +
+            posts = listOf(ClassicPostSnapshot(0, "100", timestamp = "", messageHtml = "スレ本文")) +
                 PostDeletionKind.entries.take(if (includeDeleted) 4 else 0).mapIndexed { index, kind ->
-                    CompatPostSnapshot(index + 1, "${101 + index}", timestamp = "",
+                    ClassicPostSnapshot(index + 1, "${101 + index}", timestamp = "",
                         messageHtml = "<font color=\"#ff0000\">${kind.notice}</font><br>元の本文${index + 1}",
                         isDeleted = kind != PostDeletionKind.ISOLATED, isIsolated = kind == PostDeletionKind.ISOLATED)
                 }))
@@ -190,7 +193,7 @@ class UserFeedbackPresentationInstrumentedTest {
 
     private fun showThread() {
         rule.setContent {
-            MaterialTheme { CompatibilityApp(store = store, repository = null, initialThreadDeepLink = url, onExitApplication = {}) }
+            MaterialTheme { ToshiakiApp(store = store, repository = null, initialThreadDeepLink = url, onExitApplication = {}) }
         }
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag("compat-thread-post-100", useUnmergedTree = true).fetchSemanticsNodes(false).isNotEmpty()
@@ -241,7 +244,7 @@ class UserFeedbackPresentationInstrumentedTest {
         runBlocking {
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             val otherUrl = "https://may.2chan.net/b/res/200.htm"
-            store.openTab(CompatTab(
+            store.openTab(ClassicTab(
                 key = compatTabKey(otherUrl), canonicalUrl = otherUrl, originalUrl = otherUrl,
                 boardKey = compatBoardKey("https://may.2chan.net/b/"), boardName = "検証",
                 threadNo = "200", title = "比較タブ", replyCount = 0,
@@ -318,16 +321,16 @@ class UserFeedbackPresentationInstrumentedTest {
                 androidx.compose.material3.Surface {
                     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                     if (tree) {
-                        com.valoser.futacha.shared.ui.board.ThreadTreeContent(
-                            page = page.value, deletionSummary = com.valoser.futacha.shared.ui.board.threadDeletionSummaryForPage(page.value),
+                        com.valoser.futacha.shared.ui.board.thread.ThreadTreeContent(
+                            page = page.value, deletionSummary = com.valoser.futacha.shared.ui.board.thread.threadDeletionSummaryForPage(page.value),
                             embeddedHtml = emptyList(), summaryState = null, listState = listState,
                             saidaneOverrides = emptyMap(), searchHighlightRanges = emptyMap(),
                             onPostLongPress = {}, onQuoteRequestedForPost = {}, onSaidaneClick = {},
                             onUrlClick = {}, onRefresh = {}, isRefreshing = false
                         )
                     } else {
-                        com.valoser.futacha.shared.ui.board.ThreadContent(
-                            page = page.value, deletionSummary = com.valoser.futacha.shared.ui.board.threadDeletionSummaryForPage(page.value),
+                        com.valoser.futacha.shared.ui.board.thread.ThreadContent(
+                            page = page.value, deletionSummary = com.valoser.futacha.shared.ui.board.thread.threadDeletionSummaryForPage(page.value),
                             embeddedHtml = emptyList(), summaryState = null, listState = listState,
                             saidaneOverrides = emptyMap(), searchHighlightRanges = emptyMap(),
                             onPostLongPress = {}, onQuoteRequestedForPost = {}, onSaidaneClick = {},
@@ -364,7 +367,7 @@ class UserFeedbackPresentationInstrumentedTest {
         val notice = PostDeletionKind.AUTHOR.notice
         rule.setContent {
             MaterialTheme {
-                com.valoser.futacha.shared.ui.board.ThreadMessageText(
+                com.valoser.futacha.shared.ui.board.thread.ThreadMessageText(
                     messageHtml = "<font color=\"#ff0000\">$notice</font><br>元の本文",
                     isDeleted = true, quoteReferences = emptyList(), onQuoteClick = {}, onUrlClick = {}
                 )

@@ -2,6 +2,8 @@ package com.valoser.futacha.shared.ui.board
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.catalog.FutachaCatalogLongPress
+import com.valoser.futacha.shared.ui.board.catalog.futachaCatalogLongPressAction
 
 class FutachaCatalogLongPressActionTest {
     @Test

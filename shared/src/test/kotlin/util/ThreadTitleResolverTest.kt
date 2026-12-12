@@ -4,6 +4,9 @@ import com.valoser.futacha.shared.model.Post
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.parser.extractFirstLineFromBody
+import com.valoser.futacha.shared.parser.extractFirstUsableTitleLine
+import com.valoser.futacha.shared.parser.resolveThreadTitle
 
 class ThreadTitleResolverTest {
     @Test

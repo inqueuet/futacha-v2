@@ -14,7 +14,7 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.rememberDirectoryPickerLauncher
 import com.valoser.futacha.shared.ui.board.requiresVisibleManualSaveDestination
-import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData

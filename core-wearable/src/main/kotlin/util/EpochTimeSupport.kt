@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.util
 
-// Public since Phase 3: shared with :shared (was internal there), see docs/v2-phase3-plan.md.
+// Public since Phase 3: shared with :shared (was internal there), see docs/archive/v2-phase3-plan.md.
 
 /** Returns a non-negative elapsed duration without overflowing on corrupt timestamps. */
 fun safeEpochElapsedMillis(nowMillis: Long, startedAtMillis: Long): Long = when {

@@ -6,6 +6,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadFilterCriteria
+import com.valoser.futacha.shared.ui.board.thread.applyNgFilters
+import com.valoser.futacha.shared.ui.board.thread.applyThreadFilterResult
+import com.valoser.futacha.shared.ui.board.thread.buildLowerBodyByPost
+import com.valoser.futacha.shared.ui.board.thread.matchesNgFilters
 
 class ThreadNgFilterCanonicalTextTest {
     private fun post(id: String, body: String, subject: String? = null) = Post(

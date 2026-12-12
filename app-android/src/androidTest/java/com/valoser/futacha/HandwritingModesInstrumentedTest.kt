@@ -15,12 +15,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.network.BoardPostingCapabilities
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -31,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** Actual posting hosts, an isolated DB and fake send callbacks; no server mutations. */
 class HandwritingModesInstrumentedTest {
@@ -111,9 +112,9 @@ class HandwritingModesInstrumentedTest {
 
     @Test fun toshiakiPostingHostReturnsRapidHandwritingToItsDraft() {
         val url = "https://may.2chan.net/b/"
-        runBlocking { store.upsertBoard(CompatBoard(compatBoardKey(url), "検証板", url, url, 0)) }
+        runBlocking { store.upsertBoard(ClassicBoard(compatBoardKey(url), "検証板", url, url, 0)) }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
+            ToshiakiApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
         // Wait for the catalog before tapping スレ立て (12-4: tapped before it was there on x86_64).
@@ -128,9 +129,9 @@ class HandwritingModesInstrumentedTest {
     /** L65: on としあき(仮)'s drawing screen a swipe from the left edge does not open the drawer, which lost the drawing. */
     @Test fun toshiakiDrawingScreenDoesNotOpenTheDrawerFromTheLeftEdge() {
         val url = "https://may.2chan.net/b/"
-        runBlocking { store.upsertBoard(CompatBoard(compatBoardKey(url), "検証板", url, url, 0)) }
+        runBlocking { store.upsertBoard(ClassicBoard(compatBoardKey(url), "検証板", url, url, 0)) }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
+            ToshiakiApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
         // Wait for the catalog before tapping スレ立て (12-4: tapped before it was there on x86_64).
@@ -276,9 +277,9 @@ class HandwritingModesInstrumentedTest {
 
     @Test fun toshiakiDrawingHelpIsStillTheWholeReferenceHelp() {
         val url = "https://may.2chan.net/b/"
-        runBlocking { store.upsertBoard(CompatBoard(compatBoardKey(url), "検証板", url, url, 0)) }
+        runBlocking { store.upsertBoard(ClassicBoard(compatBoardKey(url), "検証板", url, url, 0)) }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
+            ToshiakiApp(store = store, repository = FakeBoardRepository(), fileSystem = remember { createFileSystem(rule.activity) }, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
         // The catalog's toolbar appears once the board has opened (12-4: looked up too early on the x86_64 emulator).
@@ -324,7 +325,7 @@ class HandwritingModesInstrumentedTest {
     }
 
     private fun setDrawingCopyFolder() = runBlocking {
-        store.savePreference(compatPreferenceStorageKey("storage", "dummyDrawingDir"), copyFolder.absolutePath)
+        store.savePreference(classicPreferenceStorageKey("storage", "dummyDrawingDir"), copyFolder.absolutePath)
     }
 
     /** L39: the drawing is attached and the drawing screen closes while the person's copy is still being written. */
@@ -354,11 +355,11 @@ class HandwritingModesInstrumentedTest {
 
     @Test fun toshiakiAttachesHandwritingWithoutWaitingForTheCopy() {
         val url = "https://may.2chan.net/b/"
-        runBlocking { store.upsertBoard(CompatBoard(compatBoardKey(url), "検証板", url, url, 0)) }
+        runBlocking { store.upsertBoard(ClassicBoard(compatBoardKey(url), "検証板", url, url, 0)) }
         setDrawingCopyFolder()
         val fileSystem = heldCopies()
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatibilityApp(store = store, repository = FakeBoardRepository(), fileSystem = fileSystem, onExitApplication = {})
+            ToshiakiApp(store = store, repository = FakeBoardRepository(), fileSystem = fileSystem, onExitApplication = {})
         } } }
         rule.onNodeWithText(url).performClick()
         // Wait for the catalog before tapping スレ立て (12-4: tapped before it was there on x86_64).

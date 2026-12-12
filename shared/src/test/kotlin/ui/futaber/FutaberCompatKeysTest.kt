@@ -1,15 +1,18 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl
 
 class FutaberCompatKeysTest {
     private val may = BoardSummary(id = "may-b", name = "may/b", category = "", url = "https://may.2chan.net/b/futaba.php", description = "")
@@ -47,7 +50,7 @@ class FutaberCompatKeysTest {
         )
         // Another mode stores the rule under compatTabKey of the canonical thread address.
         val otherModeKey = compatTabKey("https://may.2chan.net/b/res/123.htm")
-        val rule = CompatNgRule("r", CompatNgKind.THREAD_WORD, otherModeKey, "禁止ワード", 0L)
+        val rule = ClassicNgRule("r", ClassicNgKind.THREAD_WORD, otherModeKey, "禁止ワード", 0L)
         val hidden = futaberNgHiddenIds(
             posts, emptyList(), emptyList(), listOf(rule), futaberCompatTabKey(may, "123"), futaberCompatBoardKey(may)
         )

@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchResult
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
-import com.valoser.futacha.shared.ui.compat.compatAscii2dEndpoint
-import com.valoser.futacha.shared.ui.compat.compatAscii2dFailureMessage
-import com.valoser.futacha.shared.ui.compat.isCompatImageSearchableMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchTarget
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiAscii2dEndpoint
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiAscii2dFailureMessage
+import com.valoser.futacha.shared.ui.toshiaki.isCompatImageSearchableMediaUrl
 import com.valoser.futacha.shared.network.http.FutachaHttp
 
 // L-B5「シートの並び」(docs/futaber-evolution-look-2026-10-31.md §2.3〜§2.7, §1.2 M21・M25, §1.3 M05・M23・M24・G28・C26):
@@ -131,13 +131,13 @@ internal fun futaberImageSheetExtras(
 )
 
 /** A search the picture sheet starts at once, without the choice of services (二次元画像詳細検索, GoogleLens検索). */
-internal data class FutaberDirectImageSearch(val imageUrl: String, val target: CompatImageSearchTarget)
+internal data class FutaberDirectImageSearch(val imageUrl: String, val target: ToshiakiImageSearchTarget)
 
 /** What 二次元画像詳細検索 asks: ascii2d with the picture's address (its address setting is the shared one). */
-internal fun futaberAscii2dSearch(imageUrl: String) = FutaberDirectImageSearch(imageUrl, CompatImageSearchTarget.ASCII2D_URL)
+internal fun futaberAscii2dSearch(imageUrl: String) = FutaberDirectImageSearch(imageUrl, ToshiakiImageSearchTarget.ASCII2D_URL)
 
 /** What GoogleLens検索 asks: Google Lens with the picture's address (only an address is built; nothing is sent until shown). */
-internal fun futaberLensSearch(imageUrl: String) = FutaberDirectImageSearch(imageUrl, CompatImageSearchTarget.LENS_URL)
+internal fun futaberLensSearch(imageUrl: String) = FutaberDirectImageSearch(imageUrl, ToshiakiImageSearchTarget.LENS_URL)
 
 /**
  * Runs [search] the way the shared image search does for that service (only when the item is pressed): ascii2d sends the
@@ -148,17 +148,17 @@ internal suspend fun futaberRunDirectImageSearch(
     httpClient: FutachaHttp?,
     search: FutaberDirectImageSearch,
     preferences: Map<String, String>
-): Result<CompatImageSearchResult> {
-    val ascii2d = search.target == CompatImageSearchTarget.ASCII2D_URL
+): Result<ToshiakiImageSearchResult> {
+    val ascii2d = search.target == ToshiakiImageSearchTarget.ASCII2D_URL
     if (!isCompatImageSearchableMediaUrl(search.imageUrl, allowGif = !ascii2d)) {
         return Result.failure(IllegalArgumentException(if (ascii2d) "GIF・WebM・MP4は検索できません" else "WebM・MP4は検索できません"))
     }
-    val endpoint = compatAscii2dEndpoint(preferences)
-    return com.valoser.futacha.shared.ui.board.searchThreadImage(httpClient, search.imageUrl, search.target, endpoint)
+    val endpoint = toshiakiAscii2dEndpoint(preferences)
+    return com.valoser.futacha.shared.ui.board.thread.searchThreadImage(httpClient, search.imageUrl, search.target, endpoint)
         .recoverCatching { error ->
             if (error is kotlin.coroutines.cancellation.CancellationException) throw error
             val message = error.message ?: "画像検索に失敗しました"
-            throw IllegalStateException(if (ascii2d) compatAscii2dFailureMessage(message, endpoint) else message, error)
+            throw IllegalStateException(if (ascii2d) toshiakiAscii2dFailureMessage(message, endpoint) else message, error)
         }
 }
 

@@ -1,25 +1,25 @@
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.compat.CompatSharedTabView
+import com.valoser.futacha.shared.classic.ClassicSharedTabView
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.compat.CompatibilityDatabaseSchema
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.ClassicDatabaseSchema
 import com.valoser.futacha.shared.state.room.compat.CompatDatabaseStoppedException
 import com.valoser.futacha.shared.state.room.compat.CompatDatabases
 import com.valoser.futacha.shared.state.room.compat.FutachaDatabase
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatBuildDraft
-import com.valoser.futacha.shared.compat.CompatCatalogPreference
-import com.valoser.futacha.shared.compat.CompatCatalogSnapshot
-import com.valoser.futacha.shared.compat.CompatCatalogSort
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicBuildDraft
+import com.valoser.futacha.shared.classic.ClassicCatalogPreference
+import com.valoser.futacha.shared.classic.ClassicCatalogSnapshot
+import com.valoser.futacha.shared.classic.ClassicCatalogSort
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.CatalogItem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -234,11 +234,11 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
     fun tabViewsAreKeptPerProfileInOrderAndGoWithTheirTab() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         fun threadUrl(no: Int) = "${boardUrl}res/$no.htm"
-        fun tab(no: Int) = CompatTab(
+        fun tab(no: Int) = ClassicTab(
             compatTabKey(threadUrl(no)), threadUrl(no), threadUrl(no), compatBoardKey(boardUrl), "板", "$no", "スレ$no",
             replyCount = 1, insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L
         )
-        fun view(no: Int, profile: String, ordinal: Int) = CompatSharedTabView(compatTabKey(threadUrl(no)), profile, ordinal, 5L)
+        fun view(no: Int, profile: String, ordinal: Int) = ClassicSharedTabView(compatTabKey(threadUrl(no)), profile, ordinal, 5L)
         val store = AndroidCompatibilityStore(context, databaseName = databaseName)
         openStore = store
         store.initialize()
@@ -259,7 +259,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
     fun addTabsIfAbsentKeepsExistingTabsAndTheSelectedOne() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         fun threadUrl(no: Int) = "${boardUrl}res/$no.htm"
-        fun tab(no: Int, board: String = compatBoardKey(boardUrl), title: String = "スレ$no") = CompatTab(
+        fun tab(no: Int, board: String = compatBoardKey(boardUrl), title: String = "スレ$no") = ClassicTab(
             compatTabKey(threadUrl(no)), threadUrl(no), threadUrl(no), board, "板", "$no", title,
             replyCount = 1, insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L
         )
@@ -288,8 +288,8 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
                     .map { it.removeSuffix(";") }
                     .toList()
             }
-        val expectedStatements = CompatibilityDatabaseSchema.createStatements +
-            CompatibilityDatabaseSchema.initialWorkspaceStatement +
+        val expectedStatements = ClassicDatabaseSchema.createStatements +
+            ClassicDatabaseSchema.initialWorkspaceStatement +
             "PRAGMA user_version=14"
         assertEquals(expectedStatements, exportedStatements)
 
@@ -402,7 +402,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         assertEquals(5, migrated.fewRepliesDelay)
 
         store.saveCatalogPreference(
-            CompatCatalogPreference(
+            ClassicCatalogPreference(
                 boardKey = "may-b",
                 replyPriorityEnabled = true,
                 showNonPriority = false,
@@ -430,8 +430,8 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
             val name = "${databaseName.removeSuffix(".db")}_v$version.db"
             context.deleteDatabase(name)
             context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
-                CompatibilityDatabaseSchema.createStatements.forEach(db::execSQL)
-                db.execSQL(CompatibilityDatabaseSchema.initialWorkspaceStatement)
+                ClassicDatabaseSchema.createStatements.forEach(db::execSQL)
+                db.execSQL(ClassicDatabaseSchema.initialWorkspaceStatement)
                 // What a newer build may add: a column with a default and a new table.
                 db.execSQL("ALTER TABLE compat_tab ADD COLUMN future_flag INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("CREATE TABLE compat_future(id TEXT PRIMARY KEY NOT NULL)")
@@ -475,8 +475,8 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
     @Test
     fun incompatibleNewerSchema_stopsAndLeavesTheFileUntouched() = runBlocking {
         context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { db ->
-            CompatibilityDatabaseSchema.createStatements.forEach(db::execSQL)
-            db.execSQL(CompatibilityDatabaseSchema.initialWorkspaceStatement)
+            ClassicDatabaseSchema.createStatements.forEach(db::execSQL)
+            db.execSQL(ClassicDatabaseSchema.initialWorkspaceStatement)
             db.execSQL("DROP TABLE compat_watch_rule")
             db.version = 18
         }
@@ -795,7 +795,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         val migrated = AndroidCompatibilityStore(context, databaseName = databaseName)
         openStore = migrated
         migrated.initialize()
-        val draft = CompatBuildDraft(
+        val draft = ClassicBuildDraft(
             boardKey = boardKey,
             subject = "独立したスレ立て",
             comment = "本文",
@@ -938,13 +938,13 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         )
         assertTrue(
             migrated.saveCatalogSnapshot(
-                CompatCatalogSnapshot(boardKey, CompatCatalogSort.CATALOG, 1L, 1_000L, listOf(item("1"))),
+                ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, 1L, 1_000L, listOf(item("1"))),
                 trackDropped = true
             )
         )
         assertTrue(
             migrated.saveCatalogSnapshot(
-                CompatCatalogSnapshot(boardKey, CompatCatalogSort.CATALOG, 2L, 2_000L, listOf(item("2"))),
+                ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, 2L, 2_000L, listOf(item("2"))),
                 trackDropped = true,
                 requestedThreadCount = 2
             )

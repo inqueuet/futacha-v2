@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.repository
 
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
-import com.valoser.futacha.shared.service.ThreadStorageLockRegistry
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.hasEpochIntervalElapsed
 import com.valoser.futacha.shared.util.saturatingEpochSubtract

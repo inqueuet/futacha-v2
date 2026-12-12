@@ -41,8 +41,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.toCompatHistoryEntry
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -94,8 +94,8 @@ class FtutterModeInstrumentedTest {
             // adding the チュートリアル entry for later classes (MainActivitySmokeTest opens it).
             app.appStateStore.seedIfEmpty(
                 com.valoser.futacha.shared.state.AppStateSeedDefaults(
-                    boards = com.valoser.futacha.shared.ui.board.mockBoardSummaries,
-                    history = com.valoser.futacha.shared.ui.board.mockThreadHistory
+                    boards = com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries,
+                    history = com.valoser.futacha.shared.ui.board.boards.mockThreadHistory
                 )
             )
             originalHistory = app.appStateStore.history.first()

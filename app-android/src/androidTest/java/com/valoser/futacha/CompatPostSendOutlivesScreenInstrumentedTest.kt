@@ -8,11 +8,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.LocalPostingInFlight
 import com.valoser.futacha.shared.ui.PostingInFlight
 import java.util.concurrent.atomic.AtomicInteger
@@ -23,6 +23,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** L47: a reply being sent when its screen is taken away is sent to the end, and its draft is then cleared. */
 class CompatPostSendOutlivesScreenInstrumentedTest {
@@ -31,8 +33,8 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/847.htm"
     private val boardKey = compatBoardKey(boardUrl)
-    private val board = CompatBoard(boardKey, "L47", boardUrl, boardUrl, 0)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L47", "847", "L47",
+    private val board = ClassicBoard(boardKey, "L47", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L47", "847", "L47",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private val started = CompletableDeferred<Unit>()
     private val release = CompletableDeferred<Unit>()
@@ -50,7 +52,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         storage = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
             storage.initialize(); storage.upsertBoard(board); storage.openTab(tab)
-            storage.saveDraft(CompatReplyDraft(tab.key, comment = "L47 body", deleteKey = "l47key", updatedAtEpochMillis = 1))
+            storage.saveDraft(ClassicReplyDraft(tab.key, comment = "L47 body", deleteKey = "l47key", updatedAtEpochMillis = 1))
         }
     }
 
@@ -80,8 +82,8 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         val postSent = AtomicInteger(0)
         rule.setContent {
             val lasting = rememberCoroutineScope()
-            CompatibilityProfileTheme("mono") {
-                if (shown.value) CompatPostScreen(tab, board, repo, store = storage,
+            ToshiakiProfileTheme("mono") {
+                if (shown.value) ToshiakiPostScreen(tab, board, repo, store = storage,
                     preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "test", fileSystem = null,
                     onToolbarEdit = {}, onPostSent = { postSent.incrementAndGet() }, lastingScope = lasting,
                     onBack = { backs.incrementAndGet() })
@@ -100,7 +102,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         rule.waitForIdle()
         assertEquals("The reply is told as sent", 1, postSent.get())
         assertEquals("No back from a screen already gone", 0, backs.get())
-        assertEquals("l47key", runBlocking { storage.loadPreference(COMPAT_POST_DELETE_KEY_STORAGE_KEY) })
+        assertEquals("l47key", runBlocking { storage.loadPreference(TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY) })
     }
 
     /**
@@ -114,9 +116,9 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         rule.setContent {
             val lasting = rememberCoroutineScope()
             CompositionLocalProvider(LocalPostingInFlight provides inFlight) {
-                CompatibilityProfileTheme("mono") {
+                ToshiakiProfileTheme("mono") {
                     if (shown.value) androidx.compose.runtime.key(generation.value) {
-                        CompatPostScreen(tab, board, repo, store = storage,
+                        ToshiakiPostScreen(tab, board, repo, store = storage,
                             preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "test", fileSystem = null,
                             onToolbarEdit = {}, onPostSent = {}, lastingScope = lasting, onBack = {})
                     }
@@ -159,8 +161,8 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         val notices = java.util.concurrent.CopyOnWriteArrayList<String>()
         rule.setContent {
             val lasting = rememberCoroutineScope()
-            CompatibilityProfileTheme("mono") {
-                if (shown.value) CompatPostScreen(tab, board, failing, store = storage,
+            ToshiakiProfileTheme("mono") {
+                if (shown.value) ToshiakiPostScreen(tab, board, failing, store = storage,
                     preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "test", fileSystem = null,
                     onToolbarEdit = {}, onPostSent = {}, lastingScope = lasting, onLastingNotice = { notices += it }, onBack = {})
             }

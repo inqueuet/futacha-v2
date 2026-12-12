@@ -10,10 +10,10 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ExperienceProfileAvailability
-import com.valoser.futacha.shared.compat.ExperienceProfileUiController
-import com.valoser.futacha.shared.compat.LocalExperienceProfileUiController
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfileAvailability
+import com.valoser.futacha.shared.mode.ExperienceProfileUiController
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
 import com.valoser.futacha.shared.ui.board.GlobalSettingsModeSection
 import org.junit.After
 import org.junit.Assert.assertEquals

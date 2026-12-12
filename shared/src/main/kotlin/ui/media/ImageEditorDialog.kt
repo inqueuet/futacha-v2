@@ -106,9 +106,10 @@ internal fun ImageEditorDialog(
     // buffers, so a fast drag kept restarting and the preview lagged behind.
     LaunchedEffect(session, history) {
         val active = session ?: return@LaunchedEffect
+        val masks = com.valoser.futacha.shared.media.edit.ImageEditMaskCache()
         history.document.collect { snapshot ->
             try {
-                preview = withContext(Dispatchers.Default) { imageEditBitmap(renderImageEdit(active.original, snapshot)) }
+                preview = withContext(Dispatchers.Default) { imageEditBitmap(renderImageEdit(active.original, snapshot, masks)) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Throwable) { error = mediaEditorFailureMessage(failure, "プレビューを作れませんでした") }
         }

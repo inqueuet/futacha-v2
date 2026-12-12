@@ -141,6 +141,22 @@ class HistorySourceImporterTest {
         assertEquals("xxxx", raw(huge, 2 * 1024 * 1024 - 3, 100))
     }
 
+    /** The files kept aside are held together until stored: the memory check counts the ones already kept. */
+    @Test fun manyLargeFilesKeptAsideAreCheckedTogether() = runBlocking<Unit> {
+        seed((1..6).map(::entry))
+        entryPaths().sorted().take(5).forEach { files.delegate.writeString(it, "x".repeat(2 * 1024 * 1024 + 1)) }
+        val store = AppStateHistoryFileStore(files, json, "reader")
+        val expected = store.readHistorySnapshot(null) { legacy }
+        val real = com.valoser.futacha.shared.util.HeapHeadroom.available
+        try {
+            // Each file alone (about 4 MiB with its copy) is under what is left; five together are not.
+            com.valoser.futacha.shared.util.HeapHeadroom.available = { 10L * 1024 * 1024 }
+            assertFailsWith<com.valoser.futacha.shared.util.NotEnoughMemoryException> { store.readImportSource(expected) }
+        } finally {
+            com.valoser.futacha.shared.util.HeapHeadroom.available = real
+        }
+    }
+
     @Test fun anEntryThatCannotBeReadNowStopsTheImportUntilItCan() = runBlocking {
         seed((1..3).map(::entry), deletions)
         files.unreadablePath = entryPaths().first()

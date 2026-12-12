@@ -4,7 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
 import com.valoser.futacha.compat.AndroidLauncherAliasReconciler
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.model.AppIconVariant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

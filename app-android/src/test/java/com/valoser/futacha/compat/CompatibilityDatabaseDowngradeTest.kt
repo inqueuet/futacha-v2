@@ -7,10 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import com.valoser.futacha.shared.state.classicstore.ClassicSchemaColumn
+import com.valoser.futacha.shared.state.classicstore.classicColumnHasUsableDefault
+import com.valoser.futacha.shared.state.classicstore.classicDowngradeIncompatibilities
+import com.valoser.futacha.shared.state.classicstore.setAsideIncompatibleCompatibilityDatabase
 
 class CompatibilityDatabaseDowngradeTest {
     private fun column(name: String, notNull: Boolean = true, hasDefault: Boolean = false, primaryKey: Boolean = false) =
-        CompatSchemaColumn(name, notNull, hasDefault, primaryKey)
+        ClassicSchemaColumn(name, notNull, hasDefault, primaryKey)
 
     private val expected = mapOf(
         "compat_tab" to listOf(column("tab_key", primaryKey = true), column("title")),
@@ -29,7 +33,7 @@ class CompatibilityDatabaseDowngradeTest {
             "COMPAT_METADATA" to listOf(column("KEY", primaryKey = true), column("value")),
             "compat_future_table" to listOf(column("id", primaryKey = true), column("required"))
         )
-        assertEquals(emptyList<String>(), compatDowngradeIncompatibilities(expected, actual))
+        assertEquals(emptyList<String>(), classicDowngradeIncompatibilities(expected, actual))
     }
 
     @Test
@@ -37,7 +41,7 @@ class CompatibilityDatabaseDowngradeTest {
         val actual = mapOf(
             "compat_tab" to listOf(column("tab_key", primaryKey = true), column("required_without_default"))
         )
-        val reasons = compatDowngradeIncompatibilities(expected, actual)
+        val reasons = classicDowngradeIncompatibilities(expected, actual)
         assertTrue(reasons.toString(), "missing column compat_tab.title" in reasons)
         assertTrue(reasons.toString(), "required column compat_tab.required_without_default" in reasons)
         assertTrue(reasons.toString(), "missing table compat_metadata" in reasons)
@@ -82,14 +86,14 @@ class CompatibilityDatabaseDowngradeTest {
     // which leave it out, failed on its constraint.
     @Test
     fun aDefaultOfNullIsNoDefault() {
-        assertFalse(compatColumnHasUsableDefault(null))
-        assertFalse(compatColumnHasUsableDefault("NULL"))
-        assertFalse(compatColumnHasUsableDefault("null"))
-        assertFalse(compatColumnHasUsableDefault(" (NULL) "))
-        assertTrue(compatColumnHasUsableDefault("0"))
-        assertTrue(compatColumnHasUsableDefault("''"))
-        assertTrue(compatColumnHasUsableDefault("'NULL'"))
-        assertTrue(compatColumnHasUsableDefault("CURRENT_TIMESTAMP"))
+        assertFalse(classicColumnHasUsableDefault(null))
+        assertFalse(classicColumnHasUsableDefault("NULL"))
+        assertFalse(classicColumnHasUsableDefault("null"))
+        assertFalse(classicColumnHasUsableDefault(" (NULL) "))
+        assertTrue(classicColumnHasUsableDefault("0"))
+        assertTrue(classicColumnHasUsableDefault("''"))
+        assertTrue(classicColumnHasUsableDefault("'NULL'"))
+        assertTrue(classicColumnHasUsableDefault("CURRENT_TIMESTAMP"))
     }
 
     // Audit 34: a column this build writes as nullable, or leaves to its default, that a newer build made NOT NULL
@@ -104,13 +108,13 @@ class CompatibilityDatabaseDowngradeTest {
         ))
         assertEquals(
             listOf("stricter column compat_tab.note", "stricter column compat_tab.count"),
-            compatDowngradeIncompatibilities(mine, newer)
+            classicDowngradeIncompatibilities(mine, newer)
         )
         // The same constraint as this build's, or a looser one, is still accepted.
         val looser = mapOf("compat_tab" to listOf(
             column("tab_key", primaryKey = true), column("note", notNull = false), column("count", hasDefault = true),
             column("title", notNull = false),
         ))
-        assertEquals(emptyList<String>(), compatDowngradeIncompatibilities(mine, looser))
+        assertEquals(emptyList<String>(), classicDowngradeIncompatibilities(mine, looser))
     }
 }

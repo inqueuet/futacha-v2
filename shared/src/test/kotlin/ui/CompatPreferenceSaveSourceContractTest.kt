@@ -14,7 +14,7 @@ class CompatPreferenceSaveSourceContractTest {
 
     @Test
     fun noBarePreferenceSaveInToshiakisScreens() {
-        val file = File("src/main/kotlin/ui/compat/CompatibilityApp.kt")
+        val file = File("src/main/kotlin/ui/toshiaki/ToshiakiApp.kt")
         assertTrue(file.isFile, "source not found from ${File(".").absolutePath}")
         // Joined, so a launch and the save on the next line are seen together.
         val text = file.readLines().joinToString(" ") { it.trim() }

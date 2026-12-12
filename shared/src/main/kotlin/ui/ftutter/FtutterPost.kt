@@ -98,8 +98,24 @@ internal fun ftutterDraftKey(target: FtutterPostTarget, boardUrl: String): Strin
     is FtutterPostTarget.Create -> "board:" + ftutterNgBoardKey(boardUrl)
 }
 
-internal fun parseFtutterDrafts(raw: String?): Map<String, FtutterDraft> =
-    raw?.takeIf { it.isNotBlank() }?.let { runCatching { draftJson.decodeFromString(draftsSerializer, it) }.getOrNull() }.orEmpty()
+/**
+ * Each draft is read on its own: one that does not read is left out and the others kept. The whole map used to be read
+ * at once, so one bad entry read as no drafts, and the next save wrote that over every draft.
+ */
+internal fun parseFtutterDrafts(raw: String?): Map<String, FtutterDraft> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val root = runCatching { draftJson.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return emptyMap()
+    return root.mapNotNull { (key, value) ->
+        runCatching { key to draftJson.decodeFromJsonElement(FtutterDraft.serializer(), value) }.getOrNull()
+    }.toMap()
+}
+
+/** Whether every stored draft reads (nothing stored reads whole too). */
+internal fun ftutterDraftsReadWhole(raw: String?): Boolean {
+    if (raw.isNullOrBlank()) return true
+    val root = runCatching { draftJson.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return false
+    return root.values.all { runCatching { draftJson.decodeFromJsonElement(FtutterDraft.serializer(), it) }.isSuccess }
+}
 
 internal fun encodeFtutterDraftsForStore(drafts: Map<String, FtutterDraft>): String =
     draftJson.encodeToString(draftsSerializer, drafts)
@@ -330,7 +346,7 @@ internal fun FtutterPostDialog(
     val pickVideo = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.MEDIA,
         mimeType = FTUTTER_ATTACHMENT_VIDEO_TYPES,
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_POST_PICKER_MAX_BYTES,
+        maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         preferredFileManagerPackage = null,
         onSelectionError = { attachment.error = it },
         onImageSelected = onPicked
@@ -338,19 +354,19 @@ internal fun FtutterPostDialog(
     val pick = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.MEDIA,
         mimeType = FTUTTER_ATTACHMENT_IMAGE_TYPES,
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_POST_PICKER_MAX_BYTES,
+        maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         preferredFileManagerPackage = null,
         onSelectionError = { attachment.error = it },
         onImageSelected = onPicked
     )
     // こちらの追加：コピーした画像を添付する（may 1447450917）。添付の決まりは選んだファイルと同じ。
-    val pasteImage = com.valoser.futacha.shared.util.rememberClipboardImagePaste(
+    val pasteImage = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
         onImage = { picked -> attachment.offer(picked, capabilities, isReply) },
         onError = { attachment.error = it }
     )
     val pickUps = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
         preference = pickerPreference,
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
+        maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { error = it },
         onImageSelected = { original ->
@@ -358,35 +374,35 @@ internal fun FtutterPostDialog(
             upsBusy = true
             scope.launch {
                 // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
-                val prepared = when (val pick = com.valoser.futacha.shared.ui.compat.prepareCompatUpsPick(
+                val prepared = when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(
                     original, com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP
                 )) {
-                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.StripFailed -> {
+                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> {
                         error = "画像の位置情報を削除できませんでした"
                         upsBusy = false
                         return@launch
                     }
-                    com.valoser.futacha.shared.ui.compat.CompatUpsPick.TooLarge -> {
+                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> {
                         error = "サイズが大きすぎます！"
                         upsBusy = false
                         return@launch
                     }
-                    is com.valoser.futacha.shared.ui.compat.CompatUpsPick.Ready -> pick.prepared
+                    is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> pick.prepared
                 }
                 val picked = prepared.image
                 upload(picked, deleteKeyNow)
-                    .onSuccess { file -> comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, file) }
+                    .onSuccess { file -> comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, file) }
                     .onFailure { error = it.message ?: "アップロードできませんでした" }
                 upsBusy = false
             }
         }
     )
-    val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE }
+    val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     androidx.compose.runtime.SideEffect { attachment.aimogeBoard = isAimogeBoard }
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.compat.rememberAimogeExtrasOwner(attachment.image, target, boardUrl)
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(attachment.image, target, boardUrl)
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
-        maxCount = com.valoser.futacha.shared.ui.compat.compatMultiPickMax(isAimogeBoard),
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_UPS_PICKER_MAX_BYTES,
+        maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
+        maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         onSelectionError = { error = it },
         onImagesSelected = { picked, notice ->
             if (!upsBusy) {
@@ -394,11 +410,11 @@ internal fun FtutterPostDialog(
                 scope.launch {
                     @Suppress("TooGenericExceptionCaught") // any failure becomes the message; a cancellation is rethrown
                     try {
-                        error = com.valoser.futacha.shared.ui.compat.applyCompatPickedPictures(
+                        error = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
                             picked, attachment.image, !(imgB && isReply), isAimogeBoard, boardUrl,
                             setAttachment = { attachment.offer(it, capabilities, isReply) },
                             upload = uploadUps?.let { up -> { image -> up(image, deleteKeyNow).getOrThrow() } },
-                            appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) },
+                            appendName = { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, it) },
                             owner = aimogeExtrasOwner,
                             prepareExtra = attachment::prepareExtra,
                             // S-1: the pictures going to あぷ小 lose their location as the attachment does.
@@ -419,7 +435,7 @@ internal fun FtutterPostDialog(
         }
     )
     fun validateForSend(): Boolean {
-        com.valoser.futacha.shared.ui.board.validateThreadReplyForm(deleteKeyNow, comment)?.let {
+        com.valoser.futacha.shared.ui.board.thread.validateThreadReplyForm(deleteKeyNow, comment)?.let {
             error = it
             return false
         }
@@ -500,7 +516,7 @@ internal fun FtutterPostDialog(
     val menuHandwriting: @Composable () -> Unit = {
         // こちらの追加：複数の画像を一度に選ぶ（1枚目は添付、残りはあぷ小。あいもげは3枚まで1つの書き込みに）。
         if (pickMany != null && (uploadUps != null || isAimogeBoard)) DropdownMenuItem(
-            text = { Text(com.valoser.futacha.shared.ui.compat.COMPAT_MULTI_PICK_LABEL) },
+            text = { Text(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_MULTI_PICK_LABEL) },
             enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
             onClick = { menu = false; pickMany() },
             modifier = Modifier.testTag("ftutter-post-multi")
@@ -602,9 +618,9 @@ internal fun FtutterPostDialog(
                                     error = "画像の位置情報を削除できませんでした"
                                     return@launch
                                 }
-                                error = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(sent,
+                                error = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sent,
                                     uploadUps?.let { up -> { v -> up(v, deleteKeyNow).getOrThrow() } },
-                                    appendName = { comment = com.valoser.futacha.shared.ui.compat.appendCompatPostText(comment, it) })
+                                    appendName = { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, it) })
                             } finally { upsBusy = false }
                         }
                     }) { Text("OK") }
@@ -644,9 +660,9 @@ internal fun FtutterPostDialog(
             val palette = ftutterMediaPalette(colors).let {
                 if (it.chrome.luminance() <= 0.1833f) it else it.copy(chrome = Color(0xFF800000))
             }
-            CompositionLocalProvider(com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette provides palette) {
+            CompositionLocalProvider(com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette provides palette) {
                 Surface(Modifier.fillMaxSize()) {
-                    com.valoser.futacha.shared.ui.compat.CompatPostDrawingScreen(
+                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen(
                         onSaved = { image ->
                             attachment.offer(image, capabilities, isReply)
                             drawingOpen = false
@@ -656,7 +672,7 @@ internal fun FtutterPostDialog(
                         },
                         onBack = { drawingOpen = false },
                         // 参照ヘルプの「手書き」の節だけを出す（L70。としあき(仮)のヘルプ全体を開いていた）。
-                        helpSectionId = com.valoser.futacha.shared.ui.compat.COMPAT_DRAWING_HELP_SECTION,
+                        helpSectionId = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_DRAWING_HELP_SECTION,
                         recoveryFileSystem = drawingRecoveryFileSystem
                     )
                 }
@@ -812,7 +828,7 @@ internal fun ftutterDeleteKeySync(own: String?, shared: String?, lastSynced: Str
 
 /** 添付が静止画・GIF（サムネイルとプレビューを出す）。動画は名前だけ。 */
 internal fun ftutterAttachmentIsPicture(fileName: String): Boolean =
-    com.valoser.futacha.shared.ui.compat.compatPostAttachmentKind(fileName) == com.valoser.futacha.shared.ui.compat.CompatPostAttachmentKind.IMAGE
+    com.valoser.futacha.shared.ui.toshiaki.toshiakiPostAttachmentKind(fileName) == com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentKind.IMAGE
 
 /** 添付のファイル名の前の小さなサムネイル。押すと拡大できるプレビュー。画像でない時・添付が無い時は何も出さない。 */
 @Composable
@@ -853,7 +869,7 @@ private fun FtutterAttachButton(
                 modifier = Modifier.testTag("ftutter-post-attach-one"))
             DropdownMenuItem(text = { Text("動画を選ぶ") }, onClick = { open = false; pickVideo() },
                 modifier = Modifier.testTag("ftutter-post-attach-video"))
-            if (multiPick != null) DropdownMenuItem(text = { Text(com.valoser.futacha.shared.ui.compat.COMPAT_MULTI_PICK_LABEL) },
+            if (multiPick != null) DropdownMenuItem(text = { Text(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_MULTI_PICK_LABEL) },
                 onClick = { open = false; multiPick() }, modifier = Modifier.testTag("ftutter-post-attach-multi"))
         }
     }

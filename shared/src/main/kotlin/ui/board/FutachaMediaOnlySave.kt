@@ -1,21 +1,21 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.toCompatPostSnapshot
+import com.valoser.futacha.shared.classic.toCompatPostSnapshot
 import com.valoser.futacha.shared.model.SavePhase
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.service.ImageZipSaveService
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.service.SingleMediaSaveService
 import com.valoser.futacha.shared.service.MediaSaveDestinationException
-import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
+import com.valoser.futacha.shared.repository.buildCompatManualImageFolderName
 import com.valoser.futacha.shared.service.runProtectedThreadSave
-import com.valoser.futacha.shared.ui.compat.compatBatchMediaUrls
-import com.valoser.futacha.shared.ui.compat.compatBatchOutputFileNames
-import com.valoser.futacha.shared.ui.compat.uniqueCompatMediaOutputName
-import com.valoser.futacha.shared.ui.compat.manualSaveDestinationLabel
-import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiBatchMediaUrls
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiBatchOutputFileNames
+import com.valoser.futacha.shared.ui.toshiaki.uniqueCompatMediaOutputName
+import com.valoser.futacha.shared.ui.toshiaki.manualSaveDestinationLabel
+import com.valoser.futacha.shared.ui.toshiaki.toCompatUserMessage
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.MEDIA_BATCH_CONCURRENCY
 import com.valoser.futacha.shared.util.mapFolderSaveBounded
@@ -30,7 +30,7 @@ internal enum class FutachaMediaOnlySaveKind(val label: String) {
 
 /** Same media list as としあき(仮): the original file (or the thumbnail) of every post, de-duplicated. */
 internal fun futachaMediaOnlyUrls(page: ThreadPage, includeNewsImages: Boolean = false): List<String> =
-    compatBatchMediaUrls(page.posts.mapIndexed { index, post -> post.toCompatPostSnapshot(index) }, includeNewsImages)
+    toshiakiBatchMediaUrls(page.posts.mapIndexed { index, post -> post.toCompatPostSnapshot(index) }, includeNewsImages)
 
 /** What a media-only save says, and the media that failed (R-1c: listed, and offered to 「失敗分を再試行」). */
 internal data class FutachaMediaOnlySaveOutcome(val message: String, val failedUrls: List<String> = emptyList())
@@ -142,7 +142,7 @@ internal suspend fun saveCompatMediaFolderDetailed(
     nameSource: List<String> = urls
 ): FutachaMediaOnlySaveOutcome {
     if (urls.isEmpty()) return FutachaMediaOnlySaveOutcome(COMPAT_NO_MEDIA_TO_SAVE_MESSAGE)
-    val outputNames = compatBatchOutputFileNames(nameSource)
+    val outputNames = toshiakiBatchOutputFileNames(nameSource)
     val responseNames = mutableSetOf<String>()
     val imageFolder = buildCompatManualImageFolderName(boardName = boardName, title = title, threadId = threadId)
     val success = java.util.concurrent.atomic.AtomicInteger(0)

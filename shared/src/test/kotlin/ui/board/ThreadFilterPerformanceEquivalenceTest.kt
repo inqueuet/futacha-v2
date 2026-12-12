@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.PostDeletionKind
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.postDeletionKind
 import com.valoser.futacha.shared.model.threadDeletionSummary
-import com.valoser.futacha.shared.util.canonicalCp932Text
+import com.valoser.futacha.shared.text.canonicalCp932Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -18,6 +18,22 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.board.thread.threadDeletionSummaryForPage
+import com.valoser.futacha.shared.ui.board.thread.ThreadFilterCriteria
+import com.valoser.futacha.shared.ui.board.thread.ThreadFilterOption
+import com.valoser.futacha.shared.ui.board.thread.applyNgFilters
+import com.valoser.futacha.shared.ui.board.thread.applyThreadFilterResult
+import com.valoser.futacha.shared.ui.board.thread.applyThreadFilterResultCancellable
+import com.valoser.futacha.shared.ui.board.thread.buildLowerBodyByPost
+import com.valoser.futacha.shared.ui.board.thread.buildPostHeaderText
+import com.valoser.futacha.shared.ui.board.thread.findNgHiddenPostIds
+import com.valoser.futacha.shared.ui.board.thread.matchesNgFilters
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostTextCache
+import com.valoser.futacha.shared.ui.board.thread.buildThreadSearchMatches
+import com.valoser.futacha.shared.ui.board.thread.buildThreadSearchTargets
+import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
+import com.valoser.futacha.shared.ui.board.thread.foldFullWidthAscii
 
 /**
  * The NG / search / deletion-summary speed-ups return exactly what the previous implementations

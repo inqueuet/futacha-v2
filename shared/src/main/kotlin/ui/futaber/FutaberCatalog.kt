@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.isAimogeNewsBoard
+import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.ui.util.ScrollableToolbarRow
 
 import androidx.compose.foundation.background
@@ -46,7 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -56,13 +56,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.valoser.futacha.shared.compat.CompatCatalogRuleIndex
-import com.valoser.futacha.shared.compat.CompatImagePhash
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.compatImagePhashCachePreferenceKey
-import com.valoser.futacha.shared.compat.isValidCompatImagePhash
-import com.valoser.futacha.shared.ui.compat.collectCompatImagePhashes
+import com.valoser.futacha.shared.classic.ClassicCatalogRuleIndex
+import com.valoser.futacha.shared.classic.ClassicImagePhash
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey
+import com.valoser.futacha.shared.classic.isValidCompatImagePhash
+import com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashes
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -162,22 +162,22 @@ internal fun FutaberCatalogScreen(
     catalogNgWords: List<String> = emptyList(),
     catalogSharedNg: com.valoser.futacha.shared.ui.ftutter.FtutterNgMatcher? = null,
     /** The NG threads / words / images ふたちゃ and としあき(仮) registered for this board; null = none. */
-    catalogNgIndex: CompatCatalogRuleIndex? = null,
+    catalogNgIndex: ClassicCatalogRuleIndex? = null,
     onOpenThread: (CatalogItem) -> Unit,
     /** Runs the typed search word against the archives too ("過去ログ検索"); null leaves the search as it was. */
     archiveHttpClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     /** The actions of a long-pressed thread (the original app opens an action sheet); null turns the long press off. */
     longPressActions: ((CatalogItem) -> List<FutaberPostAction>)? = null,
-    /** The perceptual-hash NG rules ([CompatNgKind.CATALOG_IMAGE_PHASH]) of ふたちゃ and としあき(仮) that apply to this board. */
-    phashRules: List<CompatNgRule> = emptyList(),
-    phashThreshold: Int = CompatImagePhash.DEFAULT_THRESHOLD,
+    /** The perceptual-hash NG rules ([ClassicNgKind.CATALOG_IMAGE_PHASH]) of ふたちゃ and としあき(仮) that apply to this board. */
+    phashRules: List<ClassicNgRule> = emptyList(),
+    phashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD,
     /** Where the pictures' hashes are kept between runs (the cache the other modes share); null keeps them in memory only. */
-    phashStore: CompatibilityStore? = null,
+    phashStore: ClassicStore? = null,
     /** Kept by the caller so the list, the scroll and the search survive a thread being opened over the catalog. */
     view: FutaberCatalogViewState = remember(board.id, sortMode) { FutaberCatalogViewState() },
     search: FutaberCatalogSearchState = remember(board.id) { FutaberCatalogSearchState() },
     tabStrip: @Composable () -> Unit = {},
-    /** B7a (FutaberParityB7a.kt): "そ順" / "監視" in the sort menu, and the words "監視" fetches with. */
+    /** B7a (FutaberCatalogModes.kt): "そ順" / "監視" in the sort menu, and the words "監視" fetches with. */
     extraSorts: Boolean = false,
     watchWords: List<String> = emptyList(),
     /** B7a: the watch-word badges / order and the reply priority; null leaves the list as it is. */
@@ -278,7 +278,7 @@ internal fun FutaberCatalogScreen(
         }
         val candidates = futaberCatalogPhashCandidates(load.items)
         val stored = try {
-            phashStore?.loadImagePhashes(candidates.map { compatImagePhashCachePreferenceKey(it.second) }).orEmpty()
+            phashStore?.loadImagePhashes(candidates.map { classicImagePhashCachePreferenceKey(it.second) }).orEmpty()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -286,7 +286,7 @@ internal fun FutaberCatalogScreen(
             emptyMap()
         }
         val known = candidates.mapNotNull { (id, url) ->
-            stored[compatImagePhashCachePreferenceKey(url)]?.takeIf(::isValidCompatImagePhash)?.let { id to it }
+            stored[classicImagePhashCachePreferenceKey(url)]?.takeIf(::isValidCompatImagePhash)?.let { id to it }
         }.toMap()
         value = futaberPhashHiddenIds(known, phashRules, phashThreshold)
         val missing = candidates.filterNot { it.first in known }
@@ -298,7 +298,7 @@ internal fun FutaberCatalogScreen(
                 continueAfterBudget = true,
                 cachedImageLoader = cachedImageLoader,
                 fallbackImageUrl = { id -> load.items.firstOrNull { it.id == id }?.thumbnailUrl },
-                resolveMissingUrl = { id -> com.valoser.futacha.shared.ui.compat.resolveCompatCatalogPhashUrl(load.items.firstOrNull { it.id == id }?.thumbnailUrl) {
+                resolveMissingUrl = { id -> com.valoser.futacha.shared.ui.toshiaki.resolveCompatCatalogPhashUrl(load.items.firstOrNull { it.id == id }?.thumbnailUrl) {
                     repository.fetchOpImageUrl(board.url, id)
                 } },
                 onComputed = { id, hash -> computed[id] = hash },
@@ -308,7 +308,7 @@ internal fun FutaberCatalogScreen(
         } finally {
             // Hashes found before a reload or a close are kept for next time.
             val urlById = missing.toMap()
-            val toSave = computed.mapNotNull { (id, hash) -> urlById[id]?.let { compatImagePhashCachePreferenceKey(it) to hash } }.toMap()
+            val toSave = computed.mapNotNull { (id, hash) -> urlById[id]?.let { classicImagePhashCachePreferenceKey(it) to hash } }.toMap()
             if (phashStore != null && toSave.isNotEmpty()) {
                 withContext(NonCancellable) {
                     try {
@@ -361,7 +361,7 @@ internal fun FutaberCatalogScreen(
     val filteredItems = remember(projected, titleKeys, appliedQuery) {
         filterFutaberCatalogByKeys(projected.items, titleKeys, appliedQuery)
     }
-    val visibleItems = com.valoser.futacha.shared.ui.board.catalogWithViewedThreadFirst(
+    val visibleItems = com.valoser.futacha.shared.ui.board.thread.catalogWithViewedThreadFirst(
         filteredItems, view.viewedFirstId.takeIf { viewedFirstEnabled })
 
     // "消えたスレ" lists the threads that left the catalog, without the ones the person has hidden since. Matched on the
@@ -747,8 +747,8 @@ private fun FutaberCatalogList(
     }
     // F-B5 E5: the fast scroll bar over the list or grid (off by default).
     if (fast && items.isNotEmpty()) {
-        if (columns != null) CompatFastScrollbar(true, items.size, view.gridState)
-        else CompatFastScrollbar(true, items.size, view.listState)
+        if (columns != null) ToshiakiFastScrollbar(true, items.size, view.gridState)
+        else ToshiakiFastScrollbar(true, items.size, view.listState)
     }
     }
 }
@@ -788,7 +788,7 @@ private fun FutaberGridCell(
         }
         val fine = LocalFutaberDisplaySettings.current.catalogFine
         Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            // C06 (FutaberParityB9.kt): the title's lines and letters; with nothing set, one line as before.
+            // C06 (FutaberCatalogFineTune.kt): the title's lines and letters; with nothing set, one line as before.
             val shownTitle = futaberGridTitle(title, fine)
             if (shownTitle != null) Text(
                 shownTitle, color = if (opening) colors.onSelection else colors.catalogTitle, fontSize = titleSize, maxLines = fine.gridTitleLines,

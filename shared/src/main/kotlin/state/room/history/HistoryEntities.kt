@@ -24,7 +24,7 @@ import androidx.room.PrimaryKey
         Index(value = ["sort_key"], name = "history_entry_sort_idx"),
         Index(value = ["last_visited_at"], name = "history_entry_visited_idx", orders = [Index.Order.DESC]),
         Index(value = ["canonical_thread_url"], name = "history_entry_canonical_idx"),
-        // 12-S7 (docs/v2-phase13-design-12-S7.md 2-1), version 17: としあき(仮)'s list on the same rows.
+        // 12-S7 (docs/archive/v2-phase13-design-12-S7.md 2-1), version 17: としあき(仮)'s list on the same rows.
         Index(value = ["compat_url"], name = "history_entry_compat_url_idx", unique = true),
         Index(
             value = ["in_compat", "compat_last_visited_at", "compat_url"], name = "history_entry_compat_visited_idx",
@@ -74,7 +74,7 @@ data class HistoryEntryEntity(
     @ColumnInfo(name = "compat_thread_no") val compatThreadNo: String? = null,
     @ColumnInfo(name = "compat_title") val compatTitle: String? = null,
     @ColumnInfo(name = "compat_thumbnail_url") val compatThumbnailUrl: String? = null,
-    @ColumnInfo(name = "compat_reply_count") val compatReplyCount: Int? = null,
+    @ColumnInfo(name = "compat_reply_count") val classicReplyCount: Int? = null,
     @ColumnInfo(name = "compat_content_updated_at") val compatContentUpdatedAt: Long? = null,
     @ColumnInfo(name = "compat_last_visited_at") val compatLastVisitedAt: Long? = null,
     /** 1: the row's board was already missing from compat_board at the import (design 2-2); else null. */
@@ -82,7 +82,7 @@ data class HistoryEntryEntity(
 )
 
 /**
- * 12-S7 (docs/v2-phase13-design-12-S7.md 3-1): the AppState side of a history_entry row - every column but in_compat and
+ * 12-S7 (docs/archive/v2-phase13-design-12-S7.md 3-1): the AppState side of a history_entry row - every column but in_compat and
  * the compat_* ones. RoomHistoryStore writes rows only through this type (Room's partial-entity @Upsert / @Update), so
  * としあき(仮)'s values on the same row are never written over. [inApp] is always 1 here.
  */
@@ -128,7 +128,7 @@ fun HistoryEntryEntity.appColumns() = HistoryAppColumns(
 fun HistoryEntryEntity.withoutCompat() = if (inCompat == 0 && compatUrl == null && compatOrphan == null && inApp == 1) this
 else copy(
     inApp = 1, inCompat = 0, compatUrl = null, compatOriginalUrl = null, compatBoardKey = null, compatBoardName = null,
-    compatThreadNo = null, compatTitle = null, compatThumbnailUrl = null, compatReplyCount = null,
+    compatThreadNo = null, compatTitle = null, compatThumbnailUrl = null, classicReplyCount = null,
     compatContentUpdatedAt = null, compatLastVisitedAt = null, compatOrphan = null,
 )
 

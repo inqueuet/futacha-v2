@@ -11,12 +11,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import coil3.PlatformContext
-import com.valoser.futacha.shared.compat.COMPAT_IMAGE_CACHE_LOCATION_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.COMPAT_IMAGE_CACHE_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.COMPAT_IMAGE_PARALLEL_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.parseCompatImageCacheQuotaBytes
-import com.valoser.futacha.shared.compat.parseCompatImageParallelism
+import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_CACHE_LOCATION_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_CACHE_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_PARALLEL_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.parseCompatImageCacheQuotaBytes
+import com.valoser.futacha.shared.classic.parseCompatImageParallelism
 import com.valoser.futacha.shared.media.MediaFeatureGate
 import com.valoser.futacha.shared.media.MediaFeatureSettings
 import com.valoser.futacha.shared.media.analysis.ModelStore
@@ -24,7 +24,7 @@ import com.valoser.futacha.shared.media.prompt.PromptMediaSource
 import com.valoser.futacha.shared.media.source.OriginalMediaSession
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.network.FutachaImageTransport
+import com.valoser.futacha.shared.media.transport.FutachaImageTransport
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -83,7 +83,7 @@ internal fun FutaberRuntimeHost(
     fileSystem: com.valoser.futacha.shared.util.FileSystem?,
     cookieRepository: CookieRepository?,
     autoSavedThreadRepository: SavedThreadRepository?,
-    compatibilityStore: CompatibilityStore?,
+    compatibilityStore: ClassicStore?,
     promptMediaSource: PromptMediaSource?,
     mediaFeatureSettings: MediaFeatureSettings,
     mediaFeatureGate: MediaFeatureGate,
@@ -155,11 +155,11 @@ internal fun FutaberRuntimeHost(
     )
 
     // The image cache settings are shared by every mode.
-    val sharedImageCacheBytes = preferences[COMPAT_IMAGE_CACHE_PREFERENCE_KEY]
+    val sharedImageCacheBytes = preferences[CLASSIC_IMAGE_CACHE_PREFERENCE_KEY]
         ?.let(::parseCompatImageCacheQuotaBytes)
         ?: if (shouldUseLightweightMode) FUTABER_LIGHTWEIGHT_IMAGE_CACHE_BYTES else parseCompatImageCacheQuotaBytes(null)
-    val cacheLocation = parseCompatCacheLocation(preferences[COMPAT_IMAGE_CACHE_LOCATION_PREFERENCE_KEY])
-    val imageParallelism = parseCompatImageParallelism(preferences[COMPAT_IMAGE_PARALLEL_PREFERENCE_KEY])
+    val cacheLocation = parseCompatCacheLocation(preferences[CLASSIC_IMAGE_CACHE_LOCATION_PREFERENCE_KEY])
+    val imageParallelism = parseCompatImageParallelism(preferences[CLASSIC_IMAGE_PARALLEL_PREFERENCE_KEY])
     val diskBudget = splitImageDiskBudget(sharedImageCacheBytes)
     ConfigureOriginalMediaCache(originalMediaSession, platformContext, diskBudget.originals, cacheLocation)
     val imageLoader = rememberFutachaImageLoader(

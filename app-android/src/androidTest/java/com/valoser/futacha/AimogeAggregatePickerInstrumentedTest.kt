@@ -7,12 +7,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import com.valoser.futacha.shared.ui.aimoge.AimogeAddBoardsDialog
-import com.valoser.futacha.shared.ui.board.AddBoardDialog
-import com.valoser.futacha.shared.ui.compat.CompatBoardEditDialog
+import com.valoser.futacha.shared.ui.board.boards.AddBoardDialog
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiBoardEditDialog
 import com.valoser.futacha.shared.ui.ftutter.FtutterAddBoardDialog
 import com.valoser.futacha.shared.ui.futaber.FutaberAddBoardAlert
 import org.junit.*
@@ -60,7 +60,7 @@ class AimogeAggregatePickerInstrumentedTest {
 
     @Test fun toshiakiOverallUrlOpensPicker() {
         rule.setContent { MaterialTheme {
-            CompatBoardEditDialog("新しい板の追加", "", "", true, emptyList(), onDismiss = {},
+            ToshiakiBoardEditDialog("新しい板の追加", "", "", true, emptyList(), onDismiss = {},
                 onConfirm = { _, url, _ -> added += url }, onConfirmBoards = { boards -> added += boards.map { it.url } },
                 loadAimogeBoards = loader)
         } }

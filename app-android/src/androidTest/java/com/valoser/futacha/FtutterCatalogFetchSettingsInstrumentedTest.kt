@@ -15,6 +15,7 @@ import com.valoser.futacha.shared.ui.image.*
 import org.junit.*
 import org.junit.Assert.*
 import java.util.concurrent.CopyOnWriteArrayList
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterCatalogFetchSettingsInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()

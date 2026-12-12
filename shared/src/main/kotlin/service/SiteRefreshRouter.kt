@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.service
 
-import com.valoser.futacha.shared.compat.BoardSite
-import com.valoser.futacha.shared.compat.boardSiteOf
-import com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.boardSiteOf
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadStatus
 import com.valoser.futacha.shared.repo.BoardRepository
@@ -12,6 +12,9 @@ import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
+import com.valoser.futacha.shared.repo.SiteErrorAction
+import com.valoser.futacha.shared.repo.SiteRefreshPause
+import com.valoser.futacha.shared.repo.siteErrorActionOf
 
 /** Android Worker and iOS BGProcessing: up to 10 `summary` requests (200 threads) in one run. */
 const val AIMOGE_SUMMARY_REQUESTS_LONG = 10

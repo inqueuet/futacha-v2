@@ -7,6 +7,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.SwipeNavigationAction
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewState
+import com.valoser.futacha.shared.ui.board.thread.emptyThreadMediaPreviewState
+import com.valoser.futacha.shared.ui.board.thread.isFutachaPreviewSwipeDownCloseEnabled
+import com.valoser.futacha.shared.ui.board.thread.isSwipeNavigationStartWithinBounds
+import com.valoser.futacha.shared.ui.board.thread.moveToNextThreadMediaPreview
+import com.valoser.futacha.shared.ui.board.thread.moveToPreviousThreadMediaPreview
+import com.valoser.futacha.shared.ui.board.thread.normalizeThreadMediaPreviewState
+import com.valoser.futacha.shared.ui.board.thread.openThreadMediaPreview
+import com.valoser.futacha.shared.ui.board.thread.resolveSwipeNavigationAction
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadMediaPreviewDialogState
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewEntry
 
 class ThreadMediaPreviewStateSupportTest {
     private val entries = listOf(

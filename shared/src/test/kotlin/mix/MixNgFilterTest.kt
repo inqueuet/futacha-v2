@@ -1,13 +1,15 @@
 package com.valoser.futacha.shared.mix
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
-import com.valoser.futacha.shared.ui.board.mixEntriesWithoutNg
-import com.valoser.futacha.shared.ui.board.mixEntryWithHeadTitle
-import com.valoser.futacha.shared.ui.board.mixEntriesWithoutPhashNg
+import com.valoser.futacha.shared.ui.board.mix.mixEntriesWithoutNg
+import com.valoser.futacha.shared.ui.board.mix.mixEntryWithHeadTitle
+import com.valoser.futacha.shared.ui.board.mix.mixEntriesWithoutPhashNg
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 
 class MixNgFilterTest {
     private val may = "https://may.2chan.net/b/"
@@ -19,8 +21,8 @@ class MixNgFilterTest {
     )
 
     @Test fun aThreadNgHidesOnlyThatBoardsRow() {
-        val rule = CompatNgRule(
-            "r", CompatNgKind.CATALOG_REFUSE, compatBoardKey(storeCanonicalBoardUrlOf(may) ?: may), "1.htm", 0L
+        val rule = ClassicNgRule(
+            "r", ClassicNgKind.CATALOG_REFUSE, compatBoardKey(storeCanonicalBoardUrlOf(may) ?: may), "1.htm", 0L
         )
         val rows = listOf(entry(may, "1"), entry(img, "1"), entry(may, "2"))
         val kept = mixEntriesWithoutNg(rows, listOf(rule)).map { it.key.asString() }
@@ -34,7 +36,7 @@ class MixNgFilterTest {
 
     @Test fun aPictureNgHidesOnlyASimilarPictureOnThatBoard() {
         val hash = "0".repeat(16)
-        val rule = CompatNgRule("p", CompatNgKind.CATALOG_IMAGE_PHASH, compatBoardKey(storeCanonicalBoardUrlOf(may) ?: may), hash, 0L)
+        val rule = ClassicNgRule("p", ClassicNgKind.CATALOG_IMAGE_PHASH, compatBoardKey(storeCanonicalBoardUrlOf(may) ?: may), hash, 0L)
         val rows = listOf(entry(may, "1"), entry(img, "1"), entry(may, "2"))
         val hashes = mapOf("${may}#1" to hash, "${img}#1" to hash, "${may}#2" to "f".repeat(16))
         val kept = mixEntriesWithoutPhashNg(rows, listOf(rule), hashes).map { it.key.asString() }

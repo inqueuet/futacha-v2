@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.repository
 
 import com.valoser.futacha.shared.network.PersistentCookieStorage
-import com.valoser.futacha.shared.network.web.Cookie
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.cookie.Cookie
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals

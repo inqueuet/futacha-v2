@@ -135,6 +135,27 @@ class AppStateHistoryManifestFailureTest {
         } finally { store.close() }
     }
 
+    /**
+     * Broken manifests, and one entry file that cannot be read just now: the history opens with what reads, and the
+     * entry that did not read is still named in the manifest made again, so it is back once it reads (it used to be
+     * left out of that manifest, and so lost for good). A history added meanwhile does not drop it either.
+     */
+    @Test fun anEntryThatCouldNotBeReadDuringTheRebuildComesBackLater(): Unit = runBlocking {
+        val files = files()
+        files.delegate.writeString(main, "corrupt").getOrThrow()
+        files.delegate.writeString(backup, "corrupt").getOrThrow()
+        val names = files.delegate.listFiles("private/history_store/entries")
+        assertEquals(2, names.size)
+        files.unreadable = setOf("private/history_store/entries/${names.first()}")
+        val store = AppStateHistoryFileStore(files, json, "partial")
+        val first = store.readHistorySnapshot { "[]" }
+        assertEquals(1, first.size)
+        store.persistHistorySnapshot(first + entry("333"))
+        files.unreadable = emptySet()
+        assertEquals(setOf("111", "222", "333"),
+            AppStateHistoryFileStore(files, json, "restart").readHistorySnapshot { "[]" }.map { it.threadId }.toSet())
+    }
+
     /** Entry files that cannot be read now may be readable later: nothing is replaced, the read still waits. */
     @Test fun brokenManifestsWithUnreadableEntriesStillWait(): Unit = runBlocking {
         val files = files()

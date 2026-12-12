@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.runtime.remember
-import com.valoser.futacha.shared.compat.shownSiteTabs
+import com.valoser.futacha.shared.classic.shownSiteTabs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
@@ -19,15 +19,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
+import com.valoser.futacha.shared.site.compatBoardKey
 
 @Composable
 internal fun FutachaDrawerTools(onOpenThread: (ThreadHistoryEntry) -> Unit) {
@@ -52,7 +53,7 @@ internal fun FutachaTabsDialog(
 ) {
     val tabs by remember(features.store) { features.store.tabs.shownSiteTabs() }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
-    var selected by remember { mutableStateOf<CompatTab?>(null) }
+    var selected by remember { mutableStateOf<ClassicTab?>(null) }
     var protect by remember { mutableStateOf(true) }
     var undo by remember { mutableStateOf<ClosedTabBatch?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -134,19 +135,19 @@ internal fun FutachaTabsDialog(
                     Text("お気に入りを保護")
                 }
                 listOf(
-                    "このスレを閉じる" to CompatDrawerTabCloseAction.SELECTED,
-                    "これより下を閉じる" to CompatDrawerTabCloseAction.BELOW,
-                    "他のスレを閉じる" to CompatDrawerTabCloseAction.OTHERS,
-                    "落ちたスレを閉じる" to CompatDrawerTabCloseAction.DEAD,
-                    "すべて閉じる" to CompatDrawerTabCloseAction.ALL
+                    "このスレを閉じる" to ToshiakiDrawerTabCloseAction.SELECTED,
+                    "これより下を閉じる" to ToshiakiDrawerTabCloseAction.BELOW,
+                    "他のスレを閉じる" to ToshiakiDrawerTabCloseAction.OTHERS,
+                    "落ちたスレを閉じる" to ToshiakiDrawerTabCloseAction.DEAD,
+                    "すべて閉じる" to ToshiakiDrawerTabCloseAction.ALL
                 ).forEach { (label, action) ->
                     TextButton(enabled = !busy, onClick = { perform {
-                        val keys = compatDrawerTabCloseKeys(features.store.tabs.first(), tab.key, action, protect)
+                        val keys = toshiakiDrawerTabCloseKeys(features.store.tabs.first(), tab.key, action, protect)
                         // Undone with this list's own "元に戻す"; the host's snackbar is not asked to offer it again.
-                        undo = features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.compat.ExperienceProfile.FUTACHA.persistedValue)
+                        undo = features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)
                         selected = null
                     } }) { Text(label) }
-                    if (action == CompatDrawerTabCloseAction.DEAD && repository != null) {
+                    if (action == ToshiakiDrawerTabCloseAction.DEAD && repository != null) {
                         TextButton(enabled = !busy, modifier = Modifier.testTag("futacha-tabs-close-dead-checked"),
                             onClick = { perform {
                                 val keys = futachaCheckedDeadTabCloseKeys({ features.store.tabs.first() }, protect) { url ->
@@ -155,7 +156,7 @@ internal fun FutachaTabsDialog(
                                 if (keys.isEmpty()) {
                                     message = "落ちたスレは見つかりませんでした"
                                 } else {
-                                    undo = features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.compat.ExperienceProfile.FUTACHA.persistedValue)
+                                    undo = features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)
                                     message = "落ちたスレを${keys.size}件閉じました"
                                 }
                                 selected = null
@@ -173,7 +174,7 @@ internal fun FutachaTabsDialog(
  * counts as alive). Favorites stay when [protectFavorites].
  */
 internal suspend fun futachaCheckedDeadTabCloseKeys(
-    currentTabs: suspend () -> List<CompatTab>,
+    currentTabs: suspend () -> List<ClassicTab>,
     protectFavorites: Boolean,
     probeGone: suspend (String) -> Boolean
 ): Set<String> = checkCompatDeadTabCloseKeys(
@@ -187,7 +188,7 @@ internal suspend fun futachaCheckedDeadTabCloseKeys(
  * Second line of a crawl-result row: the word it matched, the board, the reply count and whether the
  * thread has gone. Spelled like としあき(仮) and ふたばー風 (the word in 「」, "落ち" for a dropped thread).
  */
-internal fun futachaWatcherSubtitle(entry: CompatExternalWatcherEntry): String = buildString {
+internal fun futachaWatcherSubtitle(entry: ToshiakiExternalWatcherEntry): String = buildString {
     entry.extractedKeyword?.trim()?.takeIf { it.isNotEmpty() }?.let { append("「").append(it).append("」") }
     append(entry.boardName.orEmpty())
     append("・").append(entry.replyCount).append("レス")
@@ -201,7 +202,7 @@ internal const val FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION =
 private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: (ThreadHistoryEntry) -> Unit, onDismiss: () -> Unit) {
     val watcher = rememberCompatExternalWatcher(features.store)
     val scope = rememberCoroutineScope()
-    var snapshot by remember { mutableStateOf(CompatExternalWatcherSnapshot()) }
+    var snapshot by remember { mutableStateOf(ToshiakiExternalWatcherSnapshot()) }
     var message by remember { mutableStateOf<String?>(null) }
     var managing by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
@@ -223,7 +224,7 @@ private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: 
                             watcher.delete(entry.key).onFailure { message = it.message }; refresh++
                         } }) { Text("削除") } },
                         modifier = Modifier.clickable {
-                            val parsed = com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(entry.threadUrl)
+                            val parsed = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(entry.threadUrl)
                             if (parsed != null) {
                                 onDismiss()
                                 onOpenThread(ThreadHistoryEntry(parsed.threadNo, compatBoardKey(parsed.canonicalBoardUrl),
@@ -246,12 +247,12 @@ private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: 
             scope.launch { watcher.deleteAll().onFailure { message = it.message }; refresh++ }
         }) { Text("すべて削除する") } },
         dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("キャンセル") } }) }
-    if (managing) FutachaAppLockAwareWindow { CompatWatcherManager(features.store, features.repository,
+    if (managing) FutachaAppLockAwareWindow { ToshiakiWatcherManager(features.store, features.repository,
         onDismiss = { managing = false; refresh++ }, onResultsChanged = { refresh++ },
         onOpenExternal = watcher::openManager,
         onOpenHelp = { managing = false; onDismiss(); features.openSettings("help") }) }
 }
 
 /** What the tab list's "全タブを確認" tells when it is over, with what the time left unchecked (re-audit L81). */
-internal fun futachaCheckAllTabsNotice(result: CompatBackgroundRefreshResult): String =
+internal fun futachaCheckAllTabsNotice(result: ClassicBackgroundRefreshResult): String =
     "更新${result.updatedTabs}件・落ち${result.deadTabs}件・失敗${result.failures}件${result.unfinishedNotice}"

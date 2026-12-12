@@ -31,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import com.valoser.futacha.shared.ui.board.settings.rememberAiSettingsAvailability
 
 /**
  * UI-03 (owner decision 2026-12-06): the futacha mode offers the Gemini Nano download behind a

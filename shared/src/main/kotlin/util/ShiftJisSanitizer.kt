@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.text.canonicalCp932Text
+
 private const val SHIFT_JIS_CONTENT_TYPE = "text/plain; charset=Shift_JIS"
 
 internal data class ShiftJisSanitizationResult(

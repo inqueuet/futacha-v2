@@ -16,8 +16,8 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
 import com.valoser.futacha.shared.ui.ftutter.*
@@ -65,7 +65,7 @@ class ViewerVideoPrivacyInstrumentedTest {
         appState.close()
     }
     private fun open(futaber: Boolean) {
-        val post = CompatPostSnapshot(0, "59", timestamp = "", messageHtml = "privacy", imageUrl = Uri.fromFile(video).toString())
+        val post = ClassicPostSnapshot(0, "59", timestamp = "", messageHtml = "privacy", imageUrl = Uri.fromFile(video).toString())
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                 PrivacyModeHost(store, appState, compatibilityMode = false) {

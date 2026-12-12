@@ -8,7 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.valoser.futacha.shared.ui.board.LocalFutachaAppVersion
-import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiHelpScreen
 import com.valoser.futacha.shared.ui.futaber.FutaberTheme
 import com.valoser.futacha.shared.ui.futaber.FutaberThemeMode
 import org.junit.After
@@ -27,7 +27,7 @@ class BugReportContextInstrumentedTest {
     @Test fun theReportCarriesTheVersionAndTheModesScheme() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaAppVersion provides "13.1") {
-                FutaberTheme(FutaberThemeMode.Futaba) { CompatHelpScreen(onBack = {}) }
+                FutaberTheme(FutaberThemeMode.Futaba) { ToshiakiHelpScreen(onBack = {}) }
             }
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("help-report-bug").fetchSemanticsNodes().isNotEmpty() }

@@ -4,9 +4,9 @@ import android.app.Application
 import com.valoser.futacha.shared.service.AutoSaveNetworkPolicy
 import com.valoser.futacha.shared.service.AutoSaveStoragePolicy
 import com.valoser.futacha.shared.service.initializeAndroidThreadSavePlatformProtection
-import com.valoser.futacha.shared.ui.compat.initializeCompatPostPlatformContext
+import com.valoser.futacha.shared.ui.toshiaki.initializeCompatPostPlatformContext
 import com.valoser.futacha.shared.ui.image.AndroidImageClipboard
-import com.valoser.futacha.shared.util.AndroidPhotoLibrary
+import com.valoser.futacha.shared.ui.picker.AndroidPhotoLibrary
 import com.valoser.futacha.shared.util.initializeAndroidPersistentLogging
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,5 +33,10 @@ class PlatformContextInstalls @Inject constructor(private val application: Appli
         AutoSaveStoragePolicy.install(application)
         AndroidPhotoLibrary.install(application)
         AndroidImageClipboard.install(application)
+        // Phase 14 11-D6: a running download (voice data, analysis model) keeps the process out of the cached-app
+        // freezer (a WorkManager job, no notification).
+        com.valoser.futacha.shared.util.TransferKeepAlive.install { onResult ->
+            com.valoser.futacha.TransferKeepAliveWorker.enqueue(application, onResult)
+        }
     }
 }

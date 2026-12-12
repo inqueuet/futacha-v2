@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.ui.geometry.Size
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.futachaViewerMaxZoomFactor
 
 /** ふたちゃ's viewer zoom limit on Telephoto (owner 2026-12-09): 6 times the fitted image, whatever its pixel size. */
 class ThreadImagePreviewZoomTest {

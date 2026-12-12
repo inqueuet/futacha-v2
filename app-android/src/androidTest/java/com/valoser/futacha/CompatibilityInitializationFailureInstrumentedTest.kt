@@ -4,10 +4,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.synchronizeModernBoardsFromCompatibility
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.classic.synchronizeModernBoardsFromCompatibility
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -24,7 +24,7 @@ class CompatibilityInitializationFailureInstrumentedTest {
     @Test fun unreadableInitializationDoesNotPublishAnEmptyListAndCanBeRetried() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "audit_init_failure_${System.nanoTime()}.db"
-        val board = CompatBoard(compatBoardKey(boardUrl), "保存した板", boardUrl, boardUrl, 0)
+        val board = ClassicBoard(compatBoardKey(boardUrl), "保存した板", boardUrl, boardUrl, 0)
         var store = AndroidCompatibilityStore(context, databaseName = name)
         try {
             store.ensureInitialized()

@@ -1,17 +1,19 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /**
  * Plan B9, Q9 (audit L3): a ふたちゃ thread screen opened its tab again with every page that arrived after the tab was
@@ -37,7 +39,7 @@ class FutachaClosedTabMemoryTest {
     private fun pageWrite(replyCount: Int) = FutachaThreadTabWrite(
         tabKey = tabKey, sourceUrl = url, boardKey = boardKey, boardName = "may", threadId = "100", title = "title",
         replyCount = replyCount, thumbnailUrl = null, snapshotChanged = true, snapshotRevision = 1, storedSnapshotRevision = 0,
-        confirmedGone = false, confirmedStatus = CompatThreadStatusFlags(), nowEpochMillis = 50
+        confirmedGone = false, confirmedStatus = ClassicThreadStatusFlags(), nowEpochMillis = 50
     )
 
     @Test fun aTabClosedWhileTheScreenShowsItIsNotOpenedAgainByTheNextPage() = withStore { store ->
@@ -63,7 +65,7 @@ class FutachaClosedTabMemoryTest {
         writeFutachaThreadTab(store, pageWrite(5), memory)
         store.closeTabs(setOf(tabKey), 60)
         memory.observe(false)
-        store.openTab(CompatTab(tabKey, url, url, boardKey, "may", "100", "title", insertedAtEpochMillis = 70, contentUpdatedAtEpochMillis = 70))
+        store.openTab(ClassicTab(tabKey, url, url, boardKey, "may", "100", "title", insertedAtEpochMillis = 70, contentUpdatedAtEpochMillis = 70))
         memory.observe(true)
         assertTrue(writeFutachaThreadTab(store, pageWrite(9), memory))
         assertEquals(9, store.tabs.first().single { it.key == tabKey }.replyCount)

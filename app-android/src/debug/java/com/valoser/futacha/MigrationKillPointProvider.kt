@@ -27,7 +27,7 @@ import java.io.FileOutputStream
  * The point is read from `noBackupFilesDir/`[FILE] (`opener.<CompatDatabaseOpener.Point>`, `history.<Point>`,
  * `saved.<Point>`, `ownpost.<Point>`, `ledger.<Point>`, `boards.<AppBoardsImporter.Point>` or
  * `compat_history.<HistoryRouteChoice.ImportPoint>`, and since Phase 14 3-4 `restore.<CompatDatabaseRestore.Point>`,
- * `backup.<CompatUserDataBackup.Point>`, `cleanup.<PreRoomCleanup.Point>`, `watch_result.<CompatWatchResultRows.Point>`).
+ * `backup.<CompatUserDataBackup.Point>`, `cleanup.<PreRoomCleanup.Point>`, `watch_result.<ClassicWatchResultRows.Point>`).
  * The file is deleted before the kill, so the next start runs
  * the move normally; [MARKER] says where it died. Without the file nothing is hooked. Never in a release build.
  */

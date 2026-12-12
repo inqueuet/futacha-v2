@@ -1,9 +1,9 @@
 package com.valoser.futacha
 
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_MAX_RESPONSE_BYTES
-import com.valoser.futacha.shared.compat.ArchiveReportResponse
-import com.valoser.futacha.shared.compat.NormalizedArchiveThread
-import com.valoser.futacha.shared.compat.buildArchiveReportPayload
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_MAX_RESPONSE_BYTES
+import com.valoser.futacha.shared.classic.ArchiveReportResponse
+import com.valoser.futacha.shared.classic.NormalizedArchiveThread
+import com.valoser.futacha.shared.classic.buildArchiveReportPayload
 import com.valoser.futacha.shared.network.MainThreadSafeResponseCloseInterceptor
 import com.valoser.futacha.shared.network.http.OkHttpFutachaHttp
 import kotlinx.coroutines.runBlocking

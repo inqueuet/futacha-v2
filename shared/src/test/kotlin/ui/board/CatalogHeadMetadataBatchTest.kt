@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.model.CatalogItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.catalog.planCatalogHeadMetadataBatch
 
 /** audit2 S06-03: the titles on screen are completed batch after batch, not only the first 12. */
 class CatalogHeadMetadataBatchTest {

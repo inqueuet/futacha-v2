@@ -1,11 +1,16 @@
 package com.valoser.futacha.shared.util
 
+
+
 internal const val MAX_FILE_SYSTEM_FILE_SIZE = 100 * 1024 * 1024L
+
 // Streaming writers do not materialize the payload in memory. Keep their
 // safety ceiling separate so large Futaba videos and image ZIPs are not
 // rejected by the 100 MiB byte-array/read guard.
 internal const val MAX_FILE_SYSTEM_STREAM_SIZE = 0xffff_ffffL
+
 internal const val MAX_FILE_SYSTEM_FILENAME_LENGTH = 255
+
 internal const val MAX_FILE_SYSTEM_PATH_LENGTH = 4096
 
 internal fun validateFileSystemPath(path: String, paramName: String = "path") {
@@ -84,7 +89,6 @@ internal inline fun <T> runFsCatching(block: () -> T): Result<T> {
     }
 }
 
-
 internal fun splitParentAndFileName(relativePath: String): Pair<String, String> {
     val normalized = relativePath.trim().trim('/')
     val lastSlash = normalized.lastIndexOf('/')
@@ -92,16 +96,5 @@ internal fun splitParentAndFileName(relativePath: String): Pair<String, String> 
         "" to normalized
     } else {
         normalized.substring(0, lastSlash) to normalized.substring(lastSlash + 1)
-    }
-}
-
-internal fun parentDirectory(path: String): String =
-    path.substringBeforeLast('/', "")
-
-internal fun joinPathSegments(basePath: String, relativePath: String): String {
-    return if (relativePath.isEmpty()) {
-        basePath
-    } else {
-        "${basePath.trimEnd('/')}/$relativePath"
     }
 }

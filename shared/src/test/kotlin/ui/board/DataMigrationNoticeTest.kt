@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.state.room.compat.CompatLegacyReason
 import com.valoser.futacha.shared.state.room.history.HistoryImportStatus
 import com.valoser.futacha.shared.state.room.rowset.RowSetImportStatus
 import com.valoser.futacha.shared.state.room.savedthread.SavedThreadImportStatus
-import java.io.File
+import com.valoser.futacha.shared.ui.ScreenSources
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -87,18 +87,20 @@ class DataMigrationNoticeTest {
     }
 
     @Test fun eachModesSettingsTopHasOneRowAndNothingElse() {
-        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").exists() }
+        // The toshiaki settings screen is split into pieces (Phase 14 readability); they are read together.
         listOf(
-            "ui/board/GlobalSettingsComponents.kt",
-            "ui/compat/CompatSettingsScreen.kt",
-            "ui/ftutter/FtutterSettingsHost.kt",
-            "ui/futaber/FutaberSettingsScreen.kt",
-        ).forEach { path ->
-            val text = File(root, "shared/src/main/kotlin/$path").readText()
+            listOf("ui/board/settings/GlobalSettingsComponents.kt"),
+            ScreenSources.TOSHIAKI_SETTINGS,
+            listOf("ui/ftutter/FtutterSettingsHost.kt"),
+            listOf("ui/futaber/FutaberSettingsScreen.kt"),
+        ).forEach { files ->
+            val path = files.first()
+            // Import lines name the parts without using them; only uses count.
+            val text = ScreenSources.text(files).lines().filterNot { it.startsWith("import ") }.joinToString("\n")
             assertEquals(1, Regex("rememberDataMigrationNotice\\(\\)").findAll(text).count(), path)
             assertEquals(1, Regex("DATA_MIGRATION_ROW_TAG").findAll(text).count(), path)
         }
-        val compat = File(root, "shared/src/main/kotlin/ui/compat/CompatSettingsScreen.kt").readText()
+        val compat = ScreenSources.text(ScreenSources.TOSHIAKI_SETTINGS)
         assertTrue(compat.contains("if (path == \"root\" && !modernPresentation) com.valoser.futacha.shared.ui.board.rememberDataMigrationNotice() else null"))
     }
 }

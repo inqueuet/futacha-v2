@@ -2,7 +2,7 @@
 
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.network.web.Cookie
+import com.valoser.futacha.shared.network.cookie.Cookie
 import com.valoser.futacha.shared.util.saturatingEpochAdd
 import kotlin.time.Duration.Companion.seconds
 

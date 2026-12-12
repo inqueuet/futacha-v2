@@ -15,12 +15,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.StrictMode
 import androidx.work.WorkManager
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ModeSwitchRecoveryException
-import com.valoser.futacha.shared.compat.compatForegroundPolicyEnabled
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ModeSwitchRecoveryException
+import com.valoser.futacha.shared.classic.classicForegroundPolicyEnabled
 import com.valoser.futacha.shared.analytics.AnalyticsTracker
 import com.valoser.futacha.shared.analytics.CrashReporter
 import com.valoser.futacha.shared.analytics.PerformanceTracker
@@ -182,6 +182,9 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
+        // 12-S2: the auto-save root's repositories choose their index through it. Here, before the content providers
+        // and onCreate, so nothing that starts earlier can make one without it (it would fail, not use index.json).
+        com.valoser.futacha.shared.state.room.compat.installSavedThreadIndexChoice()
         // 11-8: the code and native libraries of :feature_ai once Play has fetched it (nothing when it is not there).
         com.google.android.play.core.splitcompat.SplitCompat.install(this)
     }
@@ -198,15 +201,15 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         loadBenchmarkLargeThreadPostCount(this)
         // Before any profile is read: unfinished (PREVIEW) modes exist only in debuggable builds, and the
         // mobile-only modes (ふたばー風) exist on every Android build.
-        com.valoser.futacha.shared.compat.ExperienceProfileAvailability.previewModesEnabled =
+        com.valoser.futacha.shared.mode.ExperienceProfileAvailability.previewModesEnabled =
             (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        com.valoser.futacha.shared.compat.ExperienceProfileAvailability.mobileModesEnabled = true
+        com.valoser.futacha.shared.mode.ExperienceProfileAvailability.mobileModesEnabled = true
         // あいもげ boards are offered on every Android build. User decisions (2026-11-11): attachments, new threads, del,
         // polls and reports are offered on the release build too.
-        com.valoser.futacha.shared.compat.AimogeAvailability.sitesEnabled = true
-    com.valoser.futacha.shared.compat.MixAvailability.enabled = true
-        com.valoser.futacha.shared.compat.AimogeAvailability.unverifiedPostingEnabled = true
-        com.valoser.futacha.shared.compat.AimogeAvailability.unverifiedDelEnabled = true
+        com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true
+    com.valoser.futacha.shared.site.MixAvailability.enabled = true
+        com.valoser.futacha.shared.site.AimogeAvailability.unverifiedPostingEnabled = true
+        com.valoser.futacha.shared.site.AimogeAvailability.unverifiedDelEnabled = true
         // The shared module's application-context holders, in every process (12-6: handed over by Hilt).
         platformContextInstallsProvider.get().installAll()
         experienceProfileStore = experienceProfileStoreProvider.get()
@@ -275,7 +278,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             // The shared data's migration stages (D-B1): once both stores are loaded. The screens read the legacy
             // places too until it ran.
             compatibilityStore.ensureInitialized()
-            com.valoser.futacha.shared.compat.shared.runSharedDataMigrations(appStateStore, compatibilityStore)
+            com.valoser.futacha.shared.state.shareddata.runSharedDataMigrations(appStateStore, compatibilityStore)
         }
         applicationScope.launch {
             compatibilityStore.ensureInitialized()
@@ -285,7 +288,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             // outbox scan can compete with Compose's initial measure/draw on
             // compact devices, so leave the UI a quiet startup window.
             delay(STARTUP_ARCHIVE_REPORT_DELAY_MILLIS)
-            if (compatibilityStore.loadPreference(com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY) == "ON") {
+            if (compatibilityStore.loadPreference(com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY) == "ON") {
                 ArchiveReportWorker.enqueueStartup(applicationContext)
             }
         }
@@ -412,18 +415,18 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                     val generation = experienceProfileStore.readGeneration()
                     val enabled = when (activeProfile) {
                         ExperienceProfile.FUTACHA, ExperienceProfile.FUTABER, ExperienceProfile.FTUTTER -> backgroundEnabled || watchAlertEnabled ||
-                            com.valoser.futacha.shared.compat.sharedFeatureRefreshEnabled(compatPreferences)
+                            com.valoser.futacha.shared.classic.sharedFeatureRefreshEnabled(compatPreferences)
                         ExperienceProfile.TOSHIAKI_COMPAT -> {
                             val update = compatPreferences["compat.background.backgroundThreadUpdateCheck"]
                             val existence = compatPreferences["compat.background.backgroundThreadExistCheck"]
-                            val watchWords = com.valoser.futacha.shared.compat.compatWatchEnabled(compatPreferences)
-                            compatForegroundPolicyEnabled(update) ||
-                                compatForegroundPolicyEnabled(existence) ||
+                            val watchWords = com.valoser.futacha.shared.classic.classicWatchEnabled(compatPreferences)
+                            classicForegroundPolicyEnabled(update) ||
+                                classicForegroundPolicyEnabled(existence) ||
                                 watchWords
                         }
                     }
                     val unmeteredOnly = activeProfile == ExperienceProfile.TOSHIAKI_COMPAT &&
-                        com.valoser.futacha.shared.compat.compatBackgroundNeedsOnlyUnmetered(compatPreferences)
+                        com.valoser.futacha.shared.classic.classicBackgroundNeedsOnlyUnmetered(compatPreferences)
                     BackgroundRefreshSchedule(activeProfile, generation, enabled, unmeteredOnly)
                 }
                     .distinctUntilChanged()
@@ -508,6 +511,9 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         )
     }
 
+    /** A saved switch whose new screen could not be started; said at the next start. */
+    internal val unshownModeNotice: UnshownModeNotice by lazy { UnshownModeNotice.of(this) }
+
     @Synchronized
     fun scheduleProfileRootRelaunch(
         threadDeepLink: String?,
@@ -530,12 +536,16 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                 return@launch
             }
             withContext(Dispatchers.Main.immediate) {
-                startActivity(
-                    Intent(this@FutachaApplication, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                        threadDeepLink?.let { data = it.toUri() }
-                    }
-                )
+                // A start the system refuses is not thrown into the app's scope: the mode is already saved, and the
+                // next launch opens it (with the thread link the switch kept) and says that this one could not.
+                unshownModeNotice.startOrKeep {
+                    startActivity(
+                        Intent(this@FutachaApplication, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            threadDeepLink?.let { data = it.toUri() }
+                        }
+                    )
+                }
             }
         }
     }

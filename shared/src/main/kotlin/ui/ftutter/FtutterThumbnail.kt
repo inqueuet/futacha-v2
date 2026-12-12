@@ -5,17 +5,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
-import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
-import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
+import com.valoser.futacha.shared.util.isCompatWifiConnected
+import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.ui.image.LocalHighQualityThumbnailMode
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 // Only URL launchers consume this preference. Track those reads without invalidating every reply on any setting write.
 internal val LocalFtutterUseCustomTab = compositionLocalOf { true }
 
 /** Futaba always uses HTTPS, including legacy/imported useHttps=false settings. */
 internal fun ftutterNetworkUrl(url: String): String {
-    val parsed = runCatching { com.valoser.futacha.shared.network.web.Url(url) }.getOrNull() ?: return url
+    val parsed = runCatching { com.valoser.futacha.shared.network.url.Url(url) }.getOrNull() ?: return url
     if (parsed.protocol.name !in setOf("http", "https") ||
         !(parsed.host == "2chan.net" || parsed.host.endsWith(".2chan.net"))) return url
     return "https://" + url.substringAfter("://")
@@ -62,6 +63,6 @@ internal fun FtutterThumbnail(
 @Composable
 internal fun rememberFtutterUrlLauncher(preferences: Map<String, String>? = null): (String) -> Unit {
     val useCustomTab = preferences?.ftutterBool(FtutterKeys.USE_CUSTOM_TAB, true) ?: LocalFtutterUseCustomTab.current
-    val launch = com.valoser.futacha.shared.util.rememberUrlLauncher(useCustomTab)
+    val launch = com.valoser.futacha.shared.ui.rememberUrlLauncher(useCustomTab)
     return remember(launch) { { url -> launch(ftutterNetworkUrl(url)) } }
 }

@@ -9,17 +9,18 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.espresso.Espresso
 import androidx.test.filters.SdkSuppress
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** L63: with the drawer and the catalog search both open, back closes the drawer first and keeps the search. */
 @SdkSuppress(minSdkVersion = 30)
@@ -41,7 +42,7 @@ class CompatDrawerBackOrderInstrumentedTest {
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(boardKey, "L63", boardUrl, boardUrl, 0))
+            storage.upsertBoard(ClassicBoard(boardKey, "L63", boardUrl, boardUrl, 0))
         }
     }
 
@@ -62,8 +63,8 @@ class CompatDrawerBackOrderInstrumentedTest {
     @Test fun theDrawerReturnButtonCanSitImmediatelyAboveTheToolbar() = checkDrawerReturn(atBottom = true)
 
     private fun checkDrawerReturn(atBottom: Boolean) {
-        if (atBottom) runBlocking { storage.savePreference(COMPAT_DRAWER_RETURN_AT_BOTTOM_KEY, "ON") }
-        rule.setContent { MaterialTheme { CompatibilityApp(store = storage, repository = repo, onExitApplication = {}) } }
+        if (atBottom) runBlocking { storage.savePreference(TOSHIAKI_DRAWER_RETURN_AT_BOTTOM_KEY, "ON") }
+        rule.setContent { MaterialTheme { ToshiakiApp(store = storage, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(boardUrl).performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-catalog-item-463", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("compat-catalog-item-463", useUnmergedTree = true).performClick()
@@ -88,7 +89,7 @@ class CompatDrawerBackOrderInstrumentedTest {
     }
 
     @Test fun backClosesTheDrawerBeforeTheSearch() {
-        rule.setContent { MaterialTheme { CompatibilityApp(store = storage, repository = repo, onExitApplication = {}) } }
+        rule.setContent { MaterialTheme { ToshiakiApp(store = storage, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(boardUrl).performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-catalog-item-463", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("検索").performClick()

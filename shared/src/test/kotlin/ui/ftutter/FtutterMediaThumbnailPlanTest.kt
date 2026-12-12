@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
 import androidx.compose.ui.unit.IntSize
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import kotlin.test.Test
@@ -12,11 +12,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FtutterMediaThumbnailPlanTest {
-    private val post = CompatPostSnapshot(0, "1", timestamp = "", messageHtml = "",
+    private val post = ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "",
         imageUrl = "http://may.2chan.net/b/src/fixture.png", thumbnailUrl = "http://may.2chan.net/b/thumb/fixtures.jpg",
         thumbnailWidth = 250, thumbnailHeight = 250, imageFileSizeBytes = 1024)
 
-    private fun plan(source: CompatPostSnapshot = post, mode: HighQualityThumbnailMode = HighQualityThumbnailMode.UNMETERED,
+    private fun plan(source: ClassicPostSnapshot = post, mode: HighQualityThumbnailMode = HighQualityThumbnailMode.UNMETERED,
         box: IntSize = IntSize(600, 600), wifi: Boolean = true) =
         ftutterMediaThumbnailPlan(source, mode, box, decodedThumbnailWidth = 250, decodedThumbnailHeight = 250, unmetered = wifi)
 

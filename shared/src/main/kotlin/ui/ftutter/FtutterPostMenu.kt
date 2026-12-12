@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 /** レスの長押しメニューの項目（原作 ResuD。保存名と既定の並び＝すべてON）。 */
 internal enum class FtutterPostMenuItem(val stored: String, val label: String) {

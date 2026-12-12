@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,28 +42,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import sh.calvin.reorderable.ReorderableColumn
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** スレッドのツールバーの項目のアイコン（ツールバーと編集画面で同じもの）。 */
 internal fun ftutterThreadToolIcon(tool: FtutterThreadTool, active: Boolean = false): ImageVector = when (tool) {
@@ -165,17 +161,17 @@ private fun <T> FtutterReorderList(
     val colors = LocalFtutterColors.current
     val latest by rememberUpdatedState(entries)
     val change by rememberUpdatedState(onChange)
-    val rowPx = with(LocalDensity.current) { FTUTTER_REORDER_ROW_HEIGHT.toPx() }
-    var dragging by remember { mutableIntStateOf(-1) }
-    var offset by remember { mutableFloatStateOf(0f) }
-    // The order the drag works on: `latest` catches up only at the next composition, so two
-    // row steps inside one frame moved the wrong item (A4, owner 2026-12-09).
-    var working by remember { mutableStateOf<List<FtutterToolbarEntry<T>>?>(null) }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-        entries.forEachIndexed { index, entry ->
+    // Phase 14 stage 4 (11-4): Reorderable's column. Rows are known by place, not by tool (スペース can be there more
+    // than once); the dragged row is moved once, where it settles (A4, owner 2026-12-09: only the dragged item moves).
+    ReorderableColumn(
+        list = entries,
+        onSettle = { from, to -> change(latest.ftutterMoved(from, to)) },
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+    ) { index, entry, _ ->
+        ReorderableItem {
             val name = label(entry.tool)
             Column(
-                Modifier.graphicsLayer { translationY = if (index == dragging) offset else 0f }
+                Modifier
                     .background(colors.background)
                     .testTag("ftutter-order-row")
                     .semantics {
@@ -200,31 +196,7 @@ private fun <T> FtutterReorderList(
                     Spacer(Modifier.width(8.dp))
                     Text(name, color = colors.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     Box(
-                        Modifier.size(48.dp).testTag("ftutter-order-handle-$index").pointerInput(index) {
-                            detectDragGestures(
-                                onDragStart = { dragging = index; offset = 0f; working = latest },
-                                onDragEnd = { dragging = -1; offset = 0f; working = null },
-                                onDragCancel = { dragging = -1; offset = 0f; working = null }
-                            ) { change, amount ->
-                                change.consume()
-                                offset += amount.y
-                                val from = dragging
-                                if (from < 0) return@detectDragGestures
-                                val order = working ?: latest
-                                val step = when {
-                                    offset > rowPx / 2 && from < order.lastIndex -> 1
-                                    offset < -rowPx / 2 && from > 0 -> -1
-                                    else -> 0
-                                }
-                                if (step != 0) {
-                                    val moved = order.ftutterMoved(from, from + step)
-                                    working = moved
-                                    change(moved)
-                                    dragging = from + step
-                                    offset -= step * rowPx
-                                }
-                            }
-                        },
+                        Modifier.size(48.dp).testTag("ftutter-order-handle-$index").draggableHandle(),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Rounded.DragHandle, contentDescription = "並べ替え", tint = colors.text)

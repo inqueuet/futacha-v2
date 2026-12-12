@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import kotlin.test.Test
 import kotlin.test.assertTrue
 

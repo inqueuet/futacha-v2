@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 class MainActivityExternalTaskInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val target = instrumentation.targetContext
-    private val sender = M66SenderFixture(instrumentation)
+    private val sender = ExternalTaskSenderFixture(instrumentation)
     private val previousAttachment = IncomingSharedAttachment.pending.value
     private var scenario: ActivityScenario<MainActivity>? = null
     private var scenarioActivity: MainActivity? = null

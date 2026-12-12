@@ -5,7 +5,7 @@ import coil3.fetch.FetchResult
 import coil3.network.ConcurrentRequestStrategy
 import coil3.network.DeDupeConcurrentRequestStrategy
 import coil3.network.HttpException
-import com.valoser.futacha.shared.network.isRetryableImageConnectionFailure
+import com.valoser.futacha.shared.media.transport.isRetryableImageConnectionFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.random.Random

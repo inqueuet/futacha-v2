@@ -7,8 +7,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.ui.futaber.*
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -35,8 +35,8 @@ class FutaberThreadNgTitlesInstrumentedTest {
                     ngWords = emptyList(), ngHeaders = emptyList(), catalogNgWords = emptyList(),
                     onEditNgWords = {}, onEditNgHeaders = {}, onEditCatalogNgWords = {},
                     threadDetailRules = listOf(
-                        CompatNgRule("r1", CompatNgKind.THREAD_POST_NO, threadKey, "77", 1),
-                        CompatNgRule("r2", CompatNgKind.THREAD_WORD, "*", "宣伝", 2)
+                        ClassicNgRule("r1", ClassicNgKind.THREAD_POST_NO, threadKey, "77", 1),
+                        ClassicNgRule("r2", ClassicNgKind.THREAD_WORD, "*", "宣伝", 2)
                     ),
                     threadNgScopeTitles = { wanted ->
                         calls += (Looper.myLooper() == Looper.getMainLooper()) to wanted

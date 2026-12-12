@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -28,7 +28,7 @@ val ScreenServiceDependenciesOwner.fileSystem: FileSystem?
 val ScreenServiceDependenciesOwner.httpClient: FutachaHttp?
     get() = services.httpClient
 
-val ScreenServiceDependenciesOwner.compatibilityStore: CompatibilityStore?
+val ScreenServiceDependenciesOwner.compatibilityStore: ClassicStore?
     get() = services.compatibilityStore
 
 data class ScreenServiceDependencies(
@@ -37,7 +37,7 @@ data class ScreenServiceDependencies(
     val cookieRepository: CookieRepository? = null,
     val fileSystem: FileSystem? = null,
     val httpClient: FutachaHttp? = null,
-    val compatibilityStore: CompatibilityStore? = null
+    val compatibilityStore: ClassicStore? = null
 )
 
 data class BoardManagementScreenDependencies(
@@ -60,7 +60,7 @@ internal fun BoardManagementScreenDependencies.withOverrides(
     cookieRepository: CookieRepository? = this.cookieRepository,
     fileSystem: FileSystem? = this.fileSystem,
     autoSavedThreadRepository: SavedThreadRepository? = this.autoSavedThreadRepository,
-    compatibilityStore: CompatibilityStore? = this.compatibilityStore
+    compatibilityStore: ClassicStore? = this.compatibilityStore
 ): BoardManagementScreenDependencies {
     return copy(
         services = services.copy(
@@ -79,7 +79,7 @@ internal fun CatalogScreenDependencies.withOverrides(
     cookieRepository: CookieRepository? = this.cookieRepository,
     fileSystem: FileSystem? = this.fileSystem,
     httpClient: FutachaHttp? = this.httpClient,
-    compatibilityStore: CompatibilityStore? = this.compatibilityStore
+    compatibilityStore: ClassicStore? = this.compatibilityStore
 ): CatalogScreenDependencies {
     return copy(
         repository = repository,
@@ -101,7 +101,7 @@ internal fun ThreadScreenDependencies.withOverrides(
     cookieRepository: CookieRepository? = this.cookieRepository,
     stateStore: AppStateStore? = this.stateStore,
     autoSavedThreadRepository: SavedThreadRepository? = this.autoSavedThreadRepository,
-    compatibilityStore: CompatibilityStore? = this.compatibilityStore
+    compatibilityStore: ClassicStore? = this.compatibilityStore
 ): ThreadScreenDependencies {
     return copy(
         repository = repository,

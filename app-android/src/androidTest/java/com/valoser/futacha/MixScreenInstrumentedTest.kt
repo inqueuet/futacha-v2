@@ -6,11 +6,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.mix.*
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.board.MixScreenHost
+import com.valoser.futacha.shared.ui.board.mix.MixScreenHost
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
@@ -120,7 +120,7 @@ class MixScreenInstrumentedTest {
     @Test fun r18MembersRequireConsentAndCancelLeavesTheCreationUnfinished() {
         rule.setContent {
             MaterialTheme {
-                val confirm = com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation(store, loadBoards = {
+                val confirm = com.valoser.futacha.shared.ui.board.mix.rememberMixR18Confirmation(store, loadBoards = {
                     listOf(com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo("adult", "Adult board", "https://nijiurachan.net/b/adult/", r18 = true))
                 })
                 val scope = rememberCoroutineScope()
@@ -154,7 +154,7 @@ class MixScreenInstrumentedTest {
             MaterialTheme {
                 val grid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
                 val list = androidx.compose.foundation.lazy.rememberLazyListState()
-                val titles = com.valoser.futacha.shared.ui.board.rememberMixHeadMetadataTitles(entries, repository,
+                val titles = com.valoser.futacha.shared.ui.board.mix.rememberMixHeadMetadataTitles(entries, repository,
                     com.valoser.futacha.shared.model.CatalogDisplayStyle.Grid, grid, list, true)
                 androidx.compose.foundation.layout.Column {
                     Text("Resolved ${titles.size}")
@@ -179,7 +179,7 @@ class MixScreenInstrumentedTest {
             var closed by remember { mutableStateOf(false) }
             MaterialTheme {
                 if (closed) Text("Editor saved")
-                else com.valoser.futacha.shared.ui.board.MixEditDialog(def, listOf(replacement), store,
+                else com.valoser.futacha.shared.ui.board.mix.MixEditDialog(def, listOf(replacement), store,
                     onDismiss = { closed = true }, onDeleted = {})
             }
         }
@@ -216,13 +216,13 @@ class MixScreenInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                     MixScreenHost(id, store, repository, listOf(board), onExit = {}, onOpen = {}, onSwitch = {},
                         stateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder(),
-                        modePolicy = com.valoser.futacha.shared.ui.board.MixModePolicy.COMPAT)
+                        modePolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.COMPAT)
                 }
             }
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Hidden completed title").fetchSemanticsNodes().isNotEmpty() }
-        runBlocking { store.upsertNgRule(com.valoser.futacha.shared.compat.CompatNgRule("head-ng",
-            com.valoser.futacha.shared.compat.CompatNgKind.CATALOG_WORD, "*", "Hidden", 0L)) }
+        runBlocking { store.upsertNgRule(com.valoser.futacha.shared.classic.ClassicNgRule("head-ng",
+            com.valoser.futacha.shared.classic.ClassicNgKind.CATALOG_WORD, "*", "Hidden", 0L)) }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("表示できるスレッドがありません").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("Hidden completed title").assertDoesNotExist()
         runBlocking { store.savePreference("compat.catalog.NG機能", "OFF") }
@@ -234,7 +234,7 @@ class MixScreenInstrumentedTest {
     }
 
     @Test fun disabledHostExitsWithoutFetchingSavedMix() {
-        val old = com.valoser.futacha.shared.compat.MixAvailability.enabled
+        val old = com.valoser.futacha.shared.site.MixAvailability.enabled
         val id = runBlocking {
             MixStore(store).create("Disabled MIX", listOf(may), MixOrderKind.ALTERNATE, 992)
             (MixStore(store).load() as MixLoadResult.Ok).mixes.single().id
@@ -246,7 +246,7 @@ class MixScreenInstrumentedTest {
             }
         }
         try {
-            com.valoser.futacha.shared.compat.MixAvailability.enabled = false
+            com.valoser.futacha.shared.site.MixAvailability.enabled = false
             rule.setContent {
                 var exited by remember { mutableStateOf(false) }
                 MaterialTheme {
@@ -258,7 +258,7 @@ class MixScreenInstrumentedTest {
             }
             rule.waitUntil(5_000) { rule.onAllNodesWithText("Disabled MIX exited").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(0, calls.get())
-        } finally { com.valoser.futacha.shared.compat.MixAvailability.enabled = old }
+        } finally { com.valoser.futacha.shared.site.MixAvailability.enabled = old }
     }
 
     @Test fun failedEditorSaveShowsTheReasonAndKeepsTheEditedName() {
@@ -266,14 +266,14 @@ class MixScreenInstrumentedTest {
             MixStore(store).create("Original name", listOf(may), MixOrderKind.ALTERNATE, 993)
             (MixStore(store).load() as MixLoadResult.Ok).mixes.single()
         }
-        val failing = object : com.valoser.futacha.shared.compat.CompatibilityStore by store {
+        val failing = object : com.valoser.futacha.shared.classic.ClassicStore by store {
             override suspend fun savePreference(key: String, value: String) { throw java.io.IOException("test write failure") }
         }
         rule.setContent {
             var closed by remember { mutableStateOf(false) }
             MaterialTheme {
                 if (closed) Text("Editor closed")
-                else com.valoser.futacha.shared.ui.board.MixEditDialog(definition,
+                else com.valoser.futacha.shared.ui.board.mix.MixEditDialog(definition,
                     listOf(BoardSummary("may", "may", "", may, "")), failing,
                     onDismiss = { closed = true }, onDeleted = { closed = true })
             }
@@ -310,7 +310,7 @@ class MixScreenInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                     MixScreenHost(id, store, repository, listOf(BoardSummary("may", "may", "", may, "")),
                         onExit = {}, onOpen = {}, onSwitch = {}, stateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder(),
-                        modePolicy = com.valoser.futacha.shared.ui.board.MixModePolicy.FUTABER)
+                        modePolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTABER)
                 }
             }
         }

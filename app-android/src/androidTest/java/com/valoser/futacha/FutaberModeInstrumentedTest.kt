@@ -35,7 +35,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -247,12 +247,12 @@ class FutaberModeInstrumentedTest {
         openTutorialCatalog()
         rule.onAllNodesWithTag("futaber-catalog-item")[0].performClick()
         waitForTag("futaber-post")
-        rule.waitUntil(10_000) { com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest() != null }
+        rule.waitUntil(10_000) { rule.activity.modeBackGestures.captureDrawerRequest() != null }
         rule.onNodeWithTag("futaber-thread-menu").performClick()
         rule.waitForIdle()
-        assertEquals(null, com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest())
+        assertEquals(null, rule.activity.modeBackGestures.captureDrawerRequest())
         androidx.test.espresso.Espresso.pressBack()
-        rule.waitUntil(10_000) { com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest() != null }
+        rule.waitUntil(10_000) { rule.activity.modeBackGestures.captureDrawerRequest() != null }
     }
 
     @Test fun openingAThreadShowsItsPostsRecordsHistoryAndBackReturns() {
@@ -591,11 +591,11 @@ class FutaberModeInstrumentedTest {
                 .items.first()
         }
         val value = firstThread.threadUrl.trim().lowercase()
-        val ruleId = com.valoser.futacha.shared.compat.compatNgRuleId(com.valoser.futacha.shared.compat.CompatNgKind.CATALOG_REFUSE, "*", value)
+        val ruleId = com.valoser.futacha.shared.classic.classicNgRuleId(com.valoser.futacha.shared.classic.ClassicNgKind.CATALOG_REFUSE, "*", value)
         runBlocking {
             assertTrue(app.compatibilityStore.upsertNgRule(
-                com.valoser.futacha.shared.compat.CompatNgRule(
-                    id = ruleId, kind = com.valoser.futacha.shared.compat.CompatNgKind.CATALOG_REFUSE, scopeKey = "*",
+                com.valoser.futacha.shared.classic.ClassicNgRule(
+                    id = ruleId, kind = com.valoser.futacha.shared.classic.ClassicNgKind.CATALOG_REFUSE, scopeKey = "*",
                     normalizedValue = value, createdAtEpochMillis = 1L, memo = "テスト"
                 )
             ))
@@ -1062,11 +1062,11 @@ class FutaberModeInstrumentedTest {
     @Test fun imageNgRulesAreListedInTheSettingsAndCanBeTakenBack() {
         openTutorialCatalog()
         val hash = "0123456789abcdef"
-        val kind = com.valoser.futacha.shared.compat.CompatNgKind.THREAD_IMAGE_PHASH
-        val ruleId = com.valoser.futacha.shared.compat.compatNgRuleId(kind, "*", hash)
+        val kind = com.valoser.futacha.shared.classic.ClassicNgKind.THREAD_IMAGE_PHASH
+        val ruleId = com.valoser.futacha.shared.classic.classicNgRuleId(kind, "*", hash)
         runBlocking {
             assertTrue(app.compatibilityStore.upsertNgRule(
-                com.valoser.futacha.shared.compat.CompatNgRule(
+                com.valoser.futacha.shared.classic.ClassicNgRule(
                     id = ruleId, kind = kind, scopeKey = "*", normalizedValue = hash, createdAtEpochMillis = 1L,
                     imageUrl = "https://may.2chan.net/b/src/1234.jpg", memo = "テスト画像"
                 )
@@ -1382,18 +1382,18 @@ class FutaberModeInstrumentedTest {
     }
 
     @Test fun patrolResultsAreListedInTheNotificationsPanelOpenedAndRemoved() {
-        val watcher = com.valoser.futacha.shared.compat.CompatWatcherRepository(app.compatibilityStore)
+        val watcher = com.valoser.futacha.shared.classic.ClassicWatcherRepository(app.compatibilityStore)
         val boardUrl = "https://www.example.com/t/futaba.php"
         val now = System.currentTimeMillis()
         clearPatrolResults()
         runBlocking {
             watcher.recordAll(
                 listOf(
-                    com.valoser.futacha.shared.compat.CompatWatchMatch(
-                        history = com.valoser.futacha.shared.compat.CompatHistoryEntry(
+                    com.valoser.futacha.shared.classic.ClassicWatchMatch(
+                        history = com.valoser.futacha.shared.classic.ClassicHistoryEntry(
                             canonicalUrl = "https://www.example.com/t/res/1364612020.htm",
                             originalUrl = "https://www.example.com/t/res/1364612020.htm",
-                            boardKey = com.valoser.futacha.shared.compat.compatBoardKey(boardUrl),
+                            boardKey = com.valoser.futacha.shared.site.compatBoardKey(boardUrl),
                             boardName = "チュートリアル＠ふたちゃ", threadNo = "1364612020", title = "巡回で見つけたスレ",
                             replyCount = 21, contentUpdatedAtEpochMillis = now
                         ),
@@ -1539,16 +1539,16 @@ class FutaberModeInstrumentedTest {
     @Test fun leftEdgeSwipeOpensTheBoardListFromAThreadOnly() {
         openTutorialCatalog()
         // カタログでは左端スワイプを奪わない（システムの戻るに任せる）。
-        assertEquals(null, com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest())
+        assertEquals(null, rule.activity.modeBackGestures.captureDrawerRequest())
         rule.onAllNodesWithTag("futaber-catalog-item")[0].performClick()
         waitForTag("futaber-post")
         // スレッドでは、システムが左端のスワイプを確定した時点で板一覧が開く。
-        rule.waitUntil(10_000) { com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest() != null }
-        val commit = com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest()!!
+        rule.waitUntil(10_000) { rule.activity.modeBackGestures.captureDrawerRequest() != null }
+        val commit = rule.activity.modeBackGestures.captureDrawerRequest()!!
         rule.runOnUiThread { assertTrue(commit()) }
         waitForTag("futaber-drawer")
         // 開いている間は登録が外れ、閉じるとスレッドへ戻る。
-        assertEquals(null, com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest())
+        assertEquals(null, rule.activity.modeBackGestures.captureDrawerRequest())
         rule.onNodeWithTag("futaber-drawer-scrim").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("futaber-drawer").fetchSemanticsNodes().isEmpty() }
         waitForTag("futaber-post")
@@ -1556,7 +1556,7 @@ class FutaberModeInstrumentedTest {
         rule.onNodeWithTag("futaber-thread-list").performScrollToNode(hasTestTag("futaber-reply-count"))
         rule.onAllNodesWithTag("futaber-reply-count")[0].performClick()
         waitForTag("futaber-quote-card")
-        assertEquals(null, com.valoser.futacha.shared.compat.CompatBackGestureBus.captureDrawerRequest())
+        assertEquals(null, rule.activity.modeBackGestures.captureDrawerRequest())
     }
 
     @Test fun operationMenuSearchesFiltersCopiesTheUrlAndJumpsToNewPosts() {

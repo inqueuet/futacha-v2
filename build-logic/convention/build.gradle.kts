@@ -8,6 +8,41 @@ dependencies {
     compileOnly(libs.android.gradle.api)
     compileOnly(libs.kotlin.gradle.plugin.api)
     compileOnly(libs.detekt.gradle.plugin)
+    compileOnly(libs.licensee.gradle.plugin)
+    // Phase 14 11-B3: the selection guard's ASM visitor runs inside AGP's instrumentation, on AGP's own ASM classes.
+    compileOnly(libs.asm)
+
+    testImplementation(libs.android.gradle.api) {
+        // The API only; AGP's implementation is not needed to drive the factory over bytecode.
+        exclude(group = "com.android.tools.build", module = "gradle")
+    }
+    testImplementation(libs.asm)
+    testImplementation(libs.junit)
+}
+
+// The exact Foundation Android AAR the selection guard patches, so the unit test runs the real factory over the real
+// pinned bytecode instead of a hand-written imitation (audit D07; moved from buildSrc in Phase 14 11-B3).
+val guardedFoundationAar: Configuration = configurations.create("guardedFoundationAar") {
+    isTransitive = false
+    isCanBeConsumed = false
+}
+dependencies {
+    add(
+        guardedFoundationAar.name,
+        "androidx.compose.foundation:foundation-android:" +
+            libs.androidx.compose.foundation.guarded.get().versionConstraint.strictVersion + "@aar"
+    )
+}
+tasks.test {
+    val aar: FileCollection = guardedFoundationAar
+    inputs.files(aar)
+    // Phase 14 11-B4: the quality tasks' tests read the repository's inventories and the evidence they name.
+    val repository = rootProject.layout.projectDirectory.dir("..")
+    inputs.dir(repository.dir("quality")).withPathSensitivity(PathSensitivity.RELATIVE)
+    val repositoryPath = repository.asFile.canonicalPath
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Dfutacha.guardedFoundationAar=" + aar.singleFile.absolutePath, "-Dfutacha.repositoryRoot=$repositoryPath")
+    })
 }
 
 gradlePlugin {
@@ -19,6 +54,18 @@ gradlePlugin {
         register("detekt") {
             id = "futacha.detekt"
             implementationClass = "DetektConventionPlugin"
+        }
+        register("composeSelectionGuard") {
+            id = "futacha.compose.selection.guard"
+            implementationClass = "ComposeSelectionGuardConventionPlugin"
+        }
+        register("quality") {
+            id = "futacha.quality"
+            implementationClass = "QualityConventionPlugin"
+        }
+        register("licenses") {
+            id = "futacha.licenses"
+            implementationClass = "LicensesConventionPlugin"
         }
     }
 }

@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.network.aimoge
 
-import com.valoser.futacha.shared.compat.isAimogeNewsBoard
+import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SavedThreadMetadata
-import com.valoser.futacha.shared.model.toThreadPage
+import com.valoser.futacha.shared.service.toThreadPage
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.service.buildThreadSaveMediaDownloadKey
 import com.valoser.futacha.shared.service.buildThreadSaveSavedPost
 import com.valoser.futacha.shared.service.buildThreadSaveMediaDownloadPlan
 import com.valoser.futacha.shared.service.resolveThreadSavePostMedia
-import com.valoser.futacha.shared.ui.compat.resolveCompatCatalogPreviewUrl
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatCatalogPreviewUrl
 import com.valoser.futacha.shared.ui.ftutter.FtutterThumbnailSources
 import com.valoser.futacha.shared.ui.ftutter.ftutterThumbnailSources
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
@@ -154,10 +154,10 @@ class AimogeNewsPreviewTest {
     }
 
     @Test fun newsMediaSaveUsesResponseFormat() {
-        fun resolve(url: String, type: com.valoser.futacha.shared.network.web.ContentType) =
+        fun resolve(url: String, type: com.valoser.futacha.shared.network.http.MimeType) =
             com.valoser.futacha.shared.service.resolveNewsSavedMediaExtension(url, type)
-        assertEquals("jpg", resolve("https://publisher.example/image.php?id=1", com.valoser.futacha.shared.network.web.ContentType.Image.JPEG))
-        assertNull(resolve("https://publisher.example/image.jpg", com.valoser.futacha.shared.network.web.ContentType.Text.Html))
+        assertEquals("jpg", resolve("https://publisher.example/image.php?id=1", com.valoser.futacha.shared.network.http.MimeType.Jpeg))
+        assertNull(resolve("https://publisher.example/image.jpg", com.valoser.futacha.shared.network.http.MimeType.Html))
     }
 
     private fun newsImage(url: String) = JsonObject(mapOf("imageUrl" to JsonPrimitive(url)))

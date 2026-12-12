@@ -6,11 +6,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
-import com.valoser.futacha.shared.compat.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.ui.board.createCustomBoardSummary
+import com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary
 
 /**
  * A thread whose board is not registered in ふたちゃ. [historyEntry] is set for
@@ -28,7 +28,7 @@ internal data class FutachaUnregisteredBoardRequest(
 /** Only official Futaba boards (thread URL or board URL) can be added; tutorial / unofficial URLs give null. */
 internal fun resolveFutachaAddableBoardUrl(entry: ThreadHistoryEntry): String? {
     val raw = entry.boardUrl.trim().takeIf(String::isNotEmpty) ?: return null
-    return com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(raw)?.canonicalBoardUrl ?: com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(raw)
+    return com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(raw)?.canonicalBoardUrl ?: com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(raw)
 }
 
 /** Board name for the added board: the name kept in the history, else `host/path` of the URL. */

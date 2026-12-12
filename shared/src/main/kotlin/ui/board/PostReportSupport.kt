@@ -1,20 +1,22 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.runtime.compositionLocalOf
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.network.isInqueuetArchiveUrl
-import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
+import com.valoser.futacha.shared.ui.toshiaki.toCompatUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
 
 internal val LocalDelPostAndNg = compositionLocalOf<((Post) -> Unit)?> { null }
 
 /** A local post-only rule never hides every post by the same person. */
-internal suspend fun registerReportedPostNg(store: CompatibilityStore, tabKey: String, postNo: String) {
+internal suspend fun registerReportedPostNg(store: ClassicStore, tabKey: String, postNo: String) {
     require(tabKey.isNotBlank() && tabKey != "*") { "対象のスレッドを確認できませんでした" }
-    val kind = CompatNgKind.THREAD_POST_NO
-    check(store.upsertNgRule(CompatNgRule(id = compatNgRuleId(kind, tabKey, postNo), kind = kind,
+    val kind = ClassicNgKind.THREAD_POST_NO
+    check(store.upsertNgRule(ClassicNgRule(id = classicNgRuleId(kind, tabKey, postNo), kind = kind,
         scopeKey = tabKey, normalizedValue = postNo, createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()))) {
         "このレスのNGを保存できませんでした"
     }
@@ -22,7 +24,7 @@ internal suspend fun registerReportedPostNg(store: CompatibilityStore, tabKey: S
 
 /** No wildcard and no implicit tab creation: the canonical thread URL is an independently validated post-only scope. */
 internal suspend fun registerReportedThreadPostNg(
-    store: CompatibilityStore, board: com.valoser.futacha.shared.model.BoardSummary, threadId: String, postNo: String
+    store: ClassicStore, board: com.valoser.futacha.shared.model.BoardSummary, threadId: String, postNo: String
 ) {
     val boardUrl = canonicalizeBoardUrl(board.url) ?: error("対象の板を確認できませんでした")
     val url = canonicalizeThreadUrl("${boardUrl}res/$threadId.htm")?.canonicalUrl

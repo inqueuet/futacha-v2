@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandOutcome
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.SaveStatus
@@ -11,10 +11,10 @@ import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import com.valoser.futacha.shared.ui.board.resolveInitialCatalogMode
+import com.valoser.futacha.shared.ui.board.catalog.resolveInitialCatalogMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -961,6 +961,51 @@ class FutachaAiCommandRouterTest {
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
             assertEquals(emptyList(), harness.stateStore.boards.first())
             assertEquals(FutachaNavigationState(), harness.navigationState)
+        }
+    }
+
+    /** A board deletion the store did not save is not reported as done, and the open board stays open. */
+    @Test
+    fun confirmedDeleteBoardThatIsNotSavedFailsAndKeepsTheBoardOpen() {
+        runBlocking {
+            val storage = FakePlatformStateStorage()
+            val selected = FutachaNavigationState(selectedBoardId = "b", selectedThreadId = "123")
+            val harness = RouterHarness(stateStore = AppStateStore(storage), navigationState = selected)
+            harness.stateStore.setBoards(harness.boards)
+            storage.failBoardsUpdate = true
+
+            val outcome = executeFutachaAiCommand(
+                command = FutachaAiCommand(action = FutachaAiAction.DeleteBoard, parameters = mapOf("board" to "b")),
+                inputs = harness.inputs(),
+                confirmed = true
+            )
+
+            assertIs<FutachaAiCommandOutcome.Failed>(outcome)
+            assertEquals(harness.boards, harness.stateStore.boards.first())
+            assertEquals(selected, harness.navigationState)
+        }
+    }
+
+    /** A board addition the store did not save is not reported as done. */
+    @Test
+    fun confirmedAddBoardThatIsNotSavedFails() {
+        runBlocking {
+            val storage = FakePlatformStateStorage()
+            val harness = RouterHarness(stateStore = AppStateStore(storage))
+            harness.stateStore.setBoards(harness.boards)
+            storage.failBoardsUpdate = true
+
+            val outcome = executeFutachaAiCommand(
+                command = FutachaAiCommand(
+                    action = FutachaAiAction.AddBoard,
+                    parameters = mapOf("name" to "虹裏", "url" to "https://img.2chan.net/b/")
+                ),
+                inputs = harness.inputs(),
+                confirmed = true
+            )
+
+            assertIs<FutachaAiCommandOutcome.Failed>(outcome)
+            assertEquals(harness.boards, harness.stateStore.boards.first())
         }
     }
 

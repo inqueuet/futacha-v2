@@ -10,12 +10,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import com.valoser.futacha.shared.compat.LocalExperienceProfileUiController
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.compatPostDeviceInfo
-import com.valoser.futacha.shared.util.rememberUrlLauncher
-import com.valoser.futacha.shared.util.resolveUrlLaunchRequest
-import com.valoser.futacha.shared.network.web.encodeURLParameter
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostDeviceInfo
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.resolveUrlLaunchRequest
+import com.valoser.futacha.shared.network.url.encodeURLParameter
 
 /** The app's version, known at the top of the app, for a report opened where no version is passed (L35). */
 internal val LocalFutachaAppVersion = androidx.compose.runtime.staticCompositionLocalOf { "" }
@@ -59,7 +59,7 @@ internal fun BugReportDialog(version: String, theme: String, onDismiss: () -> Un
     var copied by remember { mutableStateOf(false) }
     var discardConfirm by remember { mutableStateOf(false) }
     var oversizedMailPlan by remember { mutableStateOf<BugReportMailPlan?>(null) }
-    val device = remember { compatPostDeviceInfo("").removePrefix("ふたば＠アプリ としあき(仮)").trim() }
+    val device = remember { toshiakiPostDeviceInfo("").removePrefix("ふたば＠アプリ としあき(仮)").trim() }
     val report = buildBugReport(version, mode, device, theme, steps)
     fun requestDismiss() {
         if (shouldConfirmBugReportDiscard(steps)) discardConfirm = true else onDismiss()

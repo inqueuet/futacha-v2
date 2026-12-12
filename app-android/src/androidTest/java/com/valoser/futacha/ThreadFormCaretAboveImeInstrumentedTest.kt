@@ -18,7 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.shared.ui.board.ThreadFormDialog
+import com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import org.junit.After

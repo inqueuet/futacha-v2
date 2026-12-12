@@ -52,7 +52,7 @@ internal fun CatalogPreviewImage(
     val imageLoader = if (features == null) LocalFutachaImageLoader.current
         else com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
     val lowQuality = features?.value("catalog", "catalogEco") == "ON" ||
-        (features?.value("catalog", "catalogMobileEco") == "ON" && !com.valoser.futacha.shared.ui.compat.isCompatWifiConnected(platformContext))
+        (features?.value("catalog", "catalogMobileEco") == "ON" && !com.valoser.futacha.shared.util.isCompatWifiConnected(platformContext))
     val crop = contentScale?.let { it == ContentScale.Crop }
         ?: features?.value("catalog", "catalogThumbCrop")?.let { it == "ON" } ?: true
     // Eco OFF means normal thumbnails, not original-resolution downloads.

@@ -79,37 +79,37 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatCatalogSnapshot
-import com.valoser.futacha.shared.compat.CompatCatalogSort
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.CompatToolbarItem
-import com.valoser.futacha.shared.compat.CompatToolbarSurface
-import com.valoser.futacha.shared.compat.CompatWorkspaceRecord
-import com.valoser.futacha.shared.compat.COMPAT_BACKGROUND_EXISTENCE_TIME_PREFERENCE
-import com.valoser.futacha.shared.compat.COMPAT_BACKGROUND_UPDATE_TIME_PREFERENCE
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
-import com.valoser.futacha.shared.compat.compatNgRuleId
-import com.valoser.futacha.shared.compat.normalizeCompatSearchText
-import com.valoser.futacha.shared.compat.compatToolbarMaster
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
-import com.valoser.futacha.shared.ui.compat.CompatThreadSaveProgressDialog
-import com.valoser.futacha.shared.ui.compat.CompatPostAttachmentPreview
-import com.valoser.futacha.shared.ui.compat.CompatPostDrawingScreen
-import com.valoser.futacha.shared.ui.compat.CompatPostImageCompressConfirmation
-import com.valoser.futacha.shared.ui.compat.CompatAscii2dRegistrationDialog
-import com.valoser.futacha.shared.ui.compat.CompatUpsUploadDialog
-import com.valoser.futacha.shared.ui.compat.CompatToolbarEditorScreen
-import com.valoser.futacha.shared.ui.compat.compatReverseSearchLongPressedLink
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicCatalogSnapshot
+import com.valoser.futacha.shared.classic.ClassicCatalogSort
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.ClassicToolbarItem
+import com.valoser.futacha.shared.classic.ClassicToolbarSurface
+import com.valoser.futacha.shared.classic.ClassicWorkspaceRecord
+import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE
+import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.classic.classicNgRuleId
+import com.valoser.futacha.shared.text.normalizeCompatSearchText
+import com.valoser.futacha.shared.classic.classicToolbarMaster
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadSaveProgressDialog
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentPreview
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostImageCompressConfirmation
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAscii2dRegistrationDialog
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsUploadDialog
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiToolbarEditorScreen
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiReverseSearchLongPressedLink
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.model.CatalogItem
@@ -174,7 +174,7 @@ class CompatSettingsSchemaInstrumentedTest {
         }
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = store, repository = null, stateStore = app.appStateStore, onExitApplication = {})
+                ToshiakiApp(store = store, repository = null, stateStore = app.appStateStore, onExitApplication = {})
             }
         }
         rule.onNodeWithContentDescription("その他").performClick()
@@ -207,9 +207,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val tabKey = compatTabKey(threadUrl)
         val sourceUrl = "https://dec.2chan.net/up2/src/fu7190971.png"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "二次元裏", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "二次元裏", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -224,12 +224,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "1463510009",
                             timestamp = "26/08/30(日)12:09:25",
@@ -237,7 +237,7 @@ class CompatSettingsSchemaInstrumentedTest {
                                 "<a href=\"$sourceUrl\">fu7190971.png</a>" +
                                     "<span onclick=\"previewImg('body','$sourceUrl')\">[見る]</span><br>りんみ"
                         ),
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 1,
                             postNo = "1463510029",
                             timestamp = "26/08/30(日)12:09:30",
@@ -253,7 +253,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -292,7 +292,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.runOnUiThread { controller.isAppearanceLightStatusBars = true }
         rule.setContent {
             MaterialTheme {
-                CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                ToshiakiApp(store = store, repository = null, onExitApplication = {})
             }
         }
 
@@ -306,24 +306,24 @@ class CompatSettingsSchemaInstrumentedTest {
 
     @Test
     fun allReferenceToolbarEditorsUseTwoBottomPreviewsAndPersistImmediately() {
-        val initial = CompatToolbarSurface.entries.associateWith { surface ->
-            compatToolbarMaster(surface).mapIndexed { index, item ->
-                CompatToolbarItem(
+        val initial = ClassicToolbarSurface.entries.associateWith { surface ->
+            classicToolbarMaster(surface).mapIndexed { index, item ->
+                ClassicToolbarItem(
                     key = item.key,
                     position = index,
-                    active = if (surface == CompatToolbarSurface.POST) true else item.defaultActive
+                    active = if (surface == ClassicToolbarSurface.POST) true else item.defaultActive
                 )
             }
         }
         runBlocking {
             initial.forEach { (surface, items) -> store.saveToolbar(surface, items) }
         }
-        val surfaceState = mutableStateOf(CompatToolbarSurface.CATALOG)
+        val surfaceState = mutableStateOf(ClassicToolbarSurface.CATALOG)
         val showEditorState = mutableStateOf(true)
         rule.setContent {
             MaterialTheme {
                 if (showEditorState.value) {
-                    CompatToolbarEditorScreen(
+                    ToshiakiToolbarEditorScreen(
                         surface = surfaceState.value,
                         store = store,
                         onBack = { showEditorState.value = false }
@@ -334,7 +334,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }
         }
 
-        CompatToolbarSurface.entries.forEach { surface ->
+        ClassicToolbarSurface.entries.forEach { surface ->
             rule.runOnIdle { surfaceState.value = surface }
             val items = initial.getValue(surface)
             val first = items.first()
@@ -377,7 +377,7 @@ class CompatSettingsSchemaInstrumentedTest {
             assertTrue(abs(firstIcon.width - with(rule.density) { 30.dp.toPx() }) <= 1f)
             assertTrue(abs(firstHandle.width - with(rule.density) { 50.dp.toPx() }) <= 1f)
 
-            val expectedMore = surface != CompatToolbarSurface.POST || items.any { !it.active }
+            val expectedMore = surface != ClassicToolbarSurface.POST || items.any { !it.active }
             rule.onAllNodesWithTag("compat-toolbar-preview-active-more", useUnmergedTree = true)
                 .assertCountEquals(if (expectedMore) 1 else 0)
             items.forEach { item ->
@@ -388,7 +388,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }
 
             rule.onNodeWithTag("compat-toolbar-toggle-${first.key}", useUnmergedTree = true).performClick()
-            if (surface == CompatToolbarSurface.POST) {
+            if (surface == ClassicToolbarSurface.POST) {
                 rule.onNodeWithContentDescription("戻る").performClick()
                 rule.waitUntil(5_000) {
                     rule.onAllNodesWithText("editor closed").fetchSemanticsNodes().isNotEmpty()
@@ -400,7 +400,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     store.loadToolbar(surface).first { it.key == first.key }.active == !first.active
                 }
             }
-            if (surface != CompatToolbarSurface.POST) {
+            if (surface != ClassicToolbarSurface.POST) {
                 rule.onNodeWithTag(
                     "compat-toolbar-preview-${if (first.active) "inactive" else "active"}-${first.key}",
                     useUnmergedTree = true
@@ -411,14 +411,14 @@ class CompatSettingsSchemaInstrumentedTest {
 
     @Test
     fun toolbarEditorDragMovesExactlyOneRowWithoutOscillating() {
-        val surface = CompatToolbarSurface.THREAD
-        val initial = compatToolbarMaster(surface).mapIndexed { index, item ->
-            CompatToolbarItem(item.key, index, item.defaultActive)
+        val surface = ClassicToolbarSurface.THREAD
+        val initial = classicToolbarMaster(surface).mapIndexed { index, item ->
+            ClassicToolbarItem(item.key, index, item.defaultActive)
         }
         runBlocking { store.saveToolbar(surface, initial) }
         rule.setContent {
             MaterialTheme {
-                CompatToolbarEditorScreen(surface = surface, store = store, onBack = {})
+                ToshiakiToolbarEditorScreen(surface = surface, store = store, onBack = {})
             }
         }
         rule.waitUntil(5_000) {
@@ -433,18 +433,21 @@ class CompatSettingsSchemaInstrumentedTest {
             useUnmergedTree = true
         ).performTouchInput {
             down(center)
-            moveBy(Offset(0f, rowHeight * 1.2f), delayMillis = 600L)
+            // Phase 14 stage 4 (11-4): a finger's drag as Reorderable sees it, in steps a frame apart (it moves the row
+            // a frame after the move event, so one 1.2-row jump lifted at once moved nothing). Still exactly one row.
+            repeat(12) { moveBy(Offset(0f, rowHeight * 1.2f / 12f), delayMillis = 50L) }
+            advanceEventTime(300L)
             up()
         }
         rule.waitUntil(5_000) {
             runBlocking {
-                store.loadToolbar(surface).take(2).map(CompatToolbarItem::key) ==
+                store.loadToolbar(surface).take(2).map(ClassicToolbarItem::key) ==
                     listOf(initial[1].key, initial[0].key)
             }
         }
         assertEquals(
             listOf(initial[1].key, initial[0].key),
-            runBlocking { store.loadToolbar(surface).take(2).map(CompatToolbarItem::key) }
+            runBlocking { store.loadToolbar(surface).take(2).map(ClassicToolbarItem::key) }
         )
     }
 
@@ -452,7 +455,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun changeLogDoesNotRepeatAfterRecreationWithStalePreferenceEmission() {
         runBlocking { store.savePreference("compat.commonUsedVersion", "10.6") }
         val versionReads = AtomicInteger()
-        val staleStore = object : CompatibilityStore by store {
+        val staleStore = object : ClassicStore by store {
             override val preferences = MutableStateFlow(mapOf("compat.commonUsedVersion" to "10.6"))
             override suspend fun loadPreference(key: String): String? {
                 val value = store.loadPreference(key)
@@ -464,7 +467,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             key(generation.value) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = staleStore,
                         repository = null,
                         appVersion = "10.8",
@@ -498,7 +501,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         appVersion = "8.9",
@@ -687,9 +690,9 @@ class CompatSettingsSchemaInstrumentedTest {
 
     @Test
     fun compatibilityStartupWaitsForPreferencesBeforePaintingSelectedPalette() {
-        val delayedBoards = MutableSharedFlow<List<CompatBoard>>(replay = 1)
+        val delayedBoards = MutableSharedFlow<List<ClassicBoard>>(replay = 1)
         val delayedPreferences = MutableSharedFlow<Map<String, String>>(replay = 1)
-        val delayedStore = object : CompatibilityStore by store {
+        val delayedStore = object : ClassicStore by store {
             override val boards = delayedBoards
             override val preferences = delayedPreferences
         }
@@ -698,7 +701,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 // Simulate a host/OS night palette. The reference application's
                 // six manually selected themes must remain independent of it.
                 MaterialTheme(colorScheme = darkColorScheme()) {
-                    CompatibilityApp(store = delayedStore, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = delayedStore, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -753,7 +756,7 @@ class CompatSettingsSchemaInstrumentedTest {
     @Test
     fun compatibilityMainListCollapsesDuplicateBoardKeysBeforeLayout() {
         val boardUrl = "https://img.2chan.net/t/"
-        val board = CompatBoard(
+        val board = ClassicBoard(
             key = compatBoardKey(boardUrl),
             name = "primary-board",
             canonicalUrl = boardUrl,
@@ -763,14 +766,14 @@ class CompatSettingsSchemaInstrumentedTest {
         val duplicateBoards = MutableStateFlow(
             listOf(board, board.copy(name = "duplicate-board", sortOrder = 1))
         )
-        val duplicateStore = object : CompatibilityStore by store {
+        val duplicateStore = object : ClassicStore by store {
             override val boards = duplicateBoards
         }
 
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = duplicateStore, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = duplicateStore, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -788,7 +791,7 @@ class CompatSettingsSchemaInstrumentedTest {
             rule.setContent {
                 CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                     MaterialTheme {
-                        CompatibilityApp(
+                        ToshiakiApp(
                             store = store,
                             repository = null,
                             stateStore = sharedStore,
@@ -827,7 +830,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 }
             ) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -897,7 +900,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -914,7 +917,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -942,7 +945,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -965,9 +968,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val threadUrl = "${boardUrl}res/761.htm"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = compatTabKey(threadUrl),
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -984,7 +987,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -1043,7 +1046,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/811.htm"
         val tabKey = compatTabKey(threadUrl)
         val posts = (0..20).map { index ->
-            CompatPostSnapshot(
+            ClassicPostSnapshot(
                 position = index,
                 postNo = (811 + index).toString(),
                 timestamp = "08/25 12:${index.toString().padStart(2, '0')}",
@@ -1051,9 +1054,9 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         }
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -1069,7 +1072,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 811L,
                     fetchedAtEpochMillis = 811L,
@@ -1077,16 +1080,16 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveToolbar(
-                CompatToolbarSurface.THREAD,
-                compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, item ->
-                    CompatToolbarItem(item.key, index, item.key == "scroll")
+                ClassicToolbarSurface.THREAD,
+                classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
+                    ClassicToolbarItem(item.key, index, item.key == "scroll")
                 }
             )
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -1149,7 +1152,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val cancelRequested = mutableStateOf(false)
         rule.setContent {
             MaterialTheme {
-                CompatThreadSaveProgressDialog(
+                ToshiakiThreadSaveProgressDialog(
                     progress = SaveProgress(
                         phase = SavePhase.DOWNLOADING,
                         current = 4,
@@ -1186,9 +1189,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/829.htm"
         val tabKey = compatTabKey(threadUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -1203,12 +1206,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "829",
                             timestamp = "08/27 11:30",
@@ -1229,7 +1232,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         httpClient = client?.http,
@@ -1276,7 +1279,7 @@ class CompatSettingsSchemaInstrumentedTest {
         var canceled = false
         rule.setContent {
             MaterialTheme {
-                CompatUpsUploadDialog(
+                ToshiakiUpsUploadDialog(
                     fileName = "reference-upload.png",
                     comment = "",
                     deleteKey = "248600",
@@ -1322,12 +1325,12 @@ class CompatSettingsSchemaInstrumentedTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
                     Column {
-                        CompatPostAttachmentPreview(
+                        ToshiakiPostAttachmentPreview(
                             attachment = ImageData(landscapePng, "landscape.png"),
                             onImagePreview = { imageOpened = true },
                             onVideoPreview = {}
                         )
-                        CompatPostAttachmentPreview(
+                        ToshiakiPostAttachmentPreview(
                             attachment = ImageData(byteArrayOf(1), "reference.webm"),
                             onImagePreview = {},
                             onVideoPreview = { videoOpened = true }
@@ -1362,16 +1365,16 @@ class CompatSettingsSchemaInstrumentedTest {
     fun nativeWatcherResultsSurviveRestartAndNeverDeleteBrowsingHistory() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val url = "${boardUrl}res/123456.htm"
-        store.upsertBoard(CompatBoard("watch-board", "虹裏", boardUrl, boardUrl, 0))
-        val history = CompatHistoryEntry(url, url, "watch-board", "虹裏", "123456", "巡回テスト", contentUpdatedAtEpochMillis = System.currentTimeMillis())
+        store.upsertBoard(ClassicBoard("watch-board", "虹裏", boardUrl, boardUrl, 0))
+        val history = ClassicHistoryEntry(url, url, "watch-board", "虹裏", "123456", "巡回テスト", contentUpdatedAtEpochMillis = System.currentTimeMillis())
         store.upsertHistory(history)
-        com.valoser.futacha.shared.compat.CompatWatcherRepository(store).record(
-            com.valoser.futacha.shared.compat.CompatWatchMatch(history, true, "テスト")
+        com.valoser.futacha.shared.classic.ClassicWatcherRepository(store).record(
+            com.valoser.futacha.shared.classic.ClassicWatchMatch(history, true, "テスト")
         )
         store.closeForTest()
         store = AndroidCompatibilityStore(context, databaseName = databaseName)
         store.initialize()
-        val watcher = com.valoser.futacha.shared.compat.CompatWatcherRepository(store)
+        val watcher = com.valoser.futacha.shared.classic.ClassicWatcherRepository(store)
         assertEquals("テスト", watcher.load(System.currentTimeMillis()).single().keyword)
         watcher.deleteAll()
         assertTrue(watcher.load(System.currentTimeMillis()).isEmpty())
@@ -1382,7 +1385,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun emptyWatcherOpensManagerAndPersistsKeywordWithoutExternalApp() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                MaterialTheme { CompatibilityApp(store = store, repository = null, onExitApplication = {}) }
+                MaterialTheme { ToshiakiApp(store = store, repository = null, onExitApplication = {}) }
             }
         }
         rule.onNodeWithContentDescription("ドロワー").performClick()
@@ -1392,7 +1395,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("追加").performScrollTo().performClick()
         rule.waitUntil(5_000) {
             runBlocking {
-                com.valoser.futacha.shared.compat.compatWatchRules(store.preferences.first()).any { it.word == "内蔵巡回テスト" }
+                com.valoser.futacha.shared.classic.classicWatchRules(store.preferences.first()).any { it.word == "内蔵巡回テスト" }
             }
         }
         rule.onNodeWithText("閉じる").performClick()
@@ -1405,7 +1408,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -1434,7 +1437,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val firstUrl = "${boardUrl}res/5100.htm"
         val selectedUrl = "${boardUrl}res/5101.htm"
         val updatedAt = 1_720_368_960_000L
-        val first = CompatTab(
+        val first = ClassicTab(
             key = compatTabKey(firstUrl),
             canonicalUrl = firstUrl,
             originalUrl = firstUrl,
@@ -1447,7 +1450,7 @@ class CompatSettingsSchemaInstrumentedTest {
             insertedAtEpochMillis = updatedAt - 1_000L,
             contentUpdatedAtEpochMillis = updatedAt
         )
-        val selected = CompatTab(
+        val selected = ClassicTab(
             key = compatTabKey(selectedUrl),
             canonicalUrl = selectedUrl,
             originalUrl = selectedUrl,
@@ -1460,7 +1463,7 @@ class CompatSettingsSchemaInstrumentedTest {
             insertedAtEpochMillis = updatedAt,
             contentUpdatedAtEpochMillis = updatedAt
         )
-        val history = CompatHistoryEntry(
+        val history = ClassicHistoryEntry(
             canonicalUrl = firstUrl,
             originalUrl = firstUrl,
             boardKey = boardKey,
@@ -1475,14 +1478,14 @@ class CompatSettingsSchemaInstrumentedTest {
             // but reference app's watcher page is provider-owned and must not
             // duplicate that built-in history entry.
             store.savePreference("compat.catalog.監視ワード", "LIVE-NONSELECTED")
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(first, history)
             store.openTab(selected)
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -1546,7 +1549,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun drawerLeftSwipeClosesDrawerWithoutDeletingHistory() {
         val boardUrl = "https://may.2chan.net/b/"
         val threadUrl = "${boardUrl}res/4242.htm"
-        val history = CompatHistoryEntry(
+        val history = ClassicHistoryEntry(
             canonicalUrl = threadUrl,
             originalUrl = threadUrl,
             boardKey = compatBoardKey(boardUrl),
@@ -1558,14 +1561,14 @@ class CompatSettingsSchemaInstrumentedTest {
         )
         runBlocking {
             store.upsertBoard(
-                CompatBoard(history.boardKey, history.boardName, boardUrl, boardUrl, 0)
+                ClassicBoard(history.boardKey, history.boardName, boardUrl, boardUrl, 0)
             )
             store.upsertHistory(history)
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -1587,7 +1590,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun drawerRightSwipeDismissesHistoryWithoutClosingTheDrawer() {
         val boardUrl = "https://may.2chan.net/b/"
         val threadUrl = "${boardUrl}res/4343.htm"
-        val history = CompatHistoryEntry(
+        val history = ClassicHistoryEntry(
             canonicalUrl = threadUrl,
             originalUrl = threadUrl,
             boardKey = compatBoardKey(boardUrl),
@@ -1599,14 +1602,14 @@ class CompatSettingsSchemaInstrumentedTest {
         )
         runBlocking {
             store.upsertBoard(
-                CompatBoard(history.boardKey, history.boardName, boardUrl, boardUrl, 0)
+                ClassicBoard(history.boardKey, history.boardName, boardUrl, boardUrl, 0)
             )
             store.upsertHistory(history)
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -1629,7 +1632,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         val threadUrl = "${boardUrl}res/456.htm"
-        val tab = CompatTab(
+        val tab = ClassicTab(
             key = compatTabKey(threadUrl),
             canonicalUrl = threadUrl,
             originalUrl = threadUrl,
@@ -1643,16 +1646,16 @@ class CompatSettingsSchemaInstrumentedTest {
             snapshotRevision = 1L
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(tab)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tab.key,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     boardTitle = "mayb",
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "1",
                             author = "としあき",
@@ -1667,7 +1670,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -1706,7 +1709,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun replyFutabaThreadUrlSwitchesToTheRegisteredThreadInsideCompatibilityMode() {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
-        fun tab(no: String, title: String) = CompatTab(
+        fun tab(no: String, title: String) = ClassicTab(
             key = compatTabKey("${boardUrl}res/$no.htm"),
             canonicalUrl = "${boardUrl}res/$no.htm",
             originalUrl = "${boardUrl}res/$no.htm",
@@ -1719,13 +1722,13 @@ class CompatSettingsSchemaInstrumentedTest {
             contentUpdatedAtEpochMillis = no.toLong(),
             snapshotRevision = no.toLong()
         )
-        fun snapshot(tab: CompatTab, body: String) = CompatThreadSnapshot(
+        fun snapshot(tab: ClassicTab, body: String) = ClassicThreadSnapshot(
             tabKey = tab.key,
             revision = tab.snapshotRevision,
             fetchedAtEpochMillis = tab.snapshotRevision,
             boardTitle = "mayb",
             posts = listOf(
-                CompatPostSnapshot(
+                ClassicPostSnapshot(
                     position = 0,
                     postNo = tab.threadNo,
                     timestamp = "08/24 18:00",
@@ -1736,7 +1739,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val target = tab("789", "リンク先")
         val source = tab("456", "リンク元")
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(target)
             store.saveThreadSnapshot(snapshot(target, "TARGET-INTERNAL-BODY"))
             store.openTab(source)
@@ -1745,7 +1748,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = source.canonicalUrl,
@@ -1771,7 +1774,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         val threadUrl = "${boardUrl}res/456.htm"
-        val tab = CompatTab(
+        val tab = ClassicTab(
             key = compatTabKey(threadUrl),
             canonicalUrl = threadUrl,
             originalUrl = threadUrl,
@@ -1785,7 +1788,7 @@ class CompatSettingsSchemaInstrumentedTest {
             snapshotRevision = 1L
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference(
                 "compat.image_search.engines",
                 "google.file|google.url|lens.file|lens.url|ascii2d.url|tineye.url|" +
@@ -1793,13 +1796,13 @@ class CompatSettingsSchemaInstrumentedTest {
             )
             store.openTab(tab)
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tab.key,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     boardTitle = "mayb",
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "1",
                             author = "としあき",
@@ -1815,7 +1818,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -1897,10 +1900,10 @@ class CompatSettingsSchemaInstrumentedTest {
         val tabKey = compatTabKey(threadUrl)
         val body = "fu7099123.jpg<br>fu7099124.png"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "img/b", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "img/b", boardUrl, boardUrl, 0))
             store.savePreference("compat.thread.threadUpsThumbMethod", "表示しない")
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -1915,12 +1918,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "1",
                             timestamp = "08/15 12:00",
@@ -1933,7 +1936,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -1957,9 +1960,9 @@ class CompatSettingsSchemaInstrumentedTest {
     fun missingNgScopeIsIgnoredWithoutCrashing() {
         val saved = runBlocking {
             store.upsertNgRule(
-                CompatNgRule(
-                    id = compatNgRuleId(CompatNgKind.THREAD_IMAGE, "missing-tab", "https://example.invalid/image.jpg"),
-                    kind = CompatNgKind.THREAD_IMAGE,
+                ClassicNgRule(
+                    id = classicNgRuleId(ClassicNgKind.THREAD_IMAGE, "missing-tab", "https://example.invalid/image.jpg"),
+                    kind = ClassicNgKind.THREAD_IMAGE,
                     scopeKey = "missing-tab",
                     normalizedValue = "https://example.invalid/image.jpg",
                     createdAtEpochMillis = 1L
@@ -1968,14 +1971,14 @@ class CompatSettingsSchemaInstrumentedTest {
         }
 
         assertFalse(saved)
-        assertEquals(emptyList<CompatNgRule>(), runBlocking { store.ngRules.first() })
+        assertEquals(emptyList<ClassicNgRule>(), runBlocking { store.ngRules.first() })
     }
 
     @Test
     fun mainBoardHandleDragReordersAndPersistsOnDrop() {
         val boards = listOf("板A", "板B", "板C").mapIndexed { index, name ->
             val url = "https://may.2chan.net/${('a'.code + index).toChar()}/"
-            CompatBoard(
+            ClassicBoard(
                 key = compatBoardKey(url),
                 name = name,
                 canonicalUrl = url,
@@ -1987,7 +1990,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2014,7 +2017,7 @@ class CompatSettingsSchemaInstrumentedTest {
     @Test
     fun mainBoardDialogsMatchReferenceAndPersistAddEditDelete() {
         val existingUrl = "https://may.2chan.net/b/"
-        val existing = CompatBoard(
+        val existing = ClassicBoard(
             key = compatBoardKey(existingUrl),
             name = "mayb",
             canonicalUrl = existingUrl,
@@ -2025,7 +2028,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2093,7 +2096,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2179,7 +2182,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2243,10 +2246,10 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/821.htm"
         val tabKey = compatTabKey(threadUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.thread.threadHeaderQuoteSimple", "ON")
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -2261,12 +2264,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "821",
                             timestamp = "08/25 12:00",
@@ -2280,7 +2283,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -2367,7 +2370,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2417,7 +2420,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2458,7 +2461,7 @@ class CompatSettingsSchemaInstrumentedTest {
             MaterialTheme {
                 when (mode.value) {
                     "ascii2d" -> if (show.value) {
-                        CompatAscii2dRegistrationDialog(
+                        ToshiakiAscii2dRegistrationDialog(
                             initialEndpoint = endpoint.value,
                             onDismiss = { show.value = false },
                             onRegister = {
@@ -2468,7 +2471,7 @@ class CompatSettingsSchemaInstrumentedTest {
                             onInvalid = { invalidCount.incrementAndGet() }
                         )
                     }
-                    else -> CompatPostImageCompressConfirmation(
+                    else -> ToshiakiPostImageCompressConfirmation(
                         onCompress = { compressed.incrementAndGet() },
                         onCancel = {}
                     )
@@ -2504,7 +2507,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2572,7 +2575,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         cookieRepository = (context.applicationContext as FutachaApplication).cookieRepository,
@@ -2610,20 +2613,20 @@ class CompatSettingsSchemaInstrumentedTest {
     fun reverseSearchLongPressAcceptsOnlyLinkHitTypes() {
         assertEquals(
             "https://example.com/result",
-            compatReverseSearchLongPressedLink(
+            toshiakiReverseSearchLongPressedLink(
                 WebView.HitTestResult.SRC_ANCHOR_TYPE,
                 "  https://example.com/result  "
             )
         )
         assertEquals(
             "https://example.com/image",
-            compatReverseSearchLongPressedLink(
+            toshiakiReverseSearchLongPressedLink(
                 WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
                 "https://example.com/image"
             )
         )
         assertNull(
-            compatReverseSearchLongPressedLink(
+            toshiakiReverseSearchLongPressedLink(
                 WebView.HitTestResult.IMAGE_TYPE,
                 "https://example.com/not-a-link"
             )
@@ -2634,7 +2637,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun patrolSettingsOpenFromSettingsAndHelpSearchesHiddenSections() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                MaterialTheme { CompatibilityApp(store = store, repository = null, onExitApplication = {}) }
+                MaterialTheme { ToshiakiApp(store = store, repository = null, onExitApplication = {}) }
             }
         }
         rule.onNodeWithContentDescription("その他").performClick()
@@ -2663,7 +2666,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2695,7 +2698,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         onArchiveReportEnabledChanged = { lastEnabledCallback = it },
@@ -2739,7 +2742,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "https://may.2chan.net/b/res/123.htm"
         runBlocking {
             store.upsertBoard(
-                CompatBoard(
+                ClassicBoard(
                     key = compatBoardKey(boardUrl),
                     name = "二次元裏",
                     canonicalUrl = boardUrl,
@@ -2754,7 +2757,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = FakeBoardRepository(),
                         initialThreadDeepLink = threadUrl,
@@ -2778,7 +2781,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2827,7 +2830,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -2868,9 +2871,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/881.htm"
         val tabKey = compatTabKey(threadUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -2918,15 +2921,15 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
 
         rule.waitUntil(5_000) {
             catalogChecks.get() == 1 && existenceChecks.get() == 1 && runBlocking {
-                store.loadPreference(COMPAT_BACKGROUND_UPDATE_TIME_PREFERENCE) != null &&
-                    store.loadPreference(COMPAT_BACKGROUND_EXISTENCE_TIME_PREFERENCE) != null
+                store.loadPreference(CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE) != null &&
+                    store.loadPreference(CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE) != null
             }
         }
         assertEquals(3, runBlocking { store.tabs.first().single().replyCount })
@@ -2943,7 +2946,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -3004,7 +3007,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         httpClient = httpClient?.http,
@@ -3031,11 +3034,11 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(
@@ -3055,7 +3058,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = FakeBoardRepository(), onExitApplication = {})
+                    ToshiakiApp(store = store, repository = FakeBoardRepository(), onExitApplication = {})
                 }
             }
         }
@@ -3085,11 +3088,11 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val threadUrl = "${boardUrl}res/2600.htm"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(
@@ -3105,7 +3108,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = compatTabKey(threadUrl),
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -3120,9 +3123,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveToolbar(
-                CompatToolbarSurface.CATALOG,
-                compatToolbarMaster(CompatToolbarSurface.CATALOG).mapIndexed { index, item ->
-                    CompatToolbarItem(item.key, index, active = true)
+                ClassicToolbarSurface.CATALOG,
+                classicToolbarMaster(ClassicToolbarSurface.CATALOG).mapIndexed { index, item ->
+                    ClassicToolbarItem(item.key, index, active = true)
                 }
             )
             store.savePreference("compat.network.cache.enabled", "OFF")
@@ -3131,7 +3134,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = FakeBoardRepository(), onExitApplication = {})
+                    ToshiakiApp(store = store, repository = FakeBoardRepository(), onExitApplication = {})
                 }
             }
         }
@@ -3197,13 +3200,13 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         }
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.catalog.delayFewReplies", "5")
             store.savePreference("compat.catalog.監視ワード", "PRIORITY-b\nPRIORITY-c")
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = items
@@ -3220,7 +3223,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -3282,13 +3285,13 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 9
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.catalog.catalogTitleLength", "10")
             store.savePreference("compat.catalog.catalogGridViewTitleLength", "30")
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(item)
@@ -3305,7 +3308,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -3348,11 +3351,11 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         }
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 10L,
                     fetchedAtEpochMillis = 1_000L,
                     items = cachedItems
@@ -3378,7 +3381,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -3397,12 +3400,12 @@ class CompatSettingsSchemaInstrumentedTest {
         val otherBoardUrl = "https://img.2chan.net/b/"
         val otherBoardKey = compatBoardKey(otherBoardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
-            store.upsertBoard(CompatBoard(otherBoardKey, "imgb", otherBoardUrl, otherBoardUrl, 1))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(otherBoardKey, "imgb", otherBoardUrl, otherBoardUrl, 1))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(
@@ -3418,9 +3421,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = otherBoardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(
@@ -3439,7 +3442,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -3488,12 +3491,12 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designLoading", "アイコン")
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(
@@ -3512,7 +3515,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -3560,7 +3563,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val threadUrl = "${boardUrl}res/7654321.htm"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             // In both reference app the black theme uses a white progress
             // ring. A toolbar-black ring would animate but remain invisible.
             store.savePreference("compat.design.designTheme", "ブラック")
@@ -3581,7 +3584,7 @@ class CompatSettingsSchemaInstrumentedTest {
             rule.setContent {
                 CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                     MaterialTheme {
-                        CompatibilityApp(
+                        ToshiakiApp(
                             store = store,
                             repository = blockedRepository,
                             initialThreadDeepLink = threadUrl,
@@ -3590,7 +3593,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     }
                 }
             }
-            // CompatibilityApp first collects its persisted board/preferences
+            // ToshiakiApp first collects its persisted board/preferences
             // flows and then resolves the deep link. Drive those startup frames
             // explicitly while automatic advancement is paused.
             rule.mainClock.advanceTimeBy(5_000L)
@@ -3666,7 +3669,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val threadUrl = "${boardUrl}res/7654322.htm"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val requestCount = AtomicInteger(0)
         val mediaRepository = object : BoardRepository by FakeBoardRepository() {
@@ -3705,7 +3708,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = mediaRepository,
                         initialThreadDeepLink = threadUrl,
@@ -3733,11 +3736,11 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/777.htm"
         val tabKey = compatTabKey(threadUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTheme", "black")
             store.savePreference("compat.ownpost.$tabKey.100", "1")
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -3752,19 +3755,19 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "100",
                             author = "としあき",
                             timestamp = "08/25 12:00",
                             messageHtml = "https://example.com/reference"
                         ),
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 1,
                             postNo = "101",
                             timestamp = "08/25 12:01",
@@ -3777,7 +3780,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -3829,7 +3832,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTheme", "ブラック")
             store.savePreference("compat.design.designLoading", "デフォルト")
             store.savePreference("compat.control.controlPostConfirm", "OFF")
@@ -3853,7 +3856,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = blockedRepository,
                         onExitApplication = {}
@@ -3889,11 +3892,11 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveToolbar(
-                CompatToolbarSurface.POST,
-                compatToolbarMaster(CompatToolbarSurface.POST).mapIndexed { index, item ->
-                    CompatToolbarItem(
+                ClassicToolbarSurface.POST,
+                classicToolbarMaster(ClassicToolbarSurface.POST).mapIndexed { index, item ->
+                    ClassicToolbarItem(
                         key = item.key,
                         position = index,
                         active = item.key != "network_info"
@@ -3904,7 +3907,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = FakeBoardRepository(),
                         onExitApplication = {}
@@ -3946,13 +3949,13 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val originalMode = rule.activity.window.attributes.softInputMode
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = FakeBoardRepository(),
                         onExitApplication = {}
@@ -3994,12 +3997,12 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = FakeBoardRepository(),
                         onExitApplication = {}
@@ -4039,12 +4042,12 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = FakeBoardRepository(),
                         onExitApplication = {}
@@ -4069,7 +4072,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val savedDrawing = AtomicReference<ImageData?>(null)
         rule.setContent {
             MaterialTheme {
-                CompatPostDrawingScreen(
+                ToshiakiPostDrawingScreen(
                     onSaved = { savedDrawing.set(it) },
                     onBack = { returned.incrementAndGet() },
                     forceLandscape = false
@@ -4161,11 +4164,11 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         }
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = items
@@ -4175,7 +4178,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -4213,18 +4216,18 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         }
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 10L,
                     fetchedAtEpochMillis = 1_000L,
                     items = items
                 )
             )
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -4239,12 +4242,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "80",
                             timestamp = "08/15 12:00",
@@ -4258,7 +4261,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -4308,18 +4311,18 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 1
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(item)
                 )
             )
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -4335,12 +4338,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "90",
                             timestamp = "08/19 12:00",
@@ -4351,16 +4354,16 @@ class CompatSettingsSchemaInstrumentedTest {
             )
             store.selectTab(null)
             store.saveToolbar(
-                CompatToolbarSurface.THREAD,
-                compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, toolbarItem ->
-                    CompatToolbarItem(toolbarItem.key, index, toolbarItem.key == "close")
+                ClassicToolbarSurface.THREAD,
+                classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, toolbarItem ->
+                    ClassicToolbarItem(toolbarItem.key, index, toolbarItem.key == "close")
                 }
             )
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -4389,7 +4392,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun threadTreeSettingPersistsAndCanReturnToFlat() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                MaterialTheme { CompatibilityApp(store = store, repository = null, onExitApplication = {}) }
+                MaterialTheme { ToshiakiApp(store = store, repository = null, onExitApplication = {}) }
             }
         }
         rule.onNodeWithContentDescription("その他").performClick()
@@ -4423,7 +4426,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/95.htm"
         val item = CatalogItem(id = "95", threadUrl = threadUrl, title = "TREE-95",
             thumbnailUrl = null, fullImageUrl = null, replyCount = 2)
-        runBlocking { store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0)) }
+        runBlocking { store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0)) }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getCatalogWithSettings(
                 board: String, mode: CatalogMode, settings: CatalogFetchSettings
@@ -4441,7 +4444,7 @@ class CompatSettingsSchemaInstrumentedTest {
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                MaterialTheme { CompatibilityApp(store = store, repository = repository, onExitApplication = {}) }
+                MaterialTheme { ToshiakiApp(store = store, repository = repository, onExitApplication = {}) }
             }
         }
         rule.onNodeWithText(boardUrl).performClick()
@@ -4464,7 +4467,7 @@ class CompatSettingsSchemaInstrumentedTest {
     fun threadReopenTogglePersistsInCatalogSettings() {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                MaterialTheme { CompatibilityApp(store = store, repository = null, onExitApplication = {}) }
+                MaterialTheme { ToshiakiApp(store = store, repository = null, onExitApplication = {}) }
             }
         }
         rule.onNodeWithContentDescription("その他").performClick()
@@ -4494,9 +4497,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val item = CatalogItem(id = "95", threadUrl = threadUrl, title = "REOPEN-95",
             thumbnailUrl = null, fullImageUrl = null, replyCount = 0)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.catalog.catalogOpenWithReload", "OFF")
-            store.saveCatalogSnapshot(CompatCatalogSnapshot(boardKey = boardKey, sort = CompatCatalogSort.CATALOG,
+            store.saveCatalogSnapshot(ClassicCatalogSnapshot(boardKey = boardKey, sort = ClassicCatalogSort.CATALOG,
                 revision = 1L, fetchedAtEpochMillis = 1L, items = listOf(item)))
         }
         val requests = AtomicInteger()
@@ -4518,7 +4521,7 @@ class CompatSettingsSchemaInstrumentedTest {
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                MaterialTheme { CompatibilityApp(store = store, repository = repository, onExitApplication = {}) }
+                MaterialTheme { ToshiakiApp(store = store, repository = repository, onExitApplication = {}) }
             }
         }
         rule.onNodeWithText(boardUrl).performClick()
@@ -4569,18 +4572,18 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 5
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(item)
                 )
             )
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -4596,12 +4599,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
                     fetchedAtEpochMillis = 1L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "95",
                             timestamp = "08/19 12:00",
@@ -4615,7 +4618,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -4647,18 +4650,18 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 5
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(previousItem)
                 )
             )
             store.savePreference(
-                "compat.catalog.lastFetchThreadCount.$boardKey.${CompatCatalogSort.CATALOG.name}",
+                "compat.catalog.lastFetchThreadCount.$boardKey.${ClassicCatalogSort.CATALOG.name}",
                 "300"
             )
         }
@@ -4676,7 +4679,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
@@ -4698,7 +4701,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val requestCount = AtomicInteger(0)
         val countingRepository = object : BoardRepository by FakeBoardRepository() {
@@ -4723,7 +4726,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = countingRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = countingRepository, onExitApplication = {})
                 }
             }
         }
@@ -4744,7 +4747,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val requestCount = AtomicInteger(0)
         val repository = object : BoardRepository by FakeBoardRepository() {
@@ -4770,7 +4773,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
@@ -4792,7 +4795,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.catalog.catalogReloadScrollTop", "ON")
         }
         val requestCount = AtomicInteger(0)
@@ -4818,7 +4821,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
@@ -4846,7 +4849,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.catalog.catalogThreadSize", "200")
         }
         val requested = CopyOnWriteArrayList<CatalogFetchSettings>()
@@ -4872,7 +4875,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
@@ -4912,7 +4915,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val requestCount = AtomicInteger(0)
         var refreshGate: CompletableDeferred<Unit>? = null
@@ -4941,7 +4944,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = countingRepository,
                         initialThreadDeepLink = threadUrl,
@@ -5078,7 +5081,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             store.savePreference("compat.design.designTabSelectorLocation", "ツールバーの上に重ねる")
         }
@@ -5088,7 +5091,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = repository,
                         initialThreadDeepLink = threadUrl,
@@ -5133,14 +5136,14 @@ class CompatSettingsSchemaInstrumentedTest {
                 Post(id = "2", order = 1, author = "としあき", subject = null, timestamp = "08/07 12:01", messageHtml = "&gt;&gt;1", imageUrl = null, thumbnailUrl = null)
             )
         )
-        runBlocking { store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0)) }
+        runBlocking { store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0)) }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getThreadByUrl(threadUrl: String): ThreadPage = page
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = repository,
                         initialThreadDeepLink = threadUrl,
@@ -5179,7 +5182,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getThreadByUrl(threadUrl: String): ThreadPage = page
@@ -5188,7 +5191,7 @@ class CompatSettingsSchemaInstrumentedTest {
         restorationTester.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = repository,
                         initialThreadDeepLink = threadUrl,
@@ -5243,13 +5246,13 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 2
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             // AppControlSettingActivity persists the ListPreference entryValue,
             // not its Japanese summary. The runtime must consume that raw value.
             store.savePreference("compat.control.controlTabSelectorLongTap", "check")
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -5289,7 +5292,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
@@ -5340,7 +5343,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val tabs = (1..10).map { index ->
             val no = (800 + index).toString()
             val url = "${boardUrl}res/$no.htm"
-            CompatTab(
+            ClassicTab(
                 key = compatTabKey(url),
                 canonicalUrl = url,
                 originalUrl = url,
@@ -5355,12 +5358,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 snapshotRevision = index.toLong()
             )
         }
-        fun snapshot(tab: CompatTab) = CompatThreadSnapshot(
+        fun snapshot(tab: ClassicTab) = ClassicThreadSnapshot(
             tabKey = tab.key,
             revision = tab.snapshotRevision,
             fetchedAtEpochMillis = tab.snapshotRevision,
             posts = listOf(
-                CompatPostSnapshot(
+                ClassicPostSnapshot(
                     position = 0,
                     postNo = tab.threadNo,
                     timestamp = "08/06 12:00",
@@ -5369,7 +5372,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             tabs.take(4).forEach { tab ->
                 store.openTab(tab)
@@ -5379,7 +5382,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = tabs[3].canonicalUrl,
@@ -5431,7 +5434,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val secondUrl = "${boardUrl}res/702.htm"
         val firstKey = compatTabKey(firstUrl)
         val secondKey = compatTabKey(secondUrl)
-        fun tab(key: String, url: String, no: String, title: String, inserted: Long) = CompatTab(
+        fun tab(key: String, url: String, no: String, title: String, inserted: Long) = ClassicTab(
             key = key,
             canonicalUrl = url,
             originalUrl = url,
@@ -5445,12 +5448,12 @@ class CompatSettingsSchemaInstrumentedTest {
             contentUpdatedAtEpochMillis = inserted,
             snapshotRevision = inserted
         )
-        fun snapshot(key: String, revision: Long, text: String) = CompatThreadSnapshot(
+        fun snapshot(key: String, revision: Long, text: String) = ClassicThreadSnapshot(
             tabKey = key,
             revision = revision,
             fetchedAtEpochMillis = revision,
             posts = listOf(
-                CompatPostSnapshot(
+                ClassicPostSnapshot(
                     position = 0,
                     postNo = revision.toString(),
                     timestamp = "08/06 12:00",
@@ -5459,7 +5462,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             store.openTab(tab(firstKey, firstUrl, "701", "最初のスレ", 701L))
             store.saveThreadSnapshot(snapshot(firstKey, 701L, "最初の本文"))
@@ -5469,7 +5472,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = secondUrl,
@@ -5544,9 +5547,9 @@ class CompatSettingsSchemaInstrumentedTest {
     fun closeToolbarRemainsUsableForConsecutiveTabsWhileUndoToastIsVisible() {
         val boardUrl = "https://may.2chan.net/b/"
         val boardKey = compatBoardKey(boardUrl)
-        fun tab(no: String, inserted: Long): CompatTab {
+        fun tab(no: String, inserted: Long): ClassicTab {
             val url = "${boardUrl}res/$no.htm"
-            return CompatTab(
+            return ClassicTab(
                 key = compatTabKey(url),
                 canonicalUrl = url,
                 originalUrl = url,
@@ -5560,12 +5563,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 snapshotRevision = inserted
             )
         }
-        fun snapshot(tab: CompatTab) = CompatThreadSnapshot(
+        fun snapshot(tab: ClassicTab) = ClassicThreadSnapshot(
             tabKey = tab.key,
             revision = tab.insertedAtEpochMillis,
             fetchedAtEpochMillis = tab.insertedAtEpochMillis,
             posts = listOf(
-                CompatPostSnapshot(
+                ClassicPostSnapshot(
                     position = 0,
                     postNo = tab.threadNo,
                     timestamp = "08/06 12:00",
@@ -5575,12 +5578,12 @@ class CompatSettingsSchemaInstrumentedTest {
         )
         val tabs = listOf(tab("741", 741L), tab("742", 742L), tab("743", 743L))
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.control.controlThreadCloseBack", "OFF")
             store.saveToolbar(
-                CompatToolbarSurface.THREAD,
-                compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, item ->
-                    CompatToolbarItem(item.key, index, item.key == "close")
+                ClassicToolbarSurface.THREAD,
+                classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
+                    ClassicToolbarItem(item.key, index, item.key == "close")
                 }
             )
             tabs.forEach { tab ->
@@ -5591,7 +5594,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = tabs.last().originalUrl,
@@ -5620,7 +5623,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val secondUrl = "${boardUrl}res/712.htm"
         val firstKey = compatTabKey(firstUrl)
         val secondKey = compatTabKey(secondUrl)
-        fun tab(key: String, url: String, no: String, title: String, inserted: Long) = CompatTab(
+        fun tab(key: String, url: String, no: String, title: String, inserted: Long) = ClassicTab(
             key = key,
             canonicalUrl = url,
             originalUrl = url,
@@ -5633,12 +5636,12 @@ class CompatSettingsSchemaInstrumentedTest {
             contentUpdatedAtEpochMillis = inserted,
             snapshotRevision = inserted
         )
-        fun snapshot(key: String, revision: Long, prefix: String) = CompatThreadSnapshot(
+        fun snapshot(key: String, revision: Long, prefix: String) = ClassicThreadSnapshot(
             tabKey = key,
             revision = revision,
             fetchedAtEpochMillis = revision,
             posts = (0 until 20).map { index ->
-                CompatPostSnapshot(
+                ClassicPostSnapshot(
                     position = index,
                     postNo = "${revision}-${index}",
                     timestamp = "08/06 12:${index.toString().padStart(2, '0')}",
@@ -5647,7 +5650,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             store.savePreference("compat.design.designTabSelectorLocation", "ツールバーの上に重ねる")
             store.openTab(tab(firstKey, firstUrl, "711", "前のスレ", 711L))
@@ -5658,7 +5661,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = secondUrl,
@@ -5706,19 +5709,19 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val firstUrl = "${boardUrl}res/721.htm"
         val secondUrl = "${boardUrl}res/722.htm"
-        fun tab(url: String, no: String, inserted: Long) = CompatTab(
+        fun tab(url: String, no: String, inserted: Long) = ClassicTab(
             key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = boardKey, boardName = "mayb",
             threadNo = no, title = "スレ$no", replyCount = 3, insertedAtEpochMillis = inserted,
             contentUpdatedAtEpochMillis = inserted, snapshotRevision = inserted
         )
-        fun snapshot(url: String, revision: Long, prefix: String) = CompatThreadSnapshot(
+        fun snapshot(url: String, revision: Long, prefix: String) = ClassicThreadSnapshot(
             tabKey = compatTabKey(url), revision = revision, fetchedAtEpochMillis = revision,
             posts = (0 until 3).map { index ->
-                CompatPostSnapshot(position = index, postNo = "$revision-$index", timestamp = "08/06 12:0$index", messageHtml = "$prefix-$index")
+                ClassicPostSnapshot(position = index, postNo = "$revision-$index", timestamp = "08/06 12:0$index", messageHtml = "$prefix-$index")
             }
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(tab(firstUrl, "721", 721L))
             store.saveThreadSnapshot(snapshot(firstUrl, 721L, "いまの本文"))
             store.openTab(tab(secondUrl, "722", 722L))
@@ -5727,7 +5730,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, initialThreadDeepLink = firstUrl, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, initialThreadDeepLink = firstUrl, onExitApplication = {})
                 }
             }
         }
@@ -5750,7 +5753,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val firstUrl = "${boardUrl}res/731.htm"
         val secondUrl = "${boardUrl}res/732.htm"
-        fun tab(key: String, url: String, no: String, title: String, inserted: Long) = CompatTab(
+        fun tab(key: String, url: String, no: String, title: String, inserted: Long) = ClassicTab(
             key = key,
             canonicalUrl = url,
             originalUrl = url,
@@ -5763,12 +5766,12 @@ class CompatSettingsSchemaInstrumentedTest {
             contentUpdatedAtEpochMillis = inserted,
             snapshotRevision = inserted
         )
-        fun snapshot(key: String, revision: Long, text: String) = CompatThreadSnapshot(
+        fun snapshot(key: String, revision: Long, text: String) = ClassicThreadSnapshot(
             tabKey = key,
             revision = revision,
             fetchedAtEpochMillis = revision,
             posts = listOf(
-                CompatPostSnapshot(
+                ClassicPostSnapshot(
                     position = 0,
                     postNo = revision.toString(),
                     timestamp = "08/06 12:00",
@@ -5779,7 +5782,7 @@ class CompatSettingsSchemaInstrumentedTest {
         val firstKey = compatTabKey(firstUrl)
         val secondKey = compatTabKey(secondUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(tab(firstKey, firstUrl, "731", "前のスレ", 731L))
             store.saveThreadSnapshot(snapshot(firstKey, 731L, "前の本文"))
             store.openTab(tab(secondKey, secondUrl, "732", "現在のスレ", 732L))
@@ -5788,7 +5791,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = secondUrl,
@@ -5825,18 +5828,18 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 1
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(item)
                 )
             )
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -5850,12 +5853,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 721L,
                     fetchedAtEpochMillis = 721L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "721",
                             timestamp = "08/06 12:00",
@@ -5868,7 +5871,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -5913,19 +5916,19 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 1
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "OFF")
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(item)
                 )
             )
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -5939,12 +5942,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 722L,
                     fetchedAtEpochMillis = 722L,
                     posts = listOf(
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = 0,
                             postNo = "722",
                             timestamp = "08/19 15:37",
@@ -5954,7 +5957,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.updateWorkspace(
-                CompatWorkspaceRecord(
+                ClassicWorkspaceRecord(
                     activeTabKey = tabKey,
                     catalogHostBoardKey = boardKey,
                     catalogSelectorOpen = true,
@@ -5965,7 +5968,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -5999,7 +6002,7 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             boardUrls.forEachIndexed { index, url ->
                 store.upsertBoard(
-                    CompatBoard(
+                    ClassicBoard(
                         key = compatBoardKey(url),
                         name = "board-$index",
                         canonicalUrl = url,
@@ -6012,7 +6015,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -6030,7 +6033,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -6099,11 +6102,11 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 1
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey = boardKey,
-                    sort = CompatCatalogSort.CATALOG,
+                    sort = ClassicCatalogSort.CATALOG,
                     revision = 1L,
                     fetchedAtEpochMillis = 1_000L,
                     items = listOf(item)
@@ -6113,7 +6116,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = null, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = null, onExitApplication = {})
                 }
             }
         }
@@ -6151,10 +6154,10 @@ class CompatSettingsSchemaInstrumentedTest {
         val threadUrl = "${boardUrl}res/731.htm"
         val tabKey = compatTabKey(threadUrl)
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = tabKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -6168,12 +6171,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.saveThreadSnapshot(
-                CompatThreadSnapshot(
+                ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 731L,
                     fetchedAtEpochMillis = 731L,
                     posts = (0 until 5).map { index ->
-                        CompatPostSnapshot(
+                        ClassicPostSnapshot(
                             position = index,
                             postNo = "73$index",
                             timestamp = "08/06 12:0$index",
@@ -6183,9 +6186,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(
-                    id = compatNgRuleId(CompatNgKind.THREAD_POST_NO, tabKey, "734"),
-                    kind = CompatNgKind.THREAD_POST_NO,
+                ClassicNgRule(
+                    id = classicNgRuleId(ClassicNgKind.THREAD_POST_NO, tabKey, "734"),
+                    kind = ClassicNgKind.THREAD_POST_NO,
                     scopeKey = tabKey,
                     normalizedValue = "734",
                     createdAtEpochMillis = 731L
@@ -6195,7 +6198,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = null,
                         initialThreadDeepLink = threadUrl,
@@ -6223,13 +6226,13 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = id.toInt()
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTheme", "ふたば")
             store.savePreference("compat.catalog.catalogFindThreadDeleted", "ON")
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey,
-                    CompatCatalogSort.CATALOG,
+                    ClassicCatalogSort.CATALOG,
                     1L,
                     1_000L,
                     listOf(item("1", "消えた対象"), item("2", "現在の対象"))
@@ -6237,9 +6240,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 trackDropped = true
             )
             store.saveCatalogSnapshot(
-                CompatCatalogSnapshot(
+                ClassicCatalogSnapshot(
                     boardKey,
-                    CompatCatalogSort.CATALOG,
+                    ClassicCatalogSort.CATALOG,
                     2L,
                     2_000L,
                     listOf(item("2", "現在の対象"))
@@ -6258,7 +6261,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -6342,11 +6345,11 @@ class CompatSettingsSchemaInstrumentedTest {
         val boardKey = compatBoardKey(boardUrl)
         val ruleId = "reference-catalog-extract"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     id = ruleId,
-                    kind = CompatNgKind.CATALOG_EXTRACT,
+                    kind = ClassicNgKind.CATALOG_EXTRACT,
                     scopeKey = "*",
                     normalizedValue = "ＴＥＳＴ",
                     createdAtEpochMillis = 1L
@@ -6363,7 +6366,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -6439,16 +6442,16 @@ class CompatSettingsSchemaInstrumentedTest {
         val allBoardId = "reference-catalog-ignore-all"
         val legacyId = "reference-catalog-ignore-legacy"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
-            store.upsertBoard(CompatBoard(otherBoardKey, "imgb", otherBoardUrl, otherBoardUrl, 1))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(otherBoardKey, "imgb", otherBoardUrl, otherBoardUrl, 1))
             store.upsertNgRule(
-                CompatNgRule(allBoardId, CompatNgKind.CATALOG_IGNORE, "*", "zebra", 1L, memo = "Ｚｅｂｒａ")
+                ClassicNgRule(allBoardId, ClassicNgKind.CATALOG_IGNORE, "*", "zebra", 1L, memo = "Ｚｅｂｒａ")
             )
             store.upsertNgRule(
-                CompatNgRule(legacyId, CompatNgKind.CATALOG_WORD, boardKey, "apple", 2L, memo = "Apple")
+                ClassicNgRule(legacyId, ClassicNgKind.CATALOG_WORD, boardKey, "apple", 2L, memo = "Apple")
             )
             store.upsertNgRule(
-                CompatNgRule("other-board-ignore", CompatNgKind.CATALOG_IGNORE, otherBoardKey, "hidden", 3L)
+                ClassicNgRule("other-board-ignore", ClassicNgKind.CATALOG_IGNORE, otherBoardKey, "hidden", 3L)
             )
         }
         val blockedRepository = object : BoardRepository by FakeBoardRepository() {
@@ -6461,7 +6464,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -6506,7 +6509,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 store.ngRules.first().any {
-                    it.kind == CompatNgKind.CATALOG_IGNORE && it.memo == "追加犬"
+                    it.kind == ClassicNgKind.CATALOG_IGNORE && it.memo == "追加犬"
                 }
             }
         }
@@ -6531,7 +6534,7 @@ class CompatSettingsSchemaInstrumentedTest {
             runBlocking {
                 val rules = store.ngRules.first()
                 rules.none {
-                    (it.kind == CompatNgKind.CATALOG_IGNORE || it.kind == CompatNgKind.CATALOG_WORD) &&
+                    (it.kind == ClassicNgKind.CATALOG_IGNORE || it.kind == ClassicNgKind.CATALOG_WORD) &&
                         it.scopeKey != otherBoardKey
                 } && rules.any { it.id == "other-board-ignore" }
             }
@@ -6547,12 +6550,12 @@ class CompatSettingsSchemaInstrumentedTest {
         val newestId = "reference-catalog-refuse-new"
         val oldAliasId = "reference-catalog-refuse-alias"
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
-            store.upsertBoard(CompatBoard(otherBoardKey, "imgb", otherBoardUrl, otherBoardUrl, 1))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(otherBoardKey, "imgb", otherBoardUrl, otherBoardUrl, 1))
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     newestId,
-                    CompatNgKind.CATALOG_REFUSE,
+                    ClassicNgKind.CATALOG_REFUSE,
                     boardKey,
                     "https://may.2chan.net/b/res/123.htm",
                     10L,
@@ -6560,12 +6563,12 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(oldAliasId, CompatNgKind.CATALOG_THREAD, boardKey, "44", 1L, memo = "旧式")
+                ClassicNgRule(oldAliasId, ClassicNgKind.CATALOG_THREAD, boardKey, "44", 1L, memo = "旧式")
             )
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     "other-board-refuse",
-                    CompatNgKind.CATALOG_REFUSE,
+                    ClassicNgKind.CATALOG_REFUSE,
                     otherBoardKey,
                     "https://img.2chan.net/b/res/999.htm",
                     20L,
@@ -6583,7 +6586,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -6633,7 +6636,7 @@ class CompatSettingsSchemaInstrumentedTest {
             runBlocking {
                 val rules = store.ngRules.first()
                 rules.none {
-                    (it.kind == CompatNgKind.CATALOG_REFUSE || it.kind == CompatNgKind.CATALOG_THREAD) &&
+                    (it.kind == ClassicNgKind.CATALOG_REFUSE || it.kind == ClassicNgKind.CATALOG_THREAD) &&
                         it.scopeKey != otherBoardKey
                 } && rules.any { it.id == "other-board-refuse" }
             }
@@ -6655,7 +6658,7 @@ class CompatSettingsSchemaInstrumentedTest {
             replyCount = 5
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getCatalogWithSettings(
@@ -6667,7 +6670,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = repository, onExitApplication = {})
                 }
             }
         }
@@ -6684,13 +6687,13 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 val rules = store.ngRules.first()
-                rules.any { it.kind == CompatNgKind.CATALOG_REFUSE } &&
-                    rules.any { it.kind == CompatNgKind.CATALOG_IGNORE }
+                rules.any { it.kind == ClassicNgKind.CATALOG_REFUSE } &&
+                    rules.any { it.kind == ClassicNgKind.CATALOG_IGNORE }
             }
         }
         val savedRules = runBlocking { store.ngRules.first() }
-        val refuse = savedRules.single { it.kind == CompatNgKind.CATALOG_REFUSE }
-        val ignore = savedRules.single { it.kind == CompatNgKind.CATALOG_IGNORE }
+        val refuse = savedRules.single { it.kind == ClassicNgKind.CATALOG_REFUSE }
+        val ignore = savedRules.single { it.kind == ClassicNgKind.CATALOG_IGNORE }
         assertEquals(threadUrl, refuse.normalizedValue)
         assertEquals("長い題名", refuse.memo)
         assertEquals(normalizeCompatSearchText(title), ignore.normalizedValue)
@@ -6707,9 +6710,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val phashId = "reference-image-ng-phash"
         val phashCreatedAt = 1_700_000_000_000L
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.upsertBoard(
-                CompatBoard(
+                ClassicBoard(
                     otherBoardKey,
                     "imgb",
                     "https://img.2chan.net/b/",
@@ -6718,9 +6721,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     id = directId,
-                    kind = CompatNgKind.CATALOG_IMAGE,
+                    kind = ClassicNgKind.CATALOG_IMAGE,
                     scopeKey = boardKey,
                     normalizedValue = "https://example.com/src/direct.jpg",
                     createdAtEpochMillis = 1_600_000_000_000L,
@@ -6728,9 +6731,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     id = phashId,
-                    kind = CompatNgKind.CATALOG_IMAGE_PHASH,
+                    kind = ClassicNgKind.CATALOG_IMAGE_PHASH,
                     scopeKey = "*",
                     normalizedValue = "0123456789abcdef",
                     createdAtEpochMillis = phashCreatedAt,
@@ -6739,9 +6742,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     id = "reference-image-ng-other-board",
-                    kind = CompatNgKind.CATALOG_IMAGE_PHASH,
+                    kind = ClassicNgKind.CATALOG_IMAGE_PHASH,
                     scopeKey = otherBoardKey,
                     normalizedValue = "fedcba9876543210",
                     createdAtEpochMillis = 1_800_000_000_000L,
@@ -6749,9 +6752,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(
+                ClassicNgRule(
                     id = "reference-image-ng-thread-source",
-                    kind = CompatNgKind.THREAD_IMAGE_PHASH,
+                    kind = ClassicNgKind.THREAD_IMAGE_PHASH,
                     scopeKey = boardKey,
                     normalizedValue = "aaaaaaaaaaaaaaaa",
                     createdAtEpochMillis = 1_900_000_000_000L,
@@ -6769,7 +6772,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = blockedRepository, onExitApplication = {})
+                    ToshiakiApp(store = store, repository = blockedRepository, onExitApplication = {})
                 }
             }
         }
@@ -6816,7 +6819,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 store.ngRules.first().any {
-                    it.kind == CompatNgKind.CATALOG_IMAGE_PHASH &&
+                    it.kind == ClassicNgKind.CATALOG_IMAGE_PHASH &&
                         it.scopeKey == boardKey &&
                         it.memo == "更新メモ" &&
                         it.createdAtEpochMillis == phashCreatedAt
@@ -6845,8 +6848,8 @@ class CompatSettingsSchemaInstrumentedTest {
         val remaining = runBlocking { store.ngRules.first() }
         assertTrue(remaining.any { it.id == "reference-image-ng-other-board" })
         assertTrue(remaining.any { it.id == "reference-image-ng-thread-source" })
-        assertTrue(remaining.none { it.kind == CompatNgKind.CATALOG_IMAGE && it.scopeKey == boardKey })
-        assertTrue(remaining.none { it.kind == CompatNgKind.CATALOG_IMAGE_PHASH && it.scopeKey == boardKey })
+        assertTrue(remaining.none { it.kind == ClassicNgKind.CATALOG_IMAGE && it.scopeKey == boardKey })
+        assertTrue(remaining.none { it.kind == ClassicNgKind.CATALOG_IMAGE_PHASH && it.scopeKey == boardKey })
     }
 
     @Test
@@ -6879,9 +6882,9 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = threadKey,
                     canonicalUrl = threadUrl,
                     originalUrl = threadUrl,
@@ -6896,7 +6899,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
             val otherThreadUrl = "${boardUrl}res/913.htm"
             store.openTab(
-                CompatTab(
+                ClassicTab(
                     key = otherThreadKey,
                     canonicalUrl = otherThreadUrl,
                     originalUrl = otherThreadUrl,
@@ -6909,22 +6912,22 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             )
             store.upsertNgRule(
-                CompatNgRule(headerGlobalId, CompatNgKind.THREAD_POST_NO, "*", "12", 1L)
+                ClassicNgRule(headerGlobalId, ClassicNgKind.THREAD_POST_NO, "*", "12", 1L)
             )
             store.upsertNgRule(
-                CompatNgRule(headerLocalId, CompatNgKind.THREAD_REFUSE, threadKey, "zebra", 2L, memo = "Ｚｅｂｒａ")
+                ClassicNgRule(headerLocalId, ClassicNgKind.THREAD_REFUSE, threadKey, "zebra", 2L, memo = "Ｚｅｂｒａ")
             )
             store.upsertNgRule(
-                CompatNgRule("reference-thread-header-other", CompatNgKind.THREAD_POSTER_ID, otherThreadKey, "ID:other", 3L)
+                ClassicNgRule("reference-thread-header-other", ClassicNgKind.THREAD_POSTER_ID, otherThreadKey, "ID:other", 3L)
             )
             store.upsertNgRule(
-                CompatNgRule(ignoreGlobalId, CompatNgKind.THREAD_IGNORE, "*", "apple", 4L, memo = "Apple")
+                ClassicNgRule(ignoreGlobalId, ClassicNgKind.THREAD_IGNORE, "*", "apple", 4L, memo = "Apple")
             )
             store.upsertNgRule(
-                CompatNgRule(ignoreLocalId, CompatNgKind.THREAD_IGNORE, threadKey, "zebra", 5L, memo = "Ｚｅｂｒａ")
+                ClassicNgRule(ignoreLocalId, ClassicNgKind.THREAD_IGNORE, threadKey, "zebra", 5L, memo = "Ｚｅｂｒａ")
             )
             store.upsertNgRule(
-                CompatNgRule("reference-thread-ignore-other", CompatNgKind.THREAD_IGNORE, otherThreadKey, "hidden", 6L)
+                ClassicNgRule("reference-thread-ignore-other", ClassicNgKind.THREAD_IGNORE, otherThreadKey, "hidden", 6L)
             )
         }
         val repository = object : BoardRepository by FakeBoardRepository() {
@@ -6933,7 +6936,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = repository,
                         initialThreadDeepLink = threadUrl,
@@ -6981,7 +6984,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 store.ngRules.first().any {
-                    it.kind == CompatNgKind.THREAD_REFUSE &&
+                    it.kind == ClassicNgKind.THREAD_REFUSE &&
                         it.scopeKey == threadKey &&
                         it.memo == "追加犬"
                 }
@@ -7004,16 +7007,16 @@ class CompatSettingsSchemaInstrumentedTest {
             runBlocking {
                 store.ngRules.first().none {
                     it.kind in setOf(
-                        CompatNgKind.THREAD_REFUSE,
-                        CompatNgKind.THREAD_POST_NO,
-                        CompatNgKind.THREAD_POSTER_ID
+                        ClassicNgKind.THREAD_REFUSE,
+                        ClassicNgKind.THREAD_POST_NO,
+                        ClassicNgKind.THREAD_POSTER_ID
                     ) && (it.scopeKey == threadKey || it.scopeKey == "*")
                 }
             }
         }
         assertTrue(
             "another thread's header rule must survive the clear",
-            runBlocking { store.ngRules.first() }.any { it.kind == CompatNgKind.THREAD_POSTER_ID && it.scopeKey == otherThreadKey }
+            runBlocking { store.ngRules.first() }.any { it.kind == ClassicNgKind.THREAD_POSTER_ID && it.scopeKey == otherThreadKey }
         )
         rule.onNodeWithContentDescription("戻る").performClick()
         rule.onNodeWithTag("compat-thread-pager").assertIsDisplayed()
@@ -7042,7 +7045,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 store.ngRules.first().any {
-                    it.kind == CompatNgKind.THREAD_IGNORE &&
+                    it.kind == ClassicNgKind.THREAD_IGNORE &&
                         it.scopeKey == threadKey &&
                         it.memo == "本文追加"
                 }
@@ -7055,13 +7058,13 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 store.ngRules.first().none {
-                    it.kind == CompatNgKind.THREAD_IGNORE && (it.scopeKey == threadKey || it.scopeKey == "*")
+                    it.kind == ClassicNgKind.THREAD_IGNORE && (it.scopeKey == threadKey || it.scopeKey == "*")
                 }
             }
         }
         assertTrue(
             "another thread's word rule must survive the clear",
-            runBlocking { store.ngRules.first() }.any { it.kind == CompatNgKind.THREAD_IGNORE && it.scopeKey == otherThreadKey }
+            runBlocking { store.ngRules.first() }.any { it.kind == ClassicNgKind.THREAD_IGNORE && it.scopeKey == otherThreadKey }
         )
     }
 
@@ -7100,7 +7103,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getThreadByUrl(threadUrl: String): ThreadPage = page
@@ -7108,7 +7111,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = repository,
                         initialThreadDeepLink = threadUrl,
@@ -7141,7 +7144,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(5_000) {
             runBlocking {
                 store.ngRules.first().any {
-                    it.kind == CompatNgKind.THREAD_REFUSE &&
+                    it.kind == ClassicNgKind.THREAD_REFUSE &&
                         it.scopeKey == threadKey &&
                         it.memo == "ID:AbCd"
                 }
@@ -7182,7 +7185,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
         )
         runBlocking {
-            store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+            store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         }
         val repository = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getThreadByUrl(threadUrl: String): ThreadPage = page
@@ -7190,7 +7193,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
-                    CompatibilityApp(
+                    ToshiakiApp(
                         store = store,
                         repository = repository,
                         initialThreadDeepLink = threadUrl,

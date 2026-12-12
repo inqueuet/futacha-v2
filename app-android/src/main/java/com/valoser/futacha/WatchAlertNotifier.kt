@@ -15,7 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.first
-import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 
 internal class WatchAlertNotifier(
     private val context: Context,
@@ -190,7 +190,7 @@ internal class WatchAlertNotifier(
  * `/<board>/res/<number>.htm`); null when it cannot be built safely.
  */
 internal fun watchAlertThreadUrl(boardUrl: String, threadId: String): String? {
-    com.valoser.futacha.shared.compat.aimogeWatchThreadUrlOf(boardUrl, threadId)?.let { return it }
+    com.valoser.futacha.shared.classic.aimogeWatchThreadUrlOf(boardUrl, threadId)?.let { return it }
     if (threadId.isEmpty() || !threadId.all { it in '0'..'9' }) return null
     val trimmed = boardUrl.trim().substringBefore('#').substringBefore('?')
     val scheme = listOf("https://", "http://").firstOrNull { trimmed.startsWith(it, ignoreCase = true) }
@@ -232,7 +232,10 @@ internal fun notifyAlongsideWatchSend(send: kotlinx.coroutines.Deferred<Boolean>
         send.invokeOnCompletion { cause ->
             @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
             val delivered = cause == null && runCatching { send.getCompleted() }.getOrDefault(false)
-            if (!delivered) runCatching { post(false) }
+            // The phone's own alert, once more after the watch missed it: a refused post has nothing left to tell.
+            if (!delivered) {
+                val _ = runCatching { post(false) }
+            }
         }
     }
     return notified

@@ -20,15 +20,15 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatToolbarItem
-import com.valoser.futacha.shared.compat.CompatToolbarSurface
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.compatToolbarMaster
-import com.valoser.futacha.shared.ui.compat.CompatPostScreen
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicToolbarItem
+import com.valoser.futacha.shared.classic.ClassicToolbarSurface
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.classicToolbarMaster
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostScreen
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -50,14 +50,14 @@ class CompatPostRestoreSelectionRegressionTest {
     private val draftRequested = CompletableDeferred<Unit>()
     private val draftReady = CompletableDeferred<Unit>()
     private val draftApplied = CompletableDeferred<Unit>()
-    @Volatile private var savedDraft: CompatReplyDraft? = null
+    @Volatile private var savedDraft: ClassicReplyDraft? = null
 
     @Before fun prepare() {
         store = AndroidCompatibilityStore(context, databaseName = databaseName)
         runBlocking {
             store.initialize()
-            store.saveToolbar(CompatToolbarSurface.POST, compatToolbarMaster(CompatToolbarSurface.POST).mapIndexed { index, item ->
-                CompatToolbarItem(item.key, index, item.key == "reset")
+            store.saveToolbar(ClassicToolbarSurface.POST, classicToolbarMaster(ClassicToolbarSurface.POST).mapIndexed { index, item ->
+                ClassicToolbarItem(item.key, index, item.key == "reset")
             })
         }
         loader = ImageLoader.Builder(context).build()
@@ -74,23 +74,23 @@ class CompatPostRestoreSelectionRegressionTest {
         // A board whose reply form has a name field: since 12.4 the img board hides "おなまえ"
         // (BoardPostingCapabilities.nameAllowed), and these tests edit that field.
         val boardUrl = "https://may.2chan.net/b/"
-        val board = CompatBoard("diagnostic-board", "diagnostic", boardUrl, boardUrl, 0)
+        val board = ClassicBoard("diagnostic-board", "diagnostic", boardUrl, boardUrl, 0)
         val url = "${boardUrl}res/123.htm"
-        val tab = CompatTab("diagnostic-tab", url, url, board.key, board.name, "123", "diagnostic", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
+        val tab = ClassicTab("diagnostic-tab", url, url, board.key, board.name, "123", "diagnostic", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
         runBlocking {
             store.upsertBoard(board)
             store.openTab(tab)
-            store.saveDraft(CompatReplyDraft(tabKey = tab.key, comment = "prefix", name = "name",
+            store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "prefix", name = "name",
                 email = "mail", subject = "title", deleteKey = "key", updatedAtEpochMillis = 1))
         }
-        val screenStore = if (delayDraft) object : CompatibilityStore by store {
-            override suspend fun loadDraft(tabKey: String): CompatReplyDraft? {
+        val screenStore = if (delayDraft) object : ClassicStore by store {
+            override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? {
                 val saved = store.loadDraft(tabKey)
                 draftRequested.complete(Unit)
                 draftReady.await()
                 return saved
             }
-            override suspend fun saveDraft(draft: CompatReplyDraft) {
+            override suspend fun saveDraft(draft: ClassicReplyDraft) {
                 store.saveDraft(draft)
                 savedDraft = draft
                 draftApplied.complete(Unit)
@@ -99,7 +99,7 @@ class CompatPostRestoreSelectionRegressionTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                 MaterialTheme {
-                    CompatPostScreen(
+                    ToshiakiPostScreen(
                         tab = tab, board = board, repository = null,
                         store = screenStore, preferences = emptyMap(), appVersion = "10.5",
                         fileSystem = null, onToolbarEdit = {}, onBack = {}

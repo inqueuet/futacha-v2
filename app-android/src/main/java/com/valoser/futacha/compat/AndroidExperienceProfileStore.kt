@@ -3,10 +3,10 @@ package com.valoser.futacha.compat
 import androidx.core.content.edit
 import android.annotation.SuppressLint
 import android.content.Context
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ModeSwitchJournal
-import com.valoser.futacha.shared.compat.ModeSwitchPhase
-import com.valoser.futacha.shared.compat.nextExperienceProfileGeneration
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ModeSwitchJournal
+import com.valoser.futacha.shared.mode.ModeSwitchPhase
+import com.valoser.futacha.shared.mode.nextExperienceProfileGeneration
 import com.valoser.futacha.shared.model.AppIconVariant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

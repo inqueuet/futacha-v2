@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.util
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.picker.clipboardImageCandidateOrder
 
 class ClipboardImageCandidateOrderTest {
     // Audit 62: only the first item with an address was tried; a picture second on the clipboard was never seen.

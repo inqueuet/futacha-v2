@@ -23,6 +23,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.random.Random
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.repository.AutoSaveRetentionRegistry
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
+import com.valoser.futacha.shared.repository.buildThreadSaveGenerationStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageLockKey
 
 internal data class HistoryRefreshAutoSavePlan(
     val resolvedEntry: HistoryRefreshResolvedEntry,
@@ -401,18 +407,4 @@ internal suspend fun <T> withIndexedSeedStorageLock(
         if (locked != null) return locked.value
     }
     return block(null)
-}
-
-/**
- * Holds the seed generation's lock while its files are linked, so its cleanup
- * cannot delete them midway. Locks are always taken stable first, then seed;
- * cleanup takes one lock at a time, so this cannot deadlock. The stable lock
- * is already held and the registry is not reentrant, so it is not taken again.
- */
-internal suspend fun <T> withSeedStorageLock(seedStorageId: String?, stableStorageId: String, block: suspend () -> T): T {
-    if (seedStorageId == null || seedStorageId == stableStorageId) return block()
-    return ThreadStorageLockRegistry.withStorageLock(
-        buildThreadStorageLockKey(storageId = seedStorageId, baseDirectory = AUTO_SAVE_DIRECTORY),
-        block
-    )
 }

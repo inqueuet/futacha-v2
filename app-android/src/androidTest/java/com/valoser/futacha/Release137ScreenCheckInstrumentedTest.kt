@@ -18,10 +18,10 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.compat.CompatPostLayoutState
-import com.valoser.futacha.shared.ui.compat.CompatPostRow
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostLayoutState
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostRow
 import com.valoser.futacha.shared.ui.futaber.FutaberReadAloud
 import com.valoser.futacha.shared.ui.futaber.FutaberSpeechEngine
 import java.util.concurrent.atomic.AtomicInteger
@@ -40,20 +40,20 @@ class Release137ScreenCheckInstrumentedTest {
     }
     @After fun wake() {
         shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard")
-        CompatPostLayoutState.extraSpacingDp = null
+        ToshiakiPostLayoutState.extraSpacingDp = null
     }
 
     @Test fun thePostGapIsReallyNarrowerAndWider() {
         rule.setContent { MaterialTheme { androidx.compose.foundation.layout.Column(Modifier.testTag("row")) {
-            CompatPostRow(CompatPostSnapshot(0, "1", timestamp = "", messageHtml = "test"), fontSize = 14, thumbnailSize = 64)
+            ToshiakiPostRow(ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "test"), fontSize = 14, thumbnailSize = 64)
         } } }
         fun height(): Float { rule.waitForIdle(); return rule.onNodeWithTag("row").getBoundsInRoot().height.value }
         val standard = height()
-        rule.runOnIdle { CompatPostLayoutState.extraSpacingDp = 0 }
+        rule.runOnIdle { ToshiakiPostLayoutState.extraSpacingDp = 0 }
         assertEquals(standard - 8f, height(), 1f)
-        rule.runOnIdle { CompatPostLayoutState.extraSpacingDp = 8 }
+        rule.runOnIdle { ToshiakiPostLayoutState.extraSpacingDp = 8 }
         assertEquals(standard, height(), 1f)
-        rule.runOnIdle { CompatPostLayoutState.extraSpacingDp = 20 }
+        rule.runOnIdle { ToshiakiPostLayoutState.extraSpacingDp = 20 }
         assertEquals(standard + 12f, height(), 1f)
     }
 

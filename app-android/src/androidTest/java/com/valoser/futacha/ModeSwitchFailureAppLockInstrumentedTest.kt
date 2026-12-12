@@ -8,7 +8,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.valoser.futacha.compat.AndroidLauncherAliasReconciler
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.state.AppStateStore
 import kotlinx.coroutines.runBlocking
 import org.junit.After

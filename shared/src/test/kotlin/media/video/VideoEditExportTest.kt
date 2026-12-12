@@ -83,8 +83,67 @@ class VideoEditExportTest {
         }
         try {
             assertFails { saveEditedVideo(source, cancelling, output, target) }
-            assertFalse(fs.exists(target, "edited_videos/$name"))
+            assertTrue(fs.listFiles(target, "edited_videos").isEmpty())
             assertTrue(fs.exists(source.path))
+        } finally { source.close() }
+    }
+    /** Saving the same edit again never touches the file saved before: a failed retry leaves it, a good one goes beside it. */
+    @Test fun savingAgainKeepsTheEarlierSave(): Unit = runBlocking {
+        val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(videoEditorEnabled = true)) }
+        val source = source(fs, gate); val target = SaveLocation.Path("saved")
+        try {
+            val output = source.path.substringBeforeLast('/') + "/edited-125-abc.mp4"
+            fs.writeBytes(output, byteArrayOf(1, 2, 3)).getOrThrow()
+            val first = saveEditedVideo(source, fs, output, target)
+            val failing = object : FileSystem by fs {
+                override suspend fun createDirectory(location: SaveLocation, relativePath: String): Result<Unit> =
+                    Result.failure(java.io.IOException("simulated directory error"))
+            }
+            assertFailsWith<java.io.IOException> { saveEditedVideo(source, failing, output, target) }
+            assertContentEquals(byteArrayOf(1, 2, 3), fs.readBytes(target, first).getOrThrow())
+            // A failure while writing removes only the new file.
+            val breaking = object : FileSystem by fs {
+                override suspend fun writeByteStream(location: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> =
+                    fs.writeByteStream(location, relativePath) { sink -> sink.write(byteArrayOf(9)); throw java.io.IOException("simulated write error") }
+            }
+            assertFails { saveEditedVideo(source, breaking, output, target) }
+            assertContentEquals(byteArrayOf(1, 2, 3), fs.readBytes(target, first).getOrThrow())
+            assertEquals(listOf(first.substringAfterLast('/')), fs.listFiles(target, "edited_videos"))
+            // A lookup that wrongly says every name is free, and a read that fails: the earlier save is still there.
+            val unsure = object : FileSystem by fs {
+                override suspend fun exists(base: SaveLocation, relativePath: String): Boolean = false
+                override suspend fun <T> readByteStream(path: String, block: suspend (FileReadSource) -> T): Result<T> =
+                    Result.failure(java.io.IOException("simulated read error"))
+            }
+            assertFails { saveEditedVideo(source, unsure, output, target) }
+            assertContentEquals(byteArrayOf(1, 2, 3), fs.readBytes(target, first).getOrThrow())
+            assertEquals(listOf(first.substringAfterLast('/')), fs.listFiles(target, "edited_videos"))
+            val second = saveEditedVideo(source, fs, output, target)
+            assertNotEquals(first, second)
+            assertContentEquals(byteArrayOf(1, 2, 3), fs.readBytes(target, first).getOrThrow())
+            assertContentEquals(byteArrayOf(1, 2, 3), fs.readBytes(target, second).getOrThrow())
+        } finally { source.close() }
+    }
+
+    /** Where files can be renamed, the save ends under the plain name, or the next free one; nothing is replaced. */
+    @Test fun aWholeSaveTakesTheFirstFreePlainName(): Unit = runBlocking {
+        val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(videoEditorEnabled = true)) }
+        val renaming = object : FileSystem by fs {
+            override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> {
+                if (fs.exists(base, toRelative)) return Result.success(null)
+                val bytes = fs.readBytes(base, fromRelative).getOrThrow()
+                fs.writeBytes(base, toRelative, bytes).getOrThrow()
+                fs.delete(base, fromRelative).getOrThrow()
+                return Result.success(toRelative)
+            }
+        }
+        val source = source(fs, gate); val target = SaveLocation.Path("saved")
+        try {
+            val output = source.path.substringBeforeLast('/') + "/edited-126-abc.mp4"
+            fs.writeBytes(output, byteArrayOf(4, 5)).getOrThrow()
+            assertEquals("edited_videos/edited-126-abc.mp4", saveEditedVideo(source, renaming, output, target))
+            assertEquals("edited_videos/edited-126-abc-2.mp4", saveEditedVideo(source, renaming, output, target))
+            assertEquals(setOf("edited-126-abc.mp4", "edited-126-abc-2.mp4"), fs.listFiles(target, "edited_videos").toSet())
         } finally { source.close() }
     }
 }

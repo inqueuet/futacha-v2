@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.state
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ScrollAnchor
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.shared.SingleMode
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.classic.ScrollAnchor
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.classic.shared.SingleMode
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import kotlinx.coroutines.CompletableDeferred
@@ -35,7 +35,7 @@ abstract class ThreadHistoryPresenceCases {
     internal abstract fun historyStore(): AppStateHistoryStore
 
     /** The compatibility store's statement logs keep the running subclass's name (compatSqlLogCheck). */
-    @get:org.junit.Rule val compatSqlLogTestClass: org.junit.rules.TestRule = com.valoser.futacha.shared.compat.CompatSqlLogForTest.testClassRule()
+    @get:org.junit.Rule val compatSqlLogTestClass: org.junit.rules.TestRule = com.valoser.futacha.shared.classic.CompatSqlLogForTest.testClassRule()
 
     private val now = 1_700_000_000_000L
     private fun url(threadId: String) = "https://may.2chan.net/b/res/$threadId.htm"
@@ -45,7 +45,7 @@ abstract class ThreadHistoryPresenceCases {
         lastVisitedEpochMillis = now, replyCount = 3
     )
 
-    private fun compatEntry(threadId: String) = CompatHistoryEntry(
+    private fun compatEntry(threadId: String) = ClassicHistoryEntry(
         canonicalUrl = url(threadId), originalUrl = url(threadId),
         boardKey = compatBoardKey("https://may.2chan.net/b/"), boardName = "may", threadNo = threadId,
         title = "スレ$threadId", replyCount = 3, contentUpdatedAtEpochMillis = now, lastVisitedEpochMillis = now,
@@ -134,7 +134,7 @@ class ThreadHistoryPresenceTest : ThreadHistoryPresenceCases() {
 
     @Test fun theKeysOfBothHistoriesAreTheCanonicalThreadUrl() {
         val app = ThreadHistoryEntry("123", "b", "t", "", "may", "https://may.2chan.net/b/futaba.php", 0L, 0)
-        val compat = CompatHistoryEntry(
+        val compat = ClassicHistoryEntry(
             canonicalUrl = "https://may.2chan.net/b/res/123.htm", originalUrl = "http://may.2chan.net/b/res/123.htm",
             boardKey = "k", boardName = "may", threadNo = "123", title = "t", contentUpdatedAtEpochMillis = 0L
         )

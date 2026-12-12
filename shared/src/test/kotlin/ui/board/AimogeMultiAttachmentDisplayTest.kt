@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.buildMediaPreviewCollection
 
 class AimogeMultiAttachmentDisplayTest {
     private fun post(id: String, attachments: List<PostAttachment> = emptyList()) = Post(

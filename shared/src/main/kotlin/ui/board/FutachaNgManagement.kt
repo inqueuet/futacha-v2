@@ -4,12 +4,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.CompatNgRuleManagementDialog
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
-import com.valoser.futacha.shared.ui.compat.CompatImageNgRegistrationDialog
-import com.valoser.futacha.shared.ui.compat.fetchCompatImagePhash
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiNgRuleManagementDialog
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageNgRegistrationDialog
+import com.valoser.futacha.shared.ui.toshiaki.fetchCompatImagePhash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -17,7 +17,7 @@ import kotlin.time.Clock
 
 @Composable
 internal fun FutachaImageNgRegistration(features: FutachaSharedFeatures, boardKey: String,
-    source: CompatImageNgSource, imageUrl: String, initialMemo: String, onDismiss: () -> Unit,
+    source: ClassicImageNgSource, imageUrl: String, initialMemo: String, onDismiss: () -> Unit,
     /**
      * Run before a "この板のみ" rule is written, for a host whose boards the shared store may not know yet (ふたばー風
      * shares its boards here). Its failure ends the registration with its message. Null (the default) as before.
@@ -26,19 +26,19 @@ internal fun FutachaImageNgRegistration(features: FutachaSharedFeatures, boardKe
     resolveMissingImageUrl: (suspend () -> String?)? = null,
     previewImageUrl: String = imageUrl) {
     val scope = rememberCoroutineScope()
-    val imageLoader = if (source == CompatImageNgSource.CATALOG)
+    val imageLoader = if (source == ClassicImageNgSource.CATALOG)
         com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
     else com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader.current
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    if (!busy) FutachaAppLockAwareWindow { CompatImageNgRegistrationDialog(previewImageUrl, initialMemo, onDismiss) { memo, localOnly ->
+    if (!busy) FutachaAppLockAwareWindow { ToshiakiImageNgRegistrationDialog(previewImageUrl, initialMemo, onDismiss) { memo, localOnly ->
         busy = true
         scope.launch {
             try {
                 registerFutachaImageNgRule(features.store, source, boardKey, previewImageUrl, memo, localOnly,
                     fetchHash = {
                         fetchCompatImagePhash(requireNotNull(features.httpClient) { "通信機能を利用できません" }, imageUrl,
-                            fallbackImageUrl = previewImageUrl.takeIf { source == CompatImageNgSource.CATALOG },
+                            fallbackImageUrl = previewImageUrl.takeIf { source == ClassicImageNgSource.CATALOG },
                             cachedImageLoader = imageLoader,
                             resolveMissingUrl = resolveMissingImageUrl).getOrThrow()
                     },
@@ -66,8 +66,8 @@ internal fun FutachaImageNgRegistration(features: FutachaSharedFeatures, boardKe
  * message shown to the user when it cannot be written.
  */
 internal suspend fun registerFutachaImageNgRule(
-    store: CompatibilityStore,
-    source: CompatImageNgSource,
+    store: ClassicStore,
+    source: ClassicImageNgSource,
     boardKey: String,
     imageUrl: String,
     memo: String,
@@ -75,7 +75,7 @@ internal suspend fun registerFutachaImageNgRule(
     fetchHash: suspend () -> String,
     prepareBoardScope: (suspend () -> Unit)? = null
 ) {
-    val kind = if (source == CompatImageNgSource.CATALOG) CompatNgKind.CATALOG_IMAGE_PHASH else CompatNgKind.THREAD_IMAGE_PHASH
+    val kind = if (source == ClassicImageNgSource.CATALOG) ClassicNgKind.CATALOG_IMAGE_PHASH else ClassicNgKind.THREAD_IMAGE_PHASH
     val targetScope = if (localOnly) boardKey else "*"
     // The board must be in the shared store before a board-only rule is written; waited for here, before the picture
     // is fetched, so a failure is reported as such and nothing is fetched or written.
@@ -83,12 +83,12 @@ internal suspend fun registerFutachaImageNgRule(
     val hash = fetchHash()
     // A catalog picture's own cell is hidden at once: its hash is stored under the catalog's cache key (the same URL the
     // catalog hashes) before the rule is written, so the catalog finds it without fetching the picture again.
-    if (source == CompatImageNgSource.CATALOG && imageUrl.isNotBlank()) {
+    if (source == ClassicImageNgSource.CATALOG && imageUrl.isNotBlank()) {
         com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
-            store.saveImagePhashes(mapOf(com.valoser.futacha.shared.compat.compatImagePhashCachePreferenceKey(imageUrl) to hash))
+            store.saveImagePhashes(mapOf(com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(imageUrl) to hash))
         }
     }
-    check(store.upsertNgRule(CompatNgRule(compatNgRuleId(kind, targetScope, hash), kind,
+    check(store.upsertNgRule(ClassicNgRule(classicNgRuleId(kind, targetScope, hash), kind,
         targetScope, hash, Clock.System.now().toEpochMilliseconds(), imageUrl, memo.take(300)))) {
         "適用先が削除されたため登録できませんでした"
     }
@@ -126,11 +126,11 @@ internal fun FutachaNgManagementDialog(
 ) {
     val rules by features.store.ngRules.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
-    var kind by remember { mutableStateOf<CompatNgKind?>(null) }
+    var kind by remember { mutableStateOf<ClassicNgKind?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    val choices = if (tabKey == null) listOf("NGスレッド" to CompatNgKind.CATALOG_REFUSE, "NGワード" to CompatNgKind.CATALOG_IGNORE,
-        "NG画像" to CompatNgKind.CATALOG_IMAGE, "監視ワード" to CompatNgKind.CATALOG_EXTRACT)
-    else listOf("NGヘッダー" to CompatNgKind.THREAD_REFUSE, "NGワード" to CompatNgKind.THREAD_IGNORE, "NG画像" to CompatNgKind.THREAD_IMAGE)
+    val choices = if (tabKey == null) listOf("NGスレッド" to ClassicNgKind.CATALOG_REFUSE, "NGワード" to ClassicNgKind.CATALOG_IGNORE,
+        "NG画像" to ClassicNgKind.CATALOG_IMAGE, "監視ワード" to ClassicNgKind.CATALOG_EXTRACT)
+    else listOf("NGヘッダー" to ClassicNgKind.THREAD_REFUSE, "NGワード" to ClassicNgKind.THREAD_IGNORE, "NG画像" to ClassicNgKind.THREAD_IMAGE)
     fun perform(block: suspend () -> Unit) { scope.launch {
         try { block() } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { message = failure.message ?: "NG設定を保存できませんでした" }
@@ -141,29 +141,29 @@ internal fun FutachaNgManagementDialog(
             Column { choices.forEach { (label, value) -> TextButton(onClick = { kind = value }) { Text(label) } } }
         }, confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } })
     } else FutachaAppLockAwareWindow {
-        val image = selectedKind in setOf(CompatNgKind.CATALOG_IMAGE, CompatNgKind.THREAD_IMAGE)
+        val image = selectedKind in setOf(ClassicNgKind.CATALOG_IMAGE, ClassicNgKind.THREAD_IMAGE)
         val kinds = when {
-            image -> compatImageNgKinds(if (tabKey == null) CompatImageNgSource.CATALOG else CompatImageNgSource.THREAD)
-            tabKey == null -> compatCatalogManagementKinds(selectedKind)
-            else -> compatThreadReferenceKinds(selectedKind)
+            image -> classicImageNgKinds(if (tabKey == null) ClassicImageNgSource.CATALOG else ClassicImageNgSource.THREAD)
+            tabKey == null -> classicCatalogManagementKinds(selectedKind)
+            else -> classicThreadReferenceKinds(selectedKind)
         }
         val textGlobalOnly = threadTextRulesGlobalOnly && tabKey != null && !image
-        val threshold = features.value("thread", "threadImageNgPhashThreshold", "画像NG類似度閾値")?.toIntOrNull() ?: CompatImagePhash.DEFAULT_THRESHOLD
-        CompatNgRuleManagementDialog(
+        val threshold = features.value("thread", "threadImageNgPhashThreshold", "画像NG類似度閾値")?.toIntOrNull() ?: ClassicImagePhash.DEFAULT_THRESHOLD
+        ToshiakiNgRuleManagementDialog(
             title = choices.first { it.second == selectedKind }.first,
             rules = rules.filter { it.kind in kinds && (it.scopeKey == "*" || it.scopeKey == boardKey || it.scopeKey == tabKey) },
             referenceKind = if (image) null else selectedKind,
             imageReferenceBoardName = if (image) boardName else null,
             phashThreshold = if (image) threshold else null,
             onPhashThresholdChange = if (image) { value -> perform {
-                features.store.savePreference(compatPreferenceStorageKey("thread", "threadImageNgPhashThreshold"), value.toString())
+                features.store.savePreference(classicPreferenceStorageKey("thread", "threadImageNgPhashThreshold"), value.toString())
             } } else null,
             addScopeLabel = if (tabKey == null) "全ての板" else "全てのスレッド",
-            onAdd = if (image || selectedKind == CompatNgKind.CATALOG_REFUSE) null else { value, global, _ -> perform {
+            onAdd = if (image || selectedKind == ClassicNgKind.CATALOG_REFUSE) null else { value, global, _ -> perform {
                 val normalized = value.trim()
                 require(normalized.isNotEmpty()) { "入力してください" }
                 val targetScope = futachaNgRuleAddScope(global, image, boardKey, tabKey, textGlobalOnly)
-                check(features.store.upsertNgRule(CompatNgRule(compatNgRuleId(selectedKind, targetScope, normalized),
+                check(features.store.upsertNgRule(ClassicNgRule(classicNgRuleId(selectedKind, targetScope, normalized),
                     selectedKind, targetScope, normalized, Clock.System.now().toEpochMilliseconds()))) { "対象の板またはスレッドがありません" }
             } },
             onEdit = { rule, value, global, memo, _ -> perform {

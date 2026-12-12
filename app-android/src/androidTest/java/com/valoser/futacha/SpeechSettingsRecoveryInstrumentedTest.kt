@@ -8,11 +8,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.audio.*
 import com.valoser.futacha.shared.audio.voicevox.*
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.ui.compat.CompatSpeechSettingsScreen
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSpeechSettingsScreen
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import okio.*
@@ -38,7 +38,7 @@ class SpeechSettingsRecoveryInstrumentedTest {
     private val releaseDelete = CountDownLatch(1)
 
     private fun open(playerPrepare: suspend (() -> Unit) -> Unit, supported: Boolean = true,
-        fileSystem: FileSystem = FileSystem.SYSTEM, decorate: (CompatibilityStore) -> CompatibilityStore = { it },
+        fileSystem: FileSystem = FileSystem.SYSTEM, decorate: (ClassicStore) -> ClassicStore = { it },
         downloaded: Boolean = true) {
         root = File(rule.activity.cacheDir, "voice-settings-${System.nanoTime()}")
         database = "voice-settings-${System.nanoTime()}.db"
@@ -89,7 +89,7 @@ class SpeechSettingsRecoveryInstrumentedTest {
             SideEffect { preferencesRendered.set(restoredEngine == "voicevox_zundamon") }
             MaterialTheme {
                 CompositionLocalProvider(LocalSpeechRuntime provides runtime) {
-                    if (showSettings) CompatSpeechSettingsScreen(store, preferences, onBack = { showSettings = false })
+                    if (showSettings) ToshiakiSpeechSettingsScreen(store, preferences, onBack = { showSettings = false })
                     else Text("別の画面")
                 }
             }
@@ -143,7 +143,7 @@ class SpeechSettingsRecoveryInstrumentedTest {
     @Test fun leavingDuringTheSystemPreferenceCommitStillFinishesBothPartsOfDeletion() {
         val writing = CompletableDeferred<Unit>()
         open(playerPrepare = { error("No playback during deletion") }, downloaded = false, decorate = { original ->
-            object : CompatibilityStore by original {
+            object : ClassicStore by original {
                 override suspend fun savePreference(key: String, value: String) {
                     if (key == SPEECH_ENGINE_KEY && value == "system") { writing.complete(Unit); releaseWrite.await() }
                     original.savePreference(key, value)
@@ -186,7 +186,7 @@ class SpeechSettingsRecoveryInstrumentedTest {
     @Test fun failedSystemPreferenceCommitPreservesThePackAndShowsAUsefulDeletionError() {
         val failed = AtomicBoolean()
         open(playerPrepare = { error("No playback during deletion") }, downloaded = false, decorate = { original ->
-            object : CompatibilityStore by original {
+            object : ClassicStore by original {
                 override suspend fun savePreference(key: String, value: String) {
                     if (key == SPEECH_ENGINE_KEY && value == "system") { failed.set(true); throw IOException("private storage path") }
                     original.savePreference(key, value)

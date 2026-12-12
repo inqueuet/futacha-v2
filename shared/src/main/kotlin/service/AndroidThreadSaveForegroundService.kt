@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
@@ -36,6 +37,22 @@ class AndroidThreadSaveForegroundService : Service() {
 
     /** Gemini 12-07 §3-1: replaceable so a test can refuse it as Android 15 does (P12-21). */
     internal var enterForeground: (Int, Notification) -> Unit = { id, notification -> startForeground(id, notification) }
+
+    /** Posts the progress notification; replaceable so a test can make the system refuse it. */
+    internal var postNotification: (Int, Notification) -> Unit = { id, notification -> notificationManager().notify(id, notification) }
+
+    /**
+     * The progress and next-save notifications: one the system refuses is logged and skipped. Thrown, it ended the
+     * progress updates, or (switching to the next save) left the locks held, and with no handler it crashed the app.
+     */
+    @Suppress("TooGenericExceptionCaught") // whatever the system throws for a notification, the save goes on
+    private fun postNotificationSafely(notification: Notification) {
+        try {
+            postNotification(NOTIFICATION_ID, notification)
+        } catch (refused: RuntimeException) {
+            Logger.w(TAG, "The save notification could not be posted: ${refused::class.simpleName}")
+        }
+    }
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastNotificationAt = 0L
@@ -141,10 +158,7 @@ class AndroidThreadSaveForegroundService : Service() {
                 lastPostedAt = { lastNotificationAt },
                 markPosted = { lastNotificationAt = it }
             ) { progress, hidden ->
-                notificationManager().notify(
-                    NOTIFICATION_ID,
-                    buildProgressNotification(sessionId, save.title, progress, hidden)
-                )
+                postNotificationSafely(buildProgressNotification(sessionId, save.title, progress, hidden))
             }
         }
         sessionWatchJob?.cancel()
@@ -166,7 +180,7 @@ class AndroidThreadSaveForegroundService : Service() {
         val nextId = AndroidProtectedThreadSaveRegistry.sessions.value.keys.firstOrNull()
         val next = nextId?.let(AndroidProtectedThreadSaveRegistry::get)
         if (next != null) {
-            notificationManager().notify(NOTIFICATION_ID, buildProgressNotification(nextId, next.title, next.progress.value))
+            postNotificationSafely(buildProgressNotification(nextId, next.title, next.progress.value))
             activate(nextId, next)
             return
         }
@@ -239,6 +253,13 @@ class AndroidThreadSaveForegroundService : Service() {
                     acquire(WAKE_LOCK_TIMEOUT_MS)
                 }
         }
+        // Phase 14 11-D5: WIFI_MODE_FULL_HIGH_PERF does nothing from Android 14 (API 34, deprecated as
+        // "non-functional"), and the low-latency mode is for a screen-on foreground app, not a download; so the
+        // Wi-Fi lock is taken only where it still works. The partial wake lock keeps the CPU up on every version.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) acquireWifiLock()
+    }
+
+    private fun acquireWifiLock() {
         val _ = runCatching {
             @Suppress("DEPRECATION")
             if (wifiLock?.isHeld != true) wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)

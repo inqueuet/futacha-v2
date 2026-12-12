@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
  * setting change re-runs is pinned here (11-12 checks the behaviour on the emulator).
  */
 class PlatformVideoPlayerSourceContractTest {
-    private val source = File("src/main/kotlin/ui/board/PlatformVideoPlayer.android.kt").readText()
+    private val source = File("src/main/kotlin/ui/board/PlatformVideoPlayer.kt").readText()
 
     // Audit 64: the effect that sets the video up and prepares it was keyed on the auto-play setting, so changing the
     // setting prepared the same video again from the start.

@@ -14,7 +14,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlin.time.Clock
-import com.valoser.futacha.shared.state.room.savedthread.RoomSavedThreadIndex
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -87,7 +86,7 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexUnlocked(): Saved
  * 12-S2 (design part 2, 4-2): the index on the auto-save index tables, repaired as index.json's reader repairs what it
  * reads ([sanitizeAndRepairSavedThreadIndexUnlocked]); the repaired copy is kept while the tables' copy is the same.
  */
-private suspend fun SavedThreadRepository.readRoomSavedThreadIndexUnlocked(room: RoomSavedThreadIndex): SavedThreadIndex {
+private suspend fun SavedThreadRepository.readRoomSavedThreadIndexUnlocked(room: SavedThreadIndexTable): SavedThreadIndex {
     val revision = SavedThreadIndexRevisionRegistry.current(storageLockKey(indexRelativePath))
     val raw = room.read(revision) { Clock.System.now().toEpochMilliseconds() }
     if (raw === roomIndexReadRaw) roomIndexReadRepaired?.let { return it }
@@ -411,7 +410,7 @@ internal suspend fun SavedThreadRepository.saveSavedThreadIndexUnlocked(
  * to the tables in one transaction, which first runs [SavedThreadRepository.pendingIndexTransactionCheck]. Every
  * instance's copy of the index is made stale, as a write of index.json does.
  */
-private suspend fun SavedThreadRepository.writeRoomSavedThreadIndexUnlocked(room: RoomSavedThreadIndex, index: SavedThreadIndex) {
+private suspend fun SavedThreadRepository.writeRoomSavedThreadIndexUnlocked(room: SavedThreadIndexTable, index: SavedThreadIndex) {
     val key = storageLockKey(indexRelativePath)
     val check = pendingIndexTransactionCheck ?: {}
     var written = false

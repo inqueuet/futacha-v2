@@ -6,8 +6,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import com.google.android.gms.common.api.Releasable
 import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
@@ -24,8 +24,12 @@ import com.valoser.futacha.wear.tile.FutachaTileService
 import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.valoser.futacha.wear.complication.UnreadComplicationService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,7 +43,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.json.Json
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -450,9 +455,20 @@ object WatchSnapshotStore {
 internal const val DATA_LAYER_LOAD_TIMEOUT_MILLIS = 3_000L
 
 /**
- * The read's result; throws when it fails or does not end within [timeoutMillis]. The snapshot read-back catches that
- * and reads nothing (no buffer was handed over, so there is none to release); the nodes read catches it and records the
- * phone's version without a connected set. Blocks: called on Dispatchers.IO.
+ * The read's result; throws when it fails ([java.util.concurrent.ExecutionException]) or does not end within
+ * [timeoutMillis] ([java.util.concurrent.TimeoutException]), as Tasks.await did. The snapshot read-back catches that
+ * and reads nothing; the nodes read catches it and records the phone's version without a connected set.
+ *
+ * Phase 14 stage 4 (11-S2): kotlinx-coroutines-play-services' await instead of a blocked thread. A result that is not
+ * handed over (it came after the limit, or the caller was cancelled as it came) is released when it arrives, so a
+ * late DataItemBuffer no longer stays open.
  */
-internal fun <T> awaitDataLayerRead(read: Task<T>, timeoutMillis: Long = DATA_LAYER_LOAD_TIMEOUT_MILLIS): T =
-    Tasks.await(read, timeoutMillis, TimeUnit.MILLISECONDS)
+internal suspend fun <T> awaitDataLayerRead(read: Task<T>, timeoutMillis: Long = DATA_LAYER_LOAD_TIMEOUT_MILLIS): T =
+    runCatching { withTimeout(timeoutMillis) { read.await() } }.getOrElse { failure ->
+        read.addOnSuccessListener({ it.run() }) { result -> (result as? Releasable)?.release() }
+        throw when (failure) {
+            is TimeoutCancellationException -> TimeoutException("Data Layer read took over $timeoutMillis ms")
+            is CancellationException -> failure
+            else -> ExecutionException(failure)
+        }
+    }

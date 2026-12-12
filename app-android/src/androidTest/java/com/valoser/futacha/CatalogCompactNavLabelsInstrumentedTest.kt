@@ -13,7 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.model.defaultCatalogNavEntries
-import com.valoser.futacha.shared.ui.board.CatalogNavigationBar
+import com.valoser.futacha.shared.ui.board.catalog.CatalogNavigationBar
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test

@@ -41,6 +41,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 
 class HistoryRefresherTest {
     /** L29: a row an older version made for a saved thread whose board is gone (saved.invalid) is kept, not fetched. */

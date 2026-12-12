@@ -3,9 +3,9 @@ package com.valoser.futacha.shared.repository
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,6 +38,20 @@ abstract class SavedThreadIndexLimitCases {
 
     internal suspend fun InMemoryFileSystem.saveFolder(base: String, thread: SavedThread) {
         writeString("$base/${thread.storageId}/metadata.json", "{}").getOrThrow()
+    }
+
+    /** The title is the first line of the opening post, which can be longer than the list reads back. */
+    @Test
+    fun aSaveWhoseTitleIsVeryLongStaysInTheList() = runBlocking {
+        val files = InMemoryFileSystem()
+        val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
+        val long = thread("1", savedAt = 100L, title = "あ".repeat(9_000))
+        files.saveFolder(AUTO_SAVE_DIRECTORY, long)
+        repository.addThreadToIndex(long).getOrThrow()
+
+        val listed = repository.getAllThreads()
+        assertEquals(listOf("1"), listed.map { it.threadId })
+        assertEquals("あ".repeat(8_192), listed.single().title)
     }
 
     @Test

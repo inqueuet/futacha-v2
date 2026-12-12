@@ -22,14 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_KEY
+import com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_KEY
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.compat.COMPAT_TAB_LIMIT_NOTE
-import com.valoser.futacha.shared.compat.CompatWorkspaceRecord
-import com.valoser.futacha.shared.compat.compatSharedTabLimit
-import com.valoser.futacha.shared.compat.compatTabLimitQuestion
-import com.valoser.futacha.shared.compat.compatTabLimitRefusal
-import com.valoser.futacha.shared.compat.compatTabLimitTrimCount
+import com.valoser.futacha.shared.classic.CLASSIC_TAB_LIMIT_NOTE
+import com.valoser.futacha.shared.classic.ClassicWorkspaceRecord
+import com.valoser.futacha.shared.classic.classicSharedTabLimit
+import com.valoser.futacha.shared.classic.classicTabLimitQuestion
+import com.valoser.futacha.shared.classic.classicTabLimitRefusal
+import com.valoser.futacha.shared.classic.classicTabLimitTrimCount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -42,10 +42,10 @@ internal fun FutachaTabLimitSetting(features: FutachaSharedFeatures) {
     val store = features.store
     val tabs by store.tabs.collectAsStateWithLifecycle(emptyList())
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
-    val workspace by store.workspace.collectAsStateWithLifecycle(CompatWorkspaceRecord())
+    val workspace by store.workspace.collectAsStateWithLifecycle(ClassicWorkspaceRecord())
     val views by store.tabViews.collectAsStateWithLifecycle(emptyList())
-    val stored = features.rawValue(COMPAT_SHARED_TAB_LIMIT_KEY)
-    val current = compatSharedTabLimit(stored?.let { mapOf(COMPAT_SHARED_TAB_LIMIT_KEY to it) }.orEmpty())
+    val stored = features.rawValue(CLASSIC_SHARED_TAB_LIMIT_KEY)
+    val current = classicSharedTabLimit(stored?.let { mapOf(CLASSIC_SHARED_TAB_LIMIT_KEY to it) }.orEmpty())
     var text by remember { mutableStateOf(current.toString()) }
     LaunchedEffect(current) { text = current.toString() }
     var error by remember { mutableStateOf<String?>(null) }
@@ -54,14 +54,14 @@ internal fun FutachaTabLimitSetting(features: FutachaSharedFeatures) {
     fun save(limit: Int) {
         scope.launch {
             try {
-                store.savePreference(COMPAT_SHARED_TAB_LIMIT_KEY, limit.toString())
+                store.savePreference(CLASSIC_SHARED_TAB_LIMIT_KEY, limit.toString())
                 error = null
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = "タブの上限を保存できませんでした" }
         }
     }
     Text("タブの上限（4モード共通）: ${current}件", style = MaterialTheme.typography.bodyLarge)
-    Text(COMPAT_TAB_LIMIT_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(CLASSIC_TAB_LIMIT_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = text,
@@ -74,11 +74,11 @@ internal fun FutachaTabLimitSetting(features: FutachaSharedFeatures) {
         )
         TextButton(onClick = {
             val limit = text.toIntOrNull()
-            val refusal = if (limit == null) "数を入れてください" else compatTabLimitRefusal(limit, tabs)
+            val refusal = if (limit == null) "数を入れてください" else classicTabLimitRefusal(limit, tabs)
             if (refusal != null || limit == null) { error = refusal; return@TextButton }
             if (limit == current) return@TextButton
             val ask = if (limit < current) {
-                compatTabLimitQuestion(limit, compatTabLimitTrimCount(tabs, limit, workspace.activeTabKey, features.preferences, boards, views))
+                classicTabLimitQuestion(limit, classicTabLimitTrimCount(tabs, limit, workspace.activeTabKey, features.preferences, boards, views))
             } else null
             if (ask != null) question = limit to ask else save(limit)
         }, modifier = Modifier.testTag("futacha-tab-limit-save")) { Text("保存") }

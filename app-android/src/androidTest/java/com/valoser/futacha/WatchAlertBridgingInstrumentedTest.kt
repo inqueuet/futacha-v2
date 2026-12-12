@@ -5,7 +5,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.shared.service.CatalogWatchAlertMatch
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 import com.valoser.futacha.shared.watch.WATCH_ALERT_BRIDGE_TAG
 import org.junit.After
 import org.junit.Assert.assertEquals

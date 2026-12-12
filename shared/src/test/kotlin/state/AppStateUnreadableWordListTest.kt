@@ -42,6 +42,33 @@ class AppStateUnreadableWordListTest {
         assertNotNull(store.lastStorageError.value)
     }
 
+    /** A list longer than is read back is refused, and the stored one kept: it used to be saved, then read as empty. */
+    @Test
+    fun aListTooLongToReadBackIsNotSaved() = runBlocking<Unit> {
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        store.setNgWords(listOf("前の語"))
+        val stored = storage.ngWordsJson.first()
+        store.setNgWords((1..10_000).map { "語$it" + "あ".repeat(220) })
+        assertEquals(stored, storage.ngWordsJson.first())
+        assertEquals(listOf("前の語"), store.ngWords.first())
+
+        store.setBoardWatchWords("b", listOf("猫"))
+        val storedMap = storage.boardWatchWordsJson.first()
+        val _ = runCatching { store.setBoardWatchWords("img", (1..10_000).map { "語$it" + "あ".repeat(220) }) }
+        assertEquals(storedMap, storage.boardWatchWordsJson.first())
+    }
+
+    /** Every registered board keeps its own watch words: the boards after the 1,000th lost them on read. */
+    @Test
+    fun theWatchWordsOfManyBoardsAllReadBack() = runBlocking<Unit> {
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        (1..1_200).forEach { store.setBoardWatchWords("board$it", listOf("猫")) }
+        val reread = AppStateStore(storage)
+        assertEquals(listOf("猫"), reread.boardWatchWords.first()["board1200"])
+    }
+
     @Test
     fun anEditOfAnUnreadableBoardWatchWordMapKeepsTheStoredOne() = runBlocking<Unit> {
         val storage = FakePlatformStateStorage()

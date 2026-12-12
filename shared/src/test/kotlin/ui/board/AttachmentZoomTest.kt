@@ -33,11 +33,11 @@ class CompatVideoZoomStepsTest {
     @Test
     fun theZoomButtonStepsOneTwoThreeAndBack() {
         val box = IntSize(300, 600)
-        val two = com.valoser.futacha.shared.ui.compat.compatNextVideoZoom(AttachmentZoom(), box)
+        val two = com.valoser.futacha.shared.ui.toshiaki.toshiakiNextVideoZoom(AttachmentZoom(), box)
         assertEquals(2f, two.scale)
-        assertEquals("2倍", com.valoser.futacha.shared.ui.compat.compatVideoZoomLabel(two))
-        val three = com.valoser.futacha.shared.ui.compat.compatNextVideoZoom(two, box)
+        assertEquals("2倍", com.valoser.futacha.shared.ui.toshiaki.toshiakiVideoZoomLabel(two))
+        val three = com.valoser.futacha.shared.ui.toshiaki.toshiakiNextVideoZoom(two, box)
         assertEquals(3f, three.scale)
-        assertEquals(AttachmentZoom(), com.valoser.futacha.shared.ui.compat.compatNextVideoZoom(three, box))
+        assertEquals(AttachmentZoom(), com.valoser.futacha.shared.ui.toshiaki.toshiakiNextVideoZoom(three, box))
     }
 }

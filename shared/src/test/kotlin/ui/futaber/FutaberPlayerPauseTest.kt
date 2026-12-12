@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.ui.compat.compatWebViewPaused
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiWebViewPaused
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertFalse
@@ -10,14 +10,14 @@ import kotlin.test.assertTrue
 class FutaberPlayerPauseTest {
     @Test
     fun thePageIsPausedOutOfTheForegroundOrWhenTheCallerPausesIt() {
-        assertFalse(compatWebViewPaused(appResumed = true, pausedByCaller = false))
-        assertTrue(compatWebViewPaused(appResumed = false, pausedByCaller = false))
-        assertTrue(compatWebViewPaused(appResumed = true, pausedByCaller = true))
+        assertFalse(toshiakiWebViewPaused(appResumed = true, pausedByCaller = false))
+        assertTrue(toshiakiWebViewPaused(appResumed = false, pausedByCaller = false))
+        assertTrue(toshiakiWebViewPaused(appResumed = true, pausedByCaller = true))
     }
 
     @Test
     fun thePlayerFollowsTheLifecycleAndTheAppLock() {
-        val web = File("src/main/kotlin/ui/compat/CompatReverseImageSearchWebView.android.kt").readText()
+        val web = File("src/main/kotlin/ui/toshiaki/ToshiakiReverseImageSearchWebView.kt").readText()
         assertTrue("Lifecycle.Event.ON_PAUSE -> resumed = false" in web)
         assertTrue("if (pausedNow) view.onPause() else view.onResume()" in web)
         val player = File("src/main/kotlin/ui/futaber/FutaberPlayer.kt").readText()

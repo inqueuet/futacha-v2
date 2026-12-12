@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.ScreenSources
 import androidx.compose.ui.graphics.Color
 import java.io.File
 import kotlin.test.Test
@@ -100,7 +101,7 @@ class FutaberLookSourceContractTest {
     @Test
     fun theListsDrawTheScrollBarAndPicturesKeepSquareCorners() {
         val byName = sources.associateBy { it.name }
-        val thread = byName.getValue("FutaberThread.kt").readText()
+        val thread = ScreenSources.text(ScreenSources.FUTABER_THREAD)
         val catalog = byName.getValue("FutaberCatalog.kt").readText()
         assertTrue("rememberFutaberScrollIndicator(listState)" in thread && ".then(scrollIndicator)" in thread, "the thread's list has no scroll bar")
         assertTrue("rememberFutaberScrollIndicator(state)" in catalog && "rememberFutaberScrollIndicator(state, columns)" in catalog,
@@ -117,9 +118,14 @@ class FutaberLookSourceContractTest {
     @Test
     fun theOperationMenuCoversTheBarLeavesTheEdgeSwipeAndBreaksLabelsByWidth() {
         val byName = sources.associateBy { it.name }
-        val thread = byName.getValue("FutaberThread.kt").readText()
-        val layer = thread.substringAfter("    FutaberScreenLayer {")
-        val body = thread.substringBefore("    FutaberScreenLayer {")
+        // The thread screen's layer and body are their own functions in FutaberThreadParts.kt (Phase 14 readability).
+        val thread = ScreenSources.text(ScreenSources.FUTABER_THREAD)
+        val screen = byName.getValue("FutaberThread.kt").readText()
+        val parts = byName.getValue("FutaberThreadParts.kt").readText()
+        val overlays = parts.substringAfter("internal fun FutaberThreadOverlays(").substringBefore("\n}\n")
+        assertTrue("    FutaberScreenLayer {" in overlays, "the layer over the whole screen is not where it was")
+        val layer = overlays.substringAfter("    FutaberScreenLayer {")
+        val body = screen + parts.substringAfter("internal fun FutaberThreadMainColumn(").substringBefore("\n}\n")
         assertTrue("FutaberOperationMenu(" in layer, "the menu is not in the layer over the whole screen")
         assertTrue("FutaberOperationMenu(" !in body, "the menu is still drawn inside the thread's body")
         assertTrue("BackHandler(enabled = menuOpen)" !in thread, "the menu's back is the menu's own (no edge swipe)")

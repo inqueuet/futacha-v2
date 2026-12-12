@@ -5,8 +5,8 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.Process
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ModeSwitchPhase
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ModeSwitchPhase
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.concurrent.thread

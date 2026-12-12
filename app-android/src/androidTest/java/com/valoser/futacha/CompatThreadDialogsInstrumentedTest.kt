@@ -11,19 +11,21 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.COMPAT_POST_DELETE_KEY_STORAGE_KEY
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /**
- * Drives the thread dialogs that live outside CompatThreadScreen (post and
+ * Drives the thread dialogs that live outside ToshiakiThreadScreen (post and
  * media long-press menus, reply and extraction popups) through the states they
  * share with the thread screen.
  */
@@ -44,28 +46,28 @@ class CompatThreadDialogsInstrumentedTest {
     private fun showThread(extraImagePosts: Int = 0, quoteChain: Boolean = false) {
         runBlocking {
             store.initialize()
-            store.savePreference(COMPAT_POST_DELETE_KEY_STORAGE_KEY, "key123")
+            store.savePreference(TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY, "key123")
             val boardUrl = "https://may.2chan.net/b/"
             val boardKey = compatBoardKey(boardUrl)
-            store.upsertBoard(CompatBoard(boardKey, "検証", boardUrl, boardUrl, 0))
-            store.openTab(CompatTab(key = tabKey, canonicalUrl = url, originalUrl = url, boardKey = boardKey,
+            store.upsertBoard(ClassicBoard(boardKey, "検証", boardUrl, boardUrl, 0))
+            store.openTab(ClassicTab(key = tabKey, canonicalUrl = url, originalUrl = url, boardKey = boardKey,
                 boardName = "検証", threadNo = "100", title = "スレ本文", replyCount = 1,
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1))
-            store.saveThreadSnapshot(CompatThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
                 posts = listOf(
-                    CompatPostSnapshot(0, "100", timestamp = "", messageHtml = "スレ本文",
+                    ClassicPostSnapshot(0, "100", timestamp = "", messageHtml = "スレ本文",
                         imageUrl = imageUrl, thumbnailUrl = "https://may.2chan.net/b/thumb/100s.jpg"),
-                    CompatPostSnapshot(1, "101", timestamp = "", messageHtml = "&gt;&gt;100")
+                    ClassicPostSnapshot(1, "101", timestamp = "", messageHtml = "&gt;&gt;100")
                 ) + (if (quoteChain) listOf(
-                    CompatPostSnapshot(2, "102", timestamp = "", messageHtml = "&gt;&gt;101")
+                    ClassicPostSnapshot(2, "102", timestamp = "", messageHtml = "&gt;&gt;101")
                 ) else emptyList()) + (1..extraImagePosts).map { index ->
-                    CompatPostSnapshot(1 + index, "${200 + index}", timestamp = "", messageHtml = "画像レス$index",
+                    ClassicPostSnapshot(1 + index, "${200 + index}", timestamp = "", messageHtml = "画像レス$index",
                         imageUrl = "https://may.2chan.net/b/src/${200 + index}.jpg",
                         thumbnailUrl = "https://may.2chan.net/b/thumb/${200 + index}s.jpg")
                 }))
         }
         rule.setContent {
-            MaterialTheme { CompatibilityApp(store = store, repository = null, initialThreadDeepLink = url, onExitApplication = {}) }
+            MaterialTheme { ToshiakiApp(store = store, repository = null, initialThreadDeepLink = url, onExitApplication = {}) }
         }
         rule.waitUntil(10_000) {
             rule.onAllNodesWithTag("compat-thread-post-101", useUnmergedTree = true).fetchSemanticsNodes(false).isNotEmpty()

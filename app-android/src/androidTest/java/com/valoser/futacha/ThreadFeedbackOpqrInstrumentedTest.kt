@@ -12,13 +12,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -28,6 +28,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryEffect
+import com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey
 
 /** Production catalog refresh, dialogs and persisted scope; no request reaches a real server. */
 class ThreadFeedbackOpqrInstrumentedTest {
@@ -180,13 +185,13 @@ class ThreadFeedbackOpqrInstrumentedTest {
     }
     @Test fun tabListShowsUnambiguousStatusesWithUnreadCount() {
         val cb = runBlocking { store.boards.first().single() }
-        val tab = CompatTab("q", "${board.url}res/123.htm", "${board.url}res/123.htm", cb.key, board.name, "123", "状態の検証タイトル",
+        val tab = ClassicTab("q", "${board.url}res/123.htm", "${board.url}res/123.htm", cb.key, board.name, "123", "状態の検証タイトル",
             replyCount = 12, checkedReplyCount = 10, isIsolated = true, isDead = true, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
         // The tab thumbnails read the image loaders; without them the list did not compose.
-        rule.setContent { Images { CompatibilityProfileTheme("mono") {
+        rule.setContent { Images { ToshiakiProfileTheme("mono") {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                CompatTabSelector(listOf(tab), tab.key, true, {}, {})
-                CompatThreadMetadataRow(tab, {}, {})
+                ToshiakiTabSelector(listOf(tab), tab.key, true, {}, {})
+                ToshiakiThreadMetadataRow(tab, {}, {})
             }
         } } }
         rule.onNodeWithTag("compat-tab-status-q", useUnmergedTree = true).assertTextEquals("隔離")
@@ -368,10 +373,10 @@ class ThreadFeedbackOpqrInstrumentedTest {
     @Test fun toshiakiCatalogPinsOnManualRefreshWithSharedBoardSetting() {
         runBlocking {
             store.savePreference(viewedThreadFirstKey(board.url), "ON")
-            store.upsertHistory(CompatHistoryEntry("${board.url}res/3.htm", "${board.url}res/3.htm",
+            store.upsertHistory(ClassicHistoryEntry("${board.url}res/3.htm", "${board.url}res/3.htm",
                 compatBoardKey(board.url), board.name, "3", "THREAD-3", contentUpdatedAtEpochMillis = 10))
         }
-        rule.setContent { Images { CompatibilityApp(store = store, repository = repo, onExitApplication = {}) } }
+        rule.setContent { Images { ToshiakiApp(store = store, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(board.url).performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isNotEmpty() }
         fun bounds(id: String) = rule.onNodeWithTag("compat-catalog-item-$id", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -397,12 +402,12 @@ class ThreadFeedbackOpqrInstrumentedTest {
             com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage())
         runBlocking {
             store.savePreference(viewedThreadFirstKey(board.url), "ON")
-            store.upsertHistory(CompatHistoryEntry("${board.url}res/3.htm", "${board.url}res/3.htm",
+            store.upsertHistory(ClassicHistoryEntry("${board.url}res/3.htm", "${board.url}res/3.htm",
                 compatBoardKey(board.url), board.name, "3", "THREAD-3", contentUpdatedAtEpochMillis = 10))
             state?.updateBoards { listOf(board) }
             state?.setAiCommandEnabled(true)
         }
-        rule.setContent { Images { CompatibilityApp(store = store, repository = repo, stateStore = state, onExitApplication = {},
+        rule.setContent { Images { ToshiakiApp(store = store, repository = repo, stateStore = state, onExitApplication = {},
             platformAiCommand = toshiakiAiCommand, onPlatformAiCommandConsumed = { toshiakiAiCommand = null }) } }
         rule.onNodeWithText(board.url).performClick()
         rule.waitUntil(15_000) { toshiakiPinned("1", "3") }

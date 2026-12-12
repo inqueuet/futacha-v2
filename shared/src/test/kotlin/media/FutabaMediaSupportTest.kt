@@ -1,11 +1,17 @@
 package com.valoser.futacha.shared.media
 
-import com.valoser.futacha.shared.compat.toCompatPlainText
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.classic.toCompatPlainText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_IMAGE_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
+import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelHtml
+import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelText
 
 class FutabaMediaSupportTest {
     @Test

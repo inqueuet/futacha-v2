@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.board.openAiUsageLines
 import com.valoser.futacha.shared.ui.board.openAiWaitText
 import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
-import com.valoser.futacha.shared.network.web.*
+import com.valoser.futacha.shared.network.http.headersOf
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -28,7 +28,7 @@ class OpenAiUsageTest {
         val service = OpenAiService(first, first.state.value, openAiFake {
             calls++
             respond("""{"error":{"message":"Too Many Requests test-secret private-body","type":"invalid_request_error","code":null}}""",
-                HttpStatusCode.TooManyRequests, headersOf("Retry-After", "17419"))
+                429, headersOf("Retry-After", "17419"))
         })
         assertTrue(service.classifyPosts(PostModerationInput("t", listOf(post("private-body")))).isFailure)
         service.close()

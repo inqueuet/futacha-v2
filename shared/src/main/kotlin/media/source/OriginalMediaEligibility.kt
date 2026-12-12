@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.media.source
 
-import com.valoser.futacha.shared.media.FUTABA_COMPAT_IMAGE_EXTENSIONS
-import com.valoser.futacha.shared.media.FUTABA_COMPAT_VIDEO_EXTENSIONS
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_IMAGE_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
+import com.valoser.futacha.shared.network.url.Url
 
 /** Thumbnail and video requests must not implicitly download an original image. */
 internal fun isSharedOriginalImageUrl(value: String): Boolean =

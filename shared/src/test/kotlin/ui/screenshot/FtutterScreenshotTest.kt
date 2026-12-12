@@ -13,6 +13,9 @@ import androidx.compose.ui.test.performClick
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import com.valoser.futacha.shared.ui.ftutter.FtutterApp
+import com.valoser.futacha.shared.ui.ftutter.FtutterAppActions
+import com.valoser.futacha.shared.ui.ftutter.FtutterAppData
+import com.valoser.futacha.shared.ui.ftutter.FtutterAppParts
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import org.junit.Rule
@@ -44,16 +47,35 @@ class FtutterScreenshotTest {
             var preferences by androidx.compose.runtime.remember { mutableStateOf(mapOf("compat.ftutter.deleteKey" to "shot0001") + extra) }
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterApp(
-                    boards = listOf(ScreenFixtures.board, ScreenFixtures.secondBoard), history = emptyList(),
-                    repository = if (images) ScreenFixtures.repositoryWithImages else ScreenFixtures.repository, stateStore = appState,
-                    preferences = preferences, ngRules = emptyList(), mediaServices = null, autoSavedThreadRepository = null,
-                    appVersion = "test", initialThreadDeepLink = null, onThreadDeepLinkConsumed = {},
-                    initialBoardDeepLink = null, onBoardDeepLinkConsumed = {},
-                    onWatchAlertSettingChangeRequested = null, externalNotice = null, onExternalNoticeShown = {},
-                    onArchiveReportEnqueued = null, onArchiveReportEnabledChanged = {}, aiInbox = null,
-                    mediaHost = { content -> content() }, onRefreshHistory = {},
-                    savePreference = { key, value -> preferences = preferences + (key to value) },
-                    editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } }
+                    data = FtutterAppData(
+                        boards = listOf(ScreenFixtures.board, ScreenFixtures.secondBoard),
+                        history = emptyList(),
+                        preferences = preferences,
+                        ngRules = emptyList(),
+                        appVersion = "test",
+                        initialThreadDeepLink = null,
+                        initialBoardDeepLink = null,
+                        externalNotice = null,
+                    ),
+                    actions = FtutterAppActions(
+                        onThreadDeepLinkConsumed = {},
+                        onBoardDeepLinkConsumed = {},
+                        onWatchAlertSettingChangeRequested = null,
+                        onExternalNoticeShown = {},
+                        onArchiveReportEnqueued = null,
+                        onArchiveReportEnabledChanged = {},
+                        onRefreshHistory = {},
+                        savePreference = { key, value -> preferences = preferences + (key to value) },
+                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } },
+                    ),
+                    parts = FtutterAppParts(
+                        repository = if (images) ScreenFixtures.repositoryWithImages else ScreenFixtures.repository,
+                        stateStore = appState,
+                        mediaServices = null,
+                        autoSavedThreadRepository = null,
+                        aiInbox = null,
+                        mediaHost = { content -> content() },
+                    ),
                 )
             }
         }

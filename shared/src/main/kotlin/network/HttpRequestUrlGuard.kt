@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.network.web.URLBuilder
-import com.valoser.futacha.shared.network.web.takeFrom
+import com.valoser.futacha.shared.network.url.URLBuilder
 import java.io.IOException
 
 /** A request URL whose host other URL parsers would read differently; refused before sending. */

@@ -13,14 +13,15 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** M76: the としあき(仮) catalog bar gets the M47 layout (defaults fit, "その他" pinned right); no network. */
 class CompactCatalogToolbarInstrumentedTest {
@@ -29,7 +30,7 @@ class CompactCatalogToolbarInstrumentedTest {
     private val database = "compact_catalog_toolbar_test.db"
     private val logicalWidthState = mutableFloatStateOf(375f)
     private val fontScale = mutableFloatStateOf(1f)
-    private var savedItems: List<CompatToolbarItem> = emptyList()
+    private var savedItems: List<ClassicToolbarItem> = emptyList()
     private val catalogBar = hasTestTag("compat-main-bottom-bar") and
         hasAnyDescendant(hasTestTag("compat-toolbar-command-other"))
 
@@ -42,18 +43,18 @@ class CompactCatalogToolbarInstrumentedTest {
     private fun showCatalog(allOn: Boolean = false) {
         val storage = AndroidCompatibilityStore(rule.activity, databaseName = database).also { store = it }
         val boardUrl = "https://may.2chan.net/b/"
-        val master = compatToolbarMaster(CompatToolbarSurface.CATALOG)
-        savedItems = master.mapIndexed { index, item -> CompatToolbarItem(item.key, index, allOn || item.defaultActive) }
+        val master = classicToolbarMaster(ClassicToolbarSurface.CATALOG)
+        savedItems = master.mapIndexed { index, item -> ClassicToolbarItem(item.key, index, allOn || item.defaultActive) }
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "テスト", boardUrl, boardUrl, 0))
-            storage.saveToolbar(CompatToolbarSurface.CATALOG, savedItems)
+            storage.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "テスト", boardUrl, boardUrl, 0))
+            storage.saveToolbar(ClassicToolbarSurface.CATALOG, savedItems)
         }
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale.floatValue)) {
                 Box(Modifier.width(logicalWidthState.floatValue.dp).fillMaxHeight()) {
-                    CompatibilityApp(store = storage, repository = null, initialBoardDeepLink = boardUrl, onExitApplication = {})
+                    ToshiakiApp(store = storage, repository = null, initialBoardDeepLink = boardUrl, onExitApplication = {})
                 }
             }
         } }
@@ -93,6 +94,6 @@ class CompactCatalogToolbarInstrumentedTest {
     }
 
     private fun assertStoredItemsUnchanged() = runBlocking {
-        assertEquals(savedItems, checkNotNull(store).loadToolbar(CompatToolbarSurface.CATALOG))
+        assertEquals(savedItems, checkNotNull(store).loadToolbar(ClassicToolbarSurface.CATALOG))
     }
 }

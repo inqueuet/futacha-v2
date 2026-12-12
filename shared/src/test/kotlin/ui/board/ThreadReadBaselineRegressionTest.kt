@@ -7,6 +7,10 @@ import com.valoser.futacha.shared.state.mergeAppStateHistoryMetadataEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummary
+import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
+import com.valoser.futacha.shared.ui.board.thread.knownViewedPostCount
+import com.valoser.futacha.shared.ui.board.thread.ThreadNewPostTracker
 
 class ThreadReadBaselineRegressionTest {
     private fun entry() = ThreadHistoryEntry("100", "may", "題名", "", "板", "https://may.2chan.net/b/", 1, 500,

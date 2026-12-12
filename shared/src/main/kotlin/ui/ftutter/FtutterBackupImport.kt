@@ -12,6 +12,15 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.ftutterHistoryLimit
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterProtected
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterTabs
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardForUrl
+import com.valoser.futacha.shared.classic.ftutter.ftutterThreadIdFromUrl
 
 /**
  * 原作のバックアップ（`.ftt`）の取り込み（docs/ftutter-mode-research-round6-2026-10-13.md §7）。
@@ -39,17 +48,50 @@ internal fun ftutterDecryptBackup(
     bytes: ByteArray,
     key: ByteArray = FtutterBackupCipher.key,
     iv: ByteArray = FtutterBackupCipher.iv,
-    ensureActive: () -> Unit = {}
+    /** True: [bytes] are decrypted where they are (the caller does not use them again), so the file is held once. */
+    consumeInput: Boolean = false,
+    ensureActive: () -> Unit = {},
 ): String? {
     if (bytes.isEmpty() || bytes.size % 16 != 0) return null
     val aes = FtutterAes(key)
     if (ftutterStripPkcs7(aes.ctrBlock(bytes, iv, bytes.size / 16 - 1)) == null) return null
     if (!ftutterLooksLikeXmlStart(aes.ctrBlock(bytes, iv, 0))) return null
-    val plain = ftutterStripPkcs7(aes.ctr(bytes, iv, ensureActive)) ?: return null
+    // Asked before anything of the file's size is made: the text takes up to twice the file (two bytes a character),
+    // and a copy to decrypt into once more when the input must stay. Throws NotEnoughMemoryException.
+    com.valoser.futacha.shared.util.HeapHeadroom.require(bytes.size.toLong() * (if (consumeInput) 2 else 3))
+    val plain = if (consumeInput) bytes else bytes.copyOf()
+    aes.ctrInPlace(plain, iv, ensureActive)
+    val length = ftutterPkcs7Length(plain) ?: return null
     ensureActive()
-    val text = runCatching { plain.decodeToString(throwOnInvalidSequence = true) }.getOrNull() ?: return null
+    // Checked in small pieces, then made into text once (no buffer of characters as big as the file in between).
+    if (!isWellFormedUtf8(plain, length, ensureActive)) return null
+    val text = plain.decodeToString(0, length)
     return text.takeIf { it.contains("<map") }
 }
+
+/** Whether `bytes[0, length)` is UTF-8 that decodes without a replacement, read through a small buffer. */
+private fun isWellFormedUtf8(bytes: ByteArray, length: Int, ensureActive: () -> Unit): Boolean {
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+    val input = java.nio.ByteBuffer.wrap(bytes, 0, length)
+    val output = java.nio.CharBuffer.allocate(UTF8_CHECK_CHARS)
+    while (true) {
+        ensureActive()
+        val result = decoder.decode(input, output, true)
+        if (result.isError) return false
+        output.clear()
+        if (result.isUnderflow) break
+    }
+    while (true) {
+        val result = decoder.flush(output)
+        if (result.isError) return false
+        output.clear()
+        if (result.isUnderflow) return true
+    }
+}
+
+private const val UTF8_CHECK_CHARS = 64 * 1024
 
 /** 復号した先頭が設定XMLらしいか（UTF-8のBOMと空白の後が`<`）。原作の設定XMLは`<?xml`で始まる。 */
 internal fun ftutterLooksLikeXmlStart(head: ByteArray): Boolean {
@@ -71,18 +113,33 @@ private val PREF_ELEMENT = Regex(
     RegexOption.DOT_MATCHES_ALL
 )
 
+// XML が文字参照で書ける制御文字は、タブ・改行・復帰の 3 つだけ（10進・16進、前の 0 は付いてよい）。
+private val XML_WHITESPACE_REF = Regex("&#(?:0*(9|10|13)|[xX]0*([9aAdD]));")
+
+/**
+ * 設定XMLの文字を戻す。2026-12-10、持ち主の答え（「正しい方にしよう」）：`&#10;` などは XML の読み取り器と同じく
+ * 改行・タブ・復帰にする。ほかの参照は [HtmlEntityDecoder]（レスの本文用で、制御文字は戻さない）に任せる。
+ * 先に戻すので、`&amp;#10;` は `&#10;` という文字のまま残る。
+ */
+private fun decodePreferenceXmlText(raw: String): String = HtmlEntityDecoder.decode(
+    XML_WHITESPACE_REF.replace(raw) { ref ->
+        val code = ref.groupValues[1].ifEmpty { null }?.toInt() ?: ref.groupValues[2].toInt(16)
+        code.toChar().toString()
+    }
+)
+
 /** 設定XMLを読む。キーは`flutter.`を外したもの。原作のリストは接頭辞＋JSON、実数は別の接頭辞の文字列。 */
 internal fun parseFtutterPreferencesXml(xml: String, ensureActive: () -> Unit = {}): Map<String, FtutterPrefValue> {
     val result = LinkedHashMap<String, FtutterPrefValue>()
     PREF_ELEMENT.findAll(xml).forEach { match ->
         ensureActive()
         val (tag, rawName, attrValue, body) = match.destructured
-        val name = HtmlEntityDecoder.decode(rawName).removePrefix("flutter.")
+        val name = decodePreferenceXmlText(rawName).removePrefix("flutter.")
         val value = when (tag) {
             "boolean" -> FtutterPrefValue.Bool(attrValue == "true")
             "long", "int", "float", "double" -> FtutterPrefValue.Number(attrValue)
             else -> {
-                val text = HtmlEntityDecoder.decode(body)
+                val text = decodePreferenceXmlText(body)
                 when {
                     text.startsWith("$LIST_PREFIX!") -> runCatching {
                         looseJson.parseToJsonElement(text.removePrefix("$LIST_PREFIX!")).jsonArray
@@ -253,9 +310,11 @@ internal fun ftutterBackupPlan(
     // 時間がかかりすぎないか等）を通らないものは取り込まない（以前は検査なしで保存し、照合で固まり得た）。
     val importedNg = mutableListOf<FtutterNgRule>()
     var rejectedNg = 0
+    // Looked up in a set: a list of thousands of rules was gone through once per rule.
+    val known = existingNg.toHashSet()
     parseFtutterNgList(texts("NGList").orEmpty().joinToString("\n")).forEach { rule ->
         ensureActive()
-        if (rule in existingNg || rule in importedNg) return@forEach
+        if (!known.add(rule)) return@forEach
         if (ftutterNgValidationError(rule, emptyList()) != null) rejectedNg++ else importedNg += rule
     }
     if (importedNg.isNotEmpty()) out[FtutterKeys.NG_LIST] = encodeFtutterNgList(existingNg + importedNg)
@@ -408,7 +467,7 @@ internal data class FtutterImportTabCounts(val imported: Int, val current: Int, 
         }
 }
 
-internal val FTUTTER_SHARED_DESTINATION_KEY = com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("storage", "dummyDownloadDir")
+internal val FTUTTER_SHARED_DESTINATION_KEY = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("storage", "dummyDownloadDir")
 internal val FTUTTER_IMPORT_SAVE_PATH_CHOSEN = FtutterKeys.PREFIX + "import.savePathChosen"
 internal val FTUTTER_IMPORT_FONT_CHOSEN = FtutterKeys.PREFIX + "import.userFontPathChosen"
 

@@ -1,16 +1,17 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.CompatSettingsBackup
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
-import com.valoser.futacha.shared.compat.decodeCompatSettingsBackup
-import com.valoser.futacha.shared.compat.encodeCompatSettingsBackup
+import com.valoser.futacha.shared.classic.ClassicSettingsBackup
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
+import com.valoser.futacha.shared.classic.decodeCompatSettingsBackup
+import com.valoser.futacha.shared.classic.encodeCompatSettingsBackup
 import com.valoser.futacha.shared.util.JvmFileSystem
 import java.nio.file.Files
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /**
  * ふたったー風の「従来の動き」のスイッチは持ち主の決定（2026-12-06）で外した。
@@ -26,7 +27,7 @@ class FtutterRemovedLegacyKeysRestoreTest {
 
     @Test fun aBackupWithTheRemovedSwitchesStillRestoresTheOtherSettings() = runBlocking {
         val kept = mapOf(FtutterKeys.PADDING_TOP to "20", "compat.catalog.catalogThreadSize" to "300")
-        val backup = CompatSettingsBackup(
+        val backup = ClassicSettingsBackup(
             exportedAtEpochMillis = 1_000L,
             preferences = kept + removed.associateWith { "true" }
         )

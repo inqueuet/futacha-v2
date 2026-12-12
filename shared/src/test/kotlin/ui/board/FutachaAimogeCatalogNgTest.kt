@@ -1,17 +1,19 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.buildCompatCatalogRuleIndex
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatCatalogRulesForBoard
-import com.valoser.futacha.shared.compat.compatNgRuleId
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.buildCompatCatalogRuleIndex
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.classic.classicCatalogRulesForBoard
+import com.valoser.futacha.shared.classic.classicNgRuleId
 import com.valoser.futacha.shared.model.CatalogItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.catalog.futachaCatalogFeatureBoardUrl
+import com.valoser.futacha.shared.ui.board.catalog.futachaCatalogThreadUrl
 
 /** seq65-66: the ふたちゃ catalog features (long-press menu, NG) work on an あいもげ board and its NG survives a refetch. */
 class FutachaAimogeCatalogNgTest {
@@ -33,9 +35,9 @@ class FutachaAimogeCatalogNgTest {
     @Test
     fun aRegisteredAimogeThreadStaysHiddenAfterARefetch() {
         val key = compatBoardKey(futachaCatalogFeatureBoardUrl(boardUrl)!!)
-        val rule = CompatNgRule(compatNgRuleId(CompatNgKind.CATALOG_REFUSE, key, threadUrl), CompatNgKind.CATALOG_REFUSE,
+        val rule = ClassicNgRule(classicNgRuleId(ClassicNgKind.CATALOG_REFUSE, key, threadUrl), ClassicNgKind.CATALOG_REFUSE,
             key, threadUrl, 1L)
-        val index = buildCompatCatalogRuleIndex(compatCatalogRulesForBoard(listOf(rule), key))
+        val index = buildCompatCatalogRuleIndex(classicCatalogRulesForBoard(listOf(rule), key))
         assertTrue(index.hides(item()))
         assertTrue(index.hides(item(title = "もげ（更新後）").copy(replyCount = 99)))
         assertFalse(index.hides(item().copy(id = "x", threadUrl = "https://nijiurachan.net/b/aimg/thread/x")))

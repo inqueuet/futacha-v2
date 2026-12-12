@@ -9,11 +9,11 @@ import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.audio.TextSpeaker
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.ReadAloudSegment
-import com.valoser.futacha.shared.ui.board.buildReadAloudCompletedMessage
-import com.valoser.futacha.shared.ui.board.buildThreadReadAloudRunnerCallbacks
-import com.valoser.futacha.shared.ui.board.findFirstVisibleReadAloudSegmentIndex
-import com.valoser.futacha.shared.ui.board.runThreadReadAloudSession
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
+import com.valoser.futacha.shared.ui.board.thread.buildReadAloudCompletedMessage
+import com.valoser.futacha.shared.ui.board.thread.buildThreadReadAloudRunnerCallbacks
+import com.valoser.futacha.shared.ui.board.thread.findFirstVisibleReadAloudSegmentIndex
+import com.valoser.futacha.shared.ui.board.thread.runThreadReadAloudSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

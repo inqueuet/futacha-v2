@@ -1,6 +1,9 @@
 package com.valoser.futacha.shared.ui.ftutter
 
 import com.valoser.futacha.shared.model.BoardSummary
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardForUrl
+import com.valoser.futacha.shared.classic.ftutter.ftutterThreadIdFromUrl
 
 /**
  * 折れ線ジェスチャー（原作 Gesture.dart。docs/ftutter-mode-research-round6-2026-10-13.md §2）。

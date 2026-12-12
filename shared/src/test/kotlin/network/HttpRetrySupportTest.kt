@@ -1,6 +1,5 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.network.web.HttpMethod
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -8,19 +7,19 @@ import kotlin.test.assertTrue
 class HttpRetrySupportTest {
     @Test
     fun automaticRetry_isLimitedToReadOnlyMethods() {
-        assertTrue(isSafeAutomaticRetryMethod(HttpMethod.Get))
-        assertTrue(isSafeAutomaticRetryMethod(HttpMethod.Head))
-        assertTrue(isSafeAutomaticRetryMethod(HttpMethod.Options))
-        assertFalse(isSafeAutomaticRetryMethod(HttpMethod.Post))
-        assertFalse(isSafeAutomaticRetryMethod(HttpMethod.Put))
-        assertFalse(isSafeAutomaticRetryMethod(HttpMethod.Delete))
-        assertFalse(isSafeAutomaticRetryMethod(HttpMethod.Patch))
+        assertTrue(isSafeAutomaticRetryMethod("GET"))
+        assertTrue(isSafeAutomaticRetryMethod("HEAD"))
+        assertTrue(isSafeAutomaticRetryMethod("OPTIONS"))
+        assertFalse(isSafeAutomaticRetryMethod("POST"))
+        assertFalse(isSafeAutomaticRetryMethod("PUT"))
+        assertFalse(isSafeAutomaticRetryMethod("DELETE"))
+        assertFalse(isSafeAutomaticRetryMethod("PATCH"))
     }
 
     @Test
     fun automaticRetry_isSuppressedWhenHigherLayerOwnsRetryLoop() {
-        assertTrue(shouldUseClientAutomaticRetry(HttpMethod.Get, higherLayerRetryManaged = false))
-        assertFalse(shouldUseClientAutomaticRetry(HttpMethod.Get, higherLayerRetryManaged = true))
-        assertFalse(shouldUseClientAutomaticRetry(HttpMethod.Post, higherLayerRetryManaged = false))
+        assertTrue(shouldUseClientAutomaticRetry("GET", higherLayerRetryManaged = false))
+        assertFalse(shouldUseClientAutomaticRetry("GET", higherLayerRetryManaged = true))
+        assertFalse(shouldUseClientAutomaticRetry("POST", higherLayerRetryManaged = false))
     }
 }

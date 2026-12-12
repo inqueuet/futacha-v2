@@ -1,21 +1,23 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.repository.CookieRepository
-import com.valoser.futacha.shared.ui.compat.CompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPalette
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl
 
 /**
  * What the shared image gallery and viewer need besides the thread itself. The
  * ふたばー runtime hands it over; without a compatibility store there is no gallery.
  */
 internal class FutaberMediaServices(
-    val store: CompatibilityStore,
+    val store: ClassicStore,
     val httpClient: FutachaHttp?,
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?
@@ -23,10 +25,10 @@ internal class FutaberMediaServices(
 
 /**
  * The gallery and viewer are shared screens that read their colours from a
- * [CompatibilityPalette]. This maps the ふたばー roles onto it, so every text role of
+ * [ToshiakiPalette]. This maps the ふたばー roles onto it, so every text role of
  * the shared screens keeps the contrast the ふたばー theme guarantees.
  */
-internal fun futaberMediaPalette(colors: FutaberColors): CompatibilityPalette = CompatibilityPalette(
+internal fun futaberMediaPalette(colors: FutaberColors): ToshiakiPalette = ToshiakiPalette(
     chrome = colors.bar,
     chromeContent = colors.icon,
     statusBarChrome = colors.bar,
@@ -66,9 +68,9 @@ internal fun futaberMediaPalette(colors: FutaberColors): CompatibilityPalette = 
  * The shared screens are keyed by a tab. ふたばー keeps no such tab for a thread that is just
  * open, so this one is only built for the screens and is never stored.
  */
-internal fun futaberMediaTab(board: BoardSummary, ref: FutaberThreadRef, snapshotRevision: Long): CompatTab {
+internal fun futaberMediaTab(board: BoardSummary, ref: FutaberThreadRef, snapshotRevision: Long): ClassicTab {
     val url = futaberCompatThreadUrl(board, ref.threadId)
-    return CompatTab(
+    return ClassicTab(
         key = compatTabKey(url),
         canonicalUrl = url,
         originalUrl = url,

@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 class FtutterPostLayoutTest {
     @Test fun theSummaryIsTheOriginalsSixLines() {

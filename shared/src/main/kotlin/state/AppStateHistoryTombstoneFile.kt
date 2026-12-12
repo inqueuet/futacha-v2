@@ -37,6 +37,7 @@ internal interface AppStateHistoryTombstonePersistence {
 }
 
 internal const val MAX_PERSISTED_HISTORY_TOMBSTONES = 1_024
+
 internal const val PERSISTED_HISTORY_TOMBSTONE_RETENTION_MILLIS = 90L * 24 * 60 * 60 * 1_000
 
 /**
@@ -82,8 +83,13 @@ internal fun loadHistoryTombstones(
 }
 
 private const val MAX_HISTORY_TOMBSTONE_KEY_LENGTH = 8_192
+
 private const val HISTORY_TOMBSTONE_PATH = "private/history_tombstones.json"
+
 private const val HISTORY_TOMBSTONE_BACKUP_PATH = "private/history_tombstones.json.backup"
+
+private const val HISTORY_TOMBSTONE_UNREADABLE_PATH = "private/history_tombstones.json.unreadable"
+
 private const val HISTORY_TOMBSTONE_MAX_BYTES = 4L * 1024L * 1024L
 
 internal class AppStateHistoryTombstoneFile(
@@ -93,14 +99,29 @@ internal class AppStateHistoryTombstoneFile(
 ) : AppStateHistoryTombstonePersistence {
     private val mutex = Mutex()
 
+    // Set when neither copy could be read: the next write first keeps the unreadable file aside, so the deletions it
+    // held are not written over (they used to be lost, and the deleted rows could come back).
+    private var keepUnreadableAside = false
+
     override suspend fun read(): PersistedHistoryTombstones = withContext(AppDispatchers.io) {
         mutex.withLock {
-            readFile(HISTORY_TOMBSTONE_PATH) ?: readFile(HISTORY_TOMBSTONE_BACKUP_PATH) ?: PersistedHistoryTombstones()
+            val found = readFile(HISTORY_TOMBSTONE_PATH) ?: readFile(HISTORY_TOMBSTONE_BACKUP_PATH)
+            if (found == null && (fileSystem.exists(HISTORY_TOMBSTONE_PATH) || fileSystem.exists(HISTORY_TOMBSTONE_BACKUP_PATH))) {
+                keepUnreadableAside = true
+            }
+            found ?: PersistedHistoryTombstones()
         }
     }
 
     override suspend fun write(tombstones: PersistedHistoryTombstones) = withContext(AppDispatchers.io) {
         mutex.withLock {
+            if (keepUnreadableAside) {
+                val from = if (fileSystem.exists(HISTORY_TOMBSTONE_PATH)) HISTORY_TOMBSTONE_PATH else HISTORY_TOMBSTONE_BACKUP_PATH
+                // Refuses to write over it when it cannot be kept: a later start may still read it.
+                fileSystem.linkOrCopy(from, HISTORY_TOMBSTONE_UNREADABLE_PATH)
+                    .getOrThrow()
+                keepUnreadableAside = false
+            }
             val encoded = json.encodeToString(PersistedHistoryTombstones.serializer(), tombstones)
             // The backup first: a write cut short leaves one readable copy.
             fileSystem.writeString(HISTORY_TOMBSTONE_BACKUP_PATH, encoded).getOrThrow()
@@ -116,12 +137,4 @@ internal class AppStateHistoryTombstoneFile(
             json.decodeFromString(PersistedHistoryTombstones.serializer(), fileSystem.readString(path).getOrThrow())
         }.onFailure { error -> Logger.w(tag, "Unreadable history tombstones at $path: ${error.message}") }.getOrNull()
     }
-}
-
-/** In-memory persistence for tests that restart an [AppStateStore] without a file system. */
-internal class InMemoryHistoryTombstonePersistence : AppStateHistoryTombstonePersistence {
-    var stored: PersistedHistoryTombstones = PersistedHistoryTombstones()
-    var writes = 0
-    override suspend fun read() = stored
-    override suspend fun write(tombstones: PersistedHistoryTombstones) { stored = tombstones; writes++ }
 }

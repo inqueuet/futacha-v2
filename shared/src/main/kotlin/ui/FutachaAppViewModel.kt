@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
 import com.valoser.futacha.shared.ai.FutachaAiQueuedCommand
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.version.UpdateInfo
@@ -34,13 +34,13 @@ internal const val APP_LOCK_HASH_ERROR = "__futacha_app_lock_error__"
 internal data class AppLockAttemptsUi(val loaded: Boolean, val state: AppLockAttemptState)
 
 /**
- * The app-wide state above the mode split (11-4 (a), docs/v2-phase11-design-11-4.md): the app lock, the update check
+ * The app-wide state above the mode split (11-4 (a), docs/archive/v2-phase11-design-11-4.md): the app lock, the update check
  * and the compatibility mode's share of the AI command bridge. Owned by the Activity, which shows one mode for its
  * whole life (a mode switch starts a new Activity), so it lives as long as the mode on screen.
  */
 internal class FutachaAppViewModel(
     stateStore: AppStateStore,
-    compatibilityStore: CompatibilityStore?,
+    compatibilityStore: ClassicStore?,
     private val updateCheckEnabled: kotlinx.coroutines.flow.Flow<Boolean> = stateStore.isUpdateCheckEnabled,
     private val receiveBridgeCommand: suspend () -> FutachaAiQueuedCommand = { FutachaAiCommandBridge.receiveQueued() },
     createSpeechRuntime: () -> com.valoser.futacha.shared.audio.SpeechRuntime = {
@@ -102,7 +102,7 @@ internal class FutachaAppViewModel(
      * (before 11-4 a new composition made a new, locked holder). This ViewModel outlives a composition: it is kept
      * across an Activity recreation, and across the app content leaving and coming back inside one Activity (a mode
      * switch that failed, the network error screen and its retry). Without this an unlocked session stayed unlocked
-     * there, which docs/v2-phase11-design.md 11-4 (C-9) rules out (Phase 11 audit B5). No password: opened at once.
+     * there, which docs/archive/v2-phase11-design.md 11-4 (C-9) rules out (Phase 11 audit B5). No password: opened at once.
      */
     fun onAppContentEntersComposition() {
         appLockHolder.lockSession()
@@ -221,7 +221,7 @@ internal class FutachaAppViewModel(
          * The key in the Activity's store: per mode, and per state store so a test that hosts the app again with
          * another store does not get the first one's state.
          */
-        fun key(profile: com.valoser.futacha.shared.compat.ExperienceProfile, stateStore: AppStateStore): String =
+        fun key(profile: com.valoser.futacha.shared.mode.ExperienceProfile, stateStore: AppStateStore): String =
             "FutachaApp:${profile.name}:${System.identityHashCode(stateStore)}"
     }
 }

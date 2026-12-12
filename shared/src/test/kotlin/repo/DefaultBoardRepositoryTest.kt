@@ -36,7 +36,7 @@ class DefaultBoardRepositoryTest {
     fun authenticationRetryRefreshesExistingCookies() = runBlocking {
         val board = "https://dec.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        storage.addCookie(com.valoser.futacha.shared.network.web.Url(board), com.valoser.futacha.shared.network.web.Cookie(
+        storage.addCookie(com.valoser.futacha.shared.network.url.Url(board), com.valoser.futacha.shared.network.cookie.Cookie(
             name = "posttime", value = "stale", domain = ".2chan.net", path = "/"))
         var refreshed = false
         val delegate = FakeBoardApi(onFetchCatalogSetup = { refreshed = true })
@@ -58,7 +58,7 @@ class DefaultBoardRepositoryTest {
     fun persistentAuthFailureDoesNotRepostCatalogSetupOnEveryRequest() = runBlocking {
         val board = "https://dec.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        storage.addCookie(com.valoser.futacha.shared.network.web.Url(board), com.valoser.futacha.shared.network.web.Cookie(
+        storage.addCookie(com.valoser.futacha.shared.network.url.Url(board), com.valoser.futacha.shared.network.cookie.Cookie(
             name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/"))
         val delegate = FakeBoardApi()
         var threadCalls = 0
@@ -87,8 +87,8 @@ class DefaultBoardRepositoryTest {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         val delegate = FakeBoardApi(onFetchCatalogSetup = {
             storage.addCookie(
-                com.valoser.futacha.shared.network.web.Url(boardUrl),
-                com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                com.valoser.futacha.shared.network.url.Url(boardUrl),
+                com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
             )
         })
         var forbidden = true
@@ -144,12 +144,12 @@ class DefaultBoardRepositoryTest {
         val boardUrl = "https://dec.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
         )
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
         )
         val api = FakeBoardApi()
         val repository = DefaultBoardRepository(
@@ -169,8 +169,8 @@ class DefaultBoardRepositoryTest {
         val boardUrl = "https://dec.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
         )
         val api = FakeBoardApi()
         val repository = DefaultBoardRepository(
@@ -190,18 +190,18 @@ class DefaultBoardRepositoryTest {
         val boardUrl = "https://dec.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
         )
         val api = FakeBoardApi(
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
                 )
             }
         )
@@ -224,12 +224,12 @@ class DefaultBoardRepositoryTest {
         val api = FakeBoardApi(
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
                 )
             }
         )
@@ -290,8 +290,8 @@ class DefaultBoardRepositoryTest {
             fetchCatalogDelayMillis = 20L,
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
             }
         )
@@ -319,8 +319,8 @@ class DefaultBoardRepositoryTest {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         val api = FakeBoardApi(onFetchCatalogSetup = {
             storage.addCookie(
-                com.valoser.futacha.shared.network.web.Url(boardUrl),
-                com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                com.valoser.futacha.shared.network.url.Url(boardUrl),
+                com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
             )
         })
         val repository = DefaultBoardRepository(
@@ -344,12 +344,12 @@ class DefaultBoardRepositoryTest {
         val api = FakeBoardApi(
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
                 )
             }
         )
@@ -375,8 +375,8 @@ class DefaultBoardRepositoryTest {
         val api = FakeBoardApi(
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
             }
         )
@@ -413,8 +413,8 @@ class DefaultBoardRepositoryTest {
         val boardUrl = "https://may.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
         )
         val setupTitleLetters = mutableListOf<String?>()
         val catalogCookies = mutableListOf<String?>()
@@ -424,7 +424,7 @@ class DefaultBoardRepositoryTest {
             okHttp = { futabaUse(cookieStorage) },
         ) { request ->
             if (request.queryParameter("mode") == "catset") {
-                setupTitleLetters += com.valoser.futacha.shared.network.web.parseQueryString(request.bodyText)["cl"]
+                setupTitleLetters += com.valoser.futacha.shared.network.url.parseQueryString(request.bodyText)["cl"]
             } else {
                 catalogCookies += request.header("Cookie")
             }
@@ -443,12 +443,12 @@ class DefaultBoardRepositoryTest {
         try {
             com.valoser.futacha.shared.ui.futaber.futaberFetchCatalogPage(repository, boardUrl, CatalogMode.Catalog, emptyList())
             repository.getCatalogPage(boardUrl, CatalogMode.Catalog)
-            com.valoser.futacha.shared.ui.compat.fetchCompatCatalogItems(
+            com.valoser.futacha.shared.ui.toshiaki.fetchCompatCatalogItems(
                 repository = repository,
                 boardUrl = boardUrl,
                 baseMode = CatalogMode.Catalog,
                 extraMode = null,
-                settings = com.valoser.futacha.shared.ui.compat.compatCatalogFetchSettings(300),
+                settings = com.valoser.futacha.shared.classic.classicCatalogFetchSettings(300),
                 watchWords = { emptyList() }
             )
         } finally {
@@ -471,12 +471,12 @@ class DefaultBoardRepositoryTest {
             fetchCatalogSetupDelayMillis = 50L,
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "5x60x16x0x1", domain = "dec.2chan.net", path = "/b/")
                 )
             }
         )
@@ -718,8 +718,8 @@ class DefaultBoardRepositoryTest {
         val api = FakeBoardApi(
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
             }
         )
@@ -757,8 +757,8 @@ class DefaultBoardRepositoryTest {
             createThreadResult = "9001",
             onFetchCatalogSetup = {
                 storage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
                 )
             }
         )
@@ -862,8 +862,8 @@ class DefaultBoardRepositoryTest {
         )
 
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "cxyl", value = "ok", domain = "dec.2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "cxyl", value = "ok", domain = "dec.2chan.net", path = "/")
         )
         assertTrue(
             resolveDefaultBoardRepositoryCookieInitializationState(
@@ -875,8 +875,8 @@ class DefaultBoardRepositoryTest {
         )
         assertFalse(hasDefaultBoardRepositoryCookies(cookieRepository, boardUrl))
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
         )
         assertFalse(
             resolveDefaultBoardRepositoryCookieInitializationState(
@@ -962,8 +962,8 @@ class DefaultBoardRepositoryTest {
 
         val storageWithCookie = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         storageWithCookie.addCookie(
-            com.valoser.futacha.shared.network.web.Url("https://dec.2chan.net/b/"),
-            com.valoser.futacha.shared.network.web.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url("https://dec.2chan.net/b/"),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
         )
         setupCalls = 0
         initializeDefaultBoardRepositoryCookies(
@@ -1028,8 +1028,8 @@ class DefaultBoardRepositoryTest {
             ensureCookiesInitialized = { _, forceSetup ->
                 assertTrue(forceSetup)
                 postingStorage.addCookie(
-                    com.valoser.futacha.shared.network.web.Url(boardUrl),
-                    com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "ok", domain = "dec.2chan.net", path = "/")
+                    com.valoser.futacha.shared.network.url.Url(boardUrl),
+                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "ok", domain = "dec.2chan.net", path = "/")
                 )
             }
         ) {
@@ -1047,8 +1047,8 @@ class DefaultBoardRepositoryTest {
                 ensureCookiesInitialized = { _, forceSetup ->
                     assertTrue(forceSetup)
                     failedPostingStorage.addCookie(
-                        com.valoser.futacha.shared.network.web.Url(boardUrl),
-                        com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "staged", domain = "dec.2chan.net", path = "/")
+                        com.valoser.futacha.shared.network.url.Url(boardUrl),
+                        com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "staged", domain = "dec.2chan.net", path = "/")
                     )
                 }
             ) {
@@ -1097,8 +1097,8 @@ class DefaultBoardRepositoryTest {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         val cookieRepository = CookieRepository(storage)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
         )
 
         val enriched = enrichDefaultBoardRepositoryPostingFailureWithPosttimeEstimate(
@@ -1121,8 +1121,8 @@ class DefaultBoardRepositoryTest {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         val cookieRepository = CookieRepository(storage)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
         )
 
         val original = NetworkException("返信に失敗しました: あと120秒投稿できません")
@@ -1142,12 +1142,12 @@ class DefaultBoardRepositoryTest {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         val cookieRepository = CookieRepository(storage)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
         )
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(boardUrl),
-            com.valoser.futacha.shared.network.web.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
         )
 
         val enriched = enrichDefaultBoardRepositoryPostingFailureWithPosttimeEstimate(
@@ -1177,8 +1177,8 @@ class DefaultBoardRepositoryTest {
         var independentSetups = 0
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
         storage.addCookie(
-            com.valoser.futacha.shared.network.web.Url(board),
-            com.valoser.futacha.shared.network.web.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
+            com.valoser.futacha.shared.network.url.Url(board),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
         )
 
         // A catalog layout change re-posts catset and holds the per-board lock.
@@ -1268,8 +1268,8 @@ class DefaultBoardRepositoryTest {
         initialize(nowMillis = 10_000_000L, fail = false)    // success removes it
         val storageWithCookie = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH).apply {
             addCookie(
-                com.valoser.futacha.shared.network.web.Url(board),
-                com.valoser.futacha.shared.network.web.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
+                com.valoser.futacha.shared.network.url.Url(board),
+                com.valoser.futacha.shared.network.cookie.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
             )
         }
         initialize(nowMillis = 10_000_001L, fail = true, cookieRepository = CookieRepository(storageWithCookie))

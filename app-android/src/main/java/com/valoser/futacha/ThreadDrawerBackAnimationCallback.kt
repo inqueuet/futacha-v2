@@ -4,10 +4,13 @@ import android.os.Build
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import androidx.annotation.RequiresApi
-import com.valoser.futacha.shared.compat.CompatBackGestureBus
+import com.valoser.futacha.shared.mode.BackGestureBus
 
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-internal class ThreadDrawerBackAnimationCallback(private val onBack: () -> Unit) : OnBackAnimationCallback {
+internal class ThreadDrawerBackAnimationCallback(
+    private val bus: BackGestureBus,
+    private val onBack: () -> Unit,
+) : OnBackAnimationCallback {
     private var drawerRequest: (() -> Boolean)? = null
 
     override fun onBackStarted(backEvent: BackEvent) {
@@ -17,7 +20,7 @@ internal class ThreadDrawerBackAnimationCallback(private val onBack: () -> Unit)
         val hasTouchPosition = backEvent.touchX.isFinite() && backEvent.touchY.isFinite() &&
             (backEvent.touchX != 0f || backEvent.touchY != 0f)
         drawerRequest = if (backEvent.swipeEdge == BackEvent.EDGE_LEFT && hasTouchPosition) {
-            CompatBackGestureBus.captureDrawerRequest()
+            bus.captureDrawerRequest()
         } else null
     }
 
@@ -47,6 +50,6 @@ internal class ThreadDrawerBackAnimationCallback(private val onBack: () -> Unit)
  * ふたちゃ only while a thread is registered (owner 2026-12-09: standard components).
  */
 internal fun isCompatBackAnimationCallbackWanted(
-    profile: com.valoser.futacha.shared.compat.ExperienceProfile,
+    profile: com.valoser.futacha.shared.mode.ExperienceProfile,
     threadRegistered: Boolean
-): Boolean = profile != com.valoser.futacha.shared.compat.ExperienceProfile.FUTACHA || threadRegistered
+): Boolean = profile != com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA || threadRegistered

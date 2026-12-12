@@ -7,7 +7,7 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -62,7 +62,7 @@ internal fun archiveImageFallbackCandidates(value: String): List<String> {
         else -> return emptyList()
     }
     if (file.substringAfterLast('.').lowercase() !in
-        com.valoser.futacha.shared.media.FUTABA_COMPAT_IMAGE_EXTENSIONS) return emptyList()
+        com.valoser.futacha.shared.util.FUTABA_COMPAT_IMAGE_EXTENSIONS) return emptyList()
     val directory = if (thumbnail) "thumb" else "src"
     return buildList {
         if (server == "may" && board == "b") add("https://futabaforest.net/b/$directory/$file")

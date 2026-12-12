@@ -6,6 +6,7 @@ import com.valoser.futacha.shared.network.http.createRootOkHttpClient
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import com.valoser.futacha.shared.media.transport.createAndroidImageTransport
 
 /** S4-1: the Android image client refuses ambiguous URLs like the general clients. */
 class AndroidImageTransportUrlGuardTest {

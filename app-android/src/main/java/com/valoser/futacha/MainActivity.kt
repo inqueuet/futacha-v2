@@ -36,18 +36,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.ExperienceProfileSessionToken
-import com.valoser.futacha.shared.compat.ExperienceProfileUiController
-import com.valoser.futacha.shared.compat.CompatVolumeKey
-import com.valoser.futacha.shared.compat.CompatVolumeKeyBus
-import com.valoser.futacha.shared.compat.LocalExperienceProfileUiController
-import com.valoser.futacha.shared.compat.bridgeProfileBoardsAndHistory
-import com.valoser.futacha.shared.compat.shared.SharedBoardSide
-import com.valoser.futacha.shared.compat.shared.reconcileSharedBoards
-import com.valoser.futacha.shared.compat.mergeCompatibilityHistory
-import com.valoser.futacha.shared.compat.isExperienceProfileSessionCurrent
-import com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfileSessionToken
+import com.valoser.futacha.shared.mode.ExperienceProfileUiController
+import com.valoser.futacha.shared.mode.ModeVolumeKey
+import com.valoser.futacha.shared.mode.VolumeKeyBus
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
+import com.valoser.futacha.shared.state.shareddata.bridgeProfileBoardsAndHistory
+import com.valoser.futacha.shared.classic.shared.SharedBoardSide
+import com.valoser.futacha.shared.state.shareddata.reconcileSharedBoards
+import com.valoser.futacha.shared.classic.mergeCompatibilityHistory
+import com.valoser.futacha.shared.mode.isExperienceProfileSessionCurrent
+import com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.ui.FutachaApp
@@ -63,7 +63,10 @@ import kotlinx.coroutines.withContext
 // Hilt hands in the app-wide objects FutachaApplication already built (Phase 10, 10-11); they are the same
 // @Singleton instances the Application holds.
 @dagger.hilt.android.AndroidEntryPoint
-class MainActivity : FragmentActivity() {
+class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInputHost {
+    // Phase 14 11-D8: this Activity's volume-key and Back-gesture buses (process-wide objects before).
+    override val modeVolumeKeys = com.valoser.futacha.shared.mode.VolumeKeyBus()
+    override val modeBackGestures = com.valoser.futacha.shared.mode.BackGestureBus()
     @javax.inject.Inject internal lateinit var injectedFileSystem: com.valoser.futacha.shared.util.FileSystem
     @javax.inject.Inject internal lateinit var injectedAppStateStore: com.valoser.futacha.shared.state.AppStateStore
     @javax.inject.Inject internal lateinit var injectedCookieRepository: CookieRepository
@@ -86,11 +89,11 @@ class MainActivity : FragmentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val compatKey = when (event.keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> CompatVolumeKey.UP
-                KeyEvent.KEYCODE_VOLUME_DOWN -> CompatVolumeKey.DOWN
+                KeyEvent.KEYCODE_VOLUME_UP -> ModeVolumeKey.UP
+                KeyEvent.KEYCODE_VOLUME_DOWN -> ModeVolumeKey.DOWN
                 else -> null
             }
-            if (compatKey != null && CompatVolumeKeyBus.dispatch(compatKey)) {
+            if (compatKey != null && modeVolumeKeys.dispatch(compatKey)) {
                 return true
             }
         }
@@ -339,7 +342,7 @@ class MainActivity : FragmentActivity() {
             val activeProfile = if (profileStore != null) {
                 profileStore.activeProfile.collectAsState().value
             } else {
-                com.valoser.futacha.shared.compat.ExperienceProfile.FUTACHA
+                com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA
             }
             val profileGeneration = if (profileStore != null) {
                 profileStore.generation.collectAsState().value
@@ -353,6 +356,14 @@ class MainActivity : FragmentActivity() {
             var profileSwitchFailureNotice by remember { mutableStateOf<String?>(null) }
             val profileRecoveryComplete = app?.profileRecoveryComplete?.collectAsState()?.value ?: true
             val profileRecoveryFailure = app?.profileRecoveryFailure?.collectAsState()?.value
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                // The last switch was saved but its screen could not be started: said once, now.
+                // Read off the main thread; cleared only once the message has been shown and closed.
+                val pending = app?.unshownModeNotice?.let { notice ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { notice.pending() }
+                }
+                if (pending != null && profileSwitchFailureNotice == null) profileSwitchFailureNotice = pending
+            }
             androidx.compose.runtime.LaunchedEffect(profileRecoveryFailure) {
                 // Startup could not finish an interrupted switch, so nothing was
                 // rolled back and commits stay refused: advise a restart (M4-1).
@@ -493,12 +504,25 @@ class MainActivity : FragmentActivity() {
                                 reconcileAliases = false,
                                 quiesceOldProfile = {
                                     if (activeProfile.usesAppStateData) {
-                                        withContext(Dispatchers.IO) {
-                                            HistoryRefreshWorker.cancelAndAwait(
-                                                WorkManager.getInstance(applicationContext)
+                                        // One limit for both waits (they each had 5 s, one after the other). Off the
+                                        // main thread: a slow stop delays the switch, it does not freeze the screen.
+                                        // Work still running after it is logged; the old mode's writes are refused
+                                        // by the switch's generation from here on.
+                                        val unfinished = quiesceWithin(
+                                            MODE_SWITCH_QUIESCE_MILLIS,
+                                            listOf(
+                                                "background refresh" to { left ->
+                                                    HistoryRefreshWorker.cancelAndAwait(WorkManager.getInstance(applicationContext), left)
+                                                },
+                                                "watch sync" to { left -> application.watchSyncManager.stopAndAwait(left) },
+                                            ),
+                                        )
+                                        if (unfinished.isNotEmpty()) {
+                                            com.valoser.futacha.shared.util.Logger.w(
+                                                "MainActivity",
+                                                "Mode switch went on with work not stopped in time: ${unfinished.joinToString()}"
                                             )
                                         }
-                                        application.watchSyncManager.stopAndAwait()
                                     }
                                 }
                             ).onSuccess {
@@ -508,28 +532,37 @@ class MainActivity : FragmentActivity() {
                                 // the last compatibility thread even when
                                 // the user was on the catalog (#44). Genuine
                                 // incoming platform deep links remain valid.
-                                val aliasesAfter = withContext(Dispatchers.IO) { aliasManager.enabledAliases() }
+                                // From here on the switch is saved: nothing below may report it as rolled back.
+                                // An alias lookup that fails is read as "may have changed" (the relaunch that waits).
+                                val aliasesAfter = runCatching { withContext(Dispatchers.IO) { aliasManager.enabledAliases() } }
+                                    .onFailure { if (it is CancellationException) throw it }
+                                    .getOrNull()
                                 val alive = !isFinishing && !isDestroyed
                                 // H-09: only a started Activity may start the new root itself.
                                 val started = alive && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
                                 val thread = pendingDeepLinks.thread
+                                val newRoot = CommittedProfileRoot(
+                                    relaunchFromFront = { link -> application.relaunchProfileRootFrom(this@MainActivity, link) },
+                                    scheduleRelaunch = { link -> application.scheduleProfileRootRelaunch(threadDeepLink = link, expectedProfile = target) },
+                                    finish = { finish() },
+                                    onUnshown = { error ->
+                                        com.valoser.futacha.shared.util.Logger.e("MainActivity", "The mode was switched; its screen could not be started", error)
+                                        profileSwitchError = error.message ?: "モードを切り替えられませんでした"
+                                        // Saved, not rolled back: starting the app again opens the new mode.
+                                        profileSwitchFailureNotice = profileSwitchFailureMessage(error, rolledBack = false)
+                                        profileSessionActive = true
+                                    },
+                                )
                                 when {
-                                    started && aliasesAfter == aliasesBefore -> {
-                                        // B-3 (a): nothing for the launcher to settle; start from the front Activity.
-                                        application.relaunchProfileRootFrom(this@MainActivity, thread)
-                                        finish()
-                                    }
-                                    started -> {
-                                        application.scheduleProfileRootRelaunch(threadDeepLink = thread, expectedProfile = target)
-                                        finish()
-                                    }
+                                    // B-3 (a): nothing for the launcher to settle; start from the front Activity.
+                                    started && aliasesAfter != null && aliasesAfter == aliasesBefore -> newRoot.show(fromFront = true, thread)
+                                    started -> newRoot.show(fromFront = false, thread)
                                     // Gemini 12-07 r2 R2-M08: the user left meanwhile. The new root starts when they come
                                     // back, never from the background (API 26-28 brought the app forward over them).
                                     alive -> lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
                                         override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
                                             owner.lifecycle.removeObserver(this)
-                                            application.relaunchProfileRootFrom(this@MainActivity, thread)
-                                            finish()
+                                            newRoot.show(fromFront = true, thread)
                                         }
                                     })
                                     // Going away: the next start opens the new mode.
@@ -761,6 +794,9 @@ class MainActivity : FragmentActivity() {
             profileSwitchFailureNotice?.takeIf { mayShowActivityDialogs }?.let { message ->
                 val dismissProfileSwitchFailureNotice = {
                     profileSwitchFailureNotice = null
+                    if (message == UNSHOWN_MODE_MESSAGE) app?.unshownModeNotice?.let { notice ->
+                        profileScope.launch(kotlinx.coroutines.Dispatchers.IO) { notice.acknowledge() }
+                    }
                     app?.acknowledgeProfileRecoveryFailure()
                     Unit
                 }
@@ -948,7 +984,7 @@ class MainActivity : FragmentActivity() {
 
     /**
      * The other modes keep the callback for the Activity's whole life, as before. ふたちゃ (owner 2026-12-09: standard
-     * components) hooks Back only while a thread is registered on [CompatBackGestureBus] (shown, drawer closed, no
+     * components) hooks Back only while a thread is registered on [BackGestureBus] (shown, drawer closed, no
      * search): everywhere else Back goes straight to Compose's handlers, and the system's predictive back (the
      * back-to-home preview, the drawer's own back animation) works.
      */
@@ -962,7 +998,7 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(
                 profileStore.activeProfile,
-                com.valoser.futacha.shared.compat.CompatBackGestureBus.registered
+                modeBackGestures.registered
             ) { profile, threadRegistered ->
                 isCompatBackAnimationCallbackWanted(profile, threadRegistered)
             }.collect(::setCompatBackAnimationCallbackRegistered)
@@ -973,7 +1009,7 @@ class MainActivity : FragmentActivity() {
     private fun setCompatBackAnimationCallbackRegistered(wanted: Boolean) {
         val current = compatBackAnimationCallback
         if (wanted && current == null) {
-            val callback = ThreadDrawerBackAnimationCallback {
+            val callback = ThreadDrawerBackAnimationCallback(modeBackGestures) {
                 onBackPressedDispatcher.onBackPressed()
             }
             compatBackAnimationCallback = callback
@@ -1011,7 +1047,7 @@ class MainActivity : FragmentActivity() {
                 allowed = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { isSharedUriAllowed(uri) } },
                 read = {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        com.valoser.futacha.shared.util.readImageDataFromUri(this@MainActivity, uri, 32_000_000L)
+                        com.valoser.futacha.shared.ui.picker.readImageDataFromUri(this@MainActivity, uri, 32_000_000L)
                     }
                 }
             )
@@ -1103,15 +1139,15 @@ class MainActivity : FragmentActivity() {
         if (uri.scheme !in setOf("http", "https")) return null
         // AM-B6: an あいもげ thread link (the main manifest's nijiurachan.net filter) opens while あいもげ is on; with it off the
         // app says so instead of opening a board it cannot read.
-        when (com.valoser.futacha.shared.compat.aimogeIncomingLinkOf(raw)) {
-            com.valoser.futacha.shared.compat.AimogeIncomingLink.OPEN -> return raw
-            com.valoser.futacha.shared.compat.AimogeIncomingLink.UNAVAILABLE -> {
+        when (com.valoser.futacha.shared.site.aimogeIncomingLinkOf(raw)) {
+            com.valoser.futacha.shared.site.AimogeIncomingLink.OPEN -> return raw
+            com.valoser.futacha.shared.site.AimogeIncomingLink.UNAVAILABLE -> {
                 android.widget.Toast.makeText(
-                    this@MainActivity, com.valoser.futacha.shared.compat.AIMOGE_UNAVAILABLE_MESSAGE, android.widget.Toast.LENGTH_LONG
+                    this@MainActivity, com.valoser.futacha.shared.site.AIMOGE_UNAVAILABLE_MESSAGE, android.widget.Toast.LENGTH_LONG
                 ).show()
                 return null
             }
-            com.valoser.futacha.shared.compat.AimogeIncomingLink.NOT_AIMOGE -> Unit
+            com.valoser.futacha.shared.site.AimogeIncomingLink.NOT_AIMOGE -> Unit
         }
         if (!isTrustedFutabaDeepLinkHost(uri.host)) return null
         if (!Regex("/.+/res/[0-9]+\\.htm/?", RegexOption.IGNORE_CASE).matches(uri.path.orEmpty())) return null
@@ -1127,10 +1163,10 @@ class MainActivity : FragmentActivity() {
             android.widget.Toast.makeText(this@MainActivity, SHARED_TEXT_NOT_A_THREAD, android.widget.Toast.LENGTH_LONG).show()
             return null
         }
-        if (com.valoser.futacha.shared.compat.aimogeIncomingLinkOf(url) ==
-            com.valoser.futacha.shared.compat.AimogeIncomingLink.UNAVAILABLE) {
+        if (com.valoser.futacha.shared.site.aimogeIncomingLinkOf(url) ==
+            com.valoser.futacha.shared.site.AimogeIncomingLink.UNAVAILABLE) {
             android.widget.Toast.makeText(
-                this@MainActivity, com.valoser.futacha.shared.compat.AIMOGE_UNAVAILABLE_MESSAGE, android.widget.Toast.LENGTH_LONG
+                this@MainActivity, com.valoser.futacha.shared.site.AIMOGE_UNAVAILABLE_MESSAGE, android.widget.Toast.LENGTH_LONG
             ).show()
             return null
         }
@@ -1142,8 +1178,11 @@ class MainActivity : FragmentActivity() {
         const val SUPPORT_RECOVERY_PREFS = "support_purchase_recovery"
         const val KEY_SUPPORT_RECOVERY_AT = "last_run_at"
         const val SHARED_TEXT_NOT_A_THREAD = "共有された文字にスレッドのURLがありません"
+        /** The old mode's background work is given this long, all together, to stop at a mode switch. */
+        const val MODE_SWITCH_QUIESCE_MILLIS = 8_000L
+
         fun profileSwitchFailureMessage(error: Throwable, rolledBack: Boolean): String =
-            com.valoser.futacha.shared.compat.modeSwitchFailureMessage(error, rolledBack)
+            com.valoser.futacha.shared.mode.modeSwitchFailureMessage(error, rolledBack)
 
         const val KEY_HAS_PENDING_DEEP_LINK_SNAPSHOT = "pending_deep_link_snapshot"
         const val KEY_PENDING_AI_DEEP_LINK = "pending_ai_deep_link"

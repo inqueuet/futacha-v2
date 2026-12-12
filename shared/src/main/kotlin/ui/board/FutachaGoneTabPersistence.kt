@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import kotlinx.coroutines.CancellationException
 
 /** Retry against the current row, retaining edits and never recreating a tab closed in the meantime. */
-internal suspend fun persistFutachaGoneTab(store: CompatibilityStore, tabKey: String): Result<Boolean> = try {
+internal suspend fun persistFutachaGoneTab(store: ClassicStore, tabKey: String): Result<Boolean> = try {
     Result.success(store.updateTabIfPresent(tabKey) { it.copy(isDead = true) })
 } catch (cancelled: CancellationException) {
     throw cancelled

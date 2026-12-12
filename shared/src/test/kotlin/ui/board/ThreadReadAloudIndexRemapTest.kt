@@ -21,6 +21,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
+import com.valoser.futacha.shared.ui.board.thread.ReadAloudStatus
+import com.valoser.futacha.shared.ui.board.thread.rememberThreadScreenDerivedRuntimeState
+import com.valoser.futacha.shared.ui.board.thread.ThreadReadAloudIndexEffect
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadReadAloudIndexRemap
+import com.valoser.futacha.shared.ui.board.thread.ThreadDisplayedPostsLayout
 
 /**
  * C-6: a refresh or an AI hide rebuilds the read-aloud segments. The position

@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.board.PosterIdLabel
+import com.valoser.futacha.shared.ui.board.thread.PosterIdLabel
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 import kotlin.test.Test
@@ -13,6 +13,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.classic.futaber.futaberShownReplyCount
 
 /**
  * L-B3「カタログとスレッドの行」(docs/futaber-evolution-look-2026-10-31.md §1.3): the post header as one sentence in

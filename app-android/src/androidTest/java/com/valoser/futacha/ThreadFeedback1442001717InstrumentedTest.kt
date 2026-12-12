@@ -25,13 +25,13 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.network.*
 import com.valoser.futacha.shared.repo.createRemoteBoardRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.privacy.*
@@ -51,8 +51,8 @@ class ThreadFeedback1442001717InstrumentedTest {
     private lateinit var loader: ImageLoader
     private val fakes = mutableListOf<FakeHttp>()
     private val db = "feedback1442001717_diagnostic.db"
-    private val board = CompatBoard("audit-board", "検証板", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
-    private val tab = CompatTab("audit-tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm", board.key, board.name, "123", "検証タイトル", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
+    private val board = ClassicBoard("audit-board", "検証板", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
+    private val tab = ClassicTab("audit-tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm", board.key, board.name, "123", "検証タイトル", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val out get() = File(rule.activity.getExternalFilesDir(null), "feedback1442001717").apply { mkdirs() }
 
@@ -105,14 +105,14 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun galleryAndViewerCanExcludePostsHiddenByScopedNgRules() = runBlocking {
         val posts = listOf(
-            CompatPostSnapshot(0, "123", timestamp = "", messageHtml = "blocked message"),
-            CompatPostSnapshot(1, "124", posterId = "ID:Example1", timestamp = "", messageHtml = "ordinary"),
-            CompatPostSnapshot(2, "125", posterId = "ID:Example2", timestamp = "", messageHtml = "ordinary")
+            ClassicPostSnapshot(0, "123", timestamp = "", messageHtml = "blocked message"),
+            ClassicPostSnapshot(1, "124", posterId = "ID:Example1", timestamp = "", messageHtml = "ordinary"),
+            ClassicPostSnapshot(2, "125", posterId = "ID:Example2", timestamp = "", messageHtml = "ordinary")
         )
         val rules = listOf(
-            CompatNgRule("body", CompatNgKind.THREAD_IGNORE, "*", "blocked", 0),
-            CompatNgRule("header", CompatNgKind.THREAD_REFUSE, tab.key, "^ID:Example1$", 0, isRegex = true),
-            CompatNgRule("different-thread", CompatNgKind.THREAD_IGNORE, "other-tab", "ordinary", 0)
+            ClassicNgRule("body", ClassicNgKind.THREAD_IGNORE, "*", "blocked", 0),
+            ClassicNgRule("header", ClassicNgKind.THREAD_REFUSE, tab.key, "^ID:Example1$", 0, isRegex = true),
+            ClassicNgRule("different-thread", ClassicNgKind.THREAD_IGNORE, "other-tab", "ordinary", 0)
         )
         assertEquals(posts, filterCompatNgMediaPosts(posts, false, rules, tab))
         assertEquals(listOf("125"), filterCompatNgMediaPosts(posts, true, rules, tab).map { it.postNo })
@@ -121,27 +121,27 @@ class ThreadFeedback1442001717InstrumentedTest {
     @Test fun imageNgHidesOnlyTheMatchingAttachment() = runBlocking {
         val first = "https://example.invalid/first.png"
         val second = "https://example.invalid/second.png"
-        val post = CompatPostSnapshot(0, "123", timestamp = "", messageHtml = "visible", imageUrl = first,
+        val post = ClassicPostSnapshot(0, "123", timestamp = "", messageHtml = "visible", imageUrl = first,
             attachments = listOf(first, second).map { com.valoser.futacha.shared.model.PostAttachment(it) })
-        val rules = listOf(CompatNgRule("image", CompatNgKind.THREAD_IMAGE, tab.key, first, 0))
+        val rules = listOf(ClassicNgRule("image", ClassicNgKind.THREAD_IMAGE, tab.key, first, 0))
         val visiblePosts = filterCompatNgMediaPosts(listOf(post), true, rules, tab)
-        assertEquals(listOf(second), compatViewerMediaPosts(visiblePosts, hiddenImages = setOf(first)).map { it.imageUrl })
+        assertEquals(listOf(second), toshiakiViewerMediaPosts(visiblePosts, hiddenImages = setOf(first)).map { it.imageUrl })
     }
 
     @Test fun imageHashNgHidesTheMatchingAttachmentRegardlessOfItsPosition() = runBlocking {
         val first = "https://example.invalid/first-hash.png"
         val second = "https://example.invalid/second-hash.png"
-        val post = CompatPostSnapshot(0, "123", timestamp = "", messageHtml = "", imageUrl = first,
+        val post = ClassicPostSnapshot(0, "123", timestamp = "", messageHtml = "", imageUrl = first,
             attachments = listOf(first, second).map { com.valoser.futacha.shared.model.PostAttachment(it) })
         val firstHash = "0123456789abcdef"
         val secondHash = "fedcba9876543210"
         store.saveImagePhashes(mapOf(
-            compatImagePhashCachePreferenceKey(first) to firstHash,
-            compatImagePhashCachePreferenceKey(second) to secondHash
+            classicImagePhashCachePreferenceKey(first) to firstHash,
+            classicImagePhashCachePreferenceKey(second) to secondHash
         ))
         val client = FakeHttp(HttpStack.OkHttp) { error("The saved hashes should be reused") }.also(fakes::add)
         for ((hiddenHash, expectedUrl) in listOf(firstHash to second, secondHash to first)) {
-            val ng = CompatNgRule("hash", CompatNgKind.THREAD_IMAGE_PHASH, tab.key, hiddenHash, 0)
+            val ng = ClassicNgRule("hash", ClassicNgKind.THREAD_IMAGE_PHASH, tab.key, hiddenHash, 0)
             val updates = mutableListOf<List<String?>>()
             collectCompatViewerMediaPosts(client?.http, store, listOf(post), emptySet(), listOf(ng), 0, null) {
                 updates += it.map { media -> media.imageUrl }
@@ -152,11 +152,11 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun singleApuViewerHonorsImageUrlNg() {
         val directUrl = "https://dec.2chan.net/up2/src/fu1234567.png"
-        val ng = CompatNgRule("image", CompatNgKind.THREAD_IMAGE, tab.key,
+        val ng = ClassicNgRule("image", ClassicNgKind.THREAD_IMAGE, tab.key,
             "https://dec.2chan.net/up2//src//fu1234567.png", 0)
-        rule.setContent { CompatibilityProfileTheme("mono") {
+        rule.setContent { ToshiakiProfileTheme("mono") {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatViewerScreen(tab, 0, initialPostNo = tab.threadNo, directMediaUrl = directUrl,
+                ToshiakiViewerScreen(tab, 0, initialPostNo = tab.threadNo, directMediaUrl = directUrl,
                     store = store, preferences = emptyMap(), ngRules = listOf(ng), httpClient = null,
                     fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
                     onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
@@ -168,23 +168,23 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun viewerRetainsTheMeasuredImageWhenAnEarlierImageIsHidden() {
         val posts = (123..125).map { number ->
-            CompatPostSnapshot(number - 123, number.toString(), timestamp = "", messageHtml = "post $number",
+            ClassicPostSnapshot(number - 123, number.toString(), timestamp = "", messageHtml = "post $number",
                 imageUrl = "https://example.invalid/$number.png")
         }
-        val snapshot = CompatThreadSnapshot(tab.key, 1, 1, posts = posts)
-        val position = CompatViewerReturnPosition()
-        var rules by mutableStateOf(emptyList<CompatNgRule>())
-        rule.setContent { CompatibilityProfileTheme("mono") {
+        val snapshot = ClassicThreadSnapshot(tab.key, 1, 1, posts = posts)
+        val position = ToshiakiViewerReturnPosition()
+        var rules by mutableStateOf(emptyList<ClassicNgRule>())
+        rule.setContent { ToshiakiProfileTheme("mono") {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatViewerScreen(tab, 1, initialPostNo = "124", returnPosition = position,
-                    preparedSnapshot = snapshot, store = store, preferences = mapOf(COMPAT_HIDE_NG_MEDIA_KEY to "ON"),
+                ToshiakiViewerScreen(tab, 1, initialPostNo = "124", returnPosition = position,
+                    preparedSnapshot = snapshot, store = store, preferences = mapOf(TOSHIAKI_HIDE_NG_MEDIA_KEY to "ON"),
                     ngRules = rules, httpClient = null, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {},
                     onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
             }
         } }
         rule.waitUntil(10_000) { position.mediaIdentity == "124" && position.index == 1 }
         rule.runOnIdle {
-            rules = listOf(CompatNgRule("word", CompatNgKind.THREAD_IGNORE, tab.key, "post 123", 0))
+            rules = listOf(ClassicNgRule("word", ClassicNgKind.THREAD_IGNORE, tab.key, "post 123", 0))
         }
         rule.waitUntil(10_000) { position.mediaIdentity == "124" && position.index == 0 }
         rule.onNodeWithTag("compat-viewer-image-page").assert(hasContentDescription("No.124の画像"))
@@ -192,9 +192,9 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun replyTextStaysAboveTheAndroidKeyboard() {
         rule.runOnUiThread { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(rule.activity.window, false) }
-        rule.setContent { CompatibilityProfileTheme("mono") {
+        rule.setContent { ToshiakiProfileTheme("mono") {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatPostScreen(tab, board, repository = null, store = store, preferences = emptyMap(),
+                ToshiakiPostScreen(tab, board, repository = null, store = store, preferences = emptyMap(),
                     appVersion = "test", fileSystem = null, onToolbarEdit = {}, onBack = {})
             }
         } }
@@ -205,7 +205,7 @@ class ThreadFeedback1442001717InstrumentedTest {
         rule.runOnUiThread { androidx.core.view.WindowCompat.setDecorFitsSystemWindows(rule.activity.window, false) }
         rule.setContent { MaterialTheme {
             var comment by remember { mutableStateOf("") }
-            com.valoser.futacha.shared.ui.board.ThreadFormDialog(
+            com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog(
                 title = "返信", subtitle = null,
                 attachmentPickerPreference = com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA,
                 preferredFileManagerPackage = null, emailPresets = emptyList(),
@@ -245,9 +245,9 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun deleteKeyIsMaskedWhileItsOriginalValueIsKeptForTheDraft() {
         val secret = "TEST1234"
-        runBlocking { store.saveDraft(CompatReplyDraft(tabKey = tab.key, comment = "本文", deleteKey = secret, updatedAtEpochMillis = 1)) }
-        rule.setContent { CompatibilityProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatPostScreen(tab = tab, board = board, repository = null, store = store, preferences = emptyMap(),
+        runBlocking { store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "本文", deleteKey = secret, updatedAtEpochMillis = 1)) }
+        rule.setContent { ToshiakiProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
+            ToshiakiPostScreen(tab = tab, board = board, repository = null, store = store, preferences = emptyMap(),
                 appVersion = "13.0", fileSystem = null, onToolbarEdit = {}, onBack = {})
         } } }
         val field = rule.onNodeWithTag("compat-post-delete-key")
@@ -262,14 +262,14 @@ class ThreadFeedback1442001717InstrumentedTest {
         val item = com.valoser.futacha.shared.model.CatalogItem(id = "9001", threadUrl = "${board.originalUrl}res/9001.htm", title = "SEARCH-KEEP", thumbnailUrl = null, fullImageUrl = null, replyCount = 1)
         runBlocking {
             store.closeTabs(setOf(tab.key), nowEpochMillis = 10)
-            store.saveCatalogSnapshot(CompatCatalogSnapshot(board.key, CompatCatalogSort.CATALOG, 1, 1, listOf(item)))
+            store.saveCatalogSnapshot(ClassicCatalogSnapshot(board.key, ClassicCatalogSort.CATALOG, 1, 1, listOf(item)))
         }
         val repository = object : com.valoser.futacha.shared.repo.BoardRepository by com.valoser.futacha.shared.repo.mock.FakeBoardRepository() {
             override suspend fun getCatalogWithSettings(board: String, mode: com.valoser.futacha.shared.model.CatalogMode,
                 settings: com.valoser.futacha.shared.model.CatalogFetchSettings): List<com.valoser.futacha.shared.model.CatalogItem> = listOf(item)
         }
         rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides loader) { MaterialTheme {
-            CompatibilityApp(store = store, repository = repository, onExitApplication = {})
+            ToshiakiApp(store = store, repository = repository, onExitApplication = {})
         } } }
         rule.onNodeWithText(board.originalUrl).performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isNotEmpty() }
@@ -286,9 +286,9 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     @Test fun composingTextIsReadableAcrossSixPalettes() {
         val theme = mutableStateOf("mono")
-        rule.setContent { CompatibilityProfileTheme(theme.value) {
+        rule.setContent { ToshiakiProfileTheme(theme.value) {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatPostScreen(tab = tab, board = board, repository = null, store = store,
+                ToshiakiPostScreen(tab = tab, board = board, repository = null, store = store,
                     preferences = emptyMap(), appVersion = "13.0", fileSystem = null, onToolbarEdit = {}, onBack = {})
             }
         } }
@@ -309,7 +309,7 @@ class ThreadFeedback1442001717InstrumentedTest {
             val fg = decorated!!.item.color.takeIf { it != Color.Unspecified } ?: result.layoutInput.style.color
             val bg = decorated!!.item.background
             val ratio = (maxOf(fg.luminance(), bg.luminance()) + .05f) / (minOf(fg.luminance(), bg.luminance()) + .05f)
-            val normal = compatibilityPaletteFor(name).background
+            val normal = toshiakiPaletteFor(name).background
             rows += "$name foreground=${fg.toArgb().toUInt().toString(16)} background=${bg.toArgb().toUInt().toString(16)} contrast=$ratio normalBackground=${normal.toArgb().toUInt().toString(16)} range=${decorated.start}..${decorated.end}"
             assertTrue("Composition contrast must be at least 4.5 in $name", ratio >= 4.5f)
             assertNotEquals("Composition background must differ from ordinary background", normal, bg)
@@ -320,9 +320,9 @@ class ThreadFeedback1442001717InstrumentedTest {
 
     /** 1447428313: only the clause being converted stands out, from the IME's spans or its selected range. */
     @Test fun onlyTheClauseBeingConvertedIsHighlighted() {
-        rule.setContent { CompatibilityProfileTheme("black") {
+        rule.setContent { ToshiakiProfileTheme("black") {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatPostScreen(tab = tab, board = board, repository = null, store = store,
+                ToshiakiPostScreen(tab = tab, board = board, repository = null, store = store,
                     preferences = emptyMap(), appVersion = "13.0", fileSystem = null, onToolbarEdit = {}, onBack = {})
             }
         } }
@@ -360,16 +360,16 @@ class ThreadFeedback1442001717InstrumentedTest {
     @Test fun imageOnlyPrivacyLeavesTextReadableAndCompatTitleCanShrink() {
         val appState = AppStateStore(BaseInMemoryPlatformStateStorage())
         try {
-            rule.setContent { CompatibilityProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
+            rule.setContent { ToshiakiProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 PrivacyModeHost(store, appState, compatibilityMode = true) {
                     var settings by remember { mutableStateOf(false) }
                     if (settings) {
                         PrivacySettingsExemption()
                         Column { Button(onClick = { settings = false }) { Text("検証画面へ戻る") }
-                            CompatSettingsScreen("privacy", store, emptyMap(), null, onNavigate = {}, onBack = { settings = false }) }
+                            ToshiakiSettingsScreen("privacy", store, emptyMap(), null, onNavigate = {}, onBack = { settings = false }) }
                     } else {
                         Column {
-                            CompatTopBar("検証タイトル", "検証用", {}, titleAppearance = LocalPrivacyMode.current?.options?.compatTitle ?: PrivateTitle.NORMAL)
+                            ToshiakiTopBar("検証タイトル", "検証用", {}, titleAppearance = LocalPrivacyMode.current?.options?.compatTitle ?: PrivateTitle.NORMAL)
                             Box(Modifier.fillMaxWidth().height(160.dp).background(Color.White).testTag("audit-body")) { Text("検証本文", color = Color.Black); Box(Modifier.size(60.dp).background(Color.White).privacyMediaFilter().testTag("audit-image")) }
                             Button(onClick = { settings = true }) { Text("設定を開く") }
                         }
@@ -418,10 +418,10 @@ class ThreadFeedback1442001717InstrumentedTest {
         }.also(fakes::add)
         val repo = createRemoteBoardRepository(futabaBoardApiOver(client.http))
         val preferences = mapOf("compat.control.controlPostConfirm" to "OFF")
-        runBlocking { store.saveDraft(CompatReplyDraft(tabKey = tab.key, comment = "未送信の検証本文", deleteKey = "test-only", updatedAtEpochMillis = 1)) }
-        rule.setContent { CompatibilityProfileTheme("mono") {
+        runBlocking { store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "未送信の検証本文", deleteKey = "test-only", updatedAtEpochMillis = 1)) }
+        rule.setContent { ToshiakiProfileTheme("mono") {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                CompatPostScreen(tab = tab, board = board, repository = repo, store = store,
+                ToshiakiPostScreen(tab = tab, board = board, repository = repo, store = store,
                     preferences = preferences, appVersion = "13.0", fileSystem = null, onToolbarEdit = {}, onBack = {})
             }
         } }
@@ -461,13 +461,13 @@ class ThreadFeedback1442001717InstrumentedTest {
         val folder = File(rule.activity.cacheDir, "feedback1442001717-$mode").apply { deleteRecursively(); mkdirs() }
         val prefs = mapOf("compat.storage.dummyDownloadDir" to folder.absolutePath, "compat.viewer.viewerPreloadMode" to "利用しない")
         val visible = mutableStateOf(true)
-        val snapshot = CompatThreadSnapshot(tabKey = tab.key, revision = 1, fetchedAtEpochMillis = 1,
-            posts = listOf(CompatPostSnapshot(position = 0, postNo = "123", timestamp = "now", messageHtml = "検証画像", imageUrl = "https://feedback.invalid/audit.png", thumbnailUrl = "https://feedback.invalid/audit.png")))
-        rule.setContent { CompatibilityProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
+        val snapshot = ClassicThreadSnapshot(tabKey = tab.key, revision = 1, fetchedAtEpochMillis = 1,
+            posts = listOf(ClassicPostSnapshot(position = 0, postNo = "123", timestamp = "now", messageHtml = "検証画像", imageUrl = "https://feedback.invalid/audit.png", thumbnailUrl = "https://feedback.invalid/audit.png")))
+        rule.setContent { ToshiakiProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             val saveScope = rememberCoroutineScope()
             Column {
                 Button(onClick = { visible.value = false }) { Text("検証用にビューアを閉じる") }
-                if (visible.value) CompatViewerScreen(tab, 0, preparedSnapshot = snapshot, store = store, preferences = prefs,
+                if (visible.value) ToshiakiViewerScreen(tab, 0, preparedSnapshot = snapshot, store = store, preferences = prefs,
                     ngRules = emptyList(), httpClient = client?.http, fileSystem = AndroidFileSystem(rule.activity), saveCoroutineScope = saveScope,
                     onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { visible.value = false })
             }

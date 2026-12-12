@@ -17,9 +17,11 @@ import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.analysis.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.LocalMediaFeatureGate
-import com.valoser.futacha.shared.util.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
+import com.valoser.futacha.shared.ui.picker.ModelImportRequest
+import com.valoser.futacha.shared.ui.picker.rememberModelImportPicker
 
 internal val LocalAnalysisModelStore = staticCompositionLocalOf<ModelStore?> { null }
 
@@ -96,7 +98,8 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(enabled = !busy && spec.id !in installed, modifier = Modifier.testTag("analysis-model-download-${spec.id.name}"), onClick = {
                                 running = spec.id; error = null; cancelling = false
-                                job = scope.launch {
+                                // 11-D6: Home while it downloads does not freeze the process.
+                                job = com.valoser.futacha.shared.util.TransferKeepAlive.started(scope.launch {
                                     try {
                                         store.download(spec.id, permit)
                                         ensureActive()
@@ -104,7 +107,7 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
                                     } catch (cancelled: CancellationException) { throw cancelled }
                                     catch (failure: Exception) { error = failure.message ?: "モデルを導入できませんでした" }
                                     finally { running = null; cancelling = false }
-                                }
+                                })
                             }) { Text("ダウンロードして導入") }
                             TextButton(enabled = !busy, modifier = Modifier.testTag("analysis-model-import-${spec.id.name}"), onClick = {
                                 running = spec.id; error = null; cancelling = false

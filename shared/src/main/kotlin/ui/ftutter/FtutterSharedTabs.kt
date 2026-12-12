@@ -1,62 +1,30 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.COMPAT_CLOSED_BATCH_MAX
-import com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_KEY
-import com.valoser.futacha.shared.compat.COMPAT_TAB_VIEW_SHOWN_ONLY
-import com.valoser.futacha.shared.compat.COMPAT_UNTITLED_TAB_TITLE
-import com.valoser.futacha.shared.compat.compatRaisedTabLimit
-import com.valoser.futacha.shared.compat.CompatSharedTabView
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.compatSharedTabLimit
+import com.valoser.futacha.shared.classic.CLASSIC_CLOSED_BATCH_MAX
+import com.valoser.futacha.shared.classic.CLASSIC_TAB_VIEW_SHOWN_ONLY
+import com.valoser.futacha.shared.classic.CLASSIC_UNTITLED_TAB_TITLE
+import com.valoser.futacha.shared.classic.ClassicSharedTabView
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.classic.classicSharedTabLimit
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.ui.futaber.FutaberSharedTabsPlan
-import com.valoser.futacha.shared.ui.futaber.FutaberTabKey
-import com.valoser.futacha.shared.ui.futaber.FutaberPreferenceKeys
-import com.valoser.futacha.shared.ui.futaber.futaberCompatBoardKey
-import com.valoser.futacha.shared.ui.futaber.futaberNgScopeKey
-import com.valoser.futacha.shared.ui.futaber.futaberSharedTabsPlan
-import com.valoser.futacha.shared.ui.futaber.futaberTabsFromStore
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
 import kotlinx.coroutines.flow.first
-
-/** D-B5: the name this mode's marks go under on the shared tabs (`compat_tab_view.profile`). */
-internal const val FTUTTER_TAB_PROFILE = "ftutter"
-
-/**
- * This mode's tab strip (thread URLs, in order) as shared tabs, by the same rules as the futaber mode's. A URL whose board
- * is not registered, or not an official one, stays only in this mode. Protection stays with this mode (it is not a star).
- */
-internal fun ftutterSharedTabsPlan(
-    urls: List<String>,
-    boards: List<BoardSummary>,
-    history: List<ThreadHistoryEntry>,
-    nowEpochMillis: Long
-): FutaberSharedTabsPlan {
-    val keys = urls.mapNotNull { url ->
-        val board = ftutterBoardForUrl(boards, url) ?: return@mapNotNull null
-        val threadId = ftutterThreadIdFromUrl(url) ?: return@mapNotNull null
-        FutaberTabKey(board.id, threadId)
-    }
-    return futaberSharedTabsPlan(keys, boards, history, nowEpochMillis, FTUTTER_TAB_PROFILE)
-}
-
-/*
- * Plan B7a (docs/shared-history-tabs-plan-2026-11-09.md §1-2, 1-7): this mode's tab bar is a view of the shared tabs.
- * The tabs, their order (`compat_tab_view` profile "ftutter") and the protection (= the shared ★) live in the shared
- * store; the old rows `compat.ftutter.tabs` / `protected` keep the threads that have no shared place
- * (a board that is not an official one) and, until the migration stage `tabs-ftutter-v1` took them in, the old tabs.
- */
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.ftutterAddLegacyTabs
+import com.valoser.futacha.shared.classic.ftutter.ftutterHistoryLimit
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterProtected
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterTabs
+import com.valoser.futacha.shared.classic.ftutter.FTUTTER_TAB_PROFILE
+import com.valoser.futacha.shared.classic.ftutter.ftutterSharedTabsPlan
+import com.valoser.futacha.shared.classic.ftutter.ftutterStarCap
 
 /** Migration stage id; its record of the URLs already taken in, and the protections it could not turn into ★. */
 internal const val FTUTTER_TABS_STAGE_ID = "tabs-ftutter-v1"
-internal const val FTUTTER_TABS_CONSUMED_KEY = "shared.tabs-ftutter-v1.consumed"
-internal const val FTUTTER_TABS_UNSTARRED_KEY = "shared.tabs-ftutter-v1.unstarred"
-
-/** The ★ cap (plan 1-3): the shared tab limit less 10. */
-internal fun ftutterStarCap(limit: Int): Int = (limit - 10).coerceAtLeast(0)
 
 internal fun ftutterStarLimitNotice(cap: Int): String = "保護できるのは${cap}件までです（タブの上限−10件）"
 
@@ -76,8 +44,8 @@ internal data class FtutterTabSnapshot(
 }
 
 internal fun ftutterTabSnapshot(
-    sharedTabs: List<CompatTab>,
-    views: List<CompatSharedTabView>,
+    sharedTabs: List<ClassicTab>,
+    views: List<ClassicSharedTabView>,
     legacyTabs: List<String>,
     legacyProtected: Set<String>,
     /** The migration's record; null until it was read, when no old row can be told from a tab already taken in (audit L7). */
@@ -92,94 +60,6 @@ internal fun ftutterTabSnapshot(
     val legacy = if (consumed == null) emptyList() else legacyTabs.filter { it !in consumed && it !in sharedSet }.distinct()
     val stars = sharedTabs.filter { it.favorite }.mapTo(HashSet()) { it.canonicalUrl }
     return FtutterTabSnapshot(shared, legacy, if (consumed == null) stars else stars + legacyProtected.filter { it !in consumed })
-}
-
-/** The URLs the migration already took in ([FTUTTER_TABS_CONSUMED_KEY]). */
-internal fun ftutterConsumedTabs(sharedData: Map<String, String>): Set<String> =
-    decodeFtutterList(sharedData[FTUTTER_TABS_CONSUMED_KEY]).orEmpty().toHashSet()
-
-/** What [ftutterAddLegacyTabs] did. */
-internal data class FtutterLegacyTabsResult(val added: List<String>, val unstarred: Int, val raisedLimitTo: Int?)
-
-/**
- * Takes [urls] (this mode's old tab rows, or a backup's) into the shared tabs in one pass (plan 1-7): the shared tab limit
- * is raised once to hold them, the official boards are added, the tabs are added (an existing tab keeps its ★ and place),
- * the protected ones get the ★ up to the cap (the rest stay without it and are counted), and this mode's order keeps its
- * marks with the new ones appended in [urls]' order. A thread with no shared place is left out. Running it twice adds
- * nothing more.
- */
-internal suspend fun ftutterAddLegacyTabs(
-    store: CompatibilityStore,
-    boards: List<BoardSummary>,
-    history: List<ThreadHistoryEntry>,
-    urls: List<String>,
-    protected: Set<String>,
-    nowEpochMillis: Long,
-    savedHistoryLimit: Int? = null
-): FtutterLegacyTabsResult {
-    val plan = ftutterSharedTabsPlan(urls, boards, history, nowEpochMillis)
-    if (plan.tabs.isEmpty()) return FtutterLegacyTabsResult(emptyList(), 0, null)
-    val before = store.tabs.first()
-    val beforeByKey = before.associateBy { it.key }
-    val toStar = plan.tabs.filter { it.canonicalUrl in protected && beforeByKey[it.key]?.favorite != true }
-    val futaberRows = futaberTabsFromStore(store.loadPreference(FutaberPreferenceKeys.TABS), boards).size
-    val union = (beforeByKey.keys + plan.tabs.map { it.key }).size + futaberRows
-    val starsAfter = before.count { it.favorite } + toStar.size
-    val current = compatSharedTabLimit(store.loadPreference(COMPAT_SHARED_TAB_LIMIT_KEY)?.let { mapOf(COMPAT_SHARED_TAB_LIMIT_KEY to it) }.orEmpty())
-    val target = compatRaisedTabLimit(current, union, starsAfter, savedHistoryLimit ?: 0)
-    val raised = target.takeIf { it > current }
-    if (raised != null) store.savePreference(COMPAT_SHARED_TAB_LIMIT_KEY, raised.toString())
-    val boardKeys = plan.tabs.mapTo(HashSet()) { it.boardKey }
-    val stored = store.boards.first().mapTo(HashSet()) { it.key }
-    val missing = boards.filter { futaberNgScopeKey(it) != null && futaberCompatBoardKey(it) in boardKeys && futaberCompatBoardKey(it) !in stored }
-    if (missing.isNotEmpty()) store.importModernBoards(missing)
-    store.addTabsIfAbsent(plan.tabs)
-    var stars = store.tabs.first().count { it.favorite }
-    val cap = ftutterStarCap(target)
-    var unstarred = 0
-    toStar.forEach { tab ->
-        if (stars >= cap) unstarred++
-        else if (store.updateTabIfPresent(tab.key) { it.takeIf { !it.favorite }?.copy(favorite = true) }) stars++
-    }
-    val present = store.tabs.first().mapTo(HashSet()) { it.key }
-    val views = store.loadTabViews(FTUTTER_TAB_PROFILE).sortedBy { it.ordinal }
-    val have = views.mapTo(HashSet()) { it.tabKey }
-    // A tab that was shared before this is another mode's too: the mark only holds its place here (audit round 6, as L2).
-    val appended = plan.views.sortedBy { it.ordinal }.filter { it.tabKey !in have && it.tabKey in present }
-        .map { view -> if (view.tabKey in beforeByKey) view.copy(addedAtEpochMillis = COMPAT_TAB_VIEW_SHOWN_ONLY) else view }
-    if (appended.isNotEmpty()) {
-        store.replaceTabViews(FTUTTER_TAB_PROFILE, (views + appended).mapIndexed { index, view -> view.copy(ordinal = index) })
-    }
-    return FtutterLegacyTabsResult(plan.tabs.filter { it.key in present }.map { it.canonicalUrl }, unstarred, raised)
-}
-
-/**
- * The migration stage's work: this mode's old tab rows not taken in yet go to the shared tabs ([ftutterAddLegacyTabs]),
- * and the record of what was taken in grows. Threads with no shared place stay in the rows (and in the bar).
- */
-internal suspend fun migrateFtutterLegacyTabs(
-    store: CompatibilityStore,
-    boards: List<BoardSummary>,
-    history: List<ThreadHistoryEntry>,
-    nowEpochMillis: Long
-): FtutterLegacyTabsResult {
-    val rows = listOf(FtutterKeys.TABS, FtutterKeys.PROTECTED, FtutterKeys.HISTORY_LIMIT)
-        .mapNotNull { key -> store.loadPreference(key)?.let { key to it } }.toMap()
-    val shared = store.loadSharedData()
-    val consumed = ftutterConsumedTabs(shared)
-    val fresh = parseFtutterTabs(rows).urls.filter { it !in consumed }
-    if (fresh.isEmpty()) return FtutterLegacyTabsResult(emptyList(), 0, null)
-    val result = ftutterAddLegacyTabs(
-        store, boards, history, fresh, parseFtutterProtected(rows), nowEpochMillis,
-        rows[FtutterKeys.HISTORY_LIMIT]?.let { ftutterHistoryLimit(rows) }
-    )
-    if (result.added.isEmpty() && result.unstarred == 0) return result
-    val previousUnstarred = shared[FTUTTER_TABS_UNSTARRED_KEY]?.toIntOrNull() ?: 0
-    store.saveSharedData(buildMap {
-        put(FTUTTER_TABS_CONSUMED_KEY, encodeFtutterList((consumed + result.added).toList()))
-        if (result.unstarred > 0) put(FTUTTER_TABS_UNSTARRED_KEY, (previousUnstarred + result.unstarred).toString())
-    })
-    return result
 }
 
 /** How the tab bar's changes reach the stores. */
@@ -205,11 +85,11 @@ internal interface FtutterTabWriter {
 /** What the screen knows of a thread when its tab is added, before the history has a row for it (audit round 5, N1). */
 internal data class FtutterTabSeed(val title: String, val thumbnailUrl: String, val replyCount: Int)
 
-internal fun CompatTab.withFtutterSeed(seed: FtutterTabSeed?): CompatTab {
+internal fun ClassicTab.withFtutterSeed(seed: FtutterTabSeed?): ClassicTab {
     if (seed == null) return this
     val replies = if (replyCount > 0) replyCount else seed.replyCount.coerceAtLeast(0)
     return copy(
-        title = if (title == COMPAT_UNTITLED_TAB_TITLE) seed.title.ifBlank { title } else title,
+        title = if (title == CLASSIC_UNTITLED_TAB_TITLE) seed.title.ifBlank { title } else title,
         thumbnailUrl = thumbnailUrl ?: seed.thumbnailUrl.ifBlank { null },
         replyCount = replies,
         checkedReplyCount = if (replyCount > 0) checkedReplyCount else replies
@@ -223,11 +103,11 @@ internal fun ftutterTabSeedFromPage(storedTitle: String, posts: List<Post>): Ftu
     }
 
 /** A tab brought back: [tab] is the shared tab (null for a thread only in this mode's old rows). */
-internal data class FtutterRestoredTab(val url: String, val tab: CompatTab?)
+internal data class FtutterRestoredTab(val url: String, val tab: ClassicTab?)
 
 /** [FtutterTabWriter] on the shared store; without one (previews) every tab stays in the old rows. */
 internal class FtutterStoreTabWriter(
-    private val store: CompatibilityStore?,
+    private val store: ClassicStore?,
     private val boards: () -> List<BoardSummary>,
     private val history: () -> List<ThreadHistoryEntry>,
     /** Edits one of this mode's old rows (a URL list) as one change. */
@@ -237,7 +117,7 @@ internal class FtutterStoreTabWriter(
 ) : FtutterTabWriter {
     private val profile = FTUTTER_TAB_PROFILE
 
-    private suspend fun order(store: CompatibilityStore): Pair<List<CompatTab>, List<String>> {
+    private suspend fun order(store: ClassicStore): Pair<List<ClassicTab>, List<String>> {
         val tabs = store.tabs.first()
         return tabs to ftutterTabSnapshot(tabs, store.loadTabViews(profile), emptyList(), emptySet(), emptySet()).shared
     }
@@ -246,14 +126,14 @@ internal class FtutterStoreTabWriter(
      * Every tab shown gets a mark, for its place. Only a tab this mode opened itself ([openedKey]) is dated: the trim's
      * first group is "only ふたったー風 opened it", and a tab another mode opened is merely shown here (audit L2).
      */
-    private suspend fun writeOrder(store: CompatibilityStore, tabs: List<CompatTab>, urls: List<String>, openedKey: String? = null) {
+    private suspend fun writeOrder(store: ClassicStore, tabs: List<ClassicTab>, urls: List<String>, openedKey: String? = null) {
         val byUrl = tabs.associateBy { it.canonicalUrl }
         val stamp = now()
         val marked = store.loadTabViews(profile).associateBy { it.tabKey }
         val keys = urls.mapNotNull { byUrl[it]?.key }.distinct()
         store.replaceTabViews(profile, keys.mapIndexed { index, key ->
-            val addedAt = marked[key]?.addedAtEpochMillis ?: if (key == openedKey) stamp else COMPAT_TAB_VIEW_SHOWN_ONLY
-            CompatSharedTabView(key, profile, index, addedAt)
+            val addedAt = marked[key]?.addedAtEpochMillis ?: if (key == openedKey) stamp else CLASSIC_TAB_VIEW_SHOWN_ONLY
+            ClassicSharedTabView(key, profile, index, addedAt)
         })
     }
 
@@ -284,7 +164,7 @@ internal class FtutterStoreTabWriter(
     /** The last page read; set before its tab is looked for, so either [pageRead] or the end of [open] fills the tab. */
     private var lastPageRead: Pair<String, FtutterTabSeed>? = null
 
-    private suspend fun fillFromPage(store: CompatibilityStore, url: String, page: FtutterTabSeed) {
+    private suspend fun fillFromPage(store: ClassicStore, url: String, page: FtutterTabSeed) {
         // The key as [open] makes it: the screen's address and the tab's canonical one can be written differently.
         val key = ftutterSharedTabsPlan(listOf(url), boards(), history(), now()).tabs.firstOrNull()?.key ?: return
         store.updateTabIfPresent(key) { current -> current.withFtutterSeed(page).takeIf { it != current } }
@@ -343,7 +223,7 @@ internal class FtutterStoreTabWriter(
                 row.forEachIndexed { index, url ->
                     if (url in rest && legacyClosed.none { it.url == url && it.closedAt == stamp }) legacyClosed.addLast(FtutterLegacyClosed(url, index, stamp))
                 }
-                while (legacyClosed.size > COMPAT_CLOSED_BATCH_MAX) legacyClosed.removeFirst()
+                while (legacyClosed.size > CLASSIC_CLOSED_BATCH_MAX) legacyClosed.removeFirst()
                 row - rest
             }
             editRow(FtutterKeys.PROTECTED) { it - rest }
@@ -358,7 +238,7 @@ internal class FtutterStoreTabWriter(
             return true
         }
         if (on && !tab.favorite) {
-            val cap = ftutterStarCap(compatSharedTabLimit(store.preferences.first()))
+            val cap = ftutterStarCap(classicSharedTabLimit(store.preferences.first()))
             if (store.tabs.first().count { it.favorite } >= cap) {
                 notice(ftutterStarLimitNotice(cap))
                 return false
@@ -400,7 +280,7 @@ internal val FTUTTER_IMPORT_TAB_KEYS: Set<String> = setOf(FtutterKeys.TABS, Ftut
  * ([ftutterAddLegacyTabs]); the rest are added to this mode's old rows. Returns how many protections could not get a ★.
  */
 internal suspend fun ftutterImportTabs(
-    store: CompatibilityStore?,
+    store: ClassicStore?,
     boards: List<BoardSummary>,
     history: List<ThreadHistoryEntry>,
     imported: Map<String, String>,

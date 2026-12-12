@@ -28,7 +28,16 @@ internal class FtutterPreferenceWriter(
     }
 
     fun edit(key: String, transform: (String?) -> String?) {
-        run(key) { transform(load(key))?.let { store(key, it) } }
+        run(key) {
+            val stored = load(key)
+            transform(stored)?.let { value ->
+                // A stored list that did not read whole (a draft that does not decode) is kept aside before it is
+                // written over: what did read goes on, the rest can be recovered. Each different such value has its
+                // own slot; with every slot taken the change is refused (and told through onFailure).
+                ftutterUnreadableAsideSlot(key, stored)?.let { slot -> store(slot, stored!!) }
+                store(key, value)
+            }
+        }
     }
 
     /**
@@ -39,8 +48,16 @@ internal class FtutterPreferenceWriter(
     suspend fun editAllNow(edits: Map<String, (String?) -> String?>, storeAll: suspend (Map<String, String>) -> Unit) {
         withContext(NonCancellable) {
             mutex.withLock {
-                val values = edits.mapNotNull { (key, transform) -> transform(load(key))?.let { key to it } }.toMap()
-                if (values.isNotEmpty()) storeAll(values)
+                val asides = LinkedHashMap<String, String>()
+                val values = edits.mapNotNull { (key, transform) ->
+                    val stored = load(key)
+                    transform(stored)?.let { value ->
+                        ftutterUnreadableAsideSlot(key, stored)?.let { slot -> asides[slot] = stored!! }
+                        key to value
+                    }
+                }.toMap()
+                // Written in the same go, so the value read whole or not is never lost between the two.
+                if (values.isNotEmpty()) storeAll(asides + values)
             }
         }
     }
@@ -60,4 +77,12 @@ internal class FtutterPreferenceWriter(
             }
         }
     }
+
+    /** Where [stored] is kept before it is written over, or null when it reads, is kept already or is not kept this way. */
+    private suspend fun ftutterUnreadableAsideSlot(key: String, stored: String?): String? =
+        if (stored == null || key != com.valoser.futacha.shared.classic.ftutter.FtutterKeys.DRAFTS || ftutterDraftsReadWhole(stored)) {
+            null
+        } else {
+            com.valoser.futacha.shared.classic.classicUnreadableAsideSlot(key, stored, load)
+        }
 }

@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.util
 
 import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
-import com.valoser.futacha.shared.ui.compat.applyCompatPickedPictures
-import com.valoser.futacha.shared.ui.compat.applyCompatPreparedPictures
-import com.valoser.futacha.shared.ui.compat.locateCompatPickedPictures
+import com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures
+import com.valoser.futacha.shared.ui.toshiaki.applyCompatPreparedPictures
+import com.valoser.futacha.shared.ui.toshiaki.locateCompatPickedPictures
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files

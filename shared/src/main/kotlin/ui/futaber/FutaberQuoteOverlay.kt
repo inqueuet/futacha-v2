@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.PosterIdLabel
+import com.valoser.futacha.shared.ui.board.thread.PosterIdLabel
 import kotlin.math.roundToInt
 
 private const val FUTABER_BUBBLE_MAX_HEIGHT_FRACTION = 0.6f

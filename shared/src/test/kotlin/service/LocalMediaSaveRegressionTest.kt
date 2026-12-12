@@ -8,6 +8,8 @@ import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
+import com.valoser.futacha.shared.media.localMediaSavePath
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 
 class LocalMediaSaveRegressionTest {
     private fun offlineClient() = FakeHttp(HttpStack.OkHttp) { error("Local exports must not use the network") }

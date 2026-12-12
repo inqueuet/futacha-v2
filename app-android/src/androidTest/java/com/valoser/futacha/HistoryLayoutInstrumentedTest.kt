@@ -17,7 +17,7 @@ import coil3.ImageLoader
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThemeMode
 import com.valoser.futacha.shared.model.ThemePalette
-import com.valoser.futacha.shared.ui.board.HistoryDrawerContent
+import com.valoser.futacha.shared.ui.board.boards.HistoryDrawerContent
 import com.valoser.futacha.shared.ui.board.resolveFutabaThreadColorScheme
 import com.valoser.futacha.shared.ui.theme.resolveFutachaColorScheme
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader

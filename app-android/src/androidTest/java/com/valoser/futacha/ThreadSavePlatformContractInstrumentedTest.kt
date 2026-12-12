@@ -36,7 +36,13 @@ class ThreadSavePlatformContractInstrumentedTest {
     fun platformErrorLogcatIsPersistedForDiagnostics() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val marker = "futacha-logcat-probe-${System.nanoTime()}"
-        Log.e("FutachaLogcatProbe", marker)
+        if (Build.VERSION.SDK_INT >= 30) {
+            // 11-D4 (owner 2026-12-09): from API 30 there is no logcat child, so another component's Log.e is not
+            // written; the app's own Logger.e still is, directly.
+            com.valoser.futacha.shared.util.Logger.e("FutachaLogcatProbe", marker)
+        } else {
+            Log.e("FutachaLogcatProbe", marker)
+        }
 
         val logFile = java.io.File(
             context.getExternalFilesDir(null) ?: context.filesDir,

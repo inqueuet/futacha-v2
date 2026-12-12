@@ -148,7 +148,7 @@ internal fun FutaberHistoryBand(
                     }
                 }
             }
-            // The extensions of the batch B4 (FutaberParityB45.kt): after the chips that were there before.
+            // The extensions of the batch B4 (FutaberHistoryAndTabCheck.kt): after the chips that were there before.
             if (onOpenArchive != null) BandChip("アーカイブ", "futaber-history-archive", false, onOpenArchive)
             if (onClearAll != null) BandChip("全件削除", "futaber-history-clear-all", false, onClearAll)
         }

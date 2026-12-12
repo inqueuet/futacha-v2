@@ -1,5 +1,5 @@
 == boards total=56
-2 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+2 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.ui.PushPopTransition
 1 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
 2 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
@@ -33,7 +33,7 @@
 1 com.valoser.futacha.shared.ui.theme.ApplyFutachaSystemBars
 2 com.valoser.futacha.shared.util.rememberUrlLauncher
 == catalog total=222
-1 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+1 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 2 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
 1 com.valoser.futacha.shared.ui.PushPopTransition
 1 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
@@ -44,7 +44,7 @@
 2 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshVisualState
 1 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
 2 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
-2 com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
+2 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 1 com.valoser.futacha.shared.ui.ftutter.FtutterApp
 2 com.valoser.futacha.shared.ui.ftutter.FtutterApp.<anonymous>
 2 com.valoser.futacha.shared.ui.ftutter.FtutterApp.<anonymous>.<anonymous>
@@ -105,7 +105,7 @@
 2 com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
 3 com.valoser.futacha.shared.util.rememberUrlLauncher
 == thread total=416
-6 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+6 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 2 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
 1 com.valoser.futacha.shared.ui.PushPopTransition
 2 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
@@ -122,8 +122,8 @@
 2 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
 2 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
 6 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
-3 com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
-3 com.valoser.futacha.shared.ui.compat.CompatForegroundLifecycleEffect
+3 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
+3 com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
 2 com.valoser.futacha.shared.ui.ftutter.FtutterApp
 6 com.valoser.futacha.shared.ui.ftutter.FtutterApp.<anonymous>
 4 com.valoser.futacha.shared.ui.ftutter.FtutterApp.<anonymous>.<anonymous>
@@ -195,10 +195,10 @@
 2 com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
 16 com.valoser.futacha.shared.util.rememberUrlLauncher
 == scroll total=6
-2 com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
+2 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 4 com.valoser.futacha.shared.ui.ftutter.FtutterScrollbar
 == back total=245
-3 com.valoser.futacha.shared.compat.rememberExperienceProfileActivityResultLauncher
+3 com.valoser.futacha.shared.classic.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
 1 com.valoser.futacha.shared.ui.PushPopTransition
 2 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
@@ -213,7 +213,7 @@
 1 com.valoser.futacha.shared.ui.board.rememberMixR18Confirmation
 1 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
 3 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
-1 com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
+1 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 1 com.valoser.futacha.shared.ui.ftutter.FtutterApp
 3 com.valoser.futacha.shared.ui.ftutter.FtutterApp.<anonymous>
 2 com.valoser.futacha.shared.ui.ftutter.FtutterApp.<anonymous>.<anonymous>

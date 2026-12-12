@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.repository
 
-import com.valoser.futacha.shared.compat.aimogeBoardShapeOf
-import com.valoser.futacha.shared.compat.isAimogeNewsBoard
+import com.valoser.futacha.shared.site.aimogeBoardShapeOf
+import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.model.localNewsPreviewOriginalPath
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.util.AppDispatchers

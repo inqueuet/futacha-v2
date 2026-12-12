@@ -1,77 +1,23 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_KEY
-import com.valoser.futacha.shared.compat.COMPAT_UNTITLED_TAB_TITLE
-import com.valoser.futacha.shared.compat.compatRaisedTabLimit
-import com.valoser.futacha.shared.compat.CompatSharedTabView
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.compatSharedTabLimit
+import com.valoser.futacha.shared.classic.ClassicSharedTabView
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import kotlinx.coroutines.flow.first
-import kotlinx.serialization.builtins.serializer
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-
-/** D-B4: the name this mode's marks go under on the shared tabs (`compat_tab_view.profile`). */
-internal const val FUTABER_TAB_PROFILE = "futaber"
-
-/** What this mode's tab strip is, in the shared store's terms. */
-internal data class FutaberSharedTabsPlan(
-    val tabs: List<CompatTab>,
-    /** The strip, in its order: only these tabs show in this mode's strip. */
-    val views: List<CompatSharedTabView>
-)
-
-/**
- * The shared tabs for this mode's strip ([tabKeys]). Only official boards have a place in the shared store, so a thread of
- * any other board stays in this mode's own lists. Titles come from the history; counts are replies (the others' unit), the
- * stored ones being posts.
- *
- * This mode's favourites are not written here (plan B5, decision Q5): they are bookmarks of their own, apart from the
- * shared ★, so closing a tab never takes a favourite (audit H1) and a ★ taken off elsewhere never takes one either.
- */
-internal fun futaberSharedTabsPlan(
-    tabKeys: List<FutaberTabKey>,
-    boards: List<BoardSummary>,
-    history: List<ThreadHistoryEntry>,
-    nowEpochMillis: Long,
-    profile: String = FUTABER_TAB_PROFILE
-): FutaberSharedTabsPlan {
-    val byId = boards.associateBy { it.id }
-    val rows = futaberHistoryRowsFor(tabKeys.toHashSet(), history)
-    fun tabFor(key: FutaberTabKey): CompatTab? {
-        val board = byId[key.boardId]?.takeIf { futaberNgScopeKey(it) != null } ?: return null
-        val row = rows[key]
-        val url = futaberCompatThreadUrl(board, key.threadId)
-        val replies = futaberShownReplyCount(row?.replyCount ?: 0)
-        return CompatTab(
-            key = futaberCompatTabKey(board, key.threadId),
-            canonicalUrl = url,
-            originalUrl = url,
-            boardKey = futaberCompatBoardKey(board),
-            boardName = row?.boardName?.ifBlank { null } ?: board.name,
-            threadNo = key.threadId,
-            title = row?.title?.ifBlank { null } ?: COMPAT_UNTITLED_TAB_TITLE,
-            thumbnailUrl = row?.titleImageUrl?.ifBlank { null },
-            replyCount = replies,
-            checkedReplyCount = replies,
-            insertedAtEpochMillis = nowEpochMillis,
-            contentUpdatedAtEpochMillis = nowEpochMillis
-        )
-    }
-    val tabs = LinkedHashMap<String, CompatTab>()
-    val views = ArrayList<CompatSharedTabView>()
-    tabKeys.forEach { key ->
-        val tab = tabFor(key) ?: return@forEach
-        val _ = tabs.getOrPut(tab.key) { tab }
-        views += CompatSharedTabView(tab.key, profile, views.size, nowEpochMillis)
-    }
-    return FutaberSharedTabsPlan(tabs.values.toList(), views)
-}
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
+import com.valoser.futacha.shared.classic.futaber.futaberTabsFromStore
+import com.valoser.futacha.shared.classic.futaber.FUTABER_TAB_PROFILE
+import com.valoser.futacha.shared.classic.futaber.futaberSharedTabsPlan
+import com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 
 /** The shared tab keys with a ★ among [tabs]: ふたばー風's bulk close keeps them as well as its own favourites (plan B5, Q7). */
-internal fun futaberStarredTabKeys(tabs: List<CompatTab>): Set<String> = tabs.filter { it.favorite }.mapTo(HashSet()) { it.key }
+internal fun futaberStarredTabKeys(tabs: List<ClassicTab>): Set<String> = tabs.filter { it.favorite }.mapTo(HashSet()) { it.key }
 
 /*
  * Plan B8a (docs/shared-history-tabs-plan-2026-11-09.md §1-2, 1-7, Q1, Q3b): this mode's tab strip is a view of the
@@ -81,10 +27,6 @@ internal fun futaberStarredTabKeys(tabs: List<CompatTab>): Set<String> = tabs.fi
  * it closes nothing, and a shared tab's key leaves the row when this mode opens or closes that tab.
  */
 
-/** Migration stage id and its record of the shared tab keys already taken in. */
-internal const val FUTABER_TABS_STAGE_ID = "tabs-futaber-v1"
-internal const val FUTABER_TABS_CONSUMED_KEY = "shared.tabs-futaber-v1.consumed"
-
 /** Q3b: told only when the ★ and the open tabs alone fill the shared limit, so the tab added was trimmed at once. */
 internal const val FUTABER_TAB_TRIMMED_NOTICE = "タブの上限を超えたため、このタブはふたばー風にだけ表示します"
 
@@ -93,7 +35,7 @@ internal data class FutaberTabSnapshot(
     /** The strip, in order: this mode's marks, then the shared tabs without its mark (oldest first), then the old row. */
     val keys: List<FutaberTabKey>,
     /** The shared tab behind each key that has one (its title and count when the history has no row, audit F1). */
-    val shared: Map<FutaberTabKey, CompatTab>
+    val shared: Map<FutaberTabKey, ClassicTab>
 )
 
 /** The registered official board a shared tab's board key names, by [futaberCompatBoardKey]. */
@@ -101,8 +43,8 @@ private fun futaberOfficialBoardsByKey(boards: List<BoardSummary>): Map<String, 
     boards.filter { futaberNgScopeKey(it) != null }.associateBy { futaberCompatBoardKey(it) }
 
 internal fun futaberTabSnapshot(
-    sharedTabs: List<CompatTab>,
-    views: List<CompatSharedTabView>,
+    sharedTabs: List<ClassicTab>,
+    views: List<ClassicSharedTabView>,
     rowKeys: List<FutaberTabKey>,
     /** The migration's record; null until it was read, when only the rows that can have no shared tab are shown (audit L7). */
     consumed: Set<String>?,
@@ -111,11 +53,11 @@ internal fun futaberTabSnapshot(
     val boardsByKey = futaberOfficialBoardsByKey(boards)
     val byId = boards.associateBy { it.id }
     val byTabKey = sharedTabs.associateBy { it.key }
-    fun keyOf(tab: CompatTab): FutaberTabKey? {
+    fun keyOf(tab: ClassicTab): FutaberTabKey? {
         val board = boardsByKey[tab.boardKey] ?: return null
         return tab.threadNo.takeIf { it.isNotBlank() }?.let { FutaberTabKey(board.id, it) }
     }
-    val shared = LinkedHashMap<FutaberTabKey, CompatTab>()
+    val shared = LinkedHashMap<FutaberTabKey, ClassicTab>()
     val own = views.filter { it.profile == FUTABER_TAB_PROFILE }.sortedBy { it.ordinal }
     val ownKeys = own.mapTo(HashSet()) { it.tabKey }
     own.mapNotNull { byTabKey[it.tabKey] }.forEach { tab -> keyOf(tab)?.let { val _ = shared.getOrPut(it) { tab } } }
@@ -133,59 +75,6 @@ internal fun futaberTabSnapshot(
     return FutaberTabSnapshot((shared.keys + legacy).distinct(), shared)
 }
 
-/** The shared tab keys the migration already took in ([FUTABER_TABS_CONSUMED_KEY]). */
-internal fun futaberConsumedTabs(sharedData: Map<String, String>): Set<String> =
-    decodeFutaberKeyList(sharedData[FUTABER_TABS_CONSUMED_KEY]).toHashSet()
-
-private fun decodeFutaberKeyList(stored: String?): List<String> =
-    if (stored.isNullOrBlank()) emptyList()
-    else runCatching<List<String>> { kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(String.serializer()), stored) }
-        .getOrNull().orEmpty()
-
-private fun encodeFutaberKeyList(keys: Collection<String>): String =
-    kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(String.serializer()), keys.toList())
-
-/**
- * The migration stage's work: this mode's old row's tabs not taken in yet go to the shared tabs with this mode's marks in
- * the row's order (an existing tab keeps its ★ and place), the shared tab limit is raised once to hold them (plan 1-7),
- * and the record of what was taken in grows. Threads with no shared place stay in the row (and in the strip). Returns the
- * keys taken in.
- */
-internal suspend fun migrateFutaberLegacyTabs(
-    store: CompatibilityStore,
-    boards: List<BoardSummary>,
-    history: List<ThreadHistoryEntry>,
-    nowEpochMillis: Long
-): List<String> {
-    val rowKeys = futaberTabsFromStore(store.loadPreference(FutaberPreferenceKeys.TABS), boards)
-    val shared = store.loadSharedData()
-    val consumed = futaberConsumedTabs(shared)
-    val plan = futaberSharedTabsPlan(rowKeys, boards, history, nowEpochMillis)
-    val fresh = plan.tabs.filter { it.key !in consumed }
-    if (fresh.isEmpty()) return emptyList()
-    val before = store.tabs.first()
-    val union = (before.map { it.key } + fresh.map { it.key }).toHashSet().size
-    val stars = before.count { it.favorite }
-    val current = compatSharedTabLimit(store.loadPreference(COMPAT_SHARED_TAB_LIMIT_KEY)?.let { mapOf(COMPAT_SHARED_TAB_LIMIT_KEY to it) }.orEmpty())
-    val target = compatRaisedTabLimit(current, union, stars)
-    if (target > current) store.savePreference(COMPAT_SHARED_TAB_LIMIT_KEY, target.toString())
-    val boardKeys = fresh.mapTo(HashSet()) { it.boardKey }
-    val stored = store.boards.first().mapTo(HashSet()) { it.key }
-    val missing = boards.filter { futaberNgScopeKey(it) != null && futaberCompatBoardKey(it) in boardKeys && futaberCompatBoardKey(it) !in stored }
-    if (missing.isNotEmpty()) store.importModernBoards(missing)
-    store.addTabsIfAbsent(fresh)
-    val present = store.tabs.first().mapTo(HashSet()) { it.key }
-    val views = store.loadTabViews(FUTABER_TAB_PROFILE).sortedBy { it.ordinal }
-    val have = views.mapTo(HashSet()) { it.tabKey }
-    val appended = plan.views.filter { it.tabKey !in have && it.tabKey in present && fresh.any { tab -> tab.key == it.tabKey } }
-    if (appended.isNotEmpty()) {
-        store.replaceTabViews(FUTABER_TAB_PROFILE, (views + appended).mapIndexed { index, view -> view.copy(ordinal = index) })
-    }
-    val added = fresh.filter { it.key in present }.map { it.key }
-    store.saveSharedData(mapOf(FUTABER_TABS_CONSUMED_KEY to encodeFutaberKeyList(consumed + added)))
-    return added
-}
-
 /** How the strip's changes reach the stores. */
 internal interface FutaberTabWriter {
     /** Makes the strip [next] from [current]: the tabs gone are closed, the tabs new are added at the end. */
@@ -198,7 +87,7 @@ internal interface FutaberTabWriter {
 
 /** [FutaberTabWriter] on the shared store; without one (previews) every tab stays in the old row. */
 internal class FutaberStoreTabWriter(
-    private val store: CompatibilityStore?,
+    private val store: ClassicStore?,
     private val boards: () -> List<BoardSummary>,
     private val history: () -> List<ThreadHistoryEntry>,
     /** Edits the old row (as keys) as one change. */
@@ -281,7 +170,7 @@ internal class FutaberStoreTabWriter(
 private data class FutaberLegacyClosed(val key: FutaberTabKey, val index: Int, val closedAt: Long)
 
 /** The strip as the stores hold it now (read inside the screen's tab write lock, so a change applies to the latest strip). */
-internal suspend fun futaberStoreTabSnapshot(store: CompatibilityStore, boards: List<BoardSummary>, consumed: Set<String>?): FutaberTabSnapshot =
+internal suspend fun futaberStoreTabSnapshot(store: ClassicStore, boards: List<BoardSummary>, consumed: Set<String>?): FutaberTabSnapshot =
     futaberTabSnapshot(
         store.tabs.first(), store.loadTabViews(FUTABER_TAB_PROFILE),
         futaberTabsFromStore(store.loadPreference(FutaberPreferenceKeys.TABS), boards), consumed, boards

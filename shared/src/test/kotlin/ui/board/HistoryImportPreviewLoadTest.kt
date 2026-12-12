@@ -9,6 +9,7 @@ import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.boards.LatestOnlyLoad
 
 /** U4-2: closing the import loading dialog must abandon the archive load. */
 class HistoryImportPreviewLoadTest {

@@ -17,8 +17,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.selection.toggleable
-import com.valoser.futacha.shared.compat.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.CancellationException
@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
  * "閲覧スレ通知" for ふたちゃ and ふたばー風 (としあき(仮) has had it from the start): the address of a thread that was
  * read from the board is put in the shared outbox, and the host's sender tells the archive service about it later. Only
  * the thread's address goes out; the body, the pictures, any user or device id do not. The outbox itself decides which
- * boards take part ([com.valoser.futacha.shared.compat.normalizeArchiveReportThreadUrl]).
+ * boards take part ([com.valoser.futacha.shared.classic.normalizeArchiveReportThreadUrl]).
  *
  * The one switch is the shared key [ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY]: only an explicit "ON" enables it,
  * the same in every mode.
@@ -49,7 +49,7 @@ internal fun futachaArchiveReportLive(isCachedPage: Boolean, isArchived: Boolean
  * sent (the host schedules its sender). A store failure is only logged: reading the thread must not fail for this.
  */
 internal suspend fun enqueueViewedThreadArchiveReport(
-    store: CompatibilityStore,
+    store: ClassicStore,
     threadUrl: String,
     enabledPreference: String?,
     liveFetch: Boolean,
@@ -68,7 +68,7 @@ internal suspend fun enqueueViewedThreadArchiveReport(
 }
 
 /** The stored switch once the store has loaded ("OFF" = off); a failed read counts as off, so nothing is sent by mistake. */
-internal suspend fun storedArchiveReportSwitch(store: CompatibilityStore): String? = try {
+internal suspend fun storedArchiveReportSwitch(store: ClassicStore): String? = try {
     store.isLoaded.first { it }
     store.loadPreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY)
 } catch (cancelled: kotlinx.coroutines.CancellationException) {

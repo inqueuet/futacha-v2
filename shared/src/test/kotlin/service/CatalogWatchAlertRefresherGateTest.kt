@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.service
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.WATCH_RUN_CATALOG_KEY
-import com.valoser.futacha.shared.compat.decodeWatchRunDiagnostics
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.WATCH_RUN_CATALOG_KEY
+import com.valoser.futacha.shared.classic.decodeWatchRunDiagnostics
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
  */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class CatalogWatchAlertRefresherGateTest {
-    private class CountingStore(private val inner: CompatibilityStore) : CompatibilityStore by inner {
+    private class CountingStore(private val inner: ClassicStore) : ClassicStore by inner {
         val writtenKeys = mutableListOf<String>()
         override suspend fun savePreference(key: String, value: String) {
             writtenKeys += key

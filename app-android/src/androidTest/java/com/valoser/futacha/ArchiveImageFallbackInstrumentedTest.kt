@@ -11,7 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import coil3.BitmapImage
 import coil3.memory.MemoryCache
 import coil3.request.*
-import com.valoser.futacha.shared.ui.compat.fetchCompatArchiveThreadPage
+import com.valoser.futacha.shared.ui.toshiaki.fetchCompatArchiveThreadPage
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -46,7 +46,7 @@ class ArchiveImageFallbackInstrumentedTest {
         }
         val loader = buildFutachaImageLoader(context, Dispatchers.IO, Dispatchers.Default,
             MemoryCache.Builder().maxSizeBytes(1024 * 1024L).build(), null,
-            AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)), com.valoser.futacha.shared.network.CoilImageNetwork(client.okHttpClient!!.asNetworkClient(), null))
+            AdaptiveImageRequestGate(ImageMemoryPressurePolicy(ImageMemoryPressureLevel.NORMAL, 2, 1024 * 1024L, 1)), com.valoser.futacha.shared.media.transport.CoilImageNetwork(client.okHttpClient!!.asNetworkClient(), null))
         try {
             val post = fetchCompatArchiveThreadPage(client.http, source).posts.single()
             for (url in listOf(post.thumbnailUrl, post.imageUrl, "https://may.2chan.net/b/src/123.jpg")) {

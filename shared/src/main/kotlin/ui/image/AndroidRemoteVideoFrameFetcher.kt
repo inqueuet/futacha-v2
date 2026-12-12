@@ -8,7 +8,7 @@ import android.os.Build
 import android.os.SystemClock
 import com.valoser.futacha.shared.network.AmbiguousRequestUrlException
 import com.valoser.futacha.shared.network.isAmbiguousRequestUrl
-import com.valoser.futacha.shared.network.web.URLBuilder
+import com.valoser.futacha.shared.network.url.URLBuilder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job

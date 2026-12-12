@@ -117,6 +117,26 @@ class HistoryTombstonePersistenceTest : HistoryTombstonePersistenceCases() {
         }
     }
 
+    /** A damaged or cut-short file reads its backup copy, so a clear is not lost with it. */
+    @Test fun aDamagedFileReadsTheBackupCopy() = runBlocking {
+        withStore { it.setHistory((1..3).map { n -> entry(n) }); it.clearHistory() }
+        val written = AppStateHistoryTombstoneFile(files, json, "read").read()
+        assertTrue(written.clearedAtMillis > 0)
+        for (damaged in listOf("""{"clearedAtMillis":""", "", "[]")) {
+            files.writeString("private/history_tombstones.json", damaged).getOrThrow()
+            assertEquals(written, AppStateHistoryTombstoneFile(files, json, "read").read(), "main file: $damaged")
+        }
+    }
+
+    /** Neither copy readable: the next save keeps the damaged file aside instead of writing over the deletions it held. */
+    @Test fun anUnreadableRecordIsKeptAsideBeforeItIsWrittenOver() = runBlocking {
+        files.writeString("private/history_tombstones.json", "damaged").getOrThrow()
+        files.writeString("private/history_tombstones.json.backup", "damaged too").getOrThrow()
+        withStore { it.setHistory(listOf(entry(1), entry(2))); it.removeHistoryEntry(entry(1)) }
+        assertEquals("damaged", files.readString("private/history_tombstones.json.unreadable").getOrThrow())
+        assertTrue(AppStateHistoryTombstoneFile(files, json, "read").read().entries.isNotEmpty())
+    }
+
     @Test fun theKeptTombstonesAreCappedNewestFirstAndTiesKeepTheRecentlyRead() {
         val t = now()
         val map = (1..1_100).associate { no ->

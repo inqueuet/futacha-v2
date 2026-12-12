@@ -4,6 +4,9 @@ import com.valoser.futacha.shared.model.Post
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostScrollRequest
+import com.valoser.futacha.shared.ui.board.thread.calculateThreadCenteredScrollDelta
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadPostScrollTargetIndex
 
 class ThreadSearchScrollSupportTest {
     @Test

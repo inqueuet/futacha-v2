@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.ui.compat.compatPostLineCount
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostLineCount
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 /** L-B8: the writing screen as the original's (docs/futaber-evolution-look-2026-10-31.md §2.8, §4.2 B8). */
 class FutaberPostScreenTest {
@@ -55,10 +56,10 @@ class FutaberPostScreenTest {
     // ---- F18 ----
 
     @Test fun anEmptyTextCountsNoLinesAsTheOriginalWhileTheOtherModesKeepOne() {
-        assertEquals("0行 / 0B", futaberPostCounterText(compatPostLineCount("", emptyIsOneLine = false), 0))
-        assertEquals("2行 / 5B", futaberPostCounterText(compatPostLineCount("ab\ncd", emptyIsOneLine = false), 5))
+        assertEquals("0行 / 0B", futaberPostCounterText(toshiakiPostLineCount("", emptyIsOneLine = false), 0))
+        assertEquals("2行 / 5B", futaberPostCounterText(toshiakiPostLineCount("ab\ncd", emptyIsOneLine = false), 5))
         // The shared count's default (ふたちゃ・としあき(仮)・ふたったー風) is unchanged.
-        assertEquals(1, compatPostLineCount(""))
+        assertEquals(1, toshiakiPostLineCount(""))
     }
 
     // ---- M42 ----

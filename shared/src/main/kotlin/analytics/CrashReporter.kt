@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.analytics
 
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.describeFailureForLog
+import com.valoser.futacha.shared.network.describeFailureForLog
 
 private const val CRASH_REPORTER_TAG = "CrashReporter"
 private const val MAX_KEY_LENGTH = 40

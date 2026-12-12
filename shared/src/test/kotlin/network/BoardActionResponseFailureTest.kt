@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.ui.compat.toCompatUserMessage
+import com.valoser.futacha.shared.ui.toshiaki.toCompatUserMessage
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
 import com.valoser.futacha.shared.network.http.testing.FakeResponse

@@ -8,15 +8,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.runBlocking
 import org.junit.*
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /**
  * "1レス" is shown, yet tapping it lists nothing and the quote does not show its source.
@@ -58,7 +59,7 @@ class QuoteReplyCountInstrumentedTest {
         val item = CatalogItem(id = "95", threadUrl = "${board}res/95.htm", title = "QUOTES",
             thumbnailUrl = null, fullImageUrl = null, replyCount = 5)
         runBlocking {
-            store.upsertBoard(CompatBoard(compatBoardKey(board), "mayb", board, board, 0))
+            store.upsertBoard(ClassicBoard(compatBoardKey(board), "mayb", board, board, 0))
             store.savePreference("compat.control.controlPostTapBehavior", "legacy")
         }
         val repo = object : BoardRepository by FakeBoardRepository() {
@@ -75,7 +76,7 @@ class QuoteReplyCountInstrumentedTest {
         }
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                CompatibilityApp(store = store, repository = repo, imageLoader = loader, onExitApplication = {})
+                ToshiakiApp(store = store, repository = repo, imageLoader = loader, onExitApplication = {})
             }
         } }
         rule.onNodeWithText(board).performClick()

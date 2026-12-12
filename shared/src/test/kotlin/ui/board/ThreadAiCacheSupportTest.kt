@@ -6,6 +6,17 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.THREAD_AI_CACHE_MAX_ENTRIES
+import com.valoser.futacha.shared.ui.board.thread.ThreadAiCacheKey
+import com.valoser.futacha.shared.ui.board.thread.buildThreadAiModerationCacheKey
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostModerationCacheKey
+import com.valoser.futacha.shared.ui.board.thread.buildThreadSummaryCacheKey
+import com.valoser.futacha.shared.ui.board.thread.putBoundedAiCacheEntry
+import com.valoser.futacha.shared.ui.board.thread.putThreadAiCacheEntry
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadAiPostModerationSourcePosts
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadAiSourcePosts
+import com.valoser.futacha.shared.ui.board.thread.shouldComputeFullThreadPostFingerprint
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostListFingerprint
 
 class ThreadAiCacheSupportTest {
     @Test

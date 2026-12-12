@@ -7,7 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.CompatWatchResult
+import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import coil3.ColorImage
@@ -17,9 +17,9 @@ import coil3.request.SuccessResult
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.compat.CompatExternalWatcher
-import com.valoser.futacha.shared.ui.compat.CompatExternalWatcherEntry
-import com.valoser.futacha.shared.ui.compat.CompatExternalWatcherSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcher
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcherEntry
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcherSnapshot
 import com.valoser.futacha.shared.ui.futaber.FutaberExternalWatcher
 import com.valoser.futacha.shared.ui.futaber.FutaberFavoriteView
 import com.valoser.futacha.shared.ui.futaber.FutaberManagePanel
@@ -44,15 +44,15 @@ class FutaberExternalNotificationInstrumentedTest {
     private var loader: ImageLoader? = null
 
     private fun entry(key: String, word: String = "猫", thread: String = "1234", url: String? = null) =
-        CompatExternalWatcherEntry(key, true, "通知$thread", 12,
+        ToshiakiExternalWatcherEntry(key, true, "通知$thread", 12,
             url ?: "https://may.2chan.net/b/res/$thread.htm", extractedKeyword = word,
             boardName = "may", insertedAtEpochMillis = 100, updatedAtEpochMillis = 200)
 
-    private class Provider(initial: List<CompatExternalWatcherEntry>) : CompatExternalWatcher {
+    private class Provider(initial: List<ToshiakiExternalWatcherEntry>) : ToshiakiExternalWatcher {
         @Volatile var rows = initial
         val deleted = java.util.Collections.synchronizedList(mutableListOf<String>())
         var clears = 0
-        override suspend fun load() = Result.success(CompatExternalWatcherSnapshot(true, true, entries = rows))
+        override suspend fun load() = Result.success(ToshiakiExternalWatcherSnapshot(true, true, entries = rows))
         override suspend fun delete(key: String): Result<Unit> {
             deleted += key
             rows = rows.filterNot { it.key == key }
@@ -68,7 +68,7 @@ class FutaberExternalNotificationInstrumentedTest {
         loader?.shutdown()
     }
 
-    private fun host(entries: List<CompatExternalWatcherEntry>) {
+    private fun host(entries: List<ToshiakiExternalWatcherEntry>) {
         provider = Provider(entries)
         external = FutaberExternalWatcher(provider, scope)
         external.reload = { scope.launch { external.load(true) }; Unit }
@@ -86,8 +86,8 @@ class FutaberExternalNotificationInstrumentedTest {
                     onOpenSaved = { _: SavedThread -> }, onDeleteSaved = { _: SavedThread -> },
                     notifications = external.results.orEmpty(), notificationsAvailable = true,
                     notificationsStatus = external.status.orEmpty(),
-                    onOpenNotification = { result: CompatWatchResult -> opened.add(result.keyword); Unit },
-                    onRemoveNotification = { result: CompatWatchResult -> external.remove(result) },
+                    onOpenNotification = { result: ClassicWatchResult -> opened.add(result.keyword); Unit },
+                    onRemoveNotification = { result: ClassicWatchResult -> external.remove(result) },
                     onClearNotifications = { external.clear() },
                     onOpenWatcherManager = {}, favorites = emptyList<FutaberFavoriteView>(),
                     onOpenFavorite = { _: FutaberFavoriteView -> }, onRemoveFavorite = { _: FutaberFavoriteView -> }, onClearFavorites = {},

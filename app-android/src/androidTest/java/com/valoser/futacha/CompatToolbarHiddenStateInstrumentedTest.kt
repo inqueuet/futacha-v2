@@ -11,9 +11,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatToolbarSurface
-import com.valoser.futacha.shared.ui.compat.CompatToolbarEditorScreen
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicToolbarSurface
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiToolbarEditorScreen
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,15 +42,15 @@ class CompatToolbarHiddenStateInstrumentedTest {
         context.deleteDatabase(databaseName)
     }
 
-    private fun show(surface: CompatToolbarSurface) {
-        rule.setContent { MaterialTheme { CompatToolbarEditorScreen(surface = surface, store = store, onBack = {}) } }
+    private fun show(surface: ClassicToolbarSurface) {
+        rule.setContent { MaterialTheme { ToshiakiToolbarEditorScreen(surface = surface, store = store, onBack = {}) } }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("compat-toolbar-editor-list").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun close() = runBlocking { store.loadToolbar(CompatToolbarSurface.THREAD).single { it.key == "close" } }
+    private fun close() = runBlocking { store.loadToolbar(ClassicToolbarSurface.THREAD).single { it.key == "close" } }
 
     @Test fun aCommandOffTheToolbarIsHiddenAndTheCheckBringsItBack() {
-        show(CompatToolbarSurface.THREAD)
+        show(ClassicToolbarSurface.THREAD)
         rule.onNodeWithTag("compat-toolbar-editor-list").performScrollToNode(hasTestTag("compat-toolbar-state-close"))
         // A command on the toolbar has no state button: the check box already says so.
         rule.onAllNodesWithTag("compat-toolbar-state-post").assertCountEquals(0)
@@ -60,7 +60,7 @@ class CompatToolbarHiddenStateInstrumentedTest {
         // Stored as 18-20's value 2 and read back after the store is opened again.
         val reopened = AndroidCompatibilityStore(context, databaseName = databaseName)
         runBlocking { reopened.initialize() }
-        assertTrue(runBlocking { reopened.loadToolbar(CompatToolbarSurface.THREAD) }.single { it.key == "close" }.hidden)
+        assertTrue(runBlocking { reopened.loadToolbar(ClassicToolbarSurface.THREAD) }.single { it.key == "close" }.hidden)
         rule.onNodeWithTag("compat-toolbar-toggle-close").performClick()
         rule.waitUntil(5_000) { close().active }
         assertFalse(close().hidden)
@@ -68,9 +68,9 @@ class CompatToolbarHiddenStateInstrumentedTest {
     }
 
     @Test fun theCatalogToolbarHasNoHiddenState() {
-        show(CompatToolbarSurface.CATALOG)
+        show(ClassicToolbarSurface.CATALOG)
         rule.onNodeWithTag("compat-toolbar-editor-list").performScrollToNode(hasTestTag("compat-toolbar-toggle-privacy"))
         rule.onAllNodesWithTag("compat-toolbar-state-privacy").assertCountEquals(0)
-        assertEquals(false, runBlocking { store.loadToolbar(CompatToolbarSurface.CATALOG) }.any { it.hidden })
+        assertEquals(false, runBlocking { store.loadToolbar(ClassicToolbarSurface.CATALOG) }.any { it.hidden })
     }
 }

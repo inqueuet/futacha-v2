@@ -128,7 +128,8 @@ internal suspend fun persistPersistentCookieSnapshot(
     }
     val parentDir = storagePath.substringBeforeLast('/', "")
     if (parentDir.isNotEmpty()) {
-        fileSystem.createDirectory(parentDir)
+        // Not made: the write below fails and is told.
+        val _ = fileSystem.createDirectory(parentDir)
     }
     val backupPath = "$storagePath.backup"
     if (fileSystem.exists(storagePath)) {
@@ -141,7 +142,9 @@ internal suspend fun persistPersistentCookieSnapshot(
             Logger.w(logTag, "Skipped oversized cookie backup at '$storagePath'")
             null
         }
-        if (currentContent != null && currentContent.isNotBlank()) {
+        // Only a file that reads as cookies replaces the backup: a damaged one (restored from the backup at load)
+        // used to be copied over the good backup, and a failed write after it then left neither.
+        if (currentContent != null && currentContent.isNotBlank() && isReadableCookieFile(currentContent)) {
             fileSystem.writeString(backupPath, currentContent)
                 .onFailure { error ->
                     Logger.w(logTag, "Failed to create backup: ${error.message}")
@@ -154,3 +157,16 @@ internal suspend fun persistPersistentCookieSnapshot(
         }
         .getOrThrow()
 }
+
+
+private val cookieFileCheckJson = Json { ignoreUnknownKeys = true }
+
+private fun isReadableCookieFile(content: String): Boolean =
+    try {
+        val _ = cookieFileCheckJson.decodeFromString<StoredCookieFile>(content)
+        true
+    } catch (_: SerializationException) {
+        false
+    } catch (_: IllegalArgumentException) {
+        false
+    }

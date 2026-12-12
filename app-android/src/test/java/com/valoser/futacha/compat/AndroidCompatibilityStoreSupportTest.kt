@@ -1,13 +1,17 @@
 package com.valoser.futacha.compat
 
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.ScrollAnchor
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ScrollAnchor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.valoser.futacha.shared.state.classicstore.isTransientPreferenceKey
+import com.valoser.futacha.shared.state.classicstore.shouldApplyClosedBatchObservation
+import com.valoser.futacha.shared.state.classicstore.withCompatHistoryScrollAnchor
+import com.valoser.futacha.shared.state.classicstore.withCompatTabScrollAnchor
 
 class AndroidCompatibilityStoreSupportTest {
     @Test
@@ -68,7 +72,7 @@ class AndroidCompatibilityStoreSupportTest {
         assertSame(entries, entries.withCompatHistoryScrollAnchor("https://may.2chan.net/b/res/zz.htm", anchor))
     }
 
-    private fun history(key: String) = CompatHistoryEntry(
+    private fun history(key: String) = ClassicHistoryEntry(
         canonicalUrl = "https://may.2chan.net/b/res/$key.htm",
         originalUrl = "https://may.2chan.net/b/res/$key.htm",
         boardKey = "may-b",
@@ -79,7 +83,7 @@ class AndroidCompatibilityStoreSupportTest {
         lastVisitedEpochMillis = 1L
     )
 
-    private fun tab(key: String) = CompatTab(
+    private fun tab(key: String) = ClassicTab(
         key = key,
         canonicalUrl = "https://may.2chan.net/b/res/$key.htm",
         originalUrl = "https://may.2chan.net/b/res/$key.htm",

@@ -6,16 +6,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiHelpScreen
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfileUiController
+import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
 
 class OperationGuideInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun modeSpecificHelpSearchExpandsTheActualWebDocument() {
-        rule.setContent { MaterialTheme { CompatHelpScreen(onBack = {}, appVersion = "13.3") } }
+        rule.setContent { MaterialTheme { ToshiakiHelpScreen(onBack = {}, appVersion = "13.3") } }
         for ((word, id) in listOf("ペーストボード" to "futaber-help", "スレッドを先頭から開く" to "ftutter-opening-help")) {
             rule.onNodeWithTag("help-search-field").performTextReplacement(word)
             val quoted = org.json.JSONObject.quote(word)
@@ -32,7 +35,7 @@ class OperationGuideInstrumentedTest {
     }
 
     @Test fun currentSpeechHelpSearchExpandsTheActualWebDocument() {
-        rule.setContent { MaterialTheme { CompatHelpScreen(onBack = {}, appVersion = "13.3") } }
+        rule.setContent { MaterialTheme { ToshiakiHelpScreen(onBack = {}, appVersion = "13.3") } }
         rule.onNodeWithTag("help-search-field").performTextInput("ずんだもん")
         rule.waitUntil(15_000) {
             helpDocumentScript("""
@@ -51,7 +54,7 @@ class OperationGuideInstrumentedTest {
         val profile = mutableStateOf(ExperienceProfile.FUTACHA)
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalExperienceProfileUiController provides ExperienceProfileUiController(activeProfile = profile.value)) {
-                CompatHelpScreen(onBack = {}, appVersion = "13.0")
+                ToshiakiHelpScreen(onBack = {}, appVersion = "13.0")
             }
         } }
         ExperienceProfile.entries.forEach { current ->

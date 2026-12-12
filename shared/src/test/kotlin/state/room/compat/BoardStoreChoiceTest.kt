@@ -2,13 +2,13 @@ package com.valoser.futacha.shared.state.room.compat
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.bridgeProfileBoardsAndHistory
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.shared.SharedBoardSide
-import com.valoser.futacha.shared.compat.shared.reconcileSharedBoards
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.state.shareddata.bridgeProfileBoardsAndHistory
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.classic.shared.SharedBoardSide
+import com.valoser.futacha.shared.state.shareddata.reconcileSharedBoards
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.state.AppStateBoardRoute
 import com.valoser.futacha.shared.state.AppStateBoardStore
@@ -37,7 +37,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §4): the AppState store with the routed board store. The choice imports and
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §4): the AppState store with the routed board store. The choice imports and
  * routes to the table; reads, writes, the seed and "explicitly empty" go there; a file the import fails on stays on
  * DataStore; an undecided choice shows no list and fails the writes; the bridge and the switch's pass run in the
  * compatibility store; the RoomBoardStore and the choice only call the store's functions (§6).
@@ -175,7 +175,7 @@ class BoardStoreChoiceTest {
         val owner = Any()
         compat.setBoardSide(SharedBoardSide.APP_STATE, owner)
         val key = compatBoardKey(checkNotNull(canonicalizeBoardUrl(img.url)))
-        com.valoser.futacha.shared.compat.shared.withSharedBoardsRestore(compat, state, keep = { _: Unit -> false }) {
+        com.valoser.futacha.shared.state.shareddata.withSharedBoardsRestore(compat, state, keep = { _: Unit -> false }) {
             state.updateBoards { it + img }
             assertTrue(compat.boards.first().none { it.key == key }, "held during the restore")
         }
@@ -194,5 +194,5 @@ class BoardStoreChoiceTest {
     }
 
     @Suppress("unused") private fun compat(url: String, order: Int) =
-        checkNotNull(canonicalizeBoardUrl(url)).let { CompatBoard(compatBoardKey(it), "互換$order", it, url, order) }
+        checkNotNull(canonicalizeBoardUrl(url)).let { ClassicBoard(compatBoardKey(it), "互換$order", it, url, order) }
 }

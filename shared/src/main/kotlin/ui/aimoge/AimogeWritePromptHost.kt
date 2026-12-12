@@ -23,12 +23,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.AimogeAvailability
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.network.aimoge.AimogeNotices
 import com.valoser.futacha.shared.network.aimoge.AimogePromptRequest
 import com.valoser.futacha.shared.network.aimoge.AimogePrompts
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.classic.AimogeBoardIcons
 
 const val AIMOGE_CONSENT_TITLE = "あいもげの削除キー"
 const val AIMOGE_CONSENT_TEXT =
@@ -41,7 +42,7 @@ const val AIMOGE_CONSENT_TEXT =
  * the approval (opens the 「あいもげ」 settings) and confirmations; and the short message after a poll answer.
  */
 @Composable
-fun AimogeWritePromptHost(store: CompatibilityStore) {
+fun AimogeWritePromptHost(store: ClassicStore) {
     if (!AimogeAvailability.sitesEnabled) return
     androidx.compose.runtime.LaunchedEffect(store) { AimogeBoardIcons.load(store) }
     DisposableEffect(Unit) {

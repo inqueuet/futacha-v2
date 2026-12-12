@@ -2,6 +2,8 @@ package com.valoser.futacha.shared.ui.board
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.FUTACHA_REMOTE_REPLY_MAX_CHARS
+import com.valoser.futacha.shared.ui.board.thread.futachaRemoteResultMessage
 
 class FutachaRemoteResultMessageTest {
     @Test

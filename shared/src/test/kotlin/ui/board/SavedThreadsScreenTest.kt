@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -17,6 +17,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.saved.formatDate
+import com.valoser.futacha.shared.ui.board.saved.formatDecimal
+import com.valoser.futacha.shared.ui.board.saved.savedThreadStatusLabel
+import com.valoser.futacha.shared.ui.board.saved.SavedThreadsContentState
+import com.valoser.futacha.shared.ui.board.saved.SavedThreadsDeleteUiOutcome
+import com.valoser.futacha.shared.ui.board.saved.SavedThreadsSnapshot
+import com.valoser.futacha.shared.ui.board.saved.buildSavedThreadsDeleteMessage
+import com.valoser.futacha.shared.ui.board.saved.buildSavedThreadsLoadErrorMessage
+import com.valoser.futacha.shared.ui.board.saved.buildSavedThreadsSummaryText
+import com.valoser.futacha.shared.ui.board.saved.deleteSavedThreadAndReload
+import com.valoser.futacha.shared.ui.board.saved.loadSavedThreadsSnapshot
+import com.valoser.futacha.shared.ui.board.saved.resolveSavedThreadsContentState
+import com.valoser.futacha.shared.ui.board.saved.resolveSavedThreadsDeleteUiOutcome
 
 class SavedThreadsScreenTest {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }

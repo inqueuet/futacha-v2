@@ -5,6 +5,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repository.buildLegacyThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageId
+import com.valoser.futacha.shared.repository.buildThreadStorageLockKey
 
 class SaveDirectoriesTest {
     @Test

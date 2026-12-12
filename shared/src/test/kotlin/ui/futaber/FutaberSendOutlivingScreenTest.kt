@@ -65,4 +65,24 @@ class FutaberSendOutlivingScreenTest {
         assertEquals(0, told)
         appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
+
+    /** Phase 14 7-6 (12-C2): the あいもげ pictures the form fixed when it sent go along into the longer-lasting send. */
+    @Test
+    fun theAimogePicturesFixedAtSendGoWithTheSendInTheAppScope() = runBlocking<Unit> {
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val pictures = listOf(
+            com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(byteArrayOf(1), "b.png"))
+        )
+        val seen = kotlinx.coroutines.withContext(com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures(pictures)) {
+            futaberSendOutlivingScreen(appScope, {
+                Result.success(kotlinx.coroutines.currentCoroutineContext()[com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures]?.pictures)
+            }, { true }, {}, {})
+        }
+        assertTrue(seen.getOrNull() === pictures, "the send saw the pictures fixed at send")
+        val none = futaberSendOutlivingScreen(appScope, {
+            Result.success(kotlinx.coroutines.currentCoroutineContext()[com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures])
+        }, { true }, {}, {})
+        assertEquals(null, none.getOrNull(), "none fixed, none seen")
+        appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
 }

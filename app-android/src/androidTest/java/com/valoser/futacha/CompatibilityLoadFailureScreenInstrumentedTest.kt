@@ -6,9 +6,9 @@ import android.database.sqlite.SQLiteException
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.state.createPlatformStateStorage
@@ -67,7 +67,7 @@ class CompatibilityLoadFailureScreenInstrumentedTest {
         try {
             runBlocking {
                 store.ensureInitialized()
-                store.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "保存した板", boardUrl, boardUrl, 0))
+                store.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "保存した板", boardUrl, boardUrl, 0))
                 store.closeForTest()
                 if (lockPassword == null) stateStore.clearAppLockPassword() else stateStore.setAppLockPassword(lockPassword)
             }

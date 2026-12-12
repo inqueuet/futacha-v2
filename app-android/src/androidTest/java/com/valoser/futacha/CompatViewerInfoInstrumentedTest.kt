@@ -14,15 +14,17 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatViewerScreen
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerScreen
 import com.valoser.futacha.shared.ui.image.*
 import java.io.ByteArrayOutputStream
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** L56: the viewer's information of the next image is read even while that of the previous one is still being read. */
 class CompatViewerInfoInstrumentedTest {
@@ -31,7 +33,7 @@ class CompatViewerInfoInstrumentedTest {
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/56.htm"
     private val boardKey = compatBoardKey(boardUrl)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L56", "56", "L56",
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L56", "56", "L56",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1)
     private val first = "${boardUrl}src/561.jpg"
     private val second = "${boardUrl}src/562.jpg"
@@ -44,9 +46,9 @@ class CompatViewerInfoInstrumentedTest {
     @Before fun prepare() {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
-            store.initialize(); store.upsertBoard(CompatBoard(boardKey, "L56", boardUrl, boardUrl, 0)); store.openTab(tab)
-            store.saveThreadSnapshot(CompatThreadSnapshot(tab.key, 1, 1, posts = listOf(first, second).mapIndexed { index, url ->
-                CompatPostSnapshot(index, "56${index + 1}", timestamp = "", messageHtml = "body", imageUrl = url,
+            store.initialize(); store.upsertBoard(ClassicBoard(boardKey, "L56", boardUrl, boardUrl, 0)); store.openTab(tab)
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = listOf(first, second).mapIndexed { index, url ->
+                ClassicPostSnapshot(index, "56${index + 1}", timestamp = "", messageHtml = "body", imageUrl = url,
                     thumbnailUrl = url.replace("/src/", "/thumb/").replace(".jpg", "s.jpg"))
             }))
         }
@@ -77,7 +79,7 @@ class CompatViewerInfoInstrumentedTest {
 
     @Test fun theNextImagesInformationIsReadWhileThePreviousIsStillRead() {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatViewerScreen(tab, 0, store = store, preferences = emptyMap(), ngRules = emptyList(),
+            ToshiakiViewerScreen(tab, 0, store = store, preferences = emptyMap(), ngRules = emptyList(),
                 httpClient = client?.http, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
                 onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
         } } }

@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.saved.SavedThreadsListViewModel
 
 class SavedThreadsListViewModelTest {
     private fun repository() = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "saved_threads")

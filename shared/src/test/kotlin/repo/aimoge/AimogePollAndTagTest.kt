@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.network.aimoge.AimogePollState
 import com.valoser.futacha.shared.network.aimoge.AimogePollStateDto
 import com.valoser.futacha.shared.network.aimoge.aimogeMergePollState
 import com.valoser.futacha.shared.network.aimoge.toDto
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

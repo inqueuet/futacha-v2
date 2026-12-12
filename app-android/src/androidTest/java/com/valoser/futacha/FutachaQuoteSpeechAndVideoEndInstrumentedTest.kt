@@ -7,9 +7,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.ui.board.FUTACHA_SPEECH_READ_QUOTES_KEY
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.ui.board.thread.FUTACHA_SPEECH_READ_QUOTES_KEY
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.runBlocking
@@ -39,7 +39,7 @@ class FutachaQuoteSpeechAndVideoEndInstrumentedTest {
     }
 
     @Test fun theQuoteSwitchSavesOn() {
-        rule.setContent { MaterialTheme { CompatSpeechSettingsScreen(storage, emptyMap(), onBack = {}, futachaQuoteOptions = true) } }
+        rule.setContent { MaterialTheme { ToshiakiSpeechSettingsScreen(storage, emptyMap(), onBack = {}, futachaQuoteOptions = true) } }
         rule.onNodeWithTag("futacha-speech-quote-low-voice").performScrollTo().assertIsNotEnabled()
         rule.onNodeWithTag("futacha-speech-read-quotes").performScrollTo().performClick()
         rule.waitUntil(5_000) { runBlocking { storage.loadPreference(FUTACHA_SPEECH_READ_QUOTES_KEY) } == "ON" }
@@ -48,7 +48,7 @@ class FutachaQuoteSpeechAndVideoEndInstrumentedTest {
 
     @Test fun theViewerPageOffersTheVideoEnd() {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-            CompatSettingsScreen("viewer", storage, emptyMap(), null, onNavigate = {}, onBack = {})
+            ToshiakiSettingsScreen("viewer", storage, emptyMap(), null, onNavigate = {}, onBack = {})
         } } }
         rule.onNode(hasText("動画を最後まで再生したら")).performScrollTo().assertIsDisplayed()
     }

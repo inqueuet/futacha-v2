@@ -14,18 +14,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.*
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog
 
 class ClipboardUnreadInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -33,8 +34,8 @@ class ClipboardUnreadInstrumentedTest {
     private lateinit var loader: ImageLoader
     private val boardUrl = "https://may.2chan.net/b/"
     private val url = "${boardUrl}res/123.htm"
-    private val board = CompatBoard("clipboard-board", "may", boardUrl, boardUrl, 0)
-    private val tab = CompatTab("clipboard-tab", url, url, board.key, "may", "123", "CLIPBOARD", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
+    private val board = ClassicBoard("clipboard-board", "may", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab("clipboard-tab", url, url, board.key, "may", "123", "CLIPBOARD", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private var chosen by mutableStateOf<com.valoser.futacha.shared.util.SanitizedAttachment?>(null)
     private var oldClip: ClipData? = null
     private val clipboard get() = rule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -109,10 +110,10 @@ class ClipboardUnreadInstrumentedTest {
         assertNull(chosen)
     }
     @Test fun compatibilityPastePersistsDraftAndPreservesComment() {
-        runBlocking { store.saveDraft(CompatReplyDraft(tab.key, comment = "keep body", deleteKey = "key", updatedAtEpochMillis = 1)) }
+        runBlocking { store.saveDraft(ClassicReplyDraft(tab.key, comment = "keep body", deleteKey = "key", updatedAtEpochMillis = 1)) }
         val fs = createFileSystem(rule.activity)
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            CompatPostScreen(tab, board, FakeBoardRepository(), store = store, preferences = emptyMap(), appVersion = "12.3",
+            ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = store, preferences = emptyMap(), appVersion = "12.3",
                 fileSystem = fs, onToolbarEdit = {}, onBack = {})
         } } }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("keep body").fetchSemanticsNodes().isNotEmpty() }
@@ -128,7 +129,7 @@ class ClipboardUnreadInstrumentedTest {
     @Test fun bothModesExposeReadableNewReplyBadges() {
         rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides loader) { MaterialTheme { Column {
             CatalogNewRepliesBadge(5)
-            CompatThreadMetadataRow(tab.copy(replyCount = 15, checkedReplyCount = 10), {}, {})
+            ToshiakiThreadMetadataRow(tab.copy(replyCount = 15, checkedReplyCount = 10), {}, {})
         } } } }
         rule.onAllNodesWithText("新着 5").assertCountEquals(2)
         rule.onAllNodesWithContentDescription("新着レス5件", useUnmergedTree = true).assertCountEquals(2)

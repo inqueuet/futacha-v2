@@ -9,8 +9,8 @@ import com.valoser.futacha.shared.network.http.RetryOwner
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.network.web.HttpHeaders
-import com.valoser.futacha.shared.network.web.Parameters
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.network.url.Parameters
 import kotlinx.coroutines.CancellationException
 
 /**

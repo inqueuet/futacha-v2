@@ -6,7 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -25,7 +25,7 @@ class FtutterGalleryFitInstrumentedTest {
         // 1行目：横長2枚（250×125）、2行目：縦長（125×250）と横長。
         val sizes = listOf(250 to 125, 250 to 125, 125 to 250, 250 to 125)
         val posts = sizes.mapIndexed { i, (w, h) ->
-            CompatPostSnapshot(i, "${100 + i}", timestamp = "", messageHtml = "", imageUrl = "file:///nonexistent/m85-$i.jpg",
+            ClassicPostSnapshot(i, "${100 + i}", timestamp = "", messageHtml = "", imageUrl = "file:///nonexistent/m85-$i.jpg",
                 thumbnailWidth = w, thumbnailHeight = h)
         }
         val tools = FtutterMediaSaveTools("test folder", {}, {}, { _, _ -> FtutterBatchSaveResult(0, 0) }, false)

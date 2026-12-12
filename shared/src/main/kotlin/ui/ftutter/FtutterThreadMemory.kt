@@ -115,18 +115,18 @@ internal const val FTUTTER_TAB_REFRESH_BATCH = 10
 internal class FtutterThreadMemory {
     private val pages = LinkedHashMap<String, ThreadPage>()
     private val refresh = mutableSetOf<String>()
-    private val openings = LinkedHashMap<String, com.valoser.futacha.shared.ui.board.ThreadOpeningVisit>()
+    private val openings = LinkedHashMap<String, com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit>()
     /** Threads opened afresh (from the catalog, the history, a link), which start at the top when [FtutterExtension.OPEN_AT_TOP] is on. */
     private val atTop = mutableSetOf<String>()
     fun open(url: String, refreshOnOpen: Boolean, postCount: Int? = null, lastPostId: String? = null, startAtTop: Boolean = false) {
         if (refreshOnOpen) refresh += url else refresh -= url
         if (startAtTop) atTop += url else atTop -= url
         openings.remove(url)
-        openings[url] = com.valoser.futacha.shared.ui.board.ThreadOpeningVisit().apply { initialize(postCount, lastPostId) }
+        openings[url] = com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit().apply { initialize(postCount, lastPostId) }
         while (openings.size > 12) openings.remove(openings.keys.first())
     }
-    fun opening(url: String): com.valoser.futacha.shared.ui.board.ThreadOpeningVisit =
-        openings.getOrPut(url) { com.valoser.futacha.shared.ui.board.ThreadOpeningVisit() }
+    fun opening(url: String): com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit =
+        openings.getOrPut(url) { com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit() }
 
     fun page(url: String): ThreadPage? = pages[url]
     fun takeRefresh(url: String): Boolean = refresh.remove(url)

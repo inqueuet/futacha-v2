@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.media.source
 
-import com.valoser.futacha.shared.network.createOriginalMediaDownloader
+import com.valoser.futacha.shared.media.source.createOriginalMediaDownloader
 import com.valoser.futacha.shared.network.http.imageUse
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
@@ -17,7 +17,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.service.*
-import com.valoser.futacha.shared.util.withMediaSaveSource
+import com.valoser.futacha.shared.service.withMediaSaveSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -260,7 +260,7 @@ class OriginalMediaSaveIntegrationTest {
             var fallbackNetwork = 0
             val unusedClient = FakeHttp(HttpStack.OkHttp) { fallbackNetwork++; error("unexpected fallback") }
             try {
-                assertFailsWith<com.valoser.futacha.shared.util.OriginalMediaSaveFailure> {
+                assertFailsWith<com.valoser.futacha.shared.service.OriginalMediaSaveFailure> {
                     withMediaSaveSource(unusedClient.http, f.output, url, f.session) { source ->
                         assertTrue(source.read(ByteArray(64)) > 0)
                         throw IOException("destination full")

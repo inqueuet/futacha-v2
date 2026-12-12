@@ -3,21 +3,26 @@ package com.valoser.futacha.shared.ui.ftutter
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
-import com.valoser.futacha.shared.ui.board.canonicalThreadSearchText
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_MATCH_LIMIT
+import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
+import com.valoser.futacha.shared.classic.ftutter.ftutterIsSlowNgPattern
+import com.valoser.futacha.shared.classic.ftutter.ftutterMarkSlowNgPattern
+import com.valoser.futacha.shared.classic.ftutter.ftutterRegexIsSafe
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.ftutterBoardBaseUrl
 
 /**
  * NG・ピックアップ（原作 NGData。docs/ftutter-mode-research-round6-2026-10-13.md §4）。
@@ -50,6 +55,7 @@ internal enum class FtutterNgType(val stored: Int, val label: String) {
 }
 
 private val ngJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
 private val ngListSerializer = ListSerializer(FtutterNgRule.serializer())
 
 /** 保存値を読む。原作の StringList（1行に1件のJSON）も読める。type 0〜3 以外は取り込まない。 */
@@ -69,6 +75,7 @@ internal fun encodeFtutterNgList(rules: List<FtutterNgRule>): String = ngJson.en
 internal fun ftutterRegexOrNull(pattern: String): Regex? = runCatching { Regex(pattern) }.getOrNull()
 
 internal const val FTUTTER_NG_REGEX_INVALID = "正規表現が正しくありません"
+
 internal const val FTUTTER_NG_REGEX_TOO_SLOW = "正規表現の照合に時間がかかりすぎます（繰り返しの入れ子などを見直してください）"
 
 /**
@@ -93,146 +100,12 @@ internal fun ftutterRegexProblem(pattern: String): String? {
 
 // ---- 正規表現の照合の時間制限 ----
 
-/** NGの正規表現の照合が時間内に終わらなかった（破滅的なバックトラックなど）。 */
-internal class FtutterRegexTimeoutException : RuntimeException("NGの正規表現の照合が時間内に終わりませんでした")
-
-private const val FTUTTER_REGEX_CHECK_MASK = 0x3FF
-
-/**
- * 照合する文字列を包み、1,024文字読むごとに期限と取り消しを見る。JVM（java.util.regex）も Kotlin/Native の正規表現も、
- * 照合の間は文字列を CharSequence として1文字ずつ読むので、期限を過ぎると [FtutterRegexTimeoutException] で照合が止まる
- * （`(a|aa)+$`のようなパターンでも固まらない）。
- */
-internal class FtutterDeadlineCharSequence(
-    private val text: CharSequence,
-    private val deadline: TimeMark,
-    private val ensureActive: () -> Unit = {},
-    private val reads: IntArray = IntArray(1)
-) : CharSequence {
-    override val length: Int get() = text.length
-
-    override fun get(index: Int): Char {
-        val count = reads[0] + 1
-        reads[0] = count
-        if (count and FTUTTER_REGEX_CHECK_MASK == 0) {
-            ensureActive()
-            if (deadline.hasPassedNow()) throw FtutterRegexTimeoutException()
-        }
-        return text[index]
-    }
-
-    override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
-        FtutterDeadlineCharSequence(text.subSequence(startIndex, endIndex), deadline, ensureActive, reads)
-
-    override fun toString(): String = text.toString()
-}
-
-/** 1回の照合（1つのレス・題名）に使える時間。普通の正規表現は数マイクロ秒で終わる。 */
-internal val FTUTTER_NG_REGEX_MATCH_LIMIT: Duration = 200.milliseconds
-
 /**
  * 1回の照合のまとまり（スレッドのレス全部・カタログの題名全部）で、1つのルールに使える時間の合計（長いスレで少しずつ遅い
  * ルールが積み重なるのを防ぐ）。まとまりごとに数え直す（[FtutterNgMatcher.beginPass]。再監査M6：照合器の寿命の間ずっと
  * 足していたので、更新を繰り返すと普通の正規表現まで止められた）。
  */
 internal val FTUTTER_NG_REGEX_RULE_BUDGET: Duration = 2.seconds
-
-/**
- * 登録の時の試し：パターンに出てくる文字（と英字・数字・空白・かな）を並べ、最後に当たらない文字を置いた文字列で、
- * 長さを少しずつ伸ばしながら照合してみる。1回が[stepLimit]を超えたら「時間がかかりすぎる」とする。
- *
- * 2026-10-15の再監査H1：以前は1回の照合を[FtutterDeadlineCharSequence]の期限で止める前提だったが、Androidの正規表現は
- * 入力を`String`にしてネイティブ（ICU）へ渡すので、照合の途中で期限を見られず、破滅的なパターンでは止まらなかった。
- * 長さを少しずつ伸ばせば、遅くなり始めた所で気づき、次の1回もその何倍かで終わる（`(a|aa)+$`のような指数的なものは
- * 短い長さで見つかる）ので、どの環境でも途中で止める必要が無い。
- * JVM・iOSでは、期限の包みも合わせて使う。
- */
-internal fun ftutterRegexIsTooSlow(
-    regex: Regex,
-    pattern: String,
-    stepLimit: Duration = FTUTTER_NG_REGEX_STEP_LIMIT,
-    /** The input as the engine sees it; the test passes the plain string to act like Android (no deadline checks). */
-    input: (String, TimeMark) -> CharSequence = { probe, deadline -> FtutterDeadlineCharSequence(probe, deadline) },
-    /** The probe lengths; としあき(仮) probes long texts further ([compatRegexIsSafeForLongText]). */
-    lengths: List<Int> = FTUTTER_NG_REGEX_PROBE_LENGTHS,
-    /** The time one probe of this length may take. */
-    stepLimitFor: (Int) -> Duration = { stepLimit }
-): Boolean {
-    // ICU copies the input to native String storage, so neither coroutine cancellation
-    // nor DeadlineCharSequence can stop a bad match. Reject this structural family
-    // before giving even a short probe to that engine.
-    if (ftutterRegexHasAmbiguousNestedRepetition(pattern)) return true
-    // Symbols written in the pattern too (M77): a probe of letters alone never exercises `！`-only runs.
-    val symbols = pattern.filter { !it.isLetterOrDigit() && !it.isWhitespace() && !it.isSurrogate() && it.code >= 0x20 }
-        .toList().distinct().take(8)
-    val literals = (pattern.filter { it.isLetterOrDigit() }.toList().distinct().take(8) + symbols + listOf('a', '1', ' ', 'あ', '.')).distinct()
-    val units = literals.map { it.toString() } + literals.joinToString("")
-    return units.any { unit ->
-        lengths.any { length ->
-            val probe = unit.repeat((length / unit.length).coerceAtLeast(1)) + "\u0001"
-            val limit = stepLimitFor(length)
-            val started = TimeSource.Monotonic.markNow()
-            try {
-                val _ = regex.containsMatchIn(input(probe, started + limit * 4))
-                started.elapsedNow() > limit
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // 時間切れのほか、照合の中の深い再帰（JVM の StackOverflowError など）も使えないパターンとして扱う。
-                true
-            }
-        }
-    }
-}
-
-/**
- * 試しの長さ：短い所は細かく（指数的な遅さを早く見つける）、その先は1.5倍ずつ200文字ほどまで（3乗以上の遅さ）。
- * 普通のパターンでも2乗の遅さはある（`a+b`を`aaa…`に当てる）ので、それを断らないよう長くしすぎない（iOSの正規表現は
- * JVMより遅く、2,048文字では`a+b`も25msを超えた）。
- */
-internal val FTUTTER_NG_REGEX_PROBE_LENGTHS: List<Int> =
-    (2..40 step 2).toList() + generateSequence(60) { (it * 3) / 2 }.takeWhile { it <= 256 }.toList()
-
-/** 試しの1回に使える時間。普通の正規表現は数マイクロ秒で終わる。 */
-internal val FTUTTER_NG_REGEX_STEP_LIMIT: Duration = 25.milliseconds
-
-/**
- * パターンごとの試しの結果（アプリの起動中だけ覚える）。照合の前に必ず通す（H1：Androidでは照合を途中で止められない
- * ので、以前に保存された・取り込まれたルールも、使う前に試して遅いものは使わない）。重いので、メインスレッドの外で呼ぶ。
- */
-@OptIn(ExperimentalAtomicApi::class)
-private val ftutterRegexVerdicts = AtomicReference<Map<String, Boolean>>(emptyMap())
-
-@OptIn(ExperimentalAtomicApi::class)
-internal fun ftutterRegexIsSafe(pattern: String, regex: Regex): Boolean {
-    ftutterRegexVerdicts.load()[pattern]?.let { return it }
-    val safe = !ftutterRegexIsTooSlow(regex, pattern)
-    while (true) {
-        val current = ftutterRegexVerdicts.load()
-        if (current.containsKey(pattern) || ftutterRegexVerdicts.compareAndSet(current, current + (pattern to safe))) break
-    }
-    if (!safe) ftutterMarkSlowNgPattern(pattern)
-    return safe
-}
-
-/**
- * 照合が時間内に終わらなかったパターン（アプリの起動中だけ覚える）。以後の照合では使わず、NGの一覧に
- * 「照合に時間がかかるため使っていません」と出す。
- */
-@OptIn(ExperimentalAtomicApi::class)
-private val slowFtutterNgPatterns = AtomicReference<Set<String>>(emptySet())
-
-@OptIn(ExperimentalAtomicApi::class)
-internal fun ftutterIsSlowNgPattern(pattern: String): Boolean = pattern in slowFtutterNgPatterns.load()
-
-@OptIn(ExperimentalAtomicApi::class)
-internal fun ftutterMarkSlowNgPattern(pattern: String) {
-    while (true) {
-        val current = slowFtutterNgPatterns.load()
-        if (pattern in current) return
-        if (slowFtutterNgPatterns.compareAndSet(current, current + pattern)) return
-    }
-}
 
 /** NGの一覧に出す、そのルールが使われない理由（正規表現が作れない・照合に時間がかかる）。使われるなら null。 */
 internal fun ftutterNgRuleProblem(rule: FtutterNgRule): String? = when {
@@ -244,8 +117,8 @@ internal fun ftutterNgRuleProblem(rule: FtutterNgRule): String? = when {
 
 /** 板の範囲を比べる鍵（http・https、`futaba.php`、大文字小文字の違いをそろえる）。 */
 internal fun ftutterNgBoardKey(url: String): String {
-    val canonical = com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrl(url)?.canonicalBoardUrl
-        ?: com.valoser.futacha.shared.compat.canonicalizeSiteBoardUrl(url)?.canonicalUrl
+    val canonical = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl(url)?.canonicalBoardUrl
+        ?: com.valoser.futacha.shared.site.canonicalizeSiteBoardUrl(url)?.canonicalUrl
     val base = canonical ?: if (url.contains("/res/")) url.substringBefore("/res/") + "/" else ftutterBoardBaseUrl(url)
     return base.substringAfter("://").lowercase()
 }

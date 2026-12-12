@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.state
 
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrl
-import com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf
-import com.valoser.futacha.shared.compat.siteThreadUrlOnBoard
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
+import com.valoser.futacha.shared.site.siteThreadUrlOnBoard
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -60,7 +60,7 @@ class ThreadHistoryPresence(private val modes: Map<ExperienceProfile, Flow<Set<S
 
     companion object {
         /** The four modes over today's two stores. */
-        fun of(appState: AppStateStore, compat: CompatibilityStore): ThreadHistoryPresence {
+        fun of(appState: AppStateStore, compat: ClassicStore): ThreadHistoryPresence {
             val appStateThreads = appState.observedHistory.map(::appStateHistoryThreadUrls)
             val compatThreads = compat.history.map(::compatHistoryThreadUrls)
             return ThreadHistoryPresence(
@@ -85,7 +85,7 @@ internal fun appStateHistoryThreadUrls(entries: List<ThreadHistoryEntry>): Set<S
         threadHistoryKey(siteThreadUrlOnBoard(board, entry.threadId))
     }
 
-internal fun compatHistoryThreadUrls(entries: List<CompatHistoryEntry>): Set<String> =
+internal fun compatHistoryThreadUrls(entries: List<ClassicHistoryEntry>): Set<String> =
     entries.mapNotNullTo(HashSet()) { entry ->
         threadHistoryKey(entry.canonicalUrl) ?: threadHistoryKey(entry.originalUrl)
     }

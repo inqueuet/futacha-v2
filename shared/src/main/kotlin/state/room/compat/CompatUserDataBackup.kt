@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.state.room.compat
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
-import com.valoser.futacha.compat.CompatSql
+import com.valoser.futacha.shared.state.classicstore.ClassicSql
 import com.valoser.futacha.shared.util.Logger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -18,7 +18,7 @@ import java.util.Locale
  * restored backup's creation number agrees with the number file and the opening does not stop. Two generations are kept.
  *
  * The copy runs on the connection every write goes through (Room's at 17, today's helper's at 14), inside the
- * compatibility store's Mutex ([com.valoser.futacha.compat.AndroidCompatibilityStore.backUpUserDataIfDue]): the
+ * compatibility store's Mutex ([com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore.backUpUserDataIfDue]): the
  * backup file is ATTACHed outside a transaction (ATTACH cannot run inside one), every table is copied with
  * INSERT ... SELECT in ONE transaction, committed, and DETACHed. With one connection, the store's writes and the new
  * tables' DAO writes wait meanwhile, so the backup is one consistent moment (tabs and drafts, history and its deletion
@@ -60,7 +60,7 @@ object CompatUserDataBackup {
      * no transaction is open on [sql]. Returns null when the copy failed its integrity check (it is not kept).
      */
     internal fun copy(
-        sql: CompatSql,
+        sql: ClassicSql,
         directory: File,
         nowMillis: Long,
         withoutRows: Set<String> = CompatDatabaseOpener.CACHE_TABLES,
@@ -208,7 +208,7 @@ object CompatUserDataBackup {
 
     private data class SchemaItem(val type: String, val name: String, val table: String, val sql: String)
 
-    private fun CompatSql.exists(query: String): Boolean = rawQuery(query, null).use { it.moveToFirst() }
+    private fun ClassicSql.exists(query: String): Boolean = rawQuery(query, null).use { it.moveToFirst() }
 
     private fun separateConnection(file: File, create: Boolean): SQLiteDatabase = SQLiteDatabase.openDatabase(
         file.path, null,

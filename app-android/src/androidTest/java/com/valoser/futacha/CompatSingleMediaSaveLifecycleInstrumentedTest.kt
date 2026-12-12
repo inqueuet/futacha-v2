@@ -17,9 +17,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.FutachaAppLockHolder
 import com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder
 import com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked
@@ -30,6 +30,8 @@ import org.junit.*
 import org.junit.Assert.*
 import java.io.ByteArrayOutputStream
 import java.io.File
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** Uses the real workspace navigation, keeping the source request pending across Back. */
 class CompatSingleMediaSaveLifecycleInstrumentedTest {
@@ -75,13 +77,13 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
         }
         runBlocking {
             store.initialize()
-            store.upsertBoard(CompatBoard(boardKey, "board", boardUrl, boardUrl, 0))
-            store.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "board", "123", "Save audit",
+            store.upsertBoard(ClassicBoard(boardKey, "board", boardUrl, boardUrl, 0))
+            store.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "board", "123", "Save audit",
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
             store.savePreference("compat.storage.dummyDownloadDir", folder.absolutePath)
             store.savePreference("compat.catalog.catalogThreadOpenWithReload", "OFF")
-            store.saveThreadSnapshot(CompatThreadSnapshot(tabKey, 1, 1, posts = listOf(
-                CompatPostSnapshot(0, "1", timestamp = "", messageHtml = "local post",
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 1, 1, posts = listOf(
+                ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "local post",
                     imageUrl = "${boardUrl}src/1.jpg", thumbnailUrl = "${boardUrl}thumb/1s.jpg"))))
         }
     }
@@ -108,12 +110,12 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
     /** L74: a media-only folder save of a thread without media says so, not 「成功0件 / 失敗0件」. */
     @Test fun aFolderSaveOfAThreadWithoutMediaSaysThereIsNone() {
         runBlocking {
-            store.saveThreadSnapshot(CompatThreadSnapshot(tabKey, 2, 2, posts = listOf(
-                CompatPostSnapshot(0, "1", timestamp = "", messageHtml = "text only post"))))
+            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 2, 2, posts = listOf(
+                ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "text only post"))))
         }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
             LocalFutachaAppLockHolder provides appLock, LocalFutachaAppUnlocked provides unlocked.value) {
-            CompatibilityApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
+            ToshiakiApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
                 imageLoader = loader, catalogImageLoader = loader, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithText("text only post", substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -128,7 +130,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
     @Test fun aThreadSaveShowsItsProgressAgainWhenTheThreadComesBack() {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
             LocalFutachaAppLockHolder provides appLock, LocalFutachaAppUnlocked provides unlocked.value) {
-            CompatibilityApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
+            ToshiakiApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
                 imageLoader = loader, catalogImageLoader = loader, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription("No.1の画像").fetchSemanticsNodes().isNotEmpty() }
@@ -161,7 +163,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
         fail = failure
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,
             LocalFutachaAppLockHolder provides appLock, LocalFutachaAppUnlocked provides unlocked.value) {
-            CompatibilityApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
+            ToshiakiApp(store, repository = null, httpClient = client?.http, fileSystem = createFileSystem(rule.activity),
                 imageLoader = loader, catalogImageLoader = loader, initialThreadDeepLink = threadUrl, onExitApplication = {})
         } } }
         rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription("No.1の画像").fetchSemanticsNodes().isNotEmpty() }

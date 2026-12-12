@@ -7,6 +7,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterProtected
+import com.valoser.futacha.shared.classic.ftutter.parseFtutterTabs
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 class FtutterBackupImportTest {
     private val list = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu!"

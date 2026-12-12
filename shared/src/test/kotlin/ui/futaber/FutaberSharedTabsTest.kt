@@ -1,16 +1,16 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_KEY
-import com.valoser.futacha.shared.compat.CompatSharedTabView
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
-import com.valoser.futacha.shared.compat.shared.runSharedDataMigrations
+import com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_KEY
+import com.valoser.futacha.shared.classic.ClassicSharedTabView
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.state.shareddata.runSharedDataMigrations
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.state.AppStateStore
@@ -23,6 +23,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
+import com.valoser.futacha.shared.classic.futaber.FUTABER_TAB_PROFILE
+import com.valoser.futacha.shared.classic.futaber.futaberConsumedTabs
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.classic.futaber.futaberShownReplyCount
 
 /**
  * Plan B8a: ふたばー風's strip is a view of the shared tabs (its marks, then the other modes' tabs, then the old row's
@@ -37,7 +42,7 @@ class FutaberSharedTabsTest {
     private fun url(id: String) = "https://may.2chan.net/b/res/$id.htm"
     private fun key(id: String) = FutaberTabKey("may-b", id)
     private fun tab(id: String, insertedAt: Long, replies: Int = 0, favorite: Boolean = false) =
-        CompatTab(compatTabKey(url(id)), url(id), url(id), boardKey, "二次元裏", id, "題$id", replyCount = replies,
+        ClassicTab(compatTabKey(url(id)), url(id), url(id), boardKey, "二次元裏", id, "題$id", replyCount = replies,
             insertedAtEpochMillis = insertedAt, contentUpdatedAtEpochMillis = insertedAt, favorite = favorite)
     private fun entry(id: String, title: String, posts: Int) = ThreadHistoryEntry(
         threadId = id, boardId = "may-b", title = title, titleImageUrl = "", boardName = "二次元裏",
@@ -64,9 +69,9 @@ class FutaberSharedTabsTest {
     @Test fun theStripShowsItsMarksThenTheOtherModesTabsOldestFirstThenTheOldRow() {
         val shared = listOf(tab("1", 1), tab("2", 2), tab("3", 3), tab("4", 4))
         val views = listOf(
-            CompatSharedTabView(compatTabKey(url("3")), FUTABER_TAB_PROFILE, 0, 1),
-            CompatSharedTabView(compatTabKey(url("1")), FUTABER_TAB_PROFILE, 1, 1),
-            CompatSharedTabView(compatTabKey(url("4")), "ftutter", 0, 1)
+            ClassicSharedTabView(compatTabKey(url("3")), FUTABER_TAB_PROFILE, 0, 1),
+            ClassicSharedTabView(compatTabKey(url("1")), FUTABER_TAB_PROFILE, 1, 1),
+            ClassicSharedTabView(compatTabKey(url("4")), "ftutter", 0, 1)
         )
         val row = listOf(FutaberTabKey("t", "9"), key("1"), key("8"), key("7"))
         val snapshot = futaberTabSnapshot(shared, views, row, consumed = setOf(compatTabKey(url("7"))), boards)
@@ -100,7 +105,7 @@ class FutaberSharedTabsTest {
     @Test fun manyOldTabsRaiseTheSharedLimitSoNoneIsTrimmed() = withStores { store, state ->
         store.savePreference(FutaberPreferenceKeys.TABS, futaberTabsToStore((1..250).map { key("$it") }, boards))
         runSharedDataMigrations(state, store)
-        assertEquals("250", store.loadPreference(COMPAT_SHARED_TAB_LIMIT_KEY))
+        assertEquals("250", store.loadPreference(CLASSIC_SHARED_TAB_LIMIT_KEY))
         assertEquals(250, store.tabs.first().size)
     }
 

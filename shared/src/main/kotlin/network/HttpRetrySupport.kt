@@ -1,14 +1,12 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.network.web.HttpMethod
-
 // A request whose retry loop the caller owns says so with RetryOwner.Caller (the port); the client then never retries
 // it, so HttpBoardApi's retries are not multiplied by the client's.
 
-internal fun isSafeAutomaticRetryMethod(method: HttpMethod): Boolean =
-    method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Options
+internal fun isSafeAutomaticRetryMethod(method: String): Boolean =
+    method == "GET" || method == "HEAD" || method == "OPTIONS"
 
 internal fun shouldUseClientAutomaticRetry(
-    method: HttpMethod,
+    method: String,
     higherLayerRetryManaged: Boolean
 ): Boolean = isSafeAutomaticRetryMethod(method) && !higherLayerRetryManaged

@@ -1,10 +1,8 @@
 package com.valoser.futacha.shared.state
 
-import com.valoser.futacha.shared.ui.deleteAppLockBiometricKeystoreEntry
-import com.valoser.futacha.shared.compat.removeDuplicateBoardSummaries
-import com.valoser.futacha.shared.compat.upgradeOfficialFutabaHttpUrl
+import com.valoser.futacha.shared.classic.removeDuplicateBoardSummaries
+import com.valoser.futacha.shared.site.upgradeOfficialFutabaHttpUrl
 import com.valoser.futacha.shared.media.MediaFeatureSettings
-
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
@@ -34,7 +32,6 @@ import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.service.buildTrimmedHistoryAutoSavePurger
 import com.valoser.futacha.shared.util.PreferredFileManager
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +62,25 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.time.ExperimentalTime
+import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
+import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Central state store for shared preferences, boards, and thread history.
@@ -72,6 +88,7 @@ import kotlin.time.ExperimentalTime
  */
 
 @OptIn(ExperimentalTime::class)
+@MustUseReturnValues
 class AppStateStore internal constructor(
     private val storage: PlatformStateStorage,
     private val historyFileStore: AppStateHistoryStore? = null,
@@ -88,12 +105,12 @@ class AppStateStore internal constructor(
     /** P12-15 / R-5 / S-3: after all history was cleared, the copies of the user's data that still hold it go. */
     private val onAllHistoryCleared: (suspend () -> Unit)? = null,
     /**
-     * 12-S6 (docs/v2-phase13-design-12-S6.md §4): where the board list is kept, chosen once after the user's database
+     * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §4): where the board list is kept, chosen once after the user's database
      * opened ([startBoardStoreChoice]). Null (unit tests, no app context): today's DataStore.
      */
     private val boardStore: AppStateBoardStore? = null,
     /**
-     * 12-S7 (docs/v2-phase13-design-12-S7.md 6-1): where としあき(仮)'s history is kept, chosen once after the board
+     * 12-S7 (docs/archive/v2-phase13-design-12-S7.md 6-1): where としあき(仮)'s history is kept, chosen once after the board
      * store's choice ([startBoardStoreChoice]). Null (unit tests, no app context): today's sync.
      */
     private val historyRouteChoice: (suspend () -> com.valoser.futacha.shared.state.room.compat.HistoryRoute)? = null,
@@ -290,7 +307,6 @@ class AppStateStore internal constructor(
         if (historyRouteChoice == null || boardStore == null) com.valoser.futacha.shared.state.room.compat.HistoryRoute.Sync
         else historyRouteDecided.await()
 
-
     // Any read failure, not only an unavailable store (audit 2026-12-08 S03-03): an SQLite error or an unreadable
     // row ended this flow, and the shared observation's scope has no handler, so the process went down.
     @Suppress("TooGenericExceptionCaught")
@@ -346,7 +362,6 @@ class AppStateStore internal constructor(
         else storage.historyJson.first()?.let { decodeAppStateHistory(it, json, TAG) }.orEmpty()
         applyPersistedSelfPostFlags(entries, preferenceFlows.selfPostIdentifierMapFlow.first())
     }
-
 
     val mediaFeatureSettings: Flow<MediaFeatureSettings> = storage.mediaFeatureSettingsJson
         .map(MediaFeatureSettings::decode).distinctUntilChanged()
@@ -441,27 +456,30 @@ class AppStateStore internal constructor(
         mutateBoardWatchWordMap = preferenceSnapshotCoordinator::mutateBoardWatchWordMap
     )
 
-    suspend fun setBoards(boards: List<BoardSummary>) {
+    /**
+     * Saves [boards]. A failure is recorded in [lastStorageError] and not thrown, as before; the result says whether the
+     * boards were saved, for a caller that must not report success (or go on to what depends on the boards) when not.
+     */
+    suspend fun setBoards(boards: List<BoardSummary>): Boolean =
         when (val route = boardRoute()) {
             AppStateBoardRoute.DataStore -> boardsCoordinator.setBoards(boards)
             is AppStateBoardRoute.Table ->
-                runStorageMutation("setBoards", { "Failed to save ${boards.size} boards" }) { route.table.set(boards) }
+                runReportedMutation("setBoards", { "Failed to save ${boards.size} boards" }) { route.table.set(boards) }
             is AppStateBoardRoute.Unavailable ->
-                runStorageMutation("setBoards", { "Failed to save ${boards.size} boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
+                runReportedMutation("setBoards", { "Failed to save ${boards.size} boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
         }
-    }
 
+    /** As [setBoards]: true when the change was saved, or when [transform] changed nothing. */
     suspend fun updateBoards(
         transform: (List<BoardSummary>) -> List<BoardSummary>
-    ) {
+    ): Boolean =
         when (val route = boardRoute()) {
             AppStateBoardRoute.DataStore -> boardsCoordinator.updateBoards(transform)
             is AppStateBoardRoute.Table ->
-                runStorageMutation("updateBoards", { "Failed to update boards" }) { route.table.update(transform) }
+                runReportedMutation("updateBoards", { "Failed to update boards" }) { route.table.update(transform) }
             is AppStateBoardRoute.Unavailable ->
-                runStorageMutation("updateBoards", { "Failed to update boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
+                runReportedMutation("updateBoards", { "Failed to update boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
         }
-    }
 
     suspend fun setHistory(history: List<ThreadHistoryEntry>) = historyOperations.setHistory(history)
 
@@ -817,7 +835,8 @@ class AppStateStore internal constructor(
             preferenceOperations.addSelfPostIdentifier(threadId, identifier, boardId)
         }
         if (!recorded) return
-        runReportedMutation("markHistorySelfPost", { "Failed to mark thread $threadId as posted in" }) {
+        // Not marked: told through lastStorageError; the post number above is kept, which is what marks the post.
+        val _ = runReportedMutation("markHistorySelfPost", { "Failed to mark thread $threadId as posted in" }) {
             historyOperations.markHistorySelfPost(
                 threadId = threadId,
                 boardId = boardId,
@@ -842,7 +861,8 @@ class AppStateStore internal constructor(
      * requiring the caller to manage the whole list manually.
      */
     suspend fun upsertHistoryEntry(entry: ThreadHistoryEntry) {
-        runReportedMutation("upsertHistoryEntry", { "Failed to update history thread ${entry.threadId}" }) {
+        // Not written: told through lastStorageError (a history write never fails the screen that made it).
+        val _ = runReportedMutation("upsertHistoryEntry", { "Failed to update history thread ${entry.threadId}" }) {
             historyOperations.upsertHistoryEntry(entry)
         }
     }
@@ -854,7 +874,8 @@ class AppStateStore internal constructor(
     suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, openedAtTicket: Long? = null) {
         // Not thrown (audit 2026-12-08 S03-02): ふたちゃ records an open from a LaunchedEffect without a catch, so a
         // full disk closed the app on every thread opened. Told through lastStorageError instead.
-        runReportedMutation("prependOrReplaceHistoryEntry", { "Failed to record history thread ${entry.threadId}" }) {
+        // Not written: told through lastStorageError (a history write never fails the screen that made it).
+        val _ = runReportedMutation("prependOrReplaceHistoryEntry", { "Failed to record history thread ${entry.threadId}" }) {
             historyOperations.prependOrReplaceHistoryEntry(entry, openedAtTicket)
         }
     }
@@ -863,7 +884,8 @@ class AppStateStore internal constructor(
     fun historyDeletionTicket(): Long = historyOperations.deletionTicket()
 
     suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>) {
-        runReportedMutation("prependOrReplaceHistoryEntries", { "Failed to record ${entries.size} history entries" }) {
+        // Not written: told through lastStorageError (a history write never fails the screen that made it).
+        val _ = runReportedMutation("prependOrReplaceHistoryEntries", { "Failed to record ${entries.size} history entries" }) {
             historyOperations.prependOrReplaceHistoryEntries(entries)
         }
     }
@@ -1034,7 +1056,7 @@ fun createAppStateStore(
      * 12-S6 (design §4): the app's one compatibility store (Hilt's, handed over lazily against a construction cycle).
      * With it and the app's context, the board list is kept where the choice says; without it, in DataStore as today.
      */
-    compatibilityStore: (() -> com.valoser.futacha.compat.AndroidCompatibilityStore)? = null,
+    compatibilityStore: (() -> com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore)? = null,
 ): AppStateStore {
     val settingsStorage = createPlatformStateStorage(platformContext)
     // 12-S4 (design part 2, 5-1): with the app's context, futacha's own-post marks are kept by whichever store their
@@ -1090,109 +1112,6 @@ fun createAppStateStore(
     )
 }
 
-internal interface PlatformStateStorage {
-    val mediaFeatureSettingsJson: Flow<String?>
-    val boardsJson: Flow<String?>
-    val historyJson: Flow<String?>
-    val privacyFilterEnabled: Flow<Boolean>
-    val backgroundRefreshEnabled: Flow<Boolean>
-    val updateCheckEnabled: Flow<Boolean>
-    val watchAlertEnabled: Flow<Boolean>
-    val hasShownPostingNotice: Flow<Boolean>
-    val pastThreadSearchNoticeHidden: Flow<Boolean>
-    val lightweightModeEnabled: Flow<Boolean>
-    val threadSummaryModeEnabled: Flow<Boolean>
-    val aiPostFilterEnabled: Flow<Boolean>
-    val aiCommandEnabled: Flow<Boolean>
-    val appLockPasswordHash: Flow<String?>
-    val manualSaveDirectory: Flow<String>
-    val attachmentPickerPreference: Flow<String?>
-    val saveDirectorySelection: Flow<String?>
-    val threadGalleryTapAction: Flow<String?>
-    val threadGalleryThumbnailMode: Flow<String?>
-    val themeMode: Flow<String?>
-    val themePalette: Flow<String?>
-    val appIconVariant: Flow<String?>
-    val threadDisplayMode: Flow<String?>
-    val threadBodyTextSize: Flow<String?>
-    val threadPostImageSize: Flow<String?>
-    val compactThreadHeaderEnabled: Flow<Boolean>
-    val lastUsedDeleteKey: Flow<String?>
-    val catalogModeMapJson: Flow<String?>
-    val catalogDisplayStyle: Flow<String?>
-    val catalogGridColumns: Flow<String?>
-    val catalogFetchRows: Flow<String?>
-    val ngHeadersJson: Flow<String?>
-    val ngWordsJson: Flow<String?>
-    val catalogNgWordsJson: Flow<String?>
-    val watchWordsJson: Flow<String?>
-    val boardWatchWordsJson: Flow<String?>
-    val selfPostIdentifiersJson: Flow<String?>
-    val preferredFileManagerPackage: Flow<String>
-    val preferredFileManagerLabel: Flow<String>
-    val threadMenuConfigJson: Flow<String?>
-    val threadSettingsMenuConfigJson: Flow<String?>
-    val threadMenuEntriesConfigJson: Flow<String?>
-    val catalogNavEntriesConfigJson: Flow<String?>
-
-    suspend fun updateMediaFeatureSettingsJson(value: String)
-    suspend fun updateBoardsJson(value: String)
-
-    /**
-     * 12-S6 (design §5-5, S6R-C4): takes `boards_json` away (a restored copy that had no key). Today only
-     * [updateBoardsJson] existed; without the key, `seedFrom` and `seedIfEmpty` treat the device as new again.
-     */
-    suspend fun clearBoardsJson()
-    suspend fun updateHistoryJson(value: String)
-    suspend fun updatePrivacyFilterEnabled(enabled: Boolean)
-    suspend fun updateBackgroundRefreshEnabled(enabled: Boolean)
-    suspend fun updateUpdateCheckEnabled(enabled: Boolean)
-    suspend fun updateWatchAlertEnabled(enabled: Boolean)
-    suspend fun updateHasShownPostingNotice(shown: Boolean)
-    suspend fun updatePastThreadSearchNoticeHidden(hidden: Boolean)
-    suspend fun updateLightweightModeEnabled(enabled: Boolean)
-    suspend fun updateThreadSummaryModeEnabled(enabled: Boolean)
-    suspend fun updateAiPostFilterEnabled(enabled: Boolean)
-    suspend fun updateAiCommandEnabled(enabled: Boolean)
-    suspend fun updateAppLockPasswordHash(value: String)
-    suspend fun updateAppLockBiometricEnabled(enabled: Boolean)
-    /** Writes [replacement] only while the stored hash is still [expected]. Returns whether it wrote. */
-    suspend fun replaceAppLockPasswordHashIfUnchanged(expected: String, replacement: String): Boolean
-    suspend fun updateManualSaveDirectory(directory: String)
-    suspend fun updateAttachmentPickerPreference(preference: String)
-    suspend fun updateSaveDirectorySelection(selection: String)
-    suspend fun updateThreadGalleryTapAction(action: String)
-    suspend fun updateThreadGalleryThumbnailMode(mode: String)
-    suspend fun updateThemeMode(mode: String)
-    suspend fun updateThemePalette(palette: String)
-    suspend fun updateAppIconVariant(variant: String)
-    suspend fun updateThreadDisplayMode(mode: String)
-    suspend fun updateThreadBodyTextSize(size: String)
-    suspend fun updateThreadPostImageSize(size: String)
-    suspend fun updateCompactThreadHeaderEnabled(enabled: Boolean)
-    suspend fun updateLastUsedDeleteKey(value: String)
-    suspend fun updateCatalogModeMapJson(value: String)
-    suspend fun updateCatalogDisplayStyle(style: String)
-    suspend fun updateCatalogGridColumns(columns: String)
-    suspend fun updateCatalogFetchRows(rows: String)
-    suspend fun updateNgHeadersJson(value: String)
-    suspend fun updateNgWordsJson(value: String)
-    suspend fun updateCatalogNgWordsJson(value: String)
-    suspend fun updateWatchWordsJson(value: String)
-    suspend fun updateBoardWatchWordsJson(value: String)
-    suspend fun updateSelfPostIdentifiersJson(value: String)
-    suspend fun updatePreferredFileManager(packageName: String, label: String)
-    suspend fun updatePreferredFileManagerPackage(packageName: String)
-    suspend fun updatePreferredFileManagerLabel(label: String)
-    suspend fun updateThreadMenuConfigJson(value: String)
-    suspend fun updateThreadSettingsMenuConfigJson(value: String)
-    suspend fun updateThreadMenuEntriesConfigJson(value: String)
-    suspend fun updateCatalogNavEntriesConfigJson(value: String)
-
-    suspend fun seedIfEmpty(seedBundles: AppStateSeedBundles)
-}
-
-
 /**
  * Marks entries that have self posts stored only in preferences. Returns
  * [history] itself when nothing changes (the common case), so one history
@@ -1220,3 +1139,8 @@ internal fun applyPersistedSelfPostFlags(
     }
     return updated ?: history
 }
+
+/**
+ * Exception thrown when storage operations fail
+ */
+class StorageException(message: String, cause: Throwable? = null) : Exception(message, cause)

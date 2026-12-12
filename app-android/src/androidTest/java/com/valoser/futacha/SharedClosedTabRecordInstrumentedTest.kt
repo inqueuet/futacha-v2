@@ -3,15 +3,15 @@ package com.valoser.futacha
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.COMPAT_UNDO_NOTICE_MILLIS
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatSharedTabView
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatTabPlacement
-import com.valoser.futacha.shared.compat.ExperienceProfile
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.CLASSIC_UNDO_NOTICE_MILLIS
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicSharedTabView
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicTabPlacement
+import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -32,7 +32,7 @@ class SharedClosedTabRecordInstrumentedTest {
     private val databaseName = "compat_closed_record_${System.nanoTime()}.db"
     private val boardUrl = "https://may.2chan.net/b/"
     private val boardKey = compatBoardKey(boardUrl)
-    private val board = CompatBoard(boardKey, "may", boardUrl, boardUrl, 0)
+    private val board = ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0)
     private val fileSystem = createFileSystem(context)
     private val futaber = ExperienceProfile.FUTABER.persistedValue
     private val ftutter = ExperienceProfile.FTUTTER.persistedValue
@@ -43,7 +43,7 @@ class SharedClosedTabRecordInstrumentedTest {
     private fun url(no: Int) = "${boardUrl}res/$no.htm"
     private fun key(no: Int) = compatTabKey(url(no))
     private fun tab(no: Int, favorite: Boolean = false) =
-        CompatTab(key(no), url(no), url(no), boardKey, "may", "$no", "スレ$no", favorite = favorite, insertedAtEpochMillis = no.toLong(), contentUpdatedAtEpochMillis = no.toLong())
+        ClassicTab(key(no), url(no), url(no), boardKey, "may", "$no", "スレ$no", favorite = favorite, insertedAtEpochMillis = no.toLong(), contentUpdatedAtEpochMillis = no.toLong())
 
     private fun newStore() = AndroidCompatibilityStore(context, attachmentFileSystem = fileSystem, databaseName = databaseName)
 
@@ -64,7 +64,7 @@ class SharedClosedTabRecordInstrumentedTest {
             assertNotNull(store.closeTabs(setOf(key(no)), now + no, closedBy = futacha))
         }
         assertEquals(20, store.countClosedTabBatches(futacha, now + 30))
-        assertNull(store.loadPendingClosedTabs(now + 25 + COMPAT_UNDO_NOTICE_MILLIS))
+        assertNull(store.loadPendingClosedTabs(now + 25 + CLASSIC_UNDO_NOTICE_MILLIS))
         store.closeForTest()
         store = newStore()
         store.initialize()
@@ -76,7 +76,7 @@ class SharedClosedTabRecordInstrumentedTest {
 
     @Test fun theMarksGoWithTheTabAndComeBackWithIt() = runBlocking {
         (1..3).forEach { store.openTab(tab(it, favorite = it == 2)) }
-        store.replaceTabViews(futaber, (1..3).map { CompatSharedTabView(key(it), futaber, it - 1, 5L) })
+        store.replaceTabViews(futaber, (1..3).map { ClassicSharedTabView(key(it), futaber, it - 1, 5L) })
         assertEquals(3, store.tabViews.first().size)
         store.closeTabs(setOf(key(2)), now, closedBy = ftutter)
         assertEquals(listOf(key(1), key(3)), store.loadTabViews(futaber).map { it.tabKey })
@@ -89,7 +89,7 @@ class SharedClosedTabRecordInstrumentedTest {
 
     @Test fun openingASharedTabKeepsTheStarAndAddsTheMark() = runBlocking {
         assertTrue(store.openSharedTab(tab(1, favorite = true), futaber))
-        assertTrue(store.openSharedTab(tab(2), futaber, CompatTabPlacement.FIRST, select = true))
+        assertTrue(store.openSharedTab(tab(2), futaber, ClassicTabPlacement.FIRST, select = true))
         assertTrue(store.openSharedTab(tab(1).copy(insertedAtEpochMillis = 99), ftutter))
         val one = store.tabs.first().single { it.key == key(1) }
         assertTrue(one.favorite)

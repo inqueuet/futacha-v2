@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.util.resolveUrlLaunchRequest
+import com.valoser.futacha.shared.ui.resolveUrlLaunchRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

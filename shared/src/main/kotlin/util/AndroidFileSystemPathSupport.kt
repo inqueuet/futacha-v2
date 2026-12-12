@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.util
 
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
-import com.valoser.futacha.shared.service.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 
 internal fun resolveAndroidAbsolutePath(
     relativePath: String,

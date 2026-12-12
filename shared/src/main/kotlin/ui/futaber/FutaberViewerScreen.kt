@@ -50,23 +50,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
-import com.valoser.futacha.shared.ui.compat.CompatViewerImagePage
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerImagePage
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.valoser.futacha.shared.ui.compat.CompatViewerReturnPosition
-import com.valoser.futacha.shared.ui.compat.compatMediaIdentity
-import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
-import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
-import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerReturnPosition
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiMediaIdentity
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiUniqueMediaKeys
+import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.ui.privacy.PrivacyVideoOverlay
 import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.FileSystem
-import com.valoser.futacha.shared.util.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.launch
 
@@ -86,7 +86,7 @@ internal const val FUTABER_VIEWER_CAPTION_LINE_SP = 13
  * [ipCount] is the thread's "n/N" for an IP that posts again; the subject and name follow the thread's setting.
  */
 internal fun futaberViewerHeaderParts(
-    post: CompatPostSnapshot,
+    post: ClassicPostSnapshot,
     ipCount: String? = null,
     alwaysShowTitleAndName: Boolean = false
 ): Pair<String, String> {
@@ -107,7 +107,7 @@ internal fun futaberViewerHeaderParts(
 }
 
 /** The header as one line, without the reply count: "16 26/08/31(月)07:49:43 IP:… No.325019". */
-internal fun futaberViewerHeader(post: CompatPostSnapshot, ipCount: String? = null, alwaysShowTitleAndName: Boolean = false): String =
+internal fun futaberViewerHeader(post: ClassicPostSnapshot, ipCount: String? = null, alwaysShowTitleAndName: Boolean = false): String =
     futaberViewerHeaderParts(post, ipCount, alwaysShowTitleAndName).let { (before, after) -> "$before $after" }
 
 /** The counter in the top bar, as the original app writes it ("9 of 9"). */
@@ -121,11 +121,11 @@ internal fun futaberViewerCounter(index: Int, count: Int): String = "${index + 1
  */
 @Composable
 internal fun FutaberViewerScreen(
-    mediaPosts: List<CompatPostSnapshot>,
+    mediaPosts: List<ClassicPostSnapshot>,
     initialIndex: Int,
     boardKey: String,
     threadKey: String,
-    store: CompatibilityStore,
+    store: ClassicStore,
     preferences: Map<String, String>,
     httpClient: FutachaHttp?,
     fileSystem: FileSystem?,
@@ -136,7 +136,7 @@ internal fun FutaberViewerScreen(
     /** A video page is the video viewer, with play / pause / stop, volume and "ブラウザで開く" (an extension); otherwise it only offers to open the video elsewhere. */
     playVideoInApp: Boolean = false,
     /** Kept by the media window while settings/help temporarily replace this composable. */
-    returnPosition: CompatViewerReturnPosition? = null,
+    returnPosition: ToshiakiViewerReturnPosition? = null,
     /** The thread's "n/N" of IPs that post more than once and its reply counts, by post number, for the caption. */
     ipCounts: Map<String, String> = emptyMap(),
     replyCounts: Map<String, Int> = emptyMap(),
@@ -145,17 +145,17 @@ internal fun FutaberViewerScreen(
     BackHandler(onBack = onOpenGallery)
     val scope = rememberCoroutineScope()
     val openUrl = rememberUrlLauncher()
-    val keys = remember(mediaPosts) { compatUniqueMediaKeys(mediaPosts) }
+    val keys = remember(mediaPosts) { toshiakiUniqueMediaKeys(mediaPosts) }
     val pagerState = rememberPagerState(initialPage = futaberViewerIndexFor(
         mediaPosts, returnPosition?.mediaIdentity, returnPosition?.index ?: initialIndex
     )) { mediaPosts.size }
     // currentPage follows a drag/fling before it settles; that is the image the person is currently leaving.
     val returnIndex = pagerState.currentPage
-    val returnIdentity = mediaPosts.getOrNull(returnIndex)?.let { resolveCompatViewerMediaUrl(it) ?: compatMediaIdentity(it) }
+    val returnIdentity = mediaPosts.getOrNull(returnIndex)?.let { resolveCompatViewerMediaUrl(it) ?: toshiakiMediaIdentity(it) }
     SideEffect { if (returnIdentity != null) returnPosition?.update(returnIndex, returnIdentity) }
     fun rememberCurrentPosition() {
         val index = pagerState.currentPage
-        mediaPosts.getOrNull(index)?.let { returnPosition?.update(index, resolveCompatViewerMediaUrl(it) ?: compatMediaIdentity(it)) }
+        mediaPosts.getOrNull(index)?.let { returnPosition?.update(index, resolveCompatViewerMediaUrl(it) ?: toshiakiMediaIdentity(it)) }
     }
     var chromeVisible by remember { mutableStateOf(true) }
     val longPressHaptic = rememberFutaberLongPressHaptic()
@@ -254,7 +254,7 @@ internal fun FutaberViewerScreen(
                         )
                     })
                 } else {
-                    CompatViewerImagePage(
+                    ToshiakiViewerImagePage(
                         post = post,
                         mediaUrl = mediaUrl,
                         reloadSuffix = "",

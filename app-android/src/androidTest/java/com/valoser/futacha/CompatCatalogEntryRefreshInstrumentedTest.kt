@@ -6,17 +6,18 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
-import com.valoser.futacha.shared.ui.compat.COMPAT_CATALOG_ENTRY_REFRESH_KEY
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY
 import kotlinx.coroutines.runBlocking
 import org.junit.*
 import org.junit.Assert.*
 import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.site.compatBoardKey
 
 class CompatCatalogEntryRefreshInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -36,9 +37,9 @@ class CompatCatalogEntryRefreshInstrumentedTest {
         runBlocking {
             store.initialize()
             store.savePreference("compat.commonUsedVersion", "9999.0")
-            store.upsertBoard(CompatBoard(compatBoardKey(url), "EntryBoard", url, url, 0))
+            store.upsertBoard(ClassicBoard(compatBoardKey(url), "EntryBoard", url, url, 0))
             store.savePreference("compat.catalog.catalogOpenWithReload", "ON")
-            store.savePreference("compat.catalog.$COMPAT_CATALOG_ENTRY_REFRESH_KEY", "ON")
+            store.savePreference("compat.catalog.$TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY", "ON")
         }
     }
     @After fun cleanup() {
@@ -46,7 +47,7 @@ class CompatCatalogEntryRefreshInstrumentedTest {
         runBlocking { store.closeForTest() }; rule.activity.deleteDatabase(db)
     }
     @Test fun boardOpeningRefreshesButThreadReturnKeepsTheCatalogAndItsPosition() {
-        rule.setContent { MaterialTheme { CompatibilityApp(store, repository = repo, onExitApplication = {}) } }
+        rule.setContent { MaterialTheme { ToshiakiApp(store, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(url).performClick()
         rule.waitUntil(15_000) { calls.get() == 1 && rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isNotEmpty() }
         // 12-4: the grid appears before its items arrive (alone on x86_64 it was still empty); wait for item 36's index.

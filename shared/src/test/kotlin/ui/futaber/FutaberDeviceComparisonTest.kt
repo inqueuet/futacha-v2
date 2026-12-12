@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.model.Post
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,7 +21,7 @@ class FutaberDeviceComparisonTest {
      */
     private fun headerLine(ordinal: Int, post: Post, ipCount: String? = null, replies: Int = 0, id: String? = null): String {
         val parts = futaberPostHeaderParts(
-            ordinal, post, id?.let { com.valoser.futacha.shared.ui.board.PosterIdLabel(it, false) }, ipCount, replies
+            ordinal, post, id?.let { com.valoser.futacha.shared.ui.board.thread.PosterIdLabel(it, false) }, ipCount, replies
         )
         val text = futaberPostHeaderText(parts, FutaberTokens.light)
         val mark = text.getStringAnnotations(0, text.length).firstOrNull { it.item == FUTABER_REPLY_INLINE_ID }
@@ -86,7 +86,7 @@ class FutaberDeviceComparisonTest {
 
     @Test
     fun theViewerCaptionFollowsTheOriginalsOrder() {
-        val shown = CompatPostSnapshot(
+        val shown = ClassicPostSnapshot(
             position = 0, postNo = "325108", author = "ひー坊", subject = "無題",
             timestamp = "26/10/16(金)21:19:42 IP:106.73.*(enabler.ne.jp)", messageHtml = ""
         )

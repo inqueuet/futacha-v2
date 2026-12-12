@@ -5,8 +5,8 @@ import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.RetryOwner
 import com.valoser.futacha.shared.util.TextEncoding
-import com.valoser.futacha.shared.network.web.HttpHeaders
-import com.valoser.futacha.shared.network.web.Url
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import kotlin.time.Clock

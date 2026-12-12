@@ -12,15 +12,15 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.ai.*
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.createAppStateStore
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
@@ -34,6 +34,8 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 /** Actual screen/list effects and OpenAiService, with deterministic HTTP responses and no live API. */
 class AiModerationScrollInstrumentedTest {
@@ -143,7 +145,7 @@ class AiModerationScrollInstrumentedTest {
                 compatStore = it
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "999.0")
-                it.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "判定確認", boardUrl, boardUrl, 0))
+                it.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "判定確認", boardUrl, boardUrl, 0))
             }
         } else null
         rule.runOnUiThread {
@@ -151,7 +153,7 @@ class AiModerationScrollInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides images, LocalFutachaAiService provides selectedAi) {
                     MaterialTheme {
                         if (compatibility != null) {
-                            CompatibilityApp(store = compatibility, repository = repository, stateStore = settings,
+                            ToshiakiApp(store = compatibility, repository = repository, stateStore = settings,
                                 initialThreadDeepLink = "${boardUrl}res/1001.htm", onExitApplication = {})
                         } else {
                             ThreadScreen(board = BoardSummary("ai-scroll", "判定確認", "test", boardUrl, ""),

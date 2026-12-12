@@ -5,7 +5,7 @@ import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.network.web.ContentType
+import com.valoser.futacha.shared.network.http.MimeType
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlin.test.Test
@@ -775,8 +775,8 @@ class ThreadSaveSupportTest {
     @Test
     fun threadSaveExtensionHelpers_coverUrlAndContentTypeCases() {
         assertEquals("webm", getThreadSaveExtensionFromUrl("https://may.2chan.net/b/src/1.webm?foo=1"))
-        assertEquals("jpg", getThreadSaveExtensionFromContentType(ContentType.Image.JPEG))
-        assertEquals("mp4", getThreadSaveExtensionFromContentType(ContentType.Video.MP4))
+        assertEquals("jpg", getThreadSaveExtensionFromContentType(MimeType.Jpeg))
+        assertEquals("mp4", getThreadSaveExtensionFromContentType(MimeType.Mp4))
         assertEquals("jpg", getThreadSaveExtensionFromContentType(null))
     }
 

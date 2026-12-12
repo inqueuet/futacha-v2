@@ -2,12 +2,12 @@ package com.valoser.futacha.shared.state.room.compat
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.compat.AppBoardsImportOutcome
-import com.valoser.futacha.compat.APP_BOARDS_IMPORT_MAX_FAILURES
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.canonicalizeBoardUrl
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AppBoardsImportOutcome
+import com.valoser.futacha.shared.state.classicstore.APP_BOARDS_IMPORT_MAX_FAILURES
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.state.room.history.CheckpointStop
 import com.valoser.futacha.shared.state.room.rowset.RowSetImportStatus
@@ -25,7 +25,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * 12-S6 (docs/v2-phase13-design-12-S6.md §5): the board import. Both lists as rows with no sync computation and
+ * 12-S6 (docs/archive/v2-phase13-design-12-S6.md §5): the board import. Both lists as rows with no sync computation and
  * compared; the marks; `boards_json` kept aside then `"[]"`; an unreadable value fails (counted, nothing touched);
  * a killed import at each point; a restored copy taken back; a later store decides on its own.
  */
@@ -55,7 +55,7 @@ class AppBoardsImportTest {
     }
 
     private fun encode(boards: List<BoardSummary>) = json.encodeToString(ListSerializer(BoardSummary.serializer()), boards)
-    private fun compat(url: String, order: Int) = checkNotNull(canonicalizeBoardUrl(url)).let { CompatBoard(compatBoardKey(it), "互換$order", it, url, order) }
+    private fun compat(url: String, order: Int) = checkNotNull(canonicalizeBoardUrl(url)).let { ClassicBoard(compatBoardKey(it), "互換$order", it, url, order) }
     private fun World.copies() = preRoom.walkTopDown().filter { it.isFile }.toList()
 
     @Test fun bothListsBecomeRowsAsTheyAreAndTheValueGoesAside() = world(null) {
@@ -188,6 +188,17 @@ class AppBoardsImportTest {
         source.moveAside("n1")
         assertEquals(AppBoardsSource.MOVED, raw)
         assertEquals(listOf("boards.json"), copies().map { it.name }, "the partial went and the copy was made")
+        assertEquals(AppBoardsSource.Copy(true, encode(app)), AppBoardsSource.decode(copies().single().readText()))
+    }
+
+    /** 11-4: AtomicFile's unfinished `.new` (cut short before its rename) is not the copy either. */
+    @Test fun anAtomicFileCopyCutShortBeforeItsRenameIsMadeAgain() = world(null) {
+        raw = encode(app)
+        val unfinished = File(preRoom, "n1/${AppBoardsSource.SOURCE}/${AppBoardsSource.RELATIVE_COPY}.new").apply { parentFile!!.mkdirs() }
+        unfinished.writeText("{\"present\":true,\"boards_js")
+        source.moveAside("n1")
+        assertEquals(AppBoardsSource.MOVED, raw)
+        assertEquals(listOf("boards.json"), copies().map { it.name }, "the unfinished copy went and the copy was made")
         assertEquals(AppBoardsSource.Copy(true, encode(app)), AppBoardsSource.decode(copies().single().readText()))
     }
 

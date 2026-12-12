@@ -10,7 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.audio.SpeechBackend
 import com.valoser.futacha.shared.audio.SpeechSettings
 import com.valoser.futacha.shared.audio.SpeechVoice
@@ -19,7 +19,7 @@ import com.valoser.futacha.shared.ui.FutachaAppLockHolder
 import com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder
 import com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked
 import com.valoser.futacha.shared.ui.board.PlatformBackgroundLifecycleEffect
-import com.valoser.futacha.shared.ui.compat.CompatSpeechSettingsScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSpeechSettingsScreen
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -72,7 +72,7 @@ class SpeechPreviewAppLockInstrumentedTest {
                     if (lockEnabled) holder.lockSession()
                     background.countDown()
                 }
-                CompatSpeechSettingsScreen(store, emptyMap(), onBack = {},
+                ToshiakiSpeechSettingsScreen(store, emptyMap(), onBack = {},
                     createSpeaker = { _, _ -> TextSpeaker(null, null, systemEngine = { driver }) })
             }
         } }

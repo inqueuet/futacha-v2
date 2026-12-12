@@ -14,10 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -29,10 +29,10 @@ import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.FutabaServerSearchDialog
 import com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.ThreadScreen
-import com.valoser.futacha.shared.ui.board.ThreadSearchJumpState
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpState
 import com.valoser.futacha.shared.ui.board.aimogePostSearcher
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
@@ -125,7 +125,7 @@ class FutabaServerSearchInstrumentedTest {
                 store = it
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "1.0")
-                it.upsertBoard(CompatBoard(compatBoardKey(board.url), board.name, board.url, board.url, 0))
+                it.upsertBoard(ClassicBoard(compatBoardKey(board.url), board.name, board.url, board.url, 0))
             }
         } else null
         rule.setContent { MaterialTheme {
@@ -147,7 +147,7 @@ class FutabaServerSearchInstrumentedTest {
                         threadTitle = "テストスレ", initialReplyCount = 80, repository = repository,
                         preferencesState = ScreenPreferencesState("test"), onBack = {}
                     )
-                    Mode.TOSHIAKI -> CompatibilityApp(
+                    Mode.TOSHIAKI -> ToshiakiApp(
                         store = requireNotNull(compatStore), repository = repository,
                         imageLoader = imageLoader, catalogImageLoader = imageLoader,
                         initialThreadDeepLink = threadUrl, onExitApplication = {}

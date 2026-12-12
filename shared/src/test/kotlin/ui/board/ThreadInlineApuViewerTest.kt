@@ -5,6 +5,11 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.buildThreadAttachmentGalleryItems
+import com.valoser.futacha.shared.ui.board.thread.threadInlineApuCopies
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewState
+import com.valoser.futacha.shared.ui.board.thread.openThreadMediaPreview
+import com.valoser.futacha.shared.ui.board.thread.buildMediaPreviewCollection
 
 class ThreadInlineApuViewerTest {
     private val post = Post(

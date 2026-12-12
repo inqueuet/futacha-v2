@@ -3,6 +3,9 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.ai.PostModerationResult
 import com.valoser.futacha.shared.model.Post
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostModerationCacheKey
+import com.valoser.futacha.shared.ui.board.thread.commitThreadAiModeration
+import com.valoser.futacha.shared.ui.board.thread.prepareThreadAiModeration
 
 class ThreadAiModerationPreparationTest {
     private fun post(id: Int, body: String = "本文 $id") = Post(

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.network.defaultBoardPostingCapabilities
-import com.valoser.futacha.shared.ui.compat.compressCompatPostImage
+import com.valoser.futacha.shared.util.compressCompatPostImage
 import com.valoser.futacha.shared.util.ImageData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +50,7 @@ class FutaberPostJpegTest {
     @Test fun aGifThatFitsLosesItsCommentAndXmpBlocks() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val fixture = com.valoser.futacha.shared.ui.compat.CompatPostGifMetadataStripTest()
+            val fixture = com.valoser.futacha.shared.ui.toshiaki.CompatPostGifMetadataStripTest()
             val attachment = FutaberAttachment(scope)
             attachment.offer(ImageData(fixture.animatedGif(withMetadata = true), "a.gif"), defaultBoardPostingCapabilities("https://may.2chan.net/b/"), isReply = false)
             withTimeout(10_000) { while (attachment.processing || attachment.image == null) delay(20) }

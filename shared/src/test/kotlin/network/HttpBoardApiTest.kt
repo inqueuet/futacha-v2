@@ -8,8 +8,8 @@ import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
 import com.valoser.futacha.shared.network.http.testing.FakeResponse
 import com.valoser.futacha.shared.network.http.testing.HttpStack
-import com.valoser.futacha.shared.network.web.Parameters
-import com.valoser.futacha.shared.network.web.parseQueryString
+import com.valoser.futacha.shared.network.url.Parameters
+import com.valoser.futacha.shared.network.url.parseQueryString
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.test.AfterTest

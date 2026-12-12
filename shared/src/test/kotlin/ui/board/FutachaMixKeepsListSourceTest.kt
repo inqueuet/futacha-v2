@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.mix.FutachaMixScreen
 
 /**
  * audit2 S06-02: each batch of resolved titles re-ran the MIX list's producers, which emptied the list first, so
@@ -10,7 +11,7 @@ import kotlin.test.assertTrue
  * ready; only another MIX's list is cleared.
  */
 class FutachaMixKeepsListSourceTest {
-    private val screen = File("src/main/kotlin/ui/board/FutachaMixScreen.kt").readText()
+    private val screen = File("src/main/kotlin/ui/board/mix/FutachaMixScreen.kt").readText()
 
     private fun producer(name: String): Pair<String, String> {
         val start = screen.indexOf("val $name by produceState<List<MixEntry>>(")

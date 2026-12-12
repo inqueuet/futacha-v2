@@ -13,18 +13,26 @@ import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.Assert.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.ui.board.thread.MediaPreviewEntry
+import com.valoser.futacha.shared.ui.board.thread.ThreadContent
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewDialog
+import com.valoser.futacha.shared.ui.board.thread.ThreadMediaPreviewDialogState
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostActionSheet
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostCard
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 class ThreadFeedbackInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -178,7 +186,7 @@ class ThreadFeedbackInstrumentedTest {
         val item = CatalogItem(id = "95", threadUrl = url, title = "FEEDBACK",
             thumbnailUrl = null, fullImageUrl = null, replyCount = 2)
         runBlocking {
-            store.upsertBoard(CompatBoard(compatBoardKey(board), "mayb", board, board, 0))
+            store.upsertBoard(ClassicBoard(compatBoardKey(board), "mayb", board, board, 0))
             store.savePreference("compat.control.controlPostTapBehavior", if (related) "related" else "legacy")
         }
         val repo = object : BoardRepository by FakeBoardRepository() {
@@ -195,7 +203,7 @@ class ThreadFeedbackInstrumentedTest {
         }
         rule.setContent { MaterialTheme {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                CompatibilityApp(store = store, repository = repo, imageLoader = loader, onExitApplication = {})
+                ToshiakiApp(store = store, repository = repo, imageLoader = loader, onExitApplication = {})
             }
         } }
         rule.onNodeWithText(board).performClick()
@@ -214,7 +222,7 @@ class ThreadFeedbackInstrumentedTest {
         rule.onNode(isToggleable()).performClick()
         rule.onNodeWithText("送信する").performClick()
         rule.waitUntil(5_000) { calls.size == 1 }
-        rule.waitUntil(5_000) { runBlocking { store.ngRules.first() }.any { it.kind == CompatNgKind.THREAD_POST_NO && it.normalizedValue == "95" } }
+        rule.waitUntil(5_000) { runBlocking { store.ngRules.first() }.any { it.kind == ClassicNgKind.THREAD_POST_NO && it.normalizedValue == "95" } }
         assertEquals(listOf("95"), calls)
         rule.onNodeWithText("削除依頼を送信できませんでした。\nこのレスをNGに登録しました。").assertExists()
     }
@@ -327,7 +335,7 @@ class ThreadFeedbackInstrumentedTest {
                 Column {
                     TextButton(onClick = { path = "storage" }) { Text("TEST STORAGE") }
                     TextButton(onClick = { path = "control" }) { Text("TEST CONTROL") }
-                    CompatSettingsScreen(path, store, preferences, fileSystem = null,
+                    ToshiakiSettingsScreen(path, store, preferences, fileSystem = null,
                         onNavigate = { path = it }, onBack = {}, onOpenSavedThreads = {})
                 }
             }

@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.THREAD_RELOAD_ON_OPEN_KEY
-import com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey
+import com.valoser.futacha.shared.ui.toshiaki.THREAD_RELOAD_ON_OPEN_KEY
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -14,6 +14,8 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.buildThreadLoadRunnerCallbacks
+import com.valoser.futacha.shared.ui.board.thread.OfflineThreadLookupContext
 
 /**
  * Re-audit M30: an opened MHT file is always read from the file. Another copy on the device (a saved copy, the shared
@@ -27,7 +29,7 @@ class FutachaMhtLoadTest {
         val store = androidCompatibilityStore(JvmFileSystem(root))
         try {
             store.initialize()
-            store.savePreference(compatPreferenceStorageKey("catalog", THREAD_RELOAD_ON_OPEN_KEY), "OFF")
+            store.savePreference(classicPreferenceStorageKey("catalog", THREAD_RELOAD_ON_OPEN_KEY), "OFF")
             val page = ThreadPage("123", null, null, null, emptyList())
             val callbacks = buildThreadLoadRunnerCallbacks(
                 repository = FutachaStaticThreadRepository(FakeBoardRepository(), page),

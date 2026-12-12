@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.valoser.futacha.shared.ui.theme.ApplyFutachaSystemBars
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** 明るさ（原作の `themeMode`）：0 ライト、1 ダーク、2 ダーク（背景真っ黒）。 */
 enum class FtutterBrightness(val stored: Int) {
@@ -251,7 +252,7 @@ internal fun FtutterTheme(
     // Material's theme locals also invalidate their descendants when these instances change.
     // Saving an unrelated preference must retain both theme instances.
     val materialScheme = remember(scheme, colors.background) { scheme.copy(background = colors.background) }
-    val typography = remember(fontFamily) { com.valoser.futacha.shared.ui.compat.compatibilityTypography(fontFamily) }
+    val typography = remember(fontFamily) { com.valoser.futacha.shared.ui.toshiaki.toshiakiTypography(fontFamily) }
     val barColor = colors.toolBar
     ApplyFutachaSystemBars(systemBarColor = barColor, useDarkIcons = barColor.luminance() > 0.5f)
     @Suppress("DEPRECATION")

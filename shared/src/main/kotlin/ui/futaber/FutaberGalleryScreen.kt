@@ -31,11 +31,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
-import com.valoser.futacha.shared.ui.compat.compatMediaIdentity
-import com.valoser.futacha.shared.ui.compat.compatUniqueMediaKeys
-import com.valoser.futacha.shared.ui.compat.resolveCompatPostPreviewUrl
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiMediaIdentity
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiUniqueMediaKeys
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatPostPreviewUrl
 import androidx.activity.compose.BackHandler
 
 private val GalleryBackground = Color(0xFF000000)
@@ -49,7 +49,7 @@ private val GalleryText = Color(0xFFFFFFFF)
  */
 @Composable
 internal fun FutaberGalleryScreen(
-    mediaPosts: List<CompatPostSnapshot>,
+    mediaPosts: List<ClassicPostSnapshot>,
     gridState: LazyGridState,
     onOpenViewer: (index: Int, postNo: String?) -> Unit,
     onOpenSettings: () -> Unit,
@@ -58,7 +58,7 @@ internal fun FutaberGalleryScreen(
     sharedColumns: Pair<Int, Int>? = null
 ) {
     BackHandler(onBack = onClose)
-    val keys = androidx.compose.runtime.remember(mediaPosts) { compatUniqueMediaKeys(mediaPosts) }
+    val keys = androidx.compose.runtime.remember(mediaPosts) { toshiakiUniqueMediaKeys(mediaPosts) }
     Column(Modifier.fillMaxSize().background(GalleryBackground).testTag("futaber-gallery")) {
         Row(
             Modifier.fillMaxWidth().background(GalleryBar).statusBarsPadding().height(FUTABER_TOP_BAR_HEIGHT_DP.dp),
@@ -88,7 +88,7 @@ internal fun FutaberGalleryScreen(
 
 @Composable
 private fun GalleryGrid(
-    mediaPosts: List<CompatPostSnapshot>,
+    mediaPosts: List<ClassicPostSnapshot>,
     keys: List<String>,
     gridState: LazyGridState,
     columns: Int,
@@ -105,7 +105,7 @@ private fun GalleryGrid(
         itemsIndexed(mediaPosts, key = { index, _ -> keys[index] }) { index, post ->
             Box(
                 Modifier.fillMaxWidth().aspectRatio(1f).background(GalleryBar)
-                    .clickable(onClickLabel = "No.${post.postNo}の画像を開く") { onOpenViewer(index, compatMediaIdentity(post)) }
+                    .clickable(onClickLabel = "No.${post.postNo}の画像を開く") { onOpenViewer(index, toshiakiMediaIdentity(post)) }
                     .testTag("futaber-gallery-item")
             ) {
                 CatalogPreviewImage(

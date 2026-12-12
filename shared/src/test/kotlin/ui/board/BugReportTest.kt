@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 import kotlin.test.*
-import com.valoser.futacha.shared.network.web.parseQueryString
-import com.valoser.futacha.shared.util.resolveUrlLaunchRequest
+import com.valoser.futacha.shared.network.url.parseQueryString
+import com.valoser.futacha.shared.ui.resolveUrlLaunchRequest
 
 class BugReportTest {
     @Test fun theReportContainsOnlyReviewedFields() {

@@ -14,11 +14,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.IncomingSharedAttachment
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
@@ -28,6 +28,8 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 /** L49: a cancelled あぷ小 pick leaves no あぷ小 mode behind, so a shared image is then attached as it is. */
 class CompatPostUpsCancelInstrumentedTest {
@@ -41,8 +43,8 @@ class CompatPostUpsCancelInstrumentedTest {
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/849.htm"
     private val boardKey = compatBoardKey(boardUrl)
-    private val board = CompatBoard(boardKey, "L49", boardUrl, boardUrl, 0)
-    private val tab = CompatTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L49", "849", "L49",
+    private val board = ClassicBoard(boardKey, "L49", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, boardKey, "L49", "849", "L49",
         insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
     private val client = FakeHttp(HttpStack.OkHttp) { respond("") }
     private lateinit var storage: AndroidCompatibilityStore
@@ -53,8 +55,8 @@ class CompatPostUpsCancelInstrumentedTest {
         fs = createFileSystem(rule.activity)
         runBlocking {
             storage.initialize(); storage.upsertBoard(board); storage.openTab(tab)
-            storage.saveToolbar(CompatToolbarSurface.POST, compatToolbarMaster(CompatToolbarSurface.POST).mapIndexed { index, item ->
-                CompatToolbarItem(item.key, index, item.defaultActive || item.key == "sio")
+            storage.saveToolbar(ClassicToolbarSurface.POST, classicToolbarMaster(ClassicToolbarSurface.POST).mapIndexed { index, item ->
+                ClassicToolbarItem(item.key, index, item.defaultActive || item.key == "sio")
             })
         }
     }
@@ -68,8 +70,8 @@ class CompatPostUpsCancelInstrumentedTest {
     }
 
     @Test fun aSharedImageAfterACancelledUpsPickIsAttached() {
-        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { CompatibilityProfileTheme("mono") {
-            CompatPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
+        rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) { ToshiakiProfileTheme("mono") {
+            ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = storage, preferences = emptyMap(), appVersion = "test",
                 fileSystem = fs, httpClient = client?.http, onToolbarEdit = {}, onPostSent = {}, onBack = {})
         } } }
         rule.waitUntil(10_000) {

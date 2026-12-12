@@ -20,27 +20,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.appliesToThreadImage
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.CompatToolbarSurface
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.appliesToThreadImage
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicToolbarSurface
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
-import com.valoser.futacha.shared.ui.compat.compatViewerMediaPosts
-import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
-import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
-import com.valoser.futacha.shared.ui.compat.CompatToolbarEditorScreen
-import com.valoser.futacha.shared.ui.compat.CompatViewerScreen
-import com.valoser.futacha.shared.ui.compat.CompatViewerReturnPosition
-import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
-import com.valoser.futacha.shared.ui.compat.normalizeCompatThreadSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiViewerMediaPosts
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiHelpScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSettingsScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiToolbarEditorScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerReturnPosition
+import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
+import com.valoser.futacha.shared.ui.toshiaki.normalizeCompatThreadSnapshot
 import androidx.activity.compose.BackHandler
-import com.valoser.futacha.shared.ui.compat.compatMediaIdentity
-import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiMediaIdentity
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
 
@@ -79,7 +79,7 @@ internal fun FutaberMediaOverlay(
     val preferences by services.store.preferences.collectAsStateWithLifecycle(emptyMap())
     // C28: the list and the viewer stay upright while the setting is on.
     ApplyFutaberViewerOrientation(FutaberDisplaySettings.from(preferences).viewerPortraitLock)
-    val ngRules by services.store.ngRules.collectAsStateWithLifecycle(emptyList<CompatNgRule>())
+    val ngRules by services.store.ngRules.collectAsStateWithLifecycle(emptyList<ClassicNgRule>())
     val galleryGridState = galleryState ?: rememberLazyGridState()
     // The picture the viewer showed when its "画像一覧" was pressed: the list shows it (scrolled to it when it is not on screen).
     var galleryFocus by remember { mutableStateOf<Int?>(null) }
@@ -90,18 +90,18 @@ internal fun FutaberMediaOverlay(
     // Shared settings pages opened from the overflow menus ("viewer", pages they lead to, "help").
     var settingsPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     val tab = remember(board.url, ref) { futaberMediaTab(board, ref, snapshotRevision = 0L) }
-    val snapshot by produceState<CompatThreadSnapshot?>(null, page, tab.key) {
+    val snapshot by produceState<ClassicThreadSnapshot?>(null, page, tab.key) {
         value = withContext(AppDispatchers.parsing) {
             normalizeCompatThreadSnapshot(page.toCompatThreadSnapshot(tab.key, tab.snapshotRevision))
         }
     }
     val hiddenImages = remember(ngRules, tab) {
-        ngRules.filter { it.kind == CompatNgKind.THREAD_IMAGE && it.appliesToThreadImage(tab.boardKey, tab.key) }
-            .mapTo(mutableSetOf(), CompatNgRule::normalizedValue)
+        ngRules.filter { it.kind == ClassicNgKind.THREAD_IMAGE && it.appliesToThreadImage(tab.boardKey, tab.key) }
+            .mapTo(mutableSetOf(), ClassicNgRule::normalizedValue)
     }
     val mediaPosts = remember(snapshot, hiddenImages, hiddenPostNos) {
         snapshot?.let {
-            compatViewerMediaPosts(posts = it.posts, hiddenImages = hiddenImages, hiddenPostNos = hiddenPostNos)
+            toshiakiViewerMediaPosts(posts = it.posts, hiddenImages = hiddenImages, hiddenPostNos = hiddenPostNos)
         }.orEmpty()
     }
     // The viewer keeps the pictures it was opened with: a refresh or a new NG behind it shifted the pages, so the page on
@@ -109,7 +109,7 @@ internal fun FutaberMediaOverlay(
     val viewerOpen = viewerIndex != null
     // One visit includes settings/help/editor, but selecting another image from the gallery starts a fresh one.
     val viewerReturnPosition = remember(viewerOpen, snapshot == null) {
-        CompatViewerReturnPosition().apply {
+        ToshiakiViewerReturnPosition().apply {
             val index = viewerIndex
             val identity = viewerPostNo
             if (index != null && identity != null) update(index, identity)
@@ -128,7 +128,7 @@ internal fun FutaberMediaOverlay(
             ?: mediaPosts.indexOfFirst { it.postNo == initialPostNo }
         if (index >= 0) {
             viewerIndex = index
-            viewerPostNo = com.valoser.futacha.shared.ui.compat.compatMediaIdentity(mediaPosts[index])
+            viewerPostNo = com.valoser.futacha.shared.ui.toshiaki.toshiakiMediaIdentity(mediaPosts[index])
         }
     }
     // iPhone: the status bar is the bars' near black with white glyphs while this is up, as the original's; closing
@@ -156,7 +156,7 @@ internal fun FutaberMediaOverlay(
                             }
                             settingsPath == "help" -> {
                                 BackHandler(onBack = closeSettings)
-                                CompatHelpScreen(onBack = closeSettings)
+                                ToshiakiHelpScreen(onBack = closeSettings)
                             }
                             // L-B11 (M34・C04): the gear opens futaber's 「画像ビューア」 page, 「完了」 at the top left.
                             settingsPath == "viewer" -> {
@@ -169,7 +169,7 @@ internal fun FutaberMediaOverlay(
                             settingsPath != null -> {
                                 BackHandler(onBack = closeSettings)
                                 val appTasks = LocalFutaberAppTasks.current
-                                CompatSettingsScreen(
+                                ToshiakiSettingsScreen(
                                     path = futaberSharedSettingsPath(settingsPath),
                                     store = services.store,
                                     preferences = preferences,
@@ -187,7 +187,7 @@ internal fun FutaberMediaOverlay(
                             }
                             toolbarEditorOpen -> {
                                 BackHandler { toolbarEditorOpen = false }
-                                CompatToolbarEditorScreen(CompatToolbarSurface.VIEWER, services.store) {
+                                ToshiakiToolbarEditorScreen(ClassicToolbarSurface.VIEWER, services.store) {
                                     toolbarEditorOpen = false
                                     toolbarRevision += 1
                                 }
@@ -213,7 +213,7 @@ internal fun FutaberMediaOverlay(
                                     },
                                     onOpenGallery = {
                                         galleryFocus = futaberGalleryFocusIndex(
-                                            mediaPosts.map { resolveCompatViewerMediaUrl(it) ?: compatMediaIdentity(it) },
+                                            mediaPosts.map { resolveCompatViewerMediaUrl(it) ?: toshiakiMediaIdentity(it) },
                                             viewerReturnPosition.mediaIdentity,
                                             viewerReturnPosition.index
                                         )
@@ -225,7 +225,7 @@ internal fun FutaberMediaOverlay(
                                     onClose = onClose
                                 )
                             }
-                            // B7b (FutaberParityB7b.kt): the shared list with the selection save (an extension, off by default).
+                            // B7b (FutaberNgDetail.kt): the shared list with the selection save (an extension, off by default).
                             FutaberDisplaySettings.from(preferences).extGallerySelectSave -> FutaberSelectSaveGallery(
                                 tab = tab,
                                 snapshot = snapshot,

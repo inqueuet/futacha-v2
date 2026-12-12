@@ -28,14 +28,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.AimogeAvailability
+import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.network.aimoge.loadAimogeBoardsShared
+import com.valoser.futacha.shared.repo.aimoge.loadAimogeBoardsShared
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import com.valoser.futacha.shared.repo.aimoge.aimogeBoardChoices
 import com.valoser.futacha.shared.repo.aimoge.aimogeInitialChecks
 import com.valoser.futacha.shared.repo.aimoge.aimogeR18Checked
 import kotlinx.coroutines.CancellationException
+import com.valoser.futacha.shared.classic.AimogeBoardIcons
 
 /** The title of the board picker opened from a top / overall / mix URL. */
 const val AIMOGE_ADD_BOARDS_LABEL = "あいもげの板を追加"
@@ -54,7 +55,7 @@ fun AimogeAddBoardsDialog(
     onAdd: (List<AimogeBoardInfo>) -> Unit,
     onDismiss: () -> Unit,
     loadBoards: (suspend () -> List<AimogeBoardInfo>)? = null,
-    store: com.valoser.futacha.shared.compat.CompatibilityStore? = null
+    store: com.valoser.futacha.shared.classic.ClassicStore? = null
 ) {
     if (!AimogeAvailability.sitesEnabled) return
     var choices by remember { mutableStateOf<List<AimogeBoardInfo>?>(null) }

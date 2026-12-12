@@ -1,17 +1,17 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.ui.compat.CompatViewerReturnPosition
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerReturnPosition
 import kotlin.test.*
 
 /** URL admission uses the product gallery/viewer resolver, including old synthetic identities. */
 class FutaberViewerReturnPositionTest {
-    private fun media(url: String, key: String) = CompatPostSnapshot(0, "same-post", timestamp = "", messageHtml = "",
+    private fun media(url: String, key: String) = ClassicPostSnapshot(0, "same-post", timestamp = "", messageHtml = "",
         imageUrl = url, mediaKey = key)
 
     @Test fun theOriginalUrlFindsTheSameInlineImageAfterItsSyntheticIndexChanges() {
         val selected = "https://dec.2chan.net/up2/src/fu7099124.jpg"
-        val position = CompatViewerReturnPosition().apply { update(1, selected) }
+        val position = ToshiakiViewerReturnPosition().apply { update(1, selected) }
         val reordered = listOf(
             media("https://may.2chan.net/b/src/primary.jpg", "same-post"),
             media("https://dec.2chan.net/up2/src/fu7099122.jpg", "same-post::apu::0"),

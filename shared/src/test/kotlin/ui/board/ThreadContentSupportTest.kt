@@ -7,6 +7,10 @@ import com.valoser.futacha.shared.model.ThreadPage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import com.valoser.futacha.shared.ui.board.thread.buildThreadPostListFingerprint
+import com.valoser.futacha.shared.ui.board.thread.countThreadContentItems
+import com.valoser.futacha.shared.ui.board.thread.countThreadContentItemsBeforePosts
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadLazyListIndexForPost
 
 class ThreadContentSupportTest {
     @Test

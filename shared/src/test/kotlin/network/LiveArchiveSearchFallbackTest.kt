@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.repo.createRemoteBoardRepository
-import com.valoser.futacha.shared.ui.board.ArchiveFallbackOutcome
-import com.valoser.futacha.shared.ui.board.performThreadArchiveFallback
+import com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome
+import com.valoser.futacha.shared.ui.board.thread.performThreadArchiveFallback
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json

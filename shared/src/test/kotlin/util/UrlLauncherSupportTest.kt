@@ -5,6 +5,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.UrlLaunchRequest
+import com.valoser.futacha.shared.ui.UrlLaunchTarget
+import com.valoser.futacha.shared.network.describeFailureForLog
+import com.valoser.futacha.shared.network.describeUrlForLog
+import com.valoser.futacha.shared.ui.resolveUrlLaunchRequest
 
 class UrlLauncherSupportTest {
     @Test

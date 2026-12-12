@@ -2,21 +2,22 @@ package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
-import com.valoser.futacha.shared.network.web.*
+import com.valoser.futacha.shared.network.http.headersOf
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import kotlin.test.*
 
 internal class MemoryAiStorage : AiConnectionStorage {
     var credentials: String? = null
-    var cache: String? = null
+    /** The analysis cache's storage, kept across stores made over this storage (as the table is on the device). */
+    val cache = InMemoryAiAnalysisCacheBackend()
     var usage: String? = null
     override fun readUsage() = usage
     override fun writeUsage(value: String) { usage = value }
     override fun read() = credentials
     override fun write(value: String) { credentials = value }
-    override fun readCache() = cache
-    override fun writeCache(value: String) { cache = value }
+    override fun analysisCacheBackend(): AiAnalysisCacheBackend = cache
 }
 
 class OpenAiServiceTest {
@@ -142,7 +143,7 @@ class OpenAiServiceTest {
         fun client() = openAiFake {
             starts += now
             if (starts.size == 1) respond("""{"error":{"code":"rate_limit_exceeded"}}""",
-                HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "5"))
+                429, headersOf(HttpHeaders.RetryAfter, "5"))
             else respond(moderationResponse(2))
         }
         val input = PostModerationInput("t", listOf(post(1), post(2)))
@@ -166,7 +167,7 @@ class OpenAiServiceTest {
         val service = OpenAiService(store, store.state.value, openAiFake { request ->
             val values = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray
             attempted += values.size
-            if (values.size > 7) respond("""{"error":{"code":"too_many_inputs"}}""", HttpStatusCode.BadRequest)
+            if (values.size > 7) respond("""{"error":{"code":"too_many_inputs"}}""", 400)
             else {
                 accepted += values.map { it.jsonPrimitive.content }
                 respond(moderationResponse(values.size))
@@ -185,7 +186,7 @@ class OpenAiServiceTest {
         val accepted = mutableListOf<String>()
         val service = OpenAiService(store, store.state.value, openAiFake { request ->
             val text = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonArray.single().jsonPrimitive.content
-            if (text.length > 8) respond("{}", HttpStatusCode.PayloadTooLarge)
+            if (text.length > 8) respond("{}", 413)
             else {
                 accepted += text
                 respond(moderationResponse(1, harassment = "攻撃" in text))
@@ -205,7 +206,7 @@ class OpenAiServiceTest {
         val service = OpenAiService(store, store.state.value, openAiFake { request ->
             val text = Json.parseToJsonElement(request.bodyText).jsonObject["input"]!!.jsonPrimitive.content
             inputs += text
-            if (inputs.size == 1) respond("""{"error":{"code":"context_length_exceeded"}}""", HttpStatusCode.BadRequest)
+            if (inputs.size == 1) respond("""{"error":{"code":"context_length_exceeded"}}""", 400)
             else respond(summaryResponse())
         })
         try {
@@ -221,7 +222,7 @@ class OpenAiServiceTest {
         var calls = 0
         val service = OpenAiService(store, store.state.value, openAiFake {
             calls++
-            respond("""{"error":{"message":"test-only-key private body","code":"insufficient_quota"}}""", HttpStatusCode.TooManyRequests)
+            respond("""{"error":{"message":"test-only-key private body","code":"insufficient_quota"}}""", 429)
         })
         try {
             val result = service.summarizeThread(ThreadSummaryInput("t", null, listOf(post(1))))
@@ -262,8 +263,9 @@ class OpenAiServiceTest {
             val first = OpenAiService(firstStore, firstStore.state.value, openAiFake { respond(moderationResponse(1, harassment = shouldHide)) })
             try { assertEquals(shouldHide, first.classifyPosts(input).getOrThrow().single().shouldHide) }
             finally { first.close() }
-            assertFalse(storage.cache!!.contains("秘密の入力本文"))
-            assertFalse(storage.cache!!.contains("test-only-key"))
+            assertTrue(storage.cache.dump().contains("createdAt"), "the result was stored")
+            assertFalse(storage.cache.dump().contains("秘密の入力本文"))
+            assertFalse(storage.cache.dump().contains("test-only-key"))
             val secondStore = AiConnectionStore(storage).also { it.load() }
             val second = OpenAiService(secondStore, secondStore.state.value, openAiFake { error("Must use persistent cache") })
             try { assertEquals(shouldHide, second.classifyPosts(input).getOrThrow().single().shouldHide) }

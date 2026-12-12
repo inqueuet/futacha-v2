@@ -16,7 +16,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.AppStateStore
@@ -221,7 +221,7 @@ class FutaberDialogScopeInstrumentedTest {
             rule.onAllNodesWithText("ファイラーアプリを読み込み中...").fetchSemanticsNodes().isEmpty() &&
                 rule.onAllNodesWithText("ファイラーアプリを選択").fetchSemanticsNodes().isNotEmpty()
         }
-        val available = com.valoser.futacha.shared.util.getAvailableFileManagers(rule.activity.packageManager)
+        val available = com.valoser.futacha.shared.ui.picker.getAvailableFileManagers(rule.activity.packageManager)
         org.junit.Assume.assumeTrue("no file manager on this device", available.isNotEmpty())
         val first = available.first()
         rule.onAllNodesWithText(first.label)[0].performClick()

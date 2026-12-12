@@ -1,8 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatWatchRule
-import com.valoser.futacha.shared.compat.compatBoardKey
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicWatchRule
+import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -216,12 +216,12 @@ class FutaberSettingsTest {
     @Test
     fun theNewThreadNotifyPageHasEveryBoardFirstThenEachBoardWithItsKeywords() {
         val boards = listOf(
-            CompatBoard("k2", "img", "https://img.2chan.net/b/", "https://img.2chan.net/b/futaba.php", 1),
-            CompatBoard("k1", "may", "https://may.2chan.net/b/", "https://may.2chan.net/b/futaba.php", 0)
+            ClassicBoard("k2", "img", "https://img.2chan.net/b/", "https://img.2chan.net/b/futaba.php", 1),
+            ClassicBoard("k1", "may", "https://may.2chan.net/b/", "https://may.2chan.net/b/futaba.php", 0)
         )
         val rules = listOf(
-            CompatWatchRule("ねこ"), CompatWatchRule("いぬ", "k1"), CompatWatchRule("とり", "k1", enabled = false),
-            CompatWatchRule("うま", "gone")
+            ClassicWatchRule("ねこ"), ClassicWatchRule("いぬ", "k1"), ClassicWatchRule("とり", "k1", enabled = false),
+            ClassicWatchRule("うま", "gone")
         )
         val sections = futaberWatchSections(rules, boards)
         assertEquals(listOf(null, "k1", "k2", "gone"), sections.map { it.boardKey })
@@ -233,7 +233,7 @@ class FutaberSettingsTest {
         // Adding goes to the board's section; the same word for the same board is not added twice; there is no limit of
         // three boards (look plan §1.6).
         val added = futaberWatchAdd(rules, "k2", " うし ")
-        assertEquals(CompatWatchRule("うし", "k2"), added.last())
+        assertEquals(ClassicWatchRule("うし", "k2"), added.last())
         assertEquals(added, futaberWatchAdd(added, "k2", "うし"))
         assertEquals(rules, futaberWatchAdd(rules, null, "  "))
         assertFalse(futaberNewThreadNotifyNoteLines.any { "３つまで" in it || "3つまで" in it })

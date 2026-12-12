@@ -26,11 +26,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.valoser.futacha.shared.compat.CompatVolumeKey
-import com.valoser.futacha.shared.compat.CompatVolumeKeyBus
-import com.valoser.futacha.shared.compat.runCompatAutoScroll
+import com.valoser.futacha.shared.mode.ModeVolumeKey
+import com.valoser.futacha.shared.mode.VolumeKeyBus
+import com.valoser.futacha.shared.classic.runCompatAutoScroll
 import kotlinx.coroutines.launch
-import com.valoser.futacha.shared.ui.compat.CompatForegroundLifecycleEffect
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
 import kotlinx.coroutines.flow.first
 
 /**
@@ -49,7 +49,7 @@ internal fun FutaberAutoScrollEffect(
     onStop: () -> Unit
 ) {
     var foreground by remember { mutableStateOf(true) }
-    CompatForegroundLifecycleEffect { foreground = it }
+    ToshiakiForegroundLifecycleEffect { foreground = it }
     val dragged by listState.interactionSource.collectIsDraggedAsState()
     val latestDragged by rememberUpdatedState(dragged)
     val latestDead by rememberUpdatedState(isDead)
@@ -91,7 +91,7 @@ internal fun FutaberAutoScrollChip(onStop: () -> Unit, modifier: Modifier = Modi
 
 /**
  * The volume keys (an extension, off by default): the Android host hands them to whoever registered on
- * [CompatVolumeKeyBus]. [mode] says what they do: a screen back / on (the default, as before), a post back / on, or the
+ * [VolumeKeyBus]. [mode] says what they do: a screen back / on (the default, as before), a post back / on, or the
  * previous / next thread of the tab strip ([onSwitchThread]; nothing happens while the open thread is not a tab, and the
  * key is still taken so the volume does not change). Nothing is registered while it is off, so the keys keep changing
  * the volume.
@@ -109,10 +109,11 @@ internal fun FutaberVolumeKeyEffect(
     // The list of the thread shown now (re-audit M18: after moving to another thread the keys kept scrolling the first
     // thread's list, which is no longer on screen).
     val currentListState by rememberUpdatedState(listState)
+    val volumeKeys = com.valoser.futacha.shared.mode.volumeKeyBus()
     DisposableEffect(enabled, mode) {
         if (enabled) {
-            CompatVolumeKeyBus.register(owner) { key ->
-                val up = key == CompatVolumeKey.UP
+            volumeKeys.register(owner) { key ->
+                val up = key == ModeVolumeKey.UP
                 val listState = currentListState
                 when (mode) {
                     FutaberVolumeKeyMode.Thread -> {
@@ -137,7 +138,7 @@ internal fun FutaberVolumeKeyEffect(
                 }
             }
         }
-        onDispose { CompatVolumeKeyBus.unregister(owner) }
+        onDispose { volumeKeys.unregister(owner) }
     }
 }
 
@@ -151,14 +152,15 @@ internal fun FutaberCatalogVolumeKeyEffect(enabled: Boolean, viewportHeight: () 
     val owner = remember { Any() }
     val latestHeight by rememberUpdatedState(viewportHeight)
     val latestScroll by rememberUpdatedState(scrollBy)
+    val volumeKeys = com.valoser.futacha.shared.mode.volumeKeyBus()
     DisposableEffect(enabled) {
-        if (enabled) CompatVolumeKeyBus.register(owner) { key ->
+        if (enabled) volumeKeys.register(owner) { key ->
             val page = latestHeight()
             if (page <= 0) return@register false
-            val up = key == CompatVolumeKey.UP
+            val up = key == ModeVolumeKey.UP
             scope.launch { latestScroll(if (up) -page.toFloat() else page.toFloat()) }
             true
         }
-        onDispose { CompatVolumeKeyBus.unregister(owner) }
+        onDispose { volumeKeys.unregister(owner) }
     }
 }

@@ -17,7 +17,7 @@ import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
 import com.valoser.futacha.shared.ai.FutachaAiCommandReception
 import com.valoser.futacha.shared.ai.describeFutachaAiCommandReception
 import com.valoser.futacha.shared.ai.sanitizeFutachaAiCommandParameters
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.util.Logger
 import java.util.UUID
 import kotlinx.coroutines.flow.first

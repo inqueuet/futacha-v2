@@ -25,10 +25,10 @@ import coil3.memory.MemoryCache
 import coil3.request.SuccessResult
 import coil3.request.ErrorResult
 import coil3.request.CachePolicy
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.ui.board.ThreadPostCard
-import com.valoser.futacha.shared.ui.compat.CompatPostRow
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostCard
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostRow
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -89,7 +89,7 @@ class ThreadThumbnailTransitionInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides images,
                     LocalHighQualityThumbnailMode provides HighQualityThumbnailMode.ALWAYS) {
                     if (visible.value) {
-                        if (toshiaki) CompatPostRow(CompatPostSnapshot(0, "1", timestamp = "", messageHtml = "test",
+                        if (toshiaki) ToshiakiPostRow(ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "test",
                             imageUrl = original, thumbnailUrl = thumbnail, thumbnailWidth = 250,
                             thumbnailHeight = 125, imageFileSizeBytes = 1024), fontSize = 14, thumbnailSize = 250)
                         else ThreadPostCard(Post("1", 0, null, null, "", messageHtml = "test",

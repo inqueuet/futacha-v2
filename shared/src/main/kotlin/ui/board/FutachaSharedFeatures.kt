@@ -13,15 +13,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
-import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
-import com.valoser.futacha.shared.ui.compat.LocalCompatibilityPalette
-import com.valoser.futacha.shared.ui.compat.compatPreferenceValue
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSettingsScreen
+import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
+import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.network.http.FutachaHttp
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -33,11 +33,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveLocation.Companion.toRawString
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.util.isCompatWifiConnected
+import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 
 internal fun resolveFutachaSharedSaveLocation(
     raw: String?, initial: Boolean, modernLocation: SaveLocation
 ): SaveLocation = if (initial && raw == null) modernLocation
-    else parseCompatSaveLocation(raw.orEmpty()) ?: SaveLocation.Path(com.valoser.futacha.shared.service.DEFAULT_MANUAL_SAVE_ROOT)
+    else parseCompatSaveLocation(raw.orEmpty()) ?: SaveLocation.Path(com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT)
 
 /**
  * Shared services for the additional controls in the existing Futacha screens.
@@ -48,7 +50,7 @@ internal fun resolveFutachaSharedSaveLocation(
  * [preferences] reads the underlying state, so only readers recompose.
  */
 internal class FutachaSharedFeatures(
-    val store: CompatibilityStore,
+    val store: ClassicStore,
     private val preferencesState: State<Map<String, String>>,
     val httpClient: FutachaHttp?,
     val repository: BoardRepository?,
@@ -56,8 +58,8 @@ internal class FutachaSharedFeatures(
     val cookieRepository: CookieRepository?,
     val appVersion: String,
     val openSettings: (String) -> Unit,
-    val onTabsClosed: (com.valoser.futacha.shared.compat.ClosedTabBatch) -> Unit = {},
-    val ngRulesState: State<List<com.valoser.futacha.shared.compat.CompatNgRule>?>? = null,
+    val onTabsClosed: (com.valoser.futacha.shared.classic.ClosedTabBatch) -> Unit = {},
+    val ngRulesState: State<List<com.valoser.futacha.shared.classic.ClassicNgRule>?>? = null,
     val appStateStore: com.valoser.futacha.shared.state.AppStateStore? = null,
     /** Work that must outlive a screen (the copy of a handwritten picture, L39); null runs it on the caller's scope. */
     val lastingScope: kotlinx.coroutines.CoroutineScope? = null,
@@ -83,7 +85,7 @@ internal class FutachaSharedFeatures(
     fun value(path: String, key: String, vararg legacyTitles: String): String? =
         preferenceReads.getOrPut(if (legacyTitles.isEmpty()) "$path/$key" else "$path/$key/${legacyTitles.joinToString("\u0000")}") {
             derivedStateOf(structuralEqualityPolicy()) {
-                preferencesState.value.compatPreferenceValue(path, key, *legacyTitles)
+                preferencesState.value.classicPreferenceValue(path, key, *legacyTitles)
             }
         }.value
 
@@ -98,7 +100,7 @@ internal class FutachaSharedFeatures(
 
     fun displayValue(path: String, key: String, vararg legacyTitles: String): String? =
         value(path, key, *legacyTitles)?.let {
-            com.valoser.futacha.shared.ui.compat.compatPreferenceDisplayValue(key, it)
+            com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceDisplayValue(key, it)
         }
 }
 
@@ -113,10 +115,10 @@ internal class FutachaClosedTabsUndo {
     // Snapshot state: the offers that show a restored batch go away (the snackbar, the list's button).
     private val restoredIds = mutableStateMapOf<String, Unit>()
 
-    fun isRestored(batch: com.valoser.futacha.shared.compat.ClosedTabBatch): Boolean = batch.id in restoredIds
+    fun isRestored(batch: com.valoser.futacha.shared.classic.ClosedTabBatch): Boolean = batch.id in restoredIds
 
     /** Restores [batch] unless it was restored already; true when it was restored now. */
-    suspend fun restore(store: CompatibilityStore, batch: com.valoser.futacha.shared.compat.ClosedTabBatch): Boolean =
+    suspend fun restore(store: ClassicStore, batch: com.valoser.futacha.shared.classic.ClosedTabBatch): Boolean =
         mutex.withLock {
             if (batch.id in restoredIds) return@withLock false
             store.restoreClosedTabs(batch)
@@ -129,7 +131,7 @@ internal val LocalFutachaSharedFeatures = staticCompositionLocalOf<FutachaShared
 
 @Composable
 internal fun ProvideFutachaSharedFeatures(
-    store: CompatibilityStore?,
+    store: ClassicStore?,
     httpClient: FutachaHttp?,
     repository: BoardRepository?,
     fileSystem: FileSystem?,
@@ -183,10 +185,10 @@ internal fun ProvideFutachaSharedFeatures(
                         if (location == appliedFromShared) return@collect
                         if (appStateStore.manualSaveLocation.first() != location) return@collect
                         val raw = store.preferences.first()
-                            .compatPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
+                            .classicPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
                         if (resolveFutachaSharedSaveLocation(raw, initial = false, modernLocation = location) != location) {
                             store.savePreference(
-                                compatPreferenceStorageKey("storage", "dummyDownloadDir"),
+                                classicPreferenceStorageKey("storage", "dummyDownloadDir"),
                                 location.toRawString()
                             )
                         }
@@ -200,7 +202,7 @@ internal fun ProvideFutachaSharedFeatures(
         var hasObservedShared = false
         store.preferences.collect { values ->
             try {
-            val raw = values.compatPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
+            val raw = values.classicPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
             if (hasObservedShared && raw == lastSharedRaw) return@collect
             val initial = !hasObservedShared
             hasObservedShared = true
@@ -209,7 +211,7 @@ internal fun ProvideFutachaSharedFeatures(
             val location = resolveFutachaSharedSaveLocation(raw, initial, modern)
             appliedFromShared = location
             if (raw == null && initial) {
-                store.savePreference(compatPreferenceStorageKey("storage", "dummyDownloadDir"), location.toRawString())
+                store.savePreference(classicPreferenceStorageKey("storage", "dummyDownloadDir"), location.toRawString())
             } else if (modern != location) {
                 appStateStore.setManualSaveLocation(location)
             }
@@ -225,7 +227,7 @@ internal fun ProvideFutachaSharedFeatures(
     DisposableEffect(ownedRepository) { onDispose { ownedRepository?.close() } }
     val activeRepository = repository ?: ownedRepository
     var settingsPaths by remember { mutableStateOf<List<String>>(emptyList()) }
-    var closedBatch by remember { mutableStateOf<com.valoser.futacha.shared.compat.ClosedTabBatch?>(null) }
+    var closedBatch by remember { mutableStateOf<com.valoser.futacha.shared.classic.ClosedTabBatch?>(null) }
     val notifications = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
     val features = remember(store, preferencesState, httpClient, activeRepository, fileSystem, cookieRepository, appVersion, appStateStore) {
@@ -238,7 +240,7 @@ internal fun ProvideFutachaSharedFeatures(
         features.archiveReport.onEnabledChanged = onArchiveReportEnabledChanged
     }
     var foreground by remember { mutableStateOf(true) }
-    CompatForegroundLifecycleEffect { foreground = it }
+    ToshiakiForegroundLifecycleEffect { foreground = it }
     val noticeLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
     val noticeUnlocked by (noticeLock?.sessionUnlocked?.collectAsState() ?: remember { mutableStateOf(true) })
     // Owner 2026-12-09 (standard components): the notices go through one SnackbarHostState, shown in the screen's own
@@ -280,28 +282,28 @@ internal fun ProvideFutachaSharedFeatures(
     }
     val refreshEnabled by remember(preferencesState) {
         derivedStateOf(structuralEqualityPolicy()) {
-            com.valoser.futacha.shared.compat.sharedFeatureRefreshEnabled(preferencesState.value)
+            com.valoser.futacha.shared.classic.sharedFeatureRefreshEnabled(preferencesState.value)
         }
     }
     val cacheEnabled by remember(preferencesState) {
-        derivedStateOf(structuralEqualityPolicy()) { preferencesState.value[COMPAT_CACHE_ENABLED_KEY] }
+        derivedStateOf(structuralEqualityPolicy()) { preferencesState.value[TOSHIAKI_CACHE_ENABLED_KEY] }
     }
     val context = coil3.compose.LocalPlatformContext.current
     LaunchedEffect(httpClient, cacheEnabled, foreground) {
         val preferences = preferencesState.value
         val client = httpClient ?: return@LaunchedEffect
-        if (!foreground || preferences[COMPAT_CACHE_ENABLED_KEY] != "ON") return@LaunchedEffect
+        if (!foreground || preferences[TOSHIAKI_CACHE_ENABLED_KEY] != "ON") return@LaunchedEffect
         val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        if (shouldProbeCompatCacheServer(now, preferences[COMPAT_CACHE_STATUS_DATE_KEY],
-                preferences[COMPAT_CACHE_AVAILABLE_KEY] == "ON", preferences[COMPAT_CACHE_CHECK_TIME_KEY]?.toLongOrNull() ?: 0)) {
+        if (shouldProbeCompatCacheServer(now, preferences[TOSHIAKI_CACHE_STATUS_DATE_KEY],
+                preferences[TOSHIAKI_CACHE_AVAILABLE_KEY] == "ON", preferences[TOSHIAKI_CACHE_CHECK_TIME_KEY]?.toLongOrNull() ?: 0)) {
             try {
-                val result = probeCompatCacheServer(client, effectiveCompatCacheBaseUrl(preferences[COMPAT_CACHE_BASE_URL_KEY]), now)
+                val result = probeCompatCacheServer(client, effectiveCompatCacheBaseUrl(preferences[TOSHIAKI_CACHE_BASE_URL_KEY]), now)
                 val date = formatCompatCacheStatusDate(result.checkedAtEpochMillis)
                 store.savePreferences(mapOf(
-                    COMPAT_CACHE_AVAILABLE_KEY to if (result.available) "ON" else "OFF",
-                    COMPAT_CACHE_CHECK_TIME_KEY to result.checkedAtEpochMillis.toString(),
-                    COMPAT_CACHE_STATUS_DATE_KEY to date,
-                    COMPAT_CACHE_STATUS_KEY to formatCompatCacheStatusSummary(date, result.message)
+                    TOSHIAKI_CACHE_AVAILABLE_KEY to if (result.available) "ON" else "OFF",
+                    TOSHIAKI_CACHE_CHECK_TIME_KEY to result.checkedAtEpochMillis.toString(),
+                    TOSHIAKI_CACHE_STATUS_DATE_KEY to date,
+                    TOSHIAKI_CACHE_STATUS_KEY to formatCompatCacheStatusSummary(date, result.message)
                 ))
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Cache status check failed", failure) }
@@ -312,12 +314,12 @@ internal fun ProvideFutachaSharedFeatures(
         while (isActive) {
             try {
                 com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch {
-                    com.valoser.futacha.shared.compat.refreshSharedFeatures(store, activeRepository, isCompatWifiConnected(context),
+                    com.valoser.futacha.shared.classic.refreshSharedFeatures(store, activeRepository, isCompatWifiConnected(context),
                         onNewMatches = { notifications.add("巡回で${it.size}件のスレッドが見つかりました") })
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Shared refresh failed", failure) }
-            delay(com.valoser.futacha.shared.compat.COMPAT_FOREGROUND_TICK_MILLIS)
+            delay(com.valoser.futacha.shared.classic.CLASSIC_FOREGROUND_TICK_MILLIS)
         }
     }
     var fontPath by remember { mutableStateOf<String?>(null) }
@@ -343,7 +345,7 @@ internal fun ProvideFutachaSharedFeatures(
             (catalogImageLoader ?: com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader.current),
         LocalCompatibilityPalette provides palette
     ) {
-        MaterialTheme(typography = compatibilityTypography(font, MaterialTheme.typography)) {
+        MaterialTheme(typography = toshiakiTypography(font, MaterialTheme.typography)) {
         com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, appStateStore, compatibilityMode = false) {
         CompositionLocalProvider(LocalFutachaSharedSnackbar provides sharedSnackbar) {
         Box(Modifier.fillMaxSize()) {
@@ -359,17 +361,17 @@ internal fun ProvideFutachaSharedFeatures(
             val close = { settingsPaths = settingsPaths.dropLast(1) }
             if (path == "watcher") {
                 val watcher = rememberCompatExternalWatcher(store)
-                FutachaAppLockAwareWindow { CompatWatcherManager(store, activeRepository, onDismiss = close, onResultsChanged = {},
+                FutachaAppLockAwareWindow { ToshiakiWatcherManager(store, activeRepository, onDismiss = close, onResultsChanged = {},
                     onOpenExternal = watcher::openManager,
                     onOpenHelp = { settingsPaths = settingsPaths + "help" }) }
             } else FutachaAppLockAwareWindow { Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
                 androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
                     androidx.activity.compose.BackHandler(onBack = close)
-                    if (path == "help") CompatHelpScreen(onBack = close,
+                    if (path == "help") ToshiakiHelpScreen(onBack = close,
                         onOpenChangeLog = { settingsPaths = settingsPaths + "changelog" })
-                    else if (path == "changelog") CompatChangeLogScreen(appVersion = appVersion, store = store,
+                    else if (path == "changelog") ToshiakiChangeLogScreen(appVersion = appVersion, store = store,
                         onOpenHelp = { settingsPaths = settingsPaths + "help" }, onBack = close)
-                    else CompatSettingsScreen(
+                    else ToshiakiSettingsScreen(
                         path = path, store = store, preferences = preferencesState.value,
                         fileSystem = fileSystem, httpClient = httpClient,
                         cookieRepository = cookieRepository, appVersion = appVersion,

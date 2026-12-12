@@ -6,7 +6,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 internal data class FtutterScrollbarSettings(val enabled: Boolean, val always: Boolean, val left: Boolean, val thickness: Int)
 internal fun parseFtutterScrollbar(p: Map<String, String>, catalog: Boolean) = FtutterScrollbarSettings(
@@ -19,7 +20,7 @@ internal fun parseFtutterScrollbar(p: Map<String, String>, catalog: Boolean) = F
 internal fun BoxScope.FtutterScrollbar(settings: FtutterScrollbarSettings, list: LazyListState) {
     // The thumb is as long as "how many posts fit on the screen"; counting the posts on screen made it grow and shrink
     // with each post's height (App Store review 2026-11-16), so the count comes from the average of all measured posts.
-    val memory = remember(list, androidx.compose.ui.platform.LocalDensity.current) { com.valoser.futacha.shared.ui.compat.ScrollSizeMemory() }
+    val memory = remember(list, androidx.compose.ui.platform.LocalDensity.current) { com.valoser.futacha.shared.ui.toshiaki.ScrollSizeMemory() }
     val metrics by remember(list) { derivedStateOf {
         val info = list.layoutInfo
         memory.record(info.totalItemsCount, info.visibleItemsInfo.map { it.index to it.size })
@@ -45,7 +46,7 @@ internal fun BoxScope.FtutterScrollbar(settings: FtutterScrollbarSettings, grid:
 @Composable
 private fun BoxScope.FtutterScrollbar(settings: FtutterScrollbarSettings, total: Int, first: Int, count: Int,
     scrolling: Boolean, scroll: suspend (Int) -> Unit) {
-    CompatFastScrollbar(settings.enabled, total, first, count, scrolling, scroll,
+    ToshiakiFastScrollbar(settings.enabled, total, first, count, scrolling, scroll,
         alwaysVisible = settings.always, onLeft = settings.left, thickness = settings.thickness.dp,
         thumbColor = LocalFtutterColors.current.scrollBar)
 }

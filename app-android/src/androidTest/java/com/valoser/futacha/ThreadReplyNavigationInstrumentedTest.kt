@@ -10,14 +10,14 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
-import com.valoser.futacha.shared.ui.board.ThreadScreen
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -25,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicReference
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** Real screen actions backed by fixtures; never sends posts to the live board. */
 class ThreadReplyNavigationInstrumentedTest {
@@ -65,10 +66,10 @@ class ThreadReplyNavigationInstrumentedTest {
                 store = it
                 it.initialize()
                 it.savePreference("compat.commonUsedVersion", "1.0")
-                it.upsertBoard(CompatBoard(compatBoardKey(boardUrl), "操作確認", boardUrl, boardUrl, 0))
-                it.saveToolbar(CompatToolbarSurface.THREAD,
-                    compatToolbarMaster(CompatToolbarSurface.THREAD).mapIndexed { index, item ->
-                        CompatToolbarItem(item.key, index, item.key in setOf("reload", "top", "bottom", "post"))
+                it.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "操作確認", boardUrl, boardUrl, 0))
+                it.saveToolbar(ClassicToolbarSurface.THREAD,
+                    classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
+                        ClassicToolbarItem(item.key, index, item.key in setOf("reload", "top", "bottom", "post"))
                     }
                 )
             }
@@ -78,7 +79,7 @@ class ThreadReplyNavigationInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides images) {
                     MaterialTheme {
                         if (compatStore != null) {
-                            CompatibilityApp(store = compatStore, repository = repository,
+                            ToshiakiApp(store = compatStore, repository = repository,
                                 initialThreadDeepLink = threadUrl, onExitApplication = {})
                         } else {
                             ThreadScreen(

@@ -9,12 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures
-import com.valoser.futacha.shared.ui.board.ThreadImageSearchDialog
-import com.valoser.futacha.shared.ui.compat.COMPAT_CUSTOM_IMAGE_SEARCH_KEY
-import com.valoser.futacha.shared.ui.compat.CompatImageSearchTarget
+import com.valoser.futacha.shared.ui.board.thread.ThreadImageSearchDialog
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchTarget
 import com.valoser.futacha.shared.ui.ftutter.FtutterBrightness
 import com.valoser.futacha.shared.ui.ftutter.FtutterTheme
 import kotlinx.coroutines.runBlocking
@@ -44,8 +44,8 @@ class FtutterImageSearchPreferencesInstrumentedTest {
         rule.activity.deleteDatabase(database)
     }
 
-    private fun show(raw: String?, preferred: CompatImageSearchTarget, gif: Boolean = false) {
-        preferences.value = raw?.let { mapOf(COMPAT_CUSTOM_IMAGE_SEARCH_KEY to it) }.orEmpty()
+    private fun show(raw: String?, preferred: ToshiakiImageSearchTarget, gif: Boolean = false) {
+        preferences.value = raw?.let { mapOf(TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY to it) }.orEmpty()
         rule.setContent {
             val features = remember {
                 FutachaSharedFeatures(store, preferences, null, null, null, null, "test", { settingsPath = it })
@@ -63,36 +63,36 @@ class FtutterImageSearchPreferencesInstrumentedTest {
     }
 
     @Test fun sharedSelectionAndItsChangesWinOverTheLegacyGooglePreference() {
-        show("lens.file|iqdb.url", CompatImageSearchTarget.GOOGLE_URL)
-        rule.onNodeWithText(CompatImageSearchTarget.LENS_FILE.label).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(CompatImageSearchTarget.IQDB_URL.label).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(CompatImageSearchTarget.GOOGLE_URL.label).assertDoesNotExist()
-        rule.runOnIdle { preferences.value = mapOf(COMPAT_CUSTOM_IMAGE_SEARCH_KEY to "tineye.url") }
-        rule.onNodeWithText(CompatImageSearchTarget.TINEYE_URL.label).assertIsDisplayed()
-        rule.onNodeWithText(CompatImageSearchTarget.LENS_FILE.label).assertDoesNotExist()
-        rule.onNodeWithText(CompatImageSearchTarget.IQDB_URL.label).assertDoesNotExist()
+        show("lens.file|iqdb.url", ToshiakiImageSearchTarget.GOOGLE_URL)
+        rule.onNodeWithText(ToshiakiImageSearchTarget.LENS_FILE.label).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.IQDB_URL.label).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.GOOGLE_URL.label).assertDoesNotExist()
+        rule.runOnIdle { preferences.value = mapOf(TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY to "tineye.url") }
+        rule.onNodeWithText(ToshiakiImageSearchTarget.TINEYE_URL.label).assertIsDisplayed()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.LENS_FILE.label).assertDoesNotExist()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.IQDB_URL.label).assertDoesNotExist()
     }
 
     @Test fun ascii2dPreferenceMovesItFirstAndKeepsTheOtherSelectedProviders() {
-        show("google.url|ascii2d.url|iqdb.url", CompatImageSearchTarget.ASCII2D_URL)
-        val ascii = rule.onNodeWithText(CompatImageSearchTarget.ASCII2D_URL.label).fetchSemanticsNode().boundsInRoot
-        val google = rule.onNodeWithText(CompatImageSearchTarget.GOOGLE_URL.label).fetchSemanticsNode().boundsInRoot
+        show("google.url|ascii2d.url|iqdb.url", ToshiakiImageSearchTarget.ASCII2D_URL)
+        val ascii = rule.onNodeWithText(ToshiakiImageSearchTarget.ASCII2D_URL.label).fetchSemanticsNode().boundsInRoot
+        val google = rule.onNodeWithText(ToshiakiImageSearchTarget.GOOGLE_URL.label).fetchSemanticsNode().boundsInRoot
         assertTrue("The preferred supported provider should appear first", ascii.top < google.top)
-        rule.onNodeWithText(CompatImageSearchTarget.IQDB_URL.label).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.IQDB_URL.label).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun gifWithAscii2dPreferenceKeepsAllOtherSupportedSearchChoices() {
-        show(null, CompatImageSearchTarget.ASCII2D_URL, gif = true)
+        show(null, ToshiakiImageSearchTarget.ASCII2D_URL, gif = true)
         rule.onNodeWithText("検索先を設定してください。").assertDoesNotExist()
-        rule.onNodeWithText(CompatImageSearchTarget.ASCII2D_URL.label).assertDoesNotExist()
-        rule.onNodeWithText(CompatImageSearchTarget.LENS_FILE.label).performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(CompatImageSearchTarget.BING_URL.label).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.ASCII2D_URL.label).assertDoesNotExist()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.LENS_FILE.label).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(ToshiakiImageSearchTarget.BING_URL.label).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun explicitlyClearedSharedSelectionStaysEmptyAndSettingsRemainReachable() {
-        show("", CompatImageSearchTarget.GOOGLE_URL)
+        show("", ToshiakiImageSearchTarget.GOOGLE_URL)
         rule.onNodeWithText("検索先を設定してください。").assertIsDisplayed()
-        CompatImageSearchTarget.entries.forEach { rule.onNodeWithText(it.label).assertDoesNotExist() }
+        ToshiakiImageSearchTarget.entries.forEach { rule.onNodeWithText(it.label).assertDoesNotExist() }
         rule.onNodeWithText("検索先を設定").performClick()
         rule.runOnIdle { assertEquals("image_search", settingsPath) }
     }

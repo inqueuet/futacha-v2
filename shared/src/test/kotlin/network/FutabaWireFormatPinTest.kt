@@ -21,6 +21,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.media.transport.createAndroidImageTransport
 
 /**
  * 10-4 step 1: pins what today's Futaba and image clients put on the wire (header names and values the stack adds

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.network.http.HttpResponseView
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpHeaders
 
 private const val MAX_CONDITIONAL_VALIDATOR_LENGTH = 256
 

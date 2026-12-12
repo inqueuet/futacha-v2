@@ -16,13 +16,13 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.board.FutachaMhtViewer
+import com.valoser.futacha.shared.ui.board.thread.FutachaMhtViewer
 import com.valoser.futacha.shared.ui.board.FutachaPageSaveDialog
 import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.FutachaStaticThreadRepository
@@ -110,11 +110,11 @@ class FutachaMhtInstrumentedTest {
         runBlocking { storage.initialize() }
         val threadUrl = "https://may.2chan.net/b/res/555.htm"
         runBlocking {
-            val boardKey = com.valoser.futacha.shared.compat.compatBoardKey(board.url)
-            storage.upsertBoard(com.valoser.futacha.shared.compat.CompatBoard(boardKey, board.name, board.url, board.url, 0))
+            val boardKey = com.valoser.futacha.shared.site.compatBoardKey(board.url)
+            storage.upsertBoard(com.valoser.futacha.shared.classic.ClassicBoard(boardKey, board.name, board.url, board.url, 0))
             storage.openTab(
-                com.valoser.futacha.shared.compat.CompatTab(
-                    compatTabKey(threadUrl), threadUrl, threadUrl, com.valoser.futacha.shared.compat.compatBoardKey(board.url),
+                com.valoser.futacha.shared.classic.ClassicTab(
+                    compatTabKey(threadUrl), threadUrl, threadUrl, com.valoser.futacha.shared.site.compatBoardKey(board.url),
                     board.name, "555", "本物のタブ", insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L
                 )
             )

@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.ui.aimoge
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +14,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.classic.AimogeBoardIcons
 
 /** Audit 2026-11-11 P2-L1: a cancelled first read must not mark the icons loaded for the rest of the process. */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
@@ -29,7 +30,7 @@ class AimogeBoardIconsLoadTest {
             real.initialize()
             real.savePreference(AimogeBoardIcons.PREFERENCE_KEY, """{"https://nijiurachan.net/b/ai2/":"https://nijiurachan.net/i/ai2.png"}""")
             val reading = CompletableDeferred<Unit>()
-            val stuck = object : CompatibilityStore by real {
+            val stuck = object : ClassicStore by real {
                 override suspend fun loadPreference(key: String): String? { reading.complete(Unit); awaitCancellation() }
             }
             val first = launch(Dispatchers.Default) { AimogeBoardIcons.load(stuck) }

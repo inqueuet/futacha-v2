@@ -2,8 +2,8 @@ package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.http.FutachaHttp
-import com.valoser.futacha.shared.network.web.encodeURLPathPart
-import com.valoser.futacha.shared.network.web.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.url.encodeURLPathPart
+import com.valoser.futacha.shared.network.url.encodeURLQueryComponent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext

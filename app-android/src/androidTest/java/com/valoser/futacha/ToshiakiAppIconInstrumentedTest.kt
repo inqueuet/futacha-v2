@@ -14,7 +14,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.valoser.futacha.compat.AndroidLauncherAliasManager
-import com.valoser.futacha.shared.compat.ExperienceProfile
+import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.model.AppIconVariant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking

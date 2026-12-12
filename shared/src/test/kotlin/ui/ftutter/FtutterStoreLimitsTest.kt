@@ -1,13 +1,17 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.MAX_COMPAT_PREFERENCE_VALUE_CHARS
-import com.valoser.futacha.shared.compat.isValidCompatPreference
+import com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
+import com.valoser.futacha.shared.classic.isValidCompatPreference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.ftutterHistoryLimit
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 /**
  * 2026-10-14の監査（docs/code-audit-2026-10-14.md）A1・A3・A9：タブの上限と起動時の整理、戻るの順、保存値の上限。
@@ -231,5 +235,22 @@ class FtutterStoreLimitsTest {
         assertEquals("取り込みました", ftutterImportNotice(emptyList(), 0))
         val notice = ftutterImportNotice(listOf("タブ 3件"), 5)
         assertTrue(notice.contains("タブ 3件") && notice.contains("5件外しました"), notice)
+    }
+
+    /** Boards that were not saved make the import a partial one, and the notice says what was left out because of it. */
+    @Test
+    fun anImportWhoseBoardsWereNotSavedSaysWhatWasLeftOut() {
+        assertEquals(
+            "一部を取り込みました（板を保存できなかったため、履歴とタブは取り込みませんでした）",
+            ftutterImportNotice(emptyList(), 0, boardsSaved = false)
+        )
+    }
+
+    /** One draft that does not read is left out; the others are kept (they used to be lost with it). */
+    @Test
+    fun oneBadDraftDoesNotCostTheOthers() {
+        val stored = """{"res:a":{"comment":"残る"},"res:b":{"comment":["壊れた"]},"board:c":{"title":"これも"}}"""
+        assertEquals(setOf("res:a", "board:c"), parseFtutterDrafts(stored).keys)
+        assertEquals(emptyMap(), parseFtutterDrafts("{壊れ"))
     }
 }

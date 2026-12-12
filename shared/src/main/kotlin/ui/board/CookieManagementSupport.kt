@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import kotlinx.datetime.format
+import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.network.StoredCookie
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -88,6 +90,5 @@ internal fun formatCookieExpiresLabel(
     if (expiresAtMillis == null) return "セッション"
     val instant = Instant.fromEpochMilliseconds(expiresAtMillis)
     val local = instant.toLocalDateTime(timeZone)
-    @Suppress("DEPRECATION")
-    return "${local.year}/${local.monthNumber.toString().padStart(2, '0')}/${local.dayOfMonth.toString().padStart(2, '0')} ${local.hour.toString().padStart(2, '0')}:${local.minute.toString().padStart(2, '0')}"
+    return local.format(DateText.SLASH_DATE_MINUTE)
 }

@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.version.UpdateInfo
 import com.valoser.futacha.shared.version.UpdatePromptStyle
-import com.valoser.futacha.shared.util.rememberUrlLauncher
+import com.valoser.futacha.shared.ui.rememberUrlLauncher
 
 @Composable
 fun UpdateNotificationDialog(

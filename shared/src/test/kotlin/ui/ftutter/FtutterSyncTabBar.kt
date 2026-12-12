@@ -1,9 +1,14 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.coroutines.flow.first
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.ftutterConsumedTabs
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.classic.ftutter.FTUTTER_TAB_PROFILE
+import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 /**
  * ふたったー風's tab bar on a real store for tests (plan B7a): the screen's [FtutterTabState] with the store writer, its
@@ -11,7 +16,7 @@ import kotlinx.coroutines.flow.first
  * The old rows are kept in [rows], as the screen keeps them in its settings.
  */
 internal class FtutterSyncTabBar(
-    val store: CompatibilityStore?,
+    val store: ClassicStore?,
     private val boards: List<BoardSummary>,
     private val history: () -> List<ThreadHistoryEntry> = { emptyList() },
     val rows: MutableMap<String, String> = mutableMapOf(),

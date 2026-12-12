@@ -36,7 +36,7 @@ import com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder
 import com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked
 import com.valoser.futacha.shared.ui.buildAiCommandHeldByLockMessage
 import com.valoser.futacha.shared.ui.buildAiScreenCommandExpiredMessage
-import com.valoser.futacha.shared.ui.compat.CompatAiScreenCommandSlot
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAiScreenCommandSlot
 import com.valoser.futacha.shared.ui.isAiCommandForThread
 import com.valoser.futacha.shared.ui.readPersistedAiCommandEnabled
 import com.valoser.futacha.shared.ui.resolveAiCommandHoldDecision
@@ -110,8 +110,8 @@ internal class FutaberAiThreadLink(
 /** The commands forwarded to the thread screen and to the catalog, not yet carried out (one each). */
 @Stable
 internal class FutaberAiScreens {
-    val thread = CompatAiScreenCommandSlot()
-    val catalog = CompatAiScreenCommandSlot()
+    val thread = ToshiakiAiScreenCommandSlot()
+    val catalog = ToshiakiAiScreenCommandSlot()
     internal var unlocked by mutableStateOf(true)
     internal var notify: (String) -> Unit = {}
 
@@ -143,8 +143,8 @@ internal class FutaberAiAppActions(
     /** Deletes the row and returns once it is gone (throws if it could not be), so "削除しました" follows only success (audit L18). */
     val deleteHistory: suspend (ThreadHistoryEntry) -> Unit,
     val clearHistory: () -> Unit,
-    /** Changes the boards and returns once they are stored (throws if they could not be; audit L18). */
-    val editBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
+    /** True when the change is saved; a command whose change was not saved says so instead of 「しました」. */
+    val editBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Boolean,
     val openDraft: (target: FutaberPostTarget, subject: String, comment: String) -> Unit,
     /** True while a post to another target is being sent: the draft is not opened then (re-audit M13). */
     val draftRefused: (FutaberPostTarget) -> Boolean = { false },
@@ -303,8 +303,8 @@ internal fun FutaberAiCommandHost(
                 )
                 a.onSavedChanged()
             }
-            is FutaberAiEffect.AddBoard -> a.editBoards { futaberAddBoard(it, effect.name, effect.url) }
-            is FutaberAiEffect.DeleteBoard -> a.editBoards { futaberDeleteBoard(it, effect.board.id) }
+            is FutaberAiEffect.AddBoard -> message = futaberAiBoardEffectMessage(effect, message, a.editBoards)
+            is FutaberAiEffect.DeleteBoard -> message = futaberAiBoardEffectMessage(effect, message, a.editBoards)
             // While another post is being sent, nothing moves and nothing is written into the write screen (re-audit M13:
             // the subject went in although the screen was not switched, and "開きました" covered the refusal).
             is FutaberAiEffect.Draft -> if (a.draftRefused(effect.target)) {
@@ -407,6 +407,22 @@ internal fun FutaberAiCommandHost(
 }
 
 /** Whether a catalog command was resolved for [boardId] (commands without the mark are not the screen's). */
+/**
+ * Runs a board command of the AI ([FutaberAiEffect.AddBoard] or [FutaberAiEffect.DeleteBoard]) through [editBoards]:
+ * the [planned] message (「…しました」) when the change was saved, the failure otherwise.
+ */
+internal suspend fun futaberAiBoardEffectMessage(
+    effect: FutaberAiEffect,
+    planned: String?,
+    editBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Boolean,
+): String? = when (effect) {
+    is FutaberAiEffect.AddBoard ->
+        if (editBoards { futaberAddBoard(it, effect.name, effect.url) }) planned else "板「${effect.name}」を保存できませんでした"
+    is FutaberAiEffect.DeleteBoard ->
+        if (editBoards { futaberDeleteBoard(it, effect.board.id) }) planned else "板「${effect.board.name}」を削除できませんでした"
+    else -> planned
+}
+
 internal fun futaberAiCommandIsForBoard(command: FutachaAiCommand, boardId: String): Boolean =
     command.parameter("boardId", "board_id")?.equals(boardId, ignoreCase = true) == true
 

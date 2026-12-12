@@ -5,6 +5,9 @@ import kotlinx.coroutines.Job
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.catalog.CatalogRuntimeViewModel
+import com.valoser.futacha.shared.ui.board.catalog.catalogInitialLoadKey
+import com.valoser.futacha.shared.ui.board.catalog.CatalogUiState
 
 class CatalogRuntimeViewModelTest {
     private val key = listOf("https://may.2chan.net/b/", "Catalog")
@@ -66,9 +69,9 @@ class CatalogRuntimeViewModelTest {
         // return from a thread missed the finished load and reloaded.
         val repository = com.valoser.futacha.shared.repo.mock.FakeBoardRepository()
         val store = java.lang.reflect.Proxy.newProxyInstance(
-            com.valoser.futacha.shared.compat.CompatibilityStore::class.java.classLoader,
-            arrayOf(com.valoser.futacha.shared.compat.CompatibilityStore::class.java)
-        ) { _, method, _ -> error("Unexpected call: ${method.name}") } as com.valoser.futacha.shared.compat.CompatibilityStore
+            com.valoser.futacha.shared.classic.ClassicStore::class.java.classLoader,
+            arrayOf(com.valoser.futacha.shared.classic.ClassicStore::class.java)
+        ) { _, method, _ -> error("Unexpected call: ${method.name}") } as com.valoser.futacha.shared.classic.ClassicStore
         val firstWrapper = FutachaSharedBoardRepository(repository, store, null)
         val returnWrapper = FutachaSharedBoardRepository(repository, store, null)
         kotlin.test.assertNotEquals<Any>(firstWrapper, returnWrapper)

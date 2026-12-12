@@ -16,14 +16,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.model.BoardSummary
-import com.valoser.futacha.shared.ui.board.BoardManagementScreen
-import com.valoser.futacha.shared.ui.board.CatalogScreen
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementScreen
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreen
 import com.valoser.futacha.shared.ui.board.FutachaMhtSection
-import com.valoser.futacha.shared.ui.board.FutachaMhtViewer
-import com.valoser.futacha.shared.ui.board.SavedThreadsScreen
+import com.valoser.futacha.shared.ui.board.thread.FutachaMhtViewer
+import com.valoser.futacha.shared.ui.board.saved.SavedThreadsScreen
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtOpened
 import com.valoser.futacha.shared.ui.futaber.mht.futaberBoardForMht
-import com.valoser.futacha.shared.ui.board.ThreadScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 import com.valoser.futacha.shared.ui.board.stateStore
 import kotlinx.coroutines.delay
 import kotlin.time.Clock
@@ -61,7 +61,7 @@ internal fun FutachaSavedThreadsDestination(
             extraContent = mht?.let { { FutachaMhtSection(it.library, onOpened = { file -> viewing = file }) } },
             // Kept with the saved threads entry: back from a thread the list shows at once (11-5).
             listState = androidx.lifecycle.viewmodel.compose.viewModel(key = "SavedThreadsList") {
-                com.valoser.futacha.shared.ui.board.SavedThreadsListViewModel()
+                com.valoser.futacha.shared.ui.board.saved.SavedThreadsListViewModel()
             }
         )
         return

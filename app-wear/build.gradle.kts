@@ -65,6 +65,9 @@ plugins {
     alias(libs.plugins.detekt)
     id("futacha.detekt")
     id("futacha.android.base")
+    // Phase 14 11-B5: every packaged library's licence is an allowed one (the list: futacha.licenses).
+    alias(libs.plugins.licensee)
+    id("futacha.licenses")
 }
 
 android {
@@ -80,7 +83,8 @@ android {
         targetSdk = 37
         // Gemini 12-07 M-13: above Phase 7's built 100_000_038, as the watch app changed in Phase 13 too;
         // 100_000_040 with versionName 15.0 (audit 2026-12-08 S16-05).
-        versionCode = 100_000_040
+        // 100_000_041: Phase 14 changes the watch's code (stage 4, 11-S2), so its versionCode goes up (design 11-2, 6).
+        versionCode = 100_000_041
         versionName = "15.0"
     }
 
@@ -106,7 +110,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            // Watches are arm only; Debug keeps every ABI for emulators (docs/v2-phase3-plan.md, decision 2).
+            // Watches are arm only; Debug keeps every ABI for emulators (docs/archive/v2-phase3-plan.md, decision 2).
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             if (hasReleaseSigningConfig) {
                 signingConfig = signingConfigs.getByName("release")
@@ -149,11 +153,11 @@ dependencies {
     implementation(libs.androidx.wear.protolayout.material3)
     implementation(libs.play.services.wearable)
     implementation(libs.play.services.tasks)
-    implementation(libs.androidx.concurrent.futures)
     implementation(libs.androidx.wear.ongoing)
     implementation(libs.androidx.wear.watchface.complications.data.source.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     ksp(libs.kotlin.metadata.jvm)
@@ -205,7 +209,8 @@ androidComponents {
     onVariants(selector().all()) { variant ->
         (listOf(variant) + variant.nestedComponents).forEach { component ->
             val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
-            val roots = listOfNotNull(component.sources.java?.all, component.sources.kotlin?.all)
+            // Phase 14 11-B3: the static (hand-written) source folders, as in :shared (`all` holds KSP's own output).
+            val roots = listOfNotNull(component.sources.java?.static, component.sources.kotlin?.static)
             tasks.withType<com.google.devtools.ksp.gradle.KspAATask>()
                 .matching { it.name == taskName }
                 .configureEach { roots.forEach { kspConfig.sourceRoots.from(it) } }

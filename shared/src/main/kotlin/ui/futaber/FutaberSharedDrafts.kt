@@ -1,18 +1,20 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatibilityStore
-import com.valoser.futacha.shared.compat.shared.SharedKeys
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.shared.SharedKeys
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.flow.first
+import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
+import com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey
 
 /**
  * D-B6: the reply drafts of this mode, in the shared store's terms, so the other modes' write screens can show them.
  * Only replies of official boards (the shared store has no place for the others); a draft with no text and no file is
  * not shared. The attachment locator is this mode's own private file, so it is not passed on.
  */
-internal fun futaberSharedDraftsPlan(drafts: List<FutaberDraft>, boards: List<BoardSummary>): Map<String, CompatReplyDraft> {
-    val result = LinkedHashMap<String, CompatReplyDraft>()
+internal fun futaberSharedDraftsPlan(drafts: List<FutaberDraft>, boards: List<BoardSummary>): Map<String, ClassicReplyDraft> {
+    val result = LinkedHashMap<String, ClassicReplyDraft>()
     drafts.forEach { draft ->
         if (draft.isEmpty || draft.comment.isBlank() && draft.subject.isBlank()) return@forEach
         val parts = draft.key.split(":", limit = 3)
@@ -21,7 +23,7 @@ internal fun futaberSharedDraftsPlan(drafts: List<FutaberDraft>, boards: List<Bo
         val tabKey = futaberCompatTabKey(board, parts[2])
         val current = result[tabKey]
         if (current != null && current.updatedAtEpochMillis >= draft.updatedAt) return@forEach
-        result[tabKey] = CompatReplyDraft(tabKey = tabKey, subject = draft.subject, comment = draft.comment, updatedAtEpochMillis = draft.updatedAt)
+        result[tabKey] = ClassicReplyDraft(tabKey = tabKey, subject = draft.subject, comment = draft.comment, updatedAtEpochMillis = draft.updatedAt)
     }
     return result
 }
@@ -32,8 +34,8 @@ internal fun futaberSharedDraftsPlan(drafts: List<FutaberDraft>, boards: List<Bo
  * replaced only while it is older than this one. Returns the tab keys now shared.
  */
 internal suspend fun futaberApplySharedDrafts(
-    store: CompatibilityStore,
-    plan: Map<String, CompatReplyDraft>,
+    store: ClassicStore,
+    plan: Map<String, ClassicReplyDraft>,
     previous: Set<String>
 ): Set<String> {
     val tabKeys = store.tabs.first().mapTo(HashSet()) { it.key }
@@ -57,7 +59,7 @@ internal suspend fun futaberApplySharedDrafts(
  */
 internal fun futaberSharedDraftToAdopt(
     own: FutaberDraft?,
-    shared: CompatReplyDraft?,
+    shared: ClassicReplyDraft?,
     currentSubject: String,
     currentComment: String
 ): FutaberPostStart? {

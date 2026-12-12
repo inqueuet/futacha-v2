@@ -11,7 +11,7 @@ import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.SaveProgressDialog
 import com.valoser.futacha.shared.ui.board.isSaveProgressCompleted
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.CancellationException
@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 internal data class FtutterHtmlOptions(val thumbnails: Boolean = true, val files: Boolean = true,
     val apu: Boolean = true, val zip: Boolean = true)
@@ -71,31 +73,22 @@ internal suspend fun ftutterZipSavedThread(fs: FileSystem, base: SaveLocation, i
         addAll(mediaPaths)
         metadata.posts.forEach { post -> addAll(listOfNotNull(post.localImagePath, post.localVideoPath, post.localThumbnailPath)) }
     }
-    val zipPath = "$id.zip"
-    var complete = false
-    try {
-        fs.writeByteStream(base, zipPath) { sink ->
-            val zip = StreamingStoredZipWriter(sink)
-            paths.forEach { path ->
-                require(!path.startsWith('/') && path.split('/').none { it == ".." }) { "ZIPに含められないファイル名があります" }
-                val size = fs.getFileSize(base, "$id/$path")
-                require(size <= 64L * 1024 * 1024) { "ZIPに含めるファイルが大きすぎます" }
-                // Streamed (audit 25): a video is no longer read whole into memory before it is copied in pieces.
-                val _ = fs.readByteStream(base, "$id/$path") { source ->
-                    zip.writeEntry(path, 64L * 1024 * 1024) { buffer -> source.read(buffer, 0, buffer.size) }
-                }.getOrThrow()
-            }
-            zip.finish()
-        }.getOrThrow()
-        complete = true
-    } finally {
-        if (!complete) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-            fs.delete(base, zipPath).onFailure {
-                com.valoser.futacha.shared.util.Logger.w("FtutterSave", "Failed to remove an incomplete ZIP")
-            }
+    // Written beside an earlier ZIP of this thread and swapped in only once whole: a failed or stopped ZIP keeps the
+    // earlier one (it used to be written over in place, and removed when the new one failed). Returns the path written
+    // (a chosen folder that cannot swap in one step keeps the new ZIP under a dated name of its own).
+    fs.writeByteStreamReplacing(base, "$id.zip") { sink ->
+        val zip = StreamingStoredZipWriter(sink)
+        paths.forEach { path ->
+            require(!path.startsWith('/') && path.split('/').none { it == ".." }) { "ZIPに含められないファイル名があります" }
+            val size = fs.getFileSize(base, "$id/$path")
+            require(size <= 64L * 1024 * 1024) { "ZIPに含めるファイルが大きすぎます" }
+            // Streamed (audit 25): a video is no longer read whole into memory before it is copied in pieces.
+            val _ = fs.readByteStream(base, "$id/$path") { source ->
+                zip.writeEntry(path, 64L * 1024 * 1024) { buffer -> source.read(buffer, 0, buffer.size) }
+            }.getOrThrow()
         }
-    }
-    zipPath
+        zip.finish()
+    }.getOrThrow()
 }
 
 @Composable

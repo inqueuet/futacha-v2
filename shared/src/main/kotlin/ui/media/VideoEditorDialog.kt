@@ -30,11 +30,12 @@ import com.valoser.futacha.shared.media.video.model.*
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.image.LocalMediaFeatureGate
 import com.valoser.futacha.shared.util.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
+import com.valoser.futacha.shared.media.localMediaFileUri
 
 @Composable
 internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateStore: AppStateStore, onDismiss: () -> Unit) {
@@ -50,6 +51,10 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
     val playbackTime = remember { mutableLongStateOf(0L) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
     var previewReady by remember { mutableStateOf(false) }
+    // A frame that could not be made: the spinner stops, the old frame is not left as if it were this one, and the same
+    // time can be tried again.
+    var previewFailed by remember { mutableStateOf(false) }
+    var previewAttempt by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var working by remember { mutableStateOf(false) }
@@ -123,13 +128,14 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
     }
     val previewFrames = remember(source) { VideoPreviewFrameCache() }
     DisposableEffect(previewFrames) { onDispose { previewFrames.close() } }
-    LaunchedEffect(info, time, document, output, working, editingPlayback) {
+    LaunchedEffect(info, time, document, output, working, editingPlayback, previewAttempt) {
         val video = info ?: return@LaunchedEffect
         if (output != null || working || editingPlayback != null) return@LaunchedEffect
         val at = time; val masks = document
         // A mask/box edit keeps the decoded frame: no native decode, no spinner flicker.
         val decoded = previewFrames.has(at)
         if (!decoded) previewReady = false
+        previewFailed = false
         try {
             // Native frame reads cannot always interrupt immediately; serialize them through the source.
             delay(if (decoded) 16 else 50)
@@ -138,7 +144,12 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
             }
             previewReady = true
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Throwable) { error = mediaEditorFailureMessage(failure, "プレビューを作れません") }
+        catch (failure: Throwable) {
+            error = mediaEditorFailureMessage(failure, "プレビューを作れません")
+            preview = null
+            previewFailed = true
+            previewReady = true
+        }
     }
     FutachaAppLockAwareWindow { Dialog(onDismissRequest = ::close, properties = mediaEditorDialogProperties()) {
         Surface(Modifier.fillMaxSize().testTag("video-editor")) {
@@ -170,6 +181,9 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max = 290.dp).testTag("video-editor-controls").verticalScroll(rememberScrollState()).padding(8.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("video-editor-error")) }
+                    if (previewFailed && output == null && !working) TextButton(
+                        onClick = { error = null; previewAttempt++ }, modifier = Modifier.testTag("video-editor-preview-retry")
+                    ) { Text("プレビューをもう一度作る") }
                     if (working) {
                         Text(if (cancelling) "取り消しています…" else phase, modifier = Modifier.testTag("video-editor-progress"))
                         if (progress.isFinite()) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())

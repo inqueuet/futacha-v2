@@ -1,37 +1,13 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatCatalogRuleIndex
-import com.valoser.futacha.shared.compat.CompatImagePhash
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.compatCatalogManagementDisplayValue
+import com.valoser.futacha.shared.classic.ClassicCatalogRuleIndex
+import com.valoser.futacha.shared.classic.ClassicImagePhash
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.classicCatalogManagementDisplayValue
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
-
-/** Keys of ふたばー-only settings. The store accepts only `compat.`-prefixed keys. */
-internal object FutaberPreferenceKeys {
-    const val CATALOG_DISPLAY_STYLE = "compat.futaber.catalog.displayStyle"
-    const val CATALOG_SORT = "compat.futaber.catalog.sort"
-    /** The sort order of each board (board id -> catalog mode, a JSON object), while "板ごとに表示順序を記憶" is on. */
-    const val CATALOG_SORT_BY_BOARD = "compat.futaber.catalog.sortByBoard"
-    const val THEME = "compat.futaber.theme"
-    const val LAST_BOARD_ID = "compat.futaber.lastBoardId"
-    const val TABS = "compat.futaber.tabs"
-    const val DRAFTS = "compat.futaber.drafts"
-    /** The writing screen's "ペーストボード" (FutaberPasteboard.kt); names files of this device, so it is left out of backups. */
-    const val PASTEBOARD = "compat.futaber.pasteboard"
-    const val FAVORITES = "compat.futaber.favorites"
-    /** The posts of each thread this person had seen when they last left it (see [FutaberSeenCount]). */
-    const val SEEN = "compat.futaber.seen"
-    const val POST_NAME = "compat.futaber.post.name"
-    const val POST_EMAIL = "compat.futaber.post.email"
-    const val POST_CONFIRM = "compat.futaber.post.confirm"
-    /** L-B8 (C43): 書き込み設定「画像の品質」, [FutaberImageQuality.persisted] (nothing stored = 高品質, as before). */
-    const val POST_IMAGE_QUALITY = "compat.futaber.post.imageQuality"
-    /** L-B10 (S24): the manage panel's category chosen last ([FutaberManageCategory.persisted]; nothing stored = 履歴). */
-    const val MANAGE_CATEGORY = "compat.futaber.manageCategory"
-}
 
 /** The six catalog layouts offered by the display-style menu. */
 internal enum class FutaberCatalogDisplayStyle(
@@ -123,7 +99,7 @@ internal fun futaberSafeTake(text: String, max: Int): String {
 internal fun futaberApplyCatalogRules(
     items: List<CatalogItem>,
     words: List<String>,
-    index: CompatCatalogRuleIndex?,
+    index: ClassicCatalogRuleIndex?,
     hiddenIds: Set<String> = emptySet(),
     sharedTitleNg: com.valoser.futacha.shared.ui.ftutter.FtutterNgMatcher? = null
 ): List<CatalogItem> {
@@ -155,7 +131,6 @@ internal fun futaberCatalogHeading(boardUrl: String): String {
 internal fun futaberCatalogTitle(item: CatalogItem): String =
     item.title?.trim()?.takeIf { it.isNotEmpty() } ?: "(無題)"
 
-
 /**
  * The catalogs shown before the last reloads ("更新前に戻す") and the threads that dropped out of them ("消えたスレ").
  * Both are kept only while the catalog of one board and sort stays open: the lists of different sorts are not comparable.
@@ -168,6 +143,7 @@ internal data class FutaberCatalogHistory(
 )
 
 internal const val FUTABER_CATALOG_EARLIER_MAX = 4
+
 internal const val FUTABER_CATALOG_DROPPED_MAX = 50
 
 /** What the history becomes when [loaded] replaces [shown] on screen. A reload that changed nothing leaves it as it was. */
@@ -240,40 +216,40 @@ internal const val FUTABER_CATALOG_PHASH_MAX_CANDIDATES = 256
 /** (thread id, picture address) of the threads whose picture can be hashed, in catalog order. */
 internal fun futaberCatalogPhashCandidates(items: List<CatalogItem>): List<Pair<String, String>> =
     items.take(FUTABER_CATALOG_PHASH_MAX_CANDIDATES).mapNotNull { item ->
-        com.valoser.futacha.shared.ui.compat.compatCatalogPhashRequestUrl(item)?.let { item.id to it }
+        com.valoser.futacha.shared.ui.toshiaki.toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it }
     }
 
 /** The ids of the threads whose hash is close to the hash of one of the [rules] (their value is the 16-digit hash). */
 internal fun futaberPhashHiddenIds(
     hashes: Map<String, String>,
-    rules: List<CompatNgRule>,
+    rules: List<ClassicNgRule>,
     threshold: Int
 ): Set<String> {
     if (rules.isEmpty() || hashes.isEmpty()) return emptySet()
-    return hashes.filterValues { hash -> rules.any { CompatImagePhash.isSimilar(hash, it.normalizedValue, threshold) } }.keys
+    return hashes.filterValues { hash -> rules.any { ClassicImagePhash.isSimilar(hash, it.normalizedValue, threshold) } }.keys
 }
 
 /** The rules the other modes made that hide catalog threads by a word of the title (and are not shown as ふたちゃ NG words). */
-internal fun futaberCatalogWordRules(rules: List<CompatNgRule>): List<CompatNgRule> =
-    rules.filter { it.kind == CompatNgKind.CATALOG_WORD || it.kind == CompatNgKind.CATALOG_IGNORE }
+internal fun futaberCatalogWordRules(rules: List<ClassicNgRule>): List<ClassicNgRule> =
+    rules.filter { it.kind == ClassicNgKind.CATALOG_WORD || it.kind == ClassicNgKind.CATALOG_IGNORE }
         .sortedByDescending { it.createdAtEpochMillis }
 
 /** The rules the other modes made that hide catalog threads by their picture (the picture's address or its look). */
-internal fun futaberCatalogImageRules(rules: List<CompatNgRule>): List<CompatNgRule> =
-    rules.filter { it.kind == CompatNgKind.CATALOG_IMAGE || it.kind == CompatNgKind.CATALOG_IMAGE_PHASH }
+internal fun futaberCatalogImageRules(rules: List<ClassicNgRule>): List<ClassicNgRule> =
+    rules.filter { it.kind == ClassicNgKind.CATALOG_IMAGE || it.kind == ClassicNgKind.CATALOG_IMAGE_PHASH }
         .sortedByDescending { it.createdAtEpochMillis }
 
 /** One line for a catalog word rule in the settings: the word, and where it applies. */
-internal fun futaberCatalogWordRuleLabel(rule: CompatNgRule): String {
+internal fun futaberCatalogWordRuleLabel(rule: ClassicNgRule): String {
     val scope = if (rule.scopeKey == "*") "全板" else "この板"
-    return listOf(compatCatalogManagementDisplayValue(rule).trim(), scope).filter { it.isNotEmpty() }.joinToString("　")
+    return listOf(classicCatalogManagementDisplayValue(rule).trim(), scope).filter { it.isNotEmpty() }.joinToString("　")
 }
 
 /** One line for a catalog picture rule in the settings: the note (else the file name or "見た目が似た画像"), and where it applies. */
-internal fun futaberCatalogImageRuleLabel(rule: CompatNgRule): String {
+internal fun futaberCatalogImageRuleLabel(rule: ClassicNgRule): String {
     val scope = if (rule.scopeKey == "*") "全板" else "この板"
     val what = rule.memo.trim().ifEmpty {
-        if (rule.kind == CompatNgKind.CATALOG_IMAGE_PHASH) {
+        if (rule.kind == ClassicNgKind.CATALOG_IMAGE_PHASH) {
             rule.imageUrl.orEmpty().substringBefore('?').substringAfterLast('/').ifEmpty { "見た目が似た画像" }
         } else rule.normalizedValue.substringBefore('?').substringAfterLast('/').ifEmpty { rule.normalizedValue }
     }
@@ -288,9 +264,12 @@ internal fun futaberNewThreadTitle(subject: String): String =
 
 /** V27: futaber's catalog row is 40 high, its picture box 40 square 4 from the left, the title 12 after it (x = 56). */
 internal const val FUTABER_CATALOG_ROW_DP = 40
+
 /** "やや広め": provisional until the original's is captured (L-B0): a 56 row and picture, two title lines. */
 internal const val FUTABER_CATALOG_ROW_WIDE_DP = 56
+
 internal const val FUTABER_CATALOG_ROW_THUMB_START_DP = 4
+
 internal const val FUTABER_CATALOG_ROW_TITLE_GAP_DP = 12
 
 internal fun futaberCatalogRowHeightDp(wide: Boolean): Int = if (wide) FUTABER_CATALOG_ROW_WIDE_DP else FUTABER_CATALOG_ROW_DP
@@ -309,7 +288,7 @@ internal fun futaberReadThreadIds(
     history: List<com.valoser.futacha.shared.model.ThreadHistoryEntry>,
     board: com.valoser.futacha.shared.model.BoardSummary
 ): Set<String> {
-    val boardUrl = com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(board.url)
+    val boardUrl = com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(board.url)
     // "may.2chan.net/27/": a row of another board cannot contain it.
     val needle = boardUrl?.substringAfter("://")
     val read = HashSet<String>()
@@ -324,5 +303,5 @@ internal fun futaberReadThreadIds(
 
 /** The board a history row's address belongs to (it holds the thread's own address, or the board's), or null. */
 private fun futaberHistoryBoardUrl(url: String): String? =
-    com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(url)?.canonicalBoardUrl
-        ?: com.valoser.futacha.shared.compat.siteCanonicalBoardUrlOf(url)
+    com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(url)?.canonicalBoardUrl
+        ?: com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(url)

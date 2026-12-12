@@ -7,20 +7,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
 
 /** L41: a load of the board's own order that ends after "そ順" was chosen is not shown under "そ順". */
 class CompatCatalogExtraModeSwitchInstrumentedTest {
@@ -50,7 +51,7 @@ class CompatCatalogExtraModeSwitchInstrumentedTest {
         runBlocking {
             storage.initialize()
             storage.savePreference("compat.commonUsedVersion", "9999.0")
-            storage.upsertBoard(CompatBoard(boardKey, "L41", boardUrl, boardUrl, 0))
+            storage.upsertBoard(ClassicBoard(boardKey, "L41", boardUrl, boardUrl, 0))
         }
     }
 
@@ -64,7 +65,7 @@ class CompatCatalogExtraModeSwitchInstrumentedTest {
 
     @Test fun theOldOrdersResultIsNotShownUnderTheNewOne() {
         rule.setContent { MaterialTheme {
-            CompatibilityApp(store = storage, repository = repo, stateStore = state, onExitApplication = {})
+            ToshiakiApp(store = storage, repository = repo, stateStore = state, onExitApplication = {})
         } }
         rule.onNodeWithText(boardUrl).performClick()
         rule.waitUntil(10_000) {
@@ -76,12 +77,12 @@ class CompatCatalogExtraModeSwitchInstrumentedTest {
             rule.onAllNodesWithTag("compat-catalog-sort-extra-SO", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithTag("compat-catalog-sort-extra-SO").performClick()
-        val key = compatCatalogExtraModeKey(boardKey)
+        val key = toshiakiCatalogExtraModeKey(boardKey)
         rule.waitUntil(5_000) { runBlocking { storage.loadPreference(key) } == "SO" }
 
         normalLoad.complete(Unit)
         // The board's own order is saved once its load ends.
-        rule.waitUntil(5_000) { runBlocking { CompatCatalogSort.entries.any { storage.loadCatalogSnapshot(boardKey, it) != null } } }
+        rule.waitUntil(5_000) { runBlocking { ClassicCatalogSort.entries.any { storage.loadCatalogSnapshot(boardKey, it) != null } } }
         rule.waitForIdle()
         rule.onAllNodesWithTag("compat-catalog-item-411", useUnmergedTree = true).assertCountEquals(0)
 

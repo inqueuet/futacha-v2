@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import com.valoser.futacha.shared.ui.board.thread.observeForegroundThreadView
 
 /** M75: the viewed-record effect of all four modes must survive a history write failure. */
 class ThreadViewedObservationFailureTest {

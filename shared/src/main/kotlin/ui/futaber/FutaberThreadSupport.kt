@@ -6,20 +6,20 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
-import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.service.AUTO_SAVE_DIRECTORY
-import com.valoser.futacha.shared.ui.board.OfflineThreadSource
-import com.valoser.futacha.shared.ui.board.buildOfflineThreadLookupContext
-import com.valoser.futacha.shared.ui.board.isOfflineFallbackCandidate
-import com.valoser.futacha.shared.ui.board.isThreadLoadTimeout
-import com.valoser.futacha.shared.ui.board.loadOfflineThreadPageCandidate
-import com.valoser.futacha.shared.ui.board.statusCodeOrNull
+import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.ui.board.thread.OfflineThreadSource
+import com.valoser.futacha.shared.ui.board.thread.buildOfflineThreadLookupContext
+import com.valoser.futacha.shared.ui.board.thread.isOfflineFallbackCandidate
+import com.valoser.futacha.shared.ui.board.thread.isThreadLoadTimeout
+import com.valoser.futacha.shared.ui.board.thread.loadOfflineThreadPageCandidate
+import com.valoser.futacha.shared.network.statusCodeOrNull
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
-import com.valoser.futacha.shared.util.resolveThreadTitle
+import com.valoser.futacha.shared.parser.resolveThreadTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryThreadUrl
 
 /**
  * A thread the user opened: enough to show a title before the page arrives, plus what the
@@ -48,13 +48,6 @@ internal fun CatalogItem.toFutaberThreadRef(boardId: String): FutaberThreadRef =
     thumbnailUrl = thumbnailUrl.orEmpty(),
     replyCount = replyCount
 )
-
-/**
- * `boardUrl` of a history row holds the thread's own address, as the ふたちゃ visit record does,
- * so both modes read the same row. A board address the resolver rejects falls back to the board.
- */
-internal fun futaberHistoryThreadUrl(board: BoardSummary, threadId: String): String =
-    runCatching { BoardUrlResolver.resolveThreadUrl(board.url, threadId) }.getOrDefault(board.url)
 
 /**
  * History row written when the screen is opened. The visit time is the open time only:
@@ -138,6 +131,7 @@ internal fun futaberImageFileName(post: Post): String? =
     post.imageUrl?.substringBefore('?')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
 
 private val DEFAULT_SUBJECTS = setOf("無題", "")
+
 private val DEFAULT_NAMES = setOf("としあき", "名無し", "")
 
 /** Subject and name are shown only when they differ from the board defaults, unless [always]. */
@@ -180,6 +174,7 @@ private val LIGHT_POSTER_COLORS = listOf(
     Color(0xFF376F37), Color(0xFF335FC0), Color(0xFFAC4037), Color(0xFF0B6E6E),
     Color(0xFF8A4B00), Color(0xFF6B3FA0), Color(0xFF7A5A00), Color(0xFF8A2D6B)
 )
+
 private val DARK_POSTER_COLORS = listOf(
     Color(0xFF0098A1), Color(0xFF7FD67F), Color(0xFF9DB9F2), Color(0xFFFF8F86),
     Color(0xFFFFB35C), Color(0xFFC9A7F5), Color(0xFFE9C95C), Color(0xFFF08FCB)
@@ -203,7 +198,7 @@ internal fun futaberPosterColor(posterId: String, isDark: Boolean): Color {
  */
 internal fun futaberRefWithHistory(ref: FutaberThreadRef, existing: ThreadHistoryEntry?, seenCount: Int? = null): FutaberThreadRef =
     if (existing == null) ref else ref.copy(
-        seenCount = seenCount ?: com.valoser.futacha.shared.ui.board.knownViewedPostCount(existing) ?: 0,
+        seenCount = seenCount ?: com.valoser.futacha.shared.ui.board.thread.knownViewedPostCount(existing) ?: 0,
         resumePostId = existing.lastReadPostId.orEmpty(),
         resumeIndex = existing.lastReadItemIndex,
         resumeOffset = existing.lastReadItemOffset
@@ -291,7 +286,6 @@ internal fun futaberSaidaneCount(label: String?): Int? {
     return digits.toIntOrNull()?.takeIf { it > 0 }
 }
 
-
 /**
  * The archived copy of a thread that has fallen off its board, found the way ふたちゃ and としあき(仮) find it
  * (the archive of the board, then FTBucket, ふたばフォレスト and ふたポ); null when none has it or no connection is available.
@@ -305,7 +299,7 @@ internal suspend fun futaberArchivedThread(
 ): com.valoser.futacha.shared.model.ThreadPage? {
     if (httpClient == null) return null
     val outcome = try {
-        com.valoser.futacha.shared.ui.board.performThreadArchiveFallback(
+        com.valoser.futacha.shared.ui.board.thread.performThreadArchiveFallback(
             httpClient = httpClient,
             repository = repository,
             threadId = threadId,
@@ -319,25 +313,23 @@ internal suspend fun futaberArchivedThread(
     } catch (_: Throwable) {
         return null
     }
-    return (outcome as? com.valoser.futacha.shared.ui.board.ArchiveFallbackOutcome.Success)?.page
+    return (outcome as? com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome.Success)?.page
 }
-
 
 /** The key of the shared setting that says how alike two pictures must be to count as the same NG image. */
 internal val futaberImageNgThresholdKey: String =
-    com.valoser.futacha.shared.ui.compat.compatPreferenceStorageKey("thread", "threadImageNgPhashThreshold")
+    com.valoser.futacha.shared.classic.classicPreferenceStorageKey("thread", "threadImageNgPhashThreshold")
 
 /** The address of a post's picture (the full-size one, else the thumbnail), or null for a post without one. */
 internal fun futaberImageUrlOf(post: Post): String? =
     (post.imageUrl?.takeIf { it.isNotBlank() } ?: post.thumbnailUrl?.takeIf { it.isNotBlank() })
 
 /** One line for an image NG rule in the settings: its note, else the file name of the picture it was made from. */
-internal fun futaberImageNgRuleLabel(rule: com.valoser.futacha.shared.compat.CompatNgRule): String {
+internal fun futaberImageNgRuleLabel(rule: com.valoser.futacha.shared.classic.ClassicNgRule): String {
     val file = rule.imageUrl.orEmpty().substringBefore('?').substringAfterLast('/')
     val scope = if (rule.scopeKey == "*") "全板" else "この板"
     return listOf(rule.memo.trim().ifEmpty { file }, scope).filter { it.isNotEmpty() }.joinToString("　")
 }
-
 
 /** How long the auto-saved copy may take to be found before the load failure is shown instead (as ふたちゃ allows). */
 internal const val FUTABER_OFFLINE_COPY_TIMEOUT_MILLIS = 5_000L

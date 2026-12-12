@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
@@ -88,7 +88,7 @@ internal data class ResolvedScreenServiceDependencies(
     val cookieRepository: CookieRepository?,
     val fileSystem: FileSystem?,
     val httpClient: FutachaHttp?,
-    val compatibilityStore: CompatibilityStore?
+    val compatibilityStore: ClassicStore?
 )
 
 internal interface ResolvedScreenServiceDependenciesOwner {
@@ -110,7 +110,7 @@ internal val ResolvedScreenServiceDependenciesOwner.fileSystem: FileSystem?
 internal val ResolvedScreenServiceDependenciesOwner.httpClient: FutachaHttp?
     get() = services.httpClient
 
-internal val ResolvedScreenServiceDependenciesOwner.compatibilityStore: CompatibilityStore?
+internal val ResolvedScreenServiceDependenciesOwner.compatibilityStore: ClassicStore?
     get() = services.compatibilityStore
 
 @Composable
@@ -262,7 +262,7 @@ internal fun resolveScreenServiceDependencies(
     cookieRepository: CookieRepository? = dependencies.cookieRepository,
     fileSystem: FileSystem? = dependencies.fileSystem,
     httpClient: FutachaHttp? = dependencies.httpClient,
-    compatibilityStore: CompatibilityStore? = dependencies.compatibilityStore
+    compatibilityStore: ClassicStore? = dependencies.compatibilityStore
 ): ResolvedScreenServiceDependencies {
     return ResolvedScreenServiceDependencies(
         stateStore = stateStore,
@@ -282,7 +282,7 @@ internal fun resolveBoardRepositoryScreenDependencies(
     cookieRepository: CookieRepository? = dependencies.cookieRepository,
     fileSystem: FileSystem? = dependencies.fileSystem,
     httpClient: FutachaHttp? = dependencies.httpClient,
-    compatibilityStore: CompatibilityStore? = dependencies.compatibilityStore
+    compatibilityStore: ClassicStore? = dependencies.compatibilityStore
 ): ResolvedBoardRepositoryScreenDependencies {
     return ResolvedBoardRepositoryScreenDependencies(
         repository = repository,

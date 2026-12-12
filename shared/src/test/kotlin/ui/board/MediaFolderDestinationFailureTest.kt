@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.service.buildCompatManualImageFolderName
+import com.valoser.futacha.shared.repository.buildCompatManualImageFolderName
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -85,6 +85,16 @@ class CatalogReadyTimingTest {
     private fun measure(device: UiDevice, profile: FutachaProfile, phases: MutableList<Phases>): Long {
         device.executeShellCommand("am force-stop $TARGET_PACKAGE")
         SystemClock.sleep(1_000)
+        // Phase 14 stage 3 (the two humps of 12-A7): the history refresh that a start enqueues may still run when the
+        // app is stopped; JobScheduler then starts the job again at once, and the process with it, so about half of
+        // the runs launched into a process up a second already (some 200 ms quicker to the board list). Stopped
+        // again until no process is left, every run is a cold start.
+        repeat(5) {
+            if (device.executeShellCommand("pidof $TARGET_PACKAGE").isBlank()) return@repeat
+            device.executeShellCommand("am force-stop $TARGET_PACKAGE")
+            SystemClock.sleep(1_000)
+        }
+        check(device.executeShellCommand("pidof $TARGET_PACKAGE").isBlank()) { "$TARGET_PACKAGE kept being started" }
         val component = device.executeShellCommand(
             "cmd package resolve-activity --brief -a android.intent.action.MAIN " +
                 "-c android.intent.category.LAUNCHER $TARGET_PACKAGE"

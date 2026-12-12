@@ -14,6 +14,8 @@ import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.ui.picker.VideoPickRequest
+import com.valoser.futacha.shared.ui.picker.rememberDeviceVideoPicker
 
 internal val LocalLaunchDeviceVideoEditor = staticCompositionLocalOf<(() -> Unit)?> { null }
 private class ActiveVideoEditor(val source: VideoEditSource, val finished: CompletableDeferred<Unit>)

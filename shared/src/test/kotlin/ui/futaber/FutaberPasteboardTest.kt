@@ -1,11 +1,12 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.compatBackupExportPreferences
-import com.valoser.futacha.shared.compat.compatBackupRestorePreferences
+import com.valoser.futacha.shared.classic.classicBackupExportPreferences
+import com.valoser.futacha.shared.classic.classicBackupRestorePreferences
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 
 /** The writing screen's "ペーストボード" keeps texts and pictures of this device (FutaberPasteboard.kt). */
 class FutaberPasteboardTest {
@@ -63,7 +64,7 @@ class FutaberPasteboardTest {
 
     @Test fun theListIsNeitherWrittenToNorRestoredFromABackup() {
         val preferences = mapOf(FutaberPreferenceKeys.PASTEBOARD to "[]", FutaberPreferenceKeys.THEME to "dark")
-        assertEquals(setOf(FutaberPreferenceKeys.THEME), compatBackupExportPreferences(preferences).keys)
-        assertEquals(setOf(FutaberPreferenceKeys.THEME), compatBackupRestorePreferences(preferences).keys)
+        assertEquals(setOf(FutaberPreferenceKeys.THEME), classicBackupExportPreferences(preferences).keys)
+        assertEquals(setOf(FutaberPreferenceKeys.THEME), classicBackupRestorePreferences(preferences).keys)
     }
 }

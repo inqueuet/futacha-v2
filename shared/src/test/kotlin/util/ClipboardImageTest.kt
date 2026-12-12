@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.util
 
 import kotlin.test.*
+import com.valoser.futacha.shared.ui.picker.clipboardImageData
 
 class ClipboardImageTest {
     @Test fun recognizesImageBytesPreservesAnimationAndNeverMarksHandwriting() {

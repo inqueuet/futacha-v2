@@ -11,7 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
-import com.valoser.futacha.shared.ui.compat.CompatHelpScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiHelpScreen
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -26,7 +26,7 @@ class CompatStoreLinkInstrumentedTest {
         }
         rule.setContent {
             CompositionLocalProvider(LocalContext provides context) {
-                MaterialTheme { CompatHelpScreen(onBack = {}) }
+                MaterialTheme { ToshiakiHelpScreen(onBack = {}) }
             }
         }
         rule.onNodeWithContentDescription("ストア").performClick()

@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.analytics
 
-import com.valoser.futacha.shared.util.describeFailureForLog
+import com.valoser.futacha.shared.network.describeFailureForLog
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 

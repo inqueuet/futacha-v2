@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
 
 class ThreadStorageLockRegistryTest {
     @Test

@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import com.valoser.futacha.shared.mix.MixEntry
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
+import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
 
 /** Apply this mode's filters without pruning its saved hidden URLs or changing the MIX's order. */
 internal fun ftutterMixEntries(

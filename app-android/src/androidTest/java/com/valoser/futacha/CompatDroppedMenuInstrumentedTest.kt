@@ -4,10 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.CompatCatalogDroppedClass
-import com.valoser.futacha.shared.compat.CompatDroppedCatalogItem
+import com.valoser.futacha.shared.classic.ClassicCatalogDroppedClass
+import com.valoser.futacha.shared.classic.ClassicDroppedCatalogItem
 import com.valoser.futacha.shared.model.CatalogItem
-import com.valoser.futacha.shared.ui.compat.CompatDroppedCatalogScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDroppedCatalogScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -23,8 +23,8 @@ class CompatDroppedMenuInstrumentedTest {
     private fun show(open: Boolean, added: MutableList<String>, sent: MutableList<String>) {
         rule.setContent {
             MaterialTheme {
-                CompatDroppedCatalogScreen(
-                    "b", listOf(CompatDroppedCatalogItem("may/b", item, 1, classification = CompatCatalogDroppedClass.DIE)),
+                ToshiakiDroppedCatalogScreen(
+                    "b", listOf(ClassicDroppedCatalogItem("may/b", item, 1, classification = ClassicCatalogDroppedClass.DIE)),
                     onBack = {}, onOpenThread = {}, onDeleteDieEntries = {},
                     onAddTab = { added += it.id }, isTabOpen = { open },
                     onSendDel = { sent += it.id }

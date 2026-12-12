@@ -35,20 +35,20 @@ import coil3.ImageLoader
 import coil3.BitmapImage
 import coil3.decode.ImageSource
 import coil3.request.Options
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.CompatThreadSnapshot
-import com.valoser.futacha.shared.compat.CompatToolbarSurface
-import com.valoser.futacha.shared.compat.CompatToolbarItem
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicToolbarSurface
+import com.valoser.futacha.shared.classic.ClassicToolbarItem
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.compat.CompatFastScrollbar
-import com.valoser.futacha.shared.ui.compat.CompatPostScreen
-import com.valoser.futacha.shared.ui.compat.CompatViewerScreen
-import com.valoser.futacha.shared.ui.compat.CompatSettingsScreen
-import com.valoser.futacha.shared.ui.compat.CompatToolbarEditorScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiViewerScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiSettingsScreen
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiToolbarEditorScreen
 import com.valoser.futacha.shared.ui.image.CompatFallbackGifDecoder
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
@@ -75,8 +75,8 @@ class RuntimeStabilityInstrumentedTest {
     private val databaseName = "stability_${System.nanoTime()}.db"
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var imageLoader: ImageLoader
-    private val board = CompatBoard("board", "虹裏", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
-    private val tab = CompatTab("tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm",
+    private val board = ClassicBoard("board", "虹裏", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
+    private val tab = ClassicTab("tab", "https://may.2chan.net/b/res/123.htm", "https://may.2chan.net/b/res/123.htm",
         "board", "虹裏", "123", "test", insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L)
 
     @Before fun prepare() {
@@ -98,12 +98,12 @@ class RuntimeStabilityInstrumentedTest {
     @Test fun unreadableDraftDoesNotCrashOrOverwriteStoredDraft() {
         val writes = AtomicInteger()
         val failed = AtomicBoolean()
-        val faultyStore = object : CompatibilityStore by store {
-            override suspend fun loadDraft(tabKey: String): CompatReplyDraft? {
+        val faultyStore = object : ClassicStore by store {
+            override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? {
                 failed.set(true)
                 throw IOException("draft read failed")
             }
-            override suspend fun saveDraft(draft: CompatReplyDraft) { writes.incrementAndGet() }
+            override suspend fun saveDraft(draft: ClassicReplyDraft) { writes.incrementAndGet() }
             override suspend fun deleteDraft(tabKey: String) { writes.incrementAndGet() }
         }
         rule.setContent { Post(faultyStore) }
@@ -116,10 +116,10 @@ class RuntimeStabilityInstrumentedTest {
     }
 
     @Test fun acceptedPostStillCompletesWhenLocalSettingsWriteFails() {
-        runBlocking { store.saveDraft(CompatReplyDraft(tab.key, comment = "投稿本文", deleteKey = "1234", updatedAtEpochMillis = 1L)) }
+        runBlocking { store.saveDraft(ClassicReplyDraft(tab.key, comment = "投稿本文", deleteKey = "1234", updatedAtEpochMillis = 1L)) }
         val accepted = AtomicInteger()
         val failedWrites = AtomicInteger()
-        val faultyStore = object : CompatibilityStore by store {
+        val faultyStore = object : ClassicStore by store {
             override suspend fun savePreference(key: String, value: String) {
                 failedWrites.incrementAndGet()
                 throw IOException("disk full")
@@ -135,13 +135,13 @@ class RuntimeStabilityInstrumentedTest {
 
     @Test fun unreadableViewerCacheShowsErrorAndAllowsBack() {
         val returned = AtomicBoolean()
-        val faultyStore = object : CompatibilityStore by store {
-            override suspend fun loadThreadSnapshot(tabKey: String): CompatThreadSnapshot? = throw IOException("cache read failed")
+        val faultyStore = object : ClassicStore by store {
+            override suspend fun loadThreadSnapshot(tabKey: String): ClassicThreadSnapshot? = throw IOException("cache read failed")
         }
         rule.setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                    CompatViewerScreen(tab, 0, store = faultyStore, preferences = emptyMap(), ngRules = emptyList(),
+                    ToshiakiViewerScreen(tab, 0, store = faultyStore, preferences = emptyMap(), ngRules = emptyList(),
                         httpClient = null, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
                         onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { returned.set(true) })
                 }
@@ -154,7 +154,7 @@ class RuntimeStabilityInstrumentedTest {
 
     @Test fun settingsWriteFailureIsVisibleAndScreenRemainsUsable() {
         val returned = AtomicBoolean()
-        val faultyStore = object : CompatibilityStore by store {
+        val faultyStore = object : ClassicStore by store {
             override suspend fun savePreference(key: String, value: String) = throw IOException("disk full")
         }
         rule.setContent {
@@ -163,7 +163,7 @@ class RuntimeStabilityInstrumentedTest {
                     LocalFutachaImageLoader provides imageLoader,
                     LocalFutachaCatalogImageLoader provides imageLoader
                 ) {
-                    CompatSettingsScreen("control", faultyStore, emptyMap(), null,
+                    ToshiakiSettingsScreen("control", faultyStore, emptyMap(), null,
                         onNavigate = {}, onBack = { returned.set(true) })
                 }
             }
@@ -178,12 +178,12 @@ class RuntimeStabilityInstrumentedTest {
 
     @Test fun unreadableToolbarOffersBackInsteadOfCrashing() {
         val returned = AtomicBoolean()
-        val faultyStore = object : CompatibilityStore by store {
-            override suspend fun loadToolbar(surface: CompatToolbarSurface): List<CompatToolbarItem> = throw IOException("toolbar read failed")
+        val faultyStore = object : ClassicStore by store {
+            override suspend fun loadToolbar(surface: ClassicToolbarSurface): List<ClassicToolbarItem> = throw IOException("toolbar read failed")
         }
         rule.setContent {
             MaterialTheme {
-                CompatToolbarEditorScreen(CompatToolbarSurface.POST, faultyStore) { returned.set(true) }
+                ToshiakiToolbarEditorScreen(ClassicToolbarSurface.POST, faultyStore) { returned.set(true) }
             }
         }
         rule.onNodeWithText("ツールバーを読み込めませんでした").assertIsDisplayed()
@@ -210,7 +210,7 @@ class RuntimeStabilityInstrumentedTest {
                         items(200) { Text("row $it", Modifier.height(50.dp)) }
                     }
                     // The thread screens use the overload that reads the item count itself.
-                    if (readTotalInScrollbar) CompatFastScrollbar(enabled, state) else CompatFastScrollbar(enabled, 200, state)
+                    if (readTotalInScrollbar) ToshiakiFastScrollbar(enabled, state) else ToshiakiFastScrollbar(enabled, 200, state)
                 }
             }
         }
@@ -266,10 +266,10 @@ class RuntimeStabilityInstrumentedTest {
         assertTrue("Multiple GIF frames must remain animated", animation.image !is BitmapImage)
     }
 
-    @Composable private fun Post(store: CompatibilityStore, onPostSent: () -> Unit = {}) {
+    @Composable private fun Post(store: ClassicStore, onPostSent: () -> Unit = {}) {
         MaterialTheme {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
-                CompatPostScreen(tab, board, FakeBoardRepository(), store = store,
+                ToshiakiPostScreen(tab, board, FakeBoardRepository(), store = store,
                     preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "10.8",
                     fileSystem = null, onToolbarEdit = {}, onBack = {}, onPostSent = onPostSent)
             }

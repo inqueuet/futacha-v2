@@ -1,21 +1,21 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatReplyDraft
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatTabKey
-import com.valoser.futacha.shared.ui.compat.FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY
-import com.valoser.futacha.shared.ui.compat.FUTACHA_DRAFT_PERSIST_STORAGE_KEY
-import com.valoser.futacha.shared.ui.compat.compatBooleanPreferenceSummary
-import com.valoser.futacha.shared.ui.compat.compatIsBooleanPreference
-import com.valoser.futacha.shared.ui.compat.compatSettingsGroups
-import com.valoser.futacha.shared.ui.compat.futachaDraftPersistEnabled
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicReplyDraft
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.ui.toshiaki.FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY
+import com.valoser.futacha.shared.ui.toshiaki.FUTACHA_DRAFT_PERSIST_STORAGE_KEY
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiBooleanPreferenceSummary
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiIsBooleanPreference
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiSettingsGroups
+import com.valoser.futacha.shared.ui.toshiaki.futachaDraftPersistEnabled
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.JvmFileSystem
 import java.io.File
@@ -27,6 +27,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDialogState
+import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDraft
+import com.valoser.futacha.shared.ui.board.thread.clearThreadReplyDraftAfterSubmit
 
 /**
  * ふたちゃの「下書きを端末に保存」（機能そろえ バッチ4）：空の判定、タブ・板が共有ストアにある時だけ書くこと、
@@ -54,8 +57,8 @@ class FutachaDraftPersistenceTest {
     }
 
     private suspend fun openTab(store: AndroidCompatibilityStore) {
-        store.upsertBoard(CompatBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
-        store.openTab(CompatTab(tabKey, threadUrl, threadUrl, boardKey, "may/b", "1001", "スレ",
+        store.upsertBoard(ClassicBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
+        store.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "may/b", "1001", "スレ",
             insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L))
     }
 
@@ -124,7 +127,7 @@ class FutachaDraftPersistenceTest {
     @Test
     fun aDraftOfToshiakiKeepsItsDeleteKeyAndAFailedReadDeletesNothing() = withStore { store, fs, _ ->
         openTab(store)
-        store.saveDraft(CompatReplyDraft(tabKey, comment = "としあき側", deleteKey = "own", updatedAtEpochMillis = 1L))
+        store.saveDraft(ClassicReplyDraft(tabKey, comment = "としあき側", deleteKey = "own", updatedAtEpochMillis = 1L))
         val owner = FutachaDraftOwner.Reply(tabKey)
         val session = FutachaDraftSession()
         assertEquals("としあき側", loadFutachaDraft(store, fs, owner, session)?.fields?.comment)
@@ -138,7 +141,7 @@ class FutachaDraftPersistenceTest {
 
     @Test
     fun aNewThreadDraftIsKeptPerBoard() = withStore { store, fs, _ ->
-        store.upsertBoard(CompatBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
         val owner = FutachaDraftOwner.Build(boardKey)
         val session = FutachaDraftSession()
         persistFutachaDraft(store, fs, owner, FutachaDraftFields(subject = "スレ題", comment = "スレ本文"), session)
@@ -154,16 +157,16 @@ class FutachaDraftPersistenceTest {
         assertFalse(futachaDraftPersistEnabled(emptyMap()))
         assertTrue(futachaDraftPersistEnabled(mapOf(FUTACHA_DRAFT_PERSIST_STORAGE_KEY to "ON")))
         assertEquals("compat.control.controlFutachaDraftPersist", FUTACHA_DRAFT_PERSIST_STORAGE_KEY)
-        fun keys(modern: Boolean, appState: Boolean) = compatSettingsGroups("control", modern, appState)
+        fun keys(modern: Boolean, appState: Boolean) = toshiakiSettingsGroups("control", modern, appState)
             .single { it.first == "ふたちゃ拡張" }.second.map { it.preferenceKey }
         val futacha = keys(modern = true, appState = false)
         assertEquals(listOf("controlCloseToastDuration", "controlPostDestinationConfirm", "controlThreadEdgeSwipeBack", "controlViewerDoubleTapZoom", FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY, "controlFutachaFlatMediaSave", "controlFutachaSwipeToCatalog"), futacha)
         assertFalse(FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY in keys(modern = false, appState = true))
         assertFalse(FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY in keys(modern = false, appState = false))
-        val entry = compatSettingsGroups("control", true, false).flatMap { it.second }.single { it.preferenceKey == FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY }
+        val entry = toshiakiSettingsGroups("control", true, false).flatMap { it.second }.single { it.preferenceKey == FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY }
         assertEquals("OFF", entry.summary)
-        assertTrue(compatIsBooleanPreference("control", entry))
-        assertTrue(compatBooleanPreferenceSummary(FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY).contains("としあき(仮)"))
+        assertTrue(toshiakiIsBooleanPreference("control", entry))
+        assertTrue(toshiakiBooleanPreferenceSummary(FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY).contains("としあき(仮)"))
     }
 
     /** 監査L31：読み込み待ちの間に打った本文と、保存されていた下書きの両方を残す。 */
@@ -191,7 +194,7 @@ class FutachaDraftPersistenceTest {
     @Test
     fun aScreenWhoseReadFailedKeepsTheStoredDeleteKey() = withStore { store, fs, _ ->
         openTab(store)
-        store.saveDraft(CompatReplyDraft(tabKey = tabKey, name = "", email = "", subject = "", comment = "としあきの本文",
+        store.saveDraft(ClassicReplyDraft(tabKey = tabKey, name = "", email = "", subject = "", comment = "としあきの本文",
             attachmentUri = null, attachmentIsHandwriting = false, deleteKey = "key123", updatedAtEpochMillis = 1L))
         val session = FutachaDraftSession().apply { allowDelete = false }
         persistFutachaDraft(store, fs, FutachaDraftOwner.Reply(tabKey), FutachaDraftFields(comment = "ふたちゃの本文"), session)

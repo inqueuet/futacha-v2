@@ -9,6 +9,8 @@ import com.valoser.futacha.shared.ui.theme.resolveFutachaColorScheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.THREAD_SUMMARY_CARD_ELEVATION
+import com.valoser.futacha.shared.ui.board.thread.threadSummaryProviderLabelColor
 
 // Round 3 U-8: the summary provider label used `outline` (about 4:1), below AGENTS.md's 4.5:1.
 class ThreadSummaryContrastTest {

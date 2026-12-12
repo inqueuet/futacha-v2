@@ -1,5 +1,6 @@
 package ui
 
+import com.valoser.futacha.shared.ui.ScreenSources
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,10 +16,13 @@ import kotlin.test.assertTrue
  * FutachaAppLockHolder.awaitUnlocked() instead.
  */
 class FutachaAiCommandLockContinuitySourceContractTest {
+    // FutachaApp.kt and the pieces split out of FutachaAppContent, joined (line numbers count through the list).
     private val source: List<String> by lazy {
-        val file = File("src/main/kotlin/ui/FutachaApp.kt")
-        assertTrue(file.isFile, "FutachaApp.kt not found from ${File(".").absolutePath}")
-        file.readLines()
+        ScreenSources.FUTACHA_APP.flatMap { path ->
+            val file = ScreenSources.file(path)
+            assertTrue(file.isFile, "$path not found")
+            file.readLines()
+        }
     }
 
     private fun codeLines(): List<IndexedValue<String>> = source.withIndex().filter { (_, line) ->

@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
@@ -11,13 +11,13 @@ import kotlin.test.*
 
 class FutachaSharedBoardRepositoryMixTest {
     @Test fun aMixFetchLeavesTheBoardsFirstOpenAndTheCacheAlone() = runBlocking {
-        val store = Proxy.newProxyInstance(CompatibilityStore::class.java.classLoader,
-            arrayOf(CompatibilityStore::class.java)) { _, method, _ ->
+        val store = Proxy.newProxyInstance(ClassicStore::class.java.classLoader,
+            arrayOf(ClassicStore::class.java)) { _, method, _ ->
             when (method.name) {
                 "getPreferences" -> MutableStateFlow<Map<String, String>>(emptyMap())
                 else -> error("Unexpected call: ${method.name}")
             }
-        } as CompatibilityStore
+        } as ClassicStore
         var fetches = 0
         val source = object : BoardRepository by FakeBoardRepository() {
             override suspend fun getCatalogPage(board: String, mode: CatalogMode): CatalogPageContent {

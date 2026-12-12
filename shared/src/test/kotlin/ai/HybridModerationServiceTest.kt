@@ -162,7 +162,7 @@ class HybridModerationServiceTest {
         val local = SingleQueueDevice(summaryMillis = 600, classifyMillis = 300)
         val hybrid = HybridModerationService(local, Fake(true), localTimeoutMillis = 700)
         val routed = RoutedAiService(local, hybrid, "both")
-        // As CompatThreadAiSession runs a summary: under the shared lock, deadline inside it.
+        // As ToshiakiThreadAiSession runs a summary: under the shared lock, deadline inside it.
         val summary = launch {
             routed.localInferenceLock.withLock { withTimeout(45_000) { routed.summarizeThread(ThreadSummaryInput("t", null, emptyList())) } }
         }

@@ -8,6 +8,12 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementMenuAction
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementScreenContentArgs
+import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementScreenContentArgsFromContract
+import com.valoser.futacha.shared.ui.board.boards.resolveContentContext
+import com.valoser.futacha.shared.ui.board.catalog.resolveContentContext
+import com.valoser.futacha.shared.ui.board.thread.resolveContentContext
 
 class BoardManagementScreenEntrySupportTest {
     @Test
@@ -36,7 +42,7 @@ class BoardManagementScreenEntrySupportTest {
             boards = listOf(boardSummary()),
             screenContract = screenContract,
             onBoardSelected = {},
-            onAddBoard = { _, _ -> },
+            onAddBoard = { _, _ -> true },
             onMenuAction = {},
             modifier = Modifier
         )
@@ -56,10 +62,10 @@ class BoardManagementScreenEntrySupportTest {
         val fileSystem = InMemoryFileSystem()
         val savedThreadRepository = SavedThreadRepository(fileSystem)
         val onBoardSelected: (BoardSummary) -> Unit = {}
-        val onAddBoard: (String, String) -> Unit = { _, _ -> }
+        val onAddBoard: suspend (String, String) -> Boolean = { _, _ -> true }
         val onMenuAction: (BoardManagementMenuAction) -> Unit = {}
-        val onBoardDeleted: (BoardSummary) -> Unit = {}
-        val onBoardsReordered: (List<BoardSummary>) -> Unit = {}
+        val onBoardDeleted: suspend (BoardSummary) -> Boolean = { true }
+        val onBoardsReordered: suspend (List<BoardSummary>) -> Boolean = { true }
         val args = buildBoardManagementScreenContentArgs(
             boards = listOf(boardSummary()),
             history = emptyList(),
@@ -97,7 +103,7 @@ class BoardManagementScreenEntrySupportTest {
             boards = listOf(boardSummary()),
             history = listOf(historyEntry()),
             onBoardSelected = {},
-            onAddBoard = { _, _ -> },
+            onAddBoard = { _, _ -> true },
             onMenuAction = {},
             onHistoryEntrySelected = historyEntrySelected,
             onHistoryRefresh = historyRefresh,

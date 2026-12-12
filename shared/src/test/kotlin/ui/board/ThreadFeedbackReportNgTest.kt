@@ -1,9 +1,9 @@
 package com.valoser.futacha.shared.ui.board
 
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.util.JvmFileSystem
 import com.valoser.futacha.shared.ui.futaber.*
@@ -11,6 +11,8 @@ import java.nio.file.Files
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlin.test.*
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class ThreadFeedbackReportNgTest {
@@ -47,11 +49,11 @@ class ThreadFeedbackReportNgTest {
 
     @Test fun urlScopeRequiresAnExistingBoardAndIsNotAllowedForOtherRuleKinds() {
         val boardKeys = setOf(compatBoardKey(board.url))
-        assertTrue(isCompatNgScopeValid(CompatNgKind.THREAD_POST_NO, url, boardKeys, emptySet()))
-        assertFalse(isCompatNgScopeValid(CompatNgKind.THREAD_POST_NO, url, emptySet(), emptySet()))
-        assertFalse(isCompatNgScopeValid(CompatNgKind.THREAD_WORD, url, boardKeys, emptySet()))
-        assertFalse(isCompatNgScopeValid(CompatNgKind.THREAD_POST_NO, "https://example.com/res/123.htm", boardKeys, emptySet()))
-        assertFalse(isCompatNgScopeValid(CompatNgKind.THREAD_POST_NO, "$url?x=1", boardKeys, emptySet()))
+        assertTrue(isCompatNgScopeValid(ClassicNgKind.THREAD_POST_NO, url, boardKeys, emptySet()))
+        assertFalse(isCompatNgScopeValid(ClassicNgKind.THREAD_POST_NO, url, emptySet(), emptySet()))
+        assertFalse(isCompatNgScopeValid(ClassicNgKind.THREAD_WORD, url, boardKeys, emptySet()))
+        assertFalse(isCompatNgScopeValid(ClassicNgKind.THREAD_POST_NO, "https://example.com/res/123.htm", boardKeys, emptySet()))
+        assertFalse(isCompatNgScopeValid(ClassicNgKind.THREAD_POST_NO, "$url?x=1", boardKeys, emptySet()))
     }
 
     @Test fun uncheckedDoesNotRegisterAndPartialFailuresAreReportedSeparately() = runBlocking {

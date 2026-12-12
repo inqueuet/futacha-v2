@@ -8,8 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
@@ -17,7 +17,7 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage
 import com.valoser.futacha.shared.ui.*
 import com.valoser.futacha.shared.ui.board.*
-import com.valoser.futacha.shared.ui.compat.*
+import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.createFileSystem
@@ -28,6 +28,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.ui.board.catalog.CatalogScreen
+import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 
 /**
  * L30: a reply, a new thread and としあき(仮)'s post count as being sent while they run, so the app's links,
@@ -50,9 +54,9 @@ class PostingInFlightInstrumentedTest {
     private val tracker = PostingInFlight()
     @Volatile private var features: FutachaSharedFeatures? = null
     private val preferences = mapOf("compat.control.controlPostConfirm" to "OFF",
-        "compat.control.controlPostDestinationConfirm" to "OFF", COMPAT_POST_DELETE_KEY_STORAGE_KEY to "l30key")
-    private val compatBoard = CompatBoard(boardKey, "L30", boardUrl, boardUrl, 0)
-    private val tab = CompatTab(key = tabKey, canonicalUrl = threadUrl, originalUrl = threadUrl, boardKey = boardKey,
+        "compat.control.controlPostDestinationConfirm" to "OFF", TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY to "l30key")
+    private val compatBoard = ClassicBoard(boardKey, "L30", boardUrl, boardUrl, 0)
+    private val tab = ClassicTab(key = tabKey, canonicalUrl = threadUrl, originalUrl = threadUrl, boardKey = boardKey,
         boardName = "L30", threadNo = "1001", title = "L30", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
 
     @Before fun prepare() {
@@ -169,9 +173,9 @@ class PostingInFlightInstrumentedTest {
     }
 
     @Test fun aToshiakiPostCountsAsBeingSentUntilItEnds() {
-        rule.setContent { CompatibilityProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides images,
+        rule.setContent { ToshiakiProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides images,
             LocalFutachaCatalogImageLoader provides images, LocalPostingInFlight provides tracker) {
-            CompatPostScreen(tab, compatBoard, repository, store = store, preferences = preferences, appVersion = "test",
+            ToshiakiPostScreen(tab, compatBoard, repository, store = store, preferences = preferences, appVersion = "test",
                 fileSystem = null, onToolbarEdit = {}, onPostSent = {}, onBack = {})
         } } }
         rule.waitUntil(10_000) { rule.onAllNodes(hasSetTextAction() and hasText("コメント")).fetchSemanticsNodes().isNotEmpty() }

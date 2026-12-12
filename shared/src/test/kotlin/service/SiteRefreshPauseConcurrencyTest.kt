@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.repo.SiteRefreshPause
 
 /** Audit 2026-11-11 L1: records from the foreground and the background at once must not drop each other. */
 class SiteRefreshPauseConcurrencyTest {

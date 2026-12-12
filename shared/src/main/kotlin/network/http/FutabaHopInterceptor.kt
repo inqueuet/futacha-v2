@@ -6,16 +6,13 @@ import com.valoser.futacha.shared.network.FUTABA_BROWSER_ACCEPT_LANGUAGE
 import com.valoser.futacha.shared.network.FutabaBrowserIdentity
 import com.valoser.futacha.shared.network.MAX_SENDS_PER_CALL
 import com.valoser.futacha.shared.network.REQUEST_TIMEOUT_MS
-import com.valoser.futacha.shared.network.isAllowedImageRequest
 import com.valoser.futacha.shared.network.isAmbiguousRedirectTarget
 import com.valoser.futacha.shared.network.isFutabaHost
 import com.valoser.futacha.shared.network.isPersistentCookieNameAllowed
 import com.valoser.futacha.shared.network.isPersistentCookieValueAllowed
 import com.valoser.futacha.shared.network.shouldRefuseRedirectHop
-import com.valoser.futacha.shared.network.web.HttpMethod
-import com.valoser.futacha.shared.network.web.URLBuilder
-import com.valoser.futacha.shared.network.web.Url
-import com.valoser.futacha.shared.network.web.takeFrom
+import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -151,7 +148,7 @@ class FutabaHopInterceptor(
         if (isAmbiguousRedirectTarget(URLBuilder(url))) {
             throw AmbiguousRequestUrlException("Refused an ambiguous redirect hop URL")
         }
-        if (images && !isAllowedImageRequest(HttpMethod.parse(request.method), Url(url))) {
+        if (images && !isAllowedImageRequest(request.method, request.url)) {
             throw ImageRedirectRejectedException()
         }
     }

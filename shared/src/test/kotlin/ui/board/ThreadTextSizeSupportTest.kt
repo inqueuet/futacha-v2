@@ -6,6 +6,11 @@ import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import com.valoser.futacha.shared.model.ThreadPostImageSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import com.valoser.futacha.shared.ui.board.thread.ThreadTextSizeTokens
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadTextSizeTokens
+import com.valoser.futacha.shared.ui.board.thread.ThreadPostThumbnailDisplayBounds
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadPostThumbnailDisplayBounds
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadPostThumbnailMaxHeight
 
 class ThreadTextSizeSupportTest {
     @Test

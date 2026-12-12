@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
-import com.valoser.futacha.shared.ui.board.ThreadTreeNode
+import com.valoser.futacha.shared.ui.board.thread.ThreadTreeNode
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
@@ -10,6 +10,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryRowsFor
 
 /** The "拡張機能" of ふたばー風モード: what they list, and that all of them are off until turned on. */
 class FutaberExtrasTest {
@@ -134,8 +136,8 @@ class FutaberExtrasTest {
     }
 
     @Test fun anImageNgRuleReadsAsItsNoteElseTheFileNameAndItsScope() {
-        val rule = com.valoser.futacha.shared.compat.CompatNgRule(
-            id = "i", kind = com.valoser.futacha.shared.compat.CompatNgKind.THREAD_IMAGE_PHASH, scopeKey = "*",
+        val rule = com.valoser.futacha.shared.classic.ClassicNgRule(
+            id = "i", kind = com.valoser.futacha.shared.classic.ClassicNgKind.THREAD_IMAGE_PHASH, scopeKey = "*",
             normalizedValue = "0123456789abcdef", createdAtEpochMillis = 1L, imageUrl = "https://x/b/src/99.jpg?x=1", memo = "迷惑画像"
         )
         assertEquals("迷惑画像　全板", futaberImageNgRuleLabel(rule))

@@ -21,11 +21,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.compat.rememberCompatShareLauncher
+import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.futaber.FutaberShapes
 import com.valoser.futacha.shared.ui.futaber.FutaberThreadRef
-import com.valoser.futacha.shared.ui.futaber.futaberCompatBoardKey
-import com.valoser.futacha.shared.ui.futaber.futaberHistoryThreadUrl
+import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
+import com.valoser.futacha.shared.classic.futaber.futaberHistoryThreadUrl
 import com.valoser.futacha.shared.ui.futaber.LocalFutaberColors
 
 /**

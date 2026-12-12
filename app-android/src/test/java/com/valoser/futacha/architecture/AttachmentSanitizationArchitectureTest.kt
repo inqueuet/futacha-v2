@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * SanitizedAttachment step 7 (docs/v2-phase13-design-SanitizedAttachment.md 6): the rules that keep an attachment from
+ * SanitizedAttachment step 7 (docs/archive/v2-phase13-design-SanitizedAttachment.md 6): the rules that keep an attachment from
  * reaching a request body without the strip and the location check (owner 2026-12-07: no mode sends a location).
  *
  * Konsist reads `:shared`'s production code (src/main only, no test fixtures). Names are matched as tokens in the
@@ -87,8 +87,8 @@ class AttachmentSanitizationArchitectureTest {
             "HttpBoardApiPostingSupport.kt",
             "HttpBoardApiPostExecutionSupport.kt",
             "AimogeWrite.kt",
-            "CompatUpsUpload.kt",
-            "CompatImageSearch.kt", // out of scope (design 1-1): the image search sends what the user chose to search
+            "ToshiakiUpsUpload.kt",
+            "ToshiakiImageSearch.kt", // out of scope (design 1-1): the image search sends what the user chose to search
         )
         val builders = code.filter { (file, text) -> constructions(file, text) > 0 }.keys.map { it.nameWithExtension }.toSet()
         assertTrue("files that build a body with bytes: $builders", (builders - allowed).isEmpty())
@@ -166,9 +166,9 @@ class AttachmentSanitizationArchitectureTest {
     // only on a PNG redraw (design 2-1, version 3's N6).
     @Test fun theHandwritingFlagIsSetOnlyAtTheKnownPlaces() {
         val expected = mapOf(
-            "FutaberParityB3.kt" to 1,
-            "CompatibilityPostDrawingScreen.kt" to 1,
-            "CompatPostPlatformActions.kt" to 1,
+            "FutaberStoredState.kt" to 1,
+            "ToshiakiPostDrawingScreen.kt" to 1,
+            "ClassicPostAttachmentFiles.kt" to 1, // restoring a kept draft attachment (moved from ToshiakiPostPlatformActions.kt in 12-C3)
             "FutachaDraftPersistence.kt" to 1,
             "CompatLocationCheck.kt" to 3,
         )

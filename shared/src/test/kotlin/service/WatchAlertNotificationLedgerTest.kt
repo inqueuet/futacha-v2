@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.service
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.state.WatchAlertNotificationLedger
+import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 
 class WatchAlertNotificationLedgerTest {
     @Test

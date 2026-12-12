@@ -12,7 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.repository.SavedThreadRepository
-import com.valoser.futacha.shared.ui.board.SavedThreadsScreen
+import com.valoser.futacha.shared.ui.board.saved.SavedThreadsScreen
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.runBlocking
 import org.junit.After

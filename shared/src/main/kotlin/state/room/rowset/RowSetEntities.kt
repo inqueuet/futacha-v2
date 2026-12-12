@@ -39,7 +39,7 @@ data class OwnPostEntity(
 data class WatchResultEntity(
     /** 0..499, the number after `compat.watcher.result.` (CHECK in the SQL). */
     @PrimaryKey @ColumnInfo(name = "slot") val slot: Int,
-    /** The CompatWatchResult JSON as the preference row held it. */
+    /** The ClassicWatchResult JSON as the preference row held it. */
     @ColumnInfo(name = "payload") val payload: String,
 )
 

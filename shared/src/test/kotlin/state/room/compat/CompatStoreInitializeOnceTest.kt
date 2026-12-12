@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.state.room.compat
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.runBlocking
 import java.io.File

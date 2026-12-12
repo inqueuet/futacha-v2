@@ -2,12 +2,12 @@ package com.valoser.futacha.shared.ui
 
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SavedThread
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
-import com.valoser.futacha.shared.ui.board.BoardManagementMenuAction
+import com.valoser.futacha.shared.ui.board.boards.BoardManagementMenuAction
 import com.valoser.futacha.shared.ui.board.BoardManagementScreenDependencies
 import com.valoser.futacha.shared.ui.board.CatalogScreenDependencies
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
@@ -45,7 +45,7 @@ internal data class FutachaDestinationAssemblyContext(
     val fileSystem: FileSystem?,
     val cookieRepository: CookieRepository?,
     val autoSavedThreadRepository: SavedThreadRepository?,
-    val compatibilityStore: CompatibilityStore? = null,
+    val compatibilityStore: ClassicStore? = null,
     val navigationState: FutachaNavigationState,
     val shouldUseLightweightMode: Boolean,
     val longRunningScope: CoroutineScope? = null
@@ -54,10 +54,10 @@ internal data class FutachaDestinationAssemblyContext(
 internal data class FutachaBoardManagementDestinationProps(
     val boards: List<BoardSummary>,
     val onBoardSelected: (BoardSummary) -> Unit,
-    val onAddBoard: (String, String) -> Unit,
+    val onAddBoard: suspend (String, String) -> Boolean,
     val onMenuAction: (BoardManagementMenuAction) -> Unit,
-    val onBoardDeleted: (BoardSummary) -> Unit,
-    val onBoardsReordered: (List<BoardSummary>) -> Unit,
+    val onBoardDeleted: suspend (BoardSummary) -> Boolean,
+    val onBoardsReordered: suspend (List<BoardSummary>) -> Boolean,
     val dependencies: BoardManagementScreenDependencies,
     val screenContract: ScreenContract
 )
@@ -112,7 +112,7 @@ internal fun buildFutachaDestinationAssemblyContext(
     autoSavedThreadRepository: SavedThreadRepository?,
     navigationState: FutachaNavigationState,
     shouldUseLightweightMode: Boolean = false,
-    compatibilityStore: CompatibilityStore? = null,
+    compatibilityStore: ClassicStore? = null,
     longRunningScope: CoroutineScope? = null
 ): FutachaDestinationAssemblyContext {
     return FutachaDestinationAssemblyContext(

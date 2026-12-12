@@ -20,7 +20,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.size.Precision
-import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
+import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.boundedOriginalDecoding

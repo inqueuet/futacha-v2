@@ -45,7 +45,7 @@ internal data class CompatBoardEntity(
     @ColumnInfo(name = "canonical_url") val canonicalUrl: String,
     @ColumnInfo(name = "original_url") val originalUrl: String,
     @ColumnInfo(name = "sort_order") val sortOrder: Int,
-    // 12-S6 (docs/v2-phase13-design-12-S6.md §2): the AppState board list in the same rows. compat_listed = 0 is a
+    // 12-S6 (docs/archive/v2-phase13-design-12-S6.md §2): the AppState board list in the same rows. compat_listed = 0 is a
     // row only the AppState list has (never in としあき(仮)'s list, never a parent); app_position NULL is a row the
     // AppState list does not have.
     @ColumnInfo(name = "compat_listed", defaultValue = "1") val compatListed: Int = 1,

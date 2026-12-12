@@ -28,9 +28,9 @@ class FirebaseStartTest {
         // Gemini 12-07 r2 R2-M11: a start that set nothing up counts as failed.
         assertTrue(configure.contains("check(AnalyticsTracker.isConfigured())"))
         for ((file, field) in listOf(
-            "PlatformAnalytics.android.kt" to "@Volatile private var analytics:",
-            "PlatformPerformance.android.kt" to "@Volatile private var performance:",
-            "PlatformCrashReporter.android.kt" to "@Volatile private var crashlytics:",
+            "PlatformAnalytics.kt" to "@Volatile private var analytics:",
+            "PlatformPerformance.kt" to "@Volatile private var performance:",
+            "PlatformCrashReporter.kt" to "@Volatile private var crashlytics:",
         )) {
             assertTrue(file, File("../shared/src/main/kotlin/analytics/$file").readText().contains(field))
         }

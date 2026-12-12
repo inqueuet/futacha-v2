@@ -4,10 +4,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.compatNgRuleId
-import com.valoser.futacha.shared.ui.compat.CompatNgRuleManagementDialog
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.classicNgRuleId
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiNgRuleManagementDialog
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -18,16 +18,16 @@ class CompatNgRegexInstrumentedTest {
 
     private val added = mutableListOf<Triple<String, Boolean, Boolean>>()
 
-    private fun show(rules: List<CompatNgRule> = emptyList()) {
+    private fun show(rules: List<ClassicNgRule> = emptyList()) {
         rule.setContent {
             MaterialTheme {
-                CompatNgRuleManagementDialog(
+                ToshiakiNgRuleManagementDialog(
                     title = "ＮＧワード",
                     rules = rules,
                     onDelete = {},
                     onDeleteAll = {},
                     addScopeLabel = "全板に適用",
-                    referenceKind = CompatNgKind.CATALOG_IGNORE,
+                    referenceKind = ClassicNgKind.CATALOG_IGNORE,
                     onAdd = { value, global, regex -> added += Triple(value, global, regex) },
                     onEdit = { _, _, _, _, _ -> },
                     offerRegex = true,
@@ -65,9 +65,9 @@ class CompatNgRegexInstrumentedTest {
     }
 
     @Test fun aRegexRuleIsListedWithTheLabel() {
-        val regexRule = CompatNgRule(
-            id = compatNgRuleId(CompatNgKind.CATALOG_IGNORE, "*", "^ABC$", true),
-            kind = CompatNgKind.CATALOG_IGNORE,
+        val regexRule = ClassicNgRule(
+            id = classicNgRuleId(ClassicNgKind.CATALOG_IGNORE, "*", "^ABC$", true),
+            kind = ClassicNgKind.CATALOG_IGNORE,
             scopeKey = "*",
             normalizedValue = "^ABC$",
             createdAtEpochMillis = 1L,

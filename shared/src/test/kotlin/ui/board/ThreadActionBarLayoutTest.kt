@@ -6,6 +6,9 @@ import com.valoser.futacha.shared.ui.util.toolbarContentWidth
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.ui.board.thread.FUTACHA_THREAD_ACTION_BAR_MIN_ITEM_WIDTH_DP
+import com.valoser.futacha.shared.ui.board.thread.futachaThreadActionBarItemWidth
+import com.valoser.futacha.shared.ui.board.thread.resolveThreadActionBarEntries
 
 class ThreadActionBarLayoutTest {
     // (L67) Bar widths after the 8dp side padding on 320/360/375/393/411dp screens.

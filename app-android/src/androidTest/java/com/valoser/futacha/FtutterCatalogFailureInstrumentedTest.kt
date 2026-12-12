@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.ui.board.viewedThreadFirstKey
+import com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader

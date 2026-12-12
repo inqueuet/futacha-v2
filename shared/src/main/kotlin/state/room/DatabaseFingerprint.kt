@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room
 
+import com.valoser.futacha.shared.util.lowerHex
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.security.MessageDigest
@@ -49,7 +50,7 @@ data class DatabaseFingerprint(val tables: Map<String, Table>) {
                     db.rawQuery("SELECT rowid FROM $q ORDER BY rowid", null).use { c ->
                         while (c.moveToNext()) digest.update((c.getLong(0).toString() + ",").encodeToByteArray())
                     }
-                    digest.digest().joinToString("") { "%02x".format(it) }
+                    digest.digest().lowerHex()
                 }
                 name to Table(rows, bytes, hash)
             })

@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.theme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.valoser.futacha.shared.model.ThemePalette
-import com.valoser.futacha.shared.ui.board.futachaCatalogReadBackground
+import com.valoser.futacha.shared.ui.board.catalog.futachaCatalogReadBackground
 import kotlin.test.Test
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -42,8 +42,8 @@ class FutachaCatalogReadColorHueTest {
                 // blue rises relative to red against the plain card: the hue moves toward light blue
                 assertTrue(read.blue - read.red > colors.surface.blue - colors.surface.red, "$palette dark=$dark")
                 // every palette reaches a clearly visible tint, so no extra 「既読」 mark is needed
-                val distance = com.valoser.futacha.shared.ui.board.futachaCatalogReadDistance(colors)
-                assertTrue(distance >= com.valoser.futacha.shared.ui.board.FUTACHA_CATALOG_READ_MIN_DISTANCE, "$palette dark=$dark: $distance")
+                val distance = com.valoser.futacha.shared.ui.board.catalog.futachaCatalogReadDistance(colors)
+                assertTrue(distance >= com.valoser.futacha.shared.ui.board.catalog.FUTACHA_CATALOG_READ_MIN_DISTANCE, "$palette dark=$dark: $distance")
             }
         }
     }

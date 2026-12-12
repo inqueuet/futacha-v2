@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.network.http
 
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.network.StoredCookie
-import com.valoser.futacha.shared.network.isRetryableImageConnectionFailure
+import com.valoser.futacha.shared.media.transport.isRetryableImageConnectionFailure
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.repository.InMemoryFileSystem

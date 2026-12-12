@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.media.source
 
-import com.valoser.futacha.shared.network.createOriginalMediaSession
+import com.valoser.futacha.shared.media.source.createOriginalMediaSession
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.prompt.*
 import com.valoser.futacha.shared.network.http.imageUse

@@ -85,7 +85,7 @@ internal data class FutachaScreenBindingsInputs(
     val currentBoards: () -> List<BoardSummary>,
     val currentNavigationState: () -> FutachaNavigationState,
     val setNavigationState: (FutachaNavigationState) -> Unit,
-    val updateBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
+    val updateBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Boolean,
     val preferenceMutations: FutachaPreferenceMutationCallbacks,
     val historyMutations: FutachaHistoryMutationCallbacks,
     val preferencesStateInputs: FutachaScreenPreferencesStateInputs,

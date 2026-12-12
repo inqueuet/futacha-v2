@@ -8,7 +8,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 internal const val MANUAL_POST_MARK_NOTICE_MILLIS = 4_000L
 
-internal class PostMarkContext(val store: CompatibilityStore, val threadUrl: String,
+internal class PostMarkContext(val store: ClassicStore, val threadUrl: String,
     posts: List<Pair<String, String>>, val onShowPost: (String) -> Unit) {
     val posts = posts.distinctBy { it.first }
 }

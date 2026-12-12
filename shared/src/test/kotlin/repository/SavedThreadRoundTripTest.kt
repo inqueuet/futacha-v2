@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.repository
 
-import com.valoser.futacha.shared.model.toThreadPage
+import com.valoser.futacha.shared.service.toThreadPage
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.service.ThreadSaveService
 import com.valoser.futacha.shared.network.http.testing.FakeHttp

@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.compat.CompatNgKind
-import com.valoser.futacha.shared.compat.CompatNgRule
-import com.valoser.futacha.shared.compat.buildCompatThreadNgRuleIndex
-import com.valoser.futacha.shared.compat.matchesCompatThreadNg
-import com.valoser.futacha.shared.compat.toCompatThreadSnapshot
+import com.valoser.futacha.shared.classic.ClassicNgKind
+import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.buildCompatThreadNgRuleIndex
+import com.valoser.futacha.shared.classic.matchesCompatThreadNg
+import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
@@ -12,9 +12,9 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
 import com.valoser.futacha.shared.network.NetworkException
-import com.valoser.futacha.shared.ui.board.ThreadLoadTimeoutException
-import com.valoser.futacha.shared.ui.board.applyNgFilters
-import com.valoser.futacha.shared.ui.board.messageHtmlToPlainText
+import com.valoser.futacha.shared.ui.board.thread.ThreadLoadTimeoutException
+import com.valoser.futacha.shared.ui.board.thread.applyNgFilters
+import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +34,7 @@ class FutaberPerformanceEquivalenceTest {
     // ---------- the replaced implementations ----------
 
     private fun legacyNgHiddenIds(
-        posts: List<Post>, ngWords: List<String>, ngHeaders: List<String>, rules: List<CompatNgRule>,
+        posts: List<Post>, ngWords: List<String>, ngHeaders: List<String>, rules: List<ClassicNgRule>,
         tabKey: String, boardKey: String
     ): Set<String> {
         if (posts.isEmpty()) return emptySet()
@@ -61,7 +61,7 @@ class FutaberPerformanceEquivalenceTest {
         FutaberExtract.Deleted -> post.isDeleted || post.isIsolated
         FutaberExtract.Url -> legacyUrlPattern.containsMatchIn(messageHtmlToPlainText(post.messageHtml))
         FutaberExtract.Image -> !post.imageUrl.isNullOrBlank() || !post.thumbnailUrl.isNullOrBlank()
-        // Not drawn below: "NGで隠したレス" came after the replaced implementation (FutaberParityB1bTest covers it).
+        // Not drawn below: "NGで隠したレス" came after the replaced implementation (FutaberVolumeKeysAndSortsTest covers it).
         FutaberExtract.NgHidden, FutaberExtract.Popular -> false
     }
 
@@ -134,23 +134,23 @@ class FutaberPerformanceEquivalenceTest {
             }
         }
 
-    private fun randomRules(random: Random, posts: List<Post>, tab: String): List<CompatNgRule> =
+    private fun randomRules(random: Random, posts: List<Post>, tab: String): List<ClassicNgRule> =
         (0 until random.nextInt(0, 7)).map { n ->
             val kind = random.pick(
                 listOf(
-                    CompatNgKind.THREAD_POST_NO, CompatNgKind.THREAD_POSTER_ID, CompatNgKind.THREAD_WORD,
-                    CompatNgKind.THREAD_IGNORE, CompatNgKind.THREAD_REFUSE, CompatNgKind.THREAD_IMAGE,
-                    CompatNgKind.THREAD_IMAGE_PHASH, CompatNgKind.CATALOG_THREAD
+                    ClassicNgKind.THREAD_POST_NO, ClassicNgKind.THREAD_POSTER_ID, ClassicNgKind.THREAD_WORD,
+                    ClassicNgKind.THREAD_IGNORE, ClassicNgKind.THREAD_REFUSE, ClassicNgKind.THREAD_IMAGE,
+                    ClassicNgKind.THREAD_IMAGE_PHASH, ClassicNgKind.CATALOG_THREAD
                 )
             )
             val value = when (kind) {
-                CompatNgKind.THREAD_POST_NO -> posts.randomOrNull(random)?.id ?: "999"
-                CompatNgKind.THREAD_POSTER_ID -> random.pick(listOf("ID:abc123", "XYZ789", "ID:none"))
-                CompatNgKind.THREAD_IMAGE -> random.pick(listOf("https://img.example/a.jpg", "https://img.example/zzz.jpg"))
-                CompatNgKind.THREAD_IMAGE_PHASH -> "0123456789abcdef"
+                ClassicNgKind.THREAD_POST_NO -> posts.randomOrNull(random)?.id ?: "999"
+                ClassicNgKind.THREAD_POSTER_ID -> random.pick(listOf("ID:abc123", "XYZ789", "ID:none"))
+                ClassicNgKind.THREAD_IMAGE -> random.pick(listOf("https://img.example/a.jpg", "https://img.example/zzz.jpg"))
+                ClassicNgKind.THREAD_IMAGE_PHASH -> "0123456789abcdef"
                 else -> random.pick(vocabulary)
             }
-            CompatNgRule(
+            ClassicNgRule(
                 id = "r$n-$kind", kind = kind, scopeKey = random.pick(listOf(tab, "*", "other-tab")),
                 normalizedValue = value, createdAtEpochMillis = 0L
             )
@@ -244,9 +244,9 @@ class FutaberPerformanceEquivalenceTest {
         val posts = randomPosts(Random(1), 20)
         // Another thread's rule and a picture-hash rule (matched by hashing, not here) do not count.
         val rules = listOf(
-            CompatNgRule("a", CompatNgKind.THREAD_WORD, "other-tab", "ねこ", 0L),
-            CompatNgRule("b", CompatNgKind.THREAD_IMAGE_PHASH, "*", "0123456789abcdef", 0L),
-            CompatNgRule("c", CompatNgKind.CATALOG_THREAD, "*", "x", 0L)
+            ClassicNgRule("a", ClassicNgKind.THREAD_WORD, "other-tab", "ねこ", 0L),
+            ClassicNgRule("b", ClassicNgKind.THREAD_IMAGE_PHASH, "*", "0123456789abcdef", 0L),
+            ClassicNgRule("c", ClassicNgKind.CATALOG_THREAD, "*", "x", 0L)
         )
         val prepared = futaberNgPrepare(emptyList(), emptyList(), rules, "tab", "board")
         assertNull(prepared.ruleIndex)
@@ -254,7 +254,7 @@ class FutaberPerformanceEquivalenceTest {
         assertTrue(futaberNgEvaluate(posts, prepared).isEmpty())
         assertEquals(legacyNgHiddenIds(posts, emptyList(), emptyList(), rules, "tab", "board"), emptySet())
         // A rule of this thread does count.
-        val own = futaberNgPrepare(emptyList(), emptyList(), rules + CompatNgRule("d", CompatNgKind.THREAD_POST_NO, "tab", "105", 0L), "tab", "board")
+        val own = futaberNgPrepare(emptyList(), emptyList(), rules + ClassicNgRule("d", ClassicNgKind.THREAD_POST_NO, "tab", "105", 0L), "tab", "board")
         assertNotNull(own.ruleIndex)
         assertEquals(setOf("105"), futaberNgEvaluate(posts, own))
     }

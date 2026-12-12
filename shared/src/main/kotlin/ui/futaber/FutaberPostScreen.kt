@@ -29,7 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
-import com.valoser.futacha.shared.ui.board.isVideoAttachmentName
+import com.valoser.futacha.shared.util.isVideoAttachmentName
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -89,10 +89,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.board.StableTextInputState
-import com.valoser.futacha.shared.ui.compat.appendCompatPostText
-import com.valoser.futacha.shared.ui.compat.compatPostDeviceInfo
-import com.valoser.futacha.shared.ui.compat.compatPostLineCount
-import com.valoser.futacha.shared.ui.compat.compatPostShiftJisByteCount
+import com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostDeviceInfo
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostLineCount
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostShiftJisByteCount
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -131,7 +131,7 @@ internal fun FutaberPostScreen(
     /** The board's address, for the shared "板名の誤投稿確認" ([destinationConfirm]; off by default in every mode). */
     boardUrl: String = "",
     destinationConfirm: Boolean = false,
-    /** The posting aids (drawing, あぷ小, voice input, …; FutaberParityB2.kt). The default offers only the drawing where it is needed. */
+    /** The posting aids (drawing, あぷ小, voice input, …; FutaberPostToolsPanel.kt). The default offers only the drawing where it is needed. */
     tools: FutaberPostTools = FutaberPostTools(),
     /** The "ペーストボード" (the paper icon, as in the original); null where nothing can be kept on this device. */
     pasteboard: FutaberPasteboardLink? = null,
@@ -201,15 +201,15 @@ internal fun FutaberPostScreen(
     // The byte count is a Shift_JIS round trip of the whole text: counted once per edit off the main thread, as としあき(仮)
     // does (re-audit H2: it ran in composition at every key, which made typing stutter on iOS). The first value is counted
     // at once so the label never shows nothing.
-    var byteCount by remember { mutableIntStateOf(compatPostShiftJisByteCount(comment)) }
+    var byteCount by remember { mutableIntStateOf(toshiakiPostShiftJisByteCount(comment)) }
     LaunchedEffect(comment) {
         byteCount = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.textAnnotation) {
-            compatPostShiftJisByteCount(comment)
+            toshiakiPostShiftJisByteCount(comment)
         }
     }
     // F18: an empty text is 「0行 / 0B」, as the original counts it (the shared count keeps 1 for the other modes).
-    val counts = futaberPostCounts(compatPostLineCount(comment, emptyIsOneLine = false), byteCount)
-    val validation = com.valoser.futacha.shared.ui.board.validateThreadReplyForm(deleteKey, comment)
+    val counts = futaberPostCounts(toshiakiPostLineCount(comment, emptyIsOneLine = false), byteCount)
+    val validation = com.valoser.futacha.shared.ui.board.thread.validateThreadReplyForm(deleteKey, comment)
     // A post that looks meant for another board (img's "としあき", may's empty 「」) asks first, even without the confirmation.
     val destinationWarning = futaberPostDestinationWarning(boardUrl, comment, destinationConfirm)
     val isReply = target is FutaberPostTarget.Reply
@@ -218,18 +218,18 @@ internal fun FutaberPostScreen(
     SideEffect { attachment.quality = settings.imageQuality }
     val pickImage = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
         preference = pickerPreference,
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_POST_PICKER_MAX_BYTES,
+        maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { attachment.error = it; refocus() },
         onImageSelected = { attachment.offer(it, capabilities, isReply); refocus() }
     )
     val pickPhoto = rememberFutaberPhotoPicker(
-        maxBytes = com.valoser.futacha.shared.ui.compat.COMPAT_POST_PICKER_MAX_BYTES,
+        maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         onPicked = { attachment.offer(it, capabilities, isReply) },
         onFinished = refocus,
         onError = { attachment.error = it }
     )
-    val pasteImage = com.valoser.futacha.shared.util.rememberClipboardImagePaste(
+    val pasteImage = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
         onImage = { attachment.offer(it, capabilities, isReply) },
         onError = { attachment.error = it }
     )
@@ -451,7 +451,7 @@ internal fun FutaberPostScreen(
                 onDone = { settingsOpen = false; refocus() },
                 // C44: from the writing screen only; the device line goes into the text (today's 機種情報) and the page closes.
                 onDeviceInfo = {
-                    onCommentChange(appendCompatPostText(comment, futaberDeviceInfoText(compatPostDeviceInfo(tools.appVersion))))
+                    onCommentChange(appendCompatPostText(comment, futaberDeviceInfoText(toshiakiPostDeviceInfo(tools.appVersion))))
                     settingsOpen = false
                     refocus()
                 }
@@ -460,7 +460,7 @@ internal fun FutaberPostScreen(
     }
 
     SideEffect {
-        attachment.aimogeBoard = com.valoser.futacha.shared.compat.boardSiteOf(boardUrl) == com.valoser.futacha.shared.compat.BoardSite.AIMOGE
+        attachment.aimogeBoard = com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE
     }
     val upsComment by rememberUpdatedState(comment)
     val upsCommentChange by rememberUpdatedState(onCommentChange)
@@ -471,7 +471,7 @@ internal fun FutaberPostScreen(
                 containerColor = colors.bar,
                 titleContentColor = colors.body,
                 textContentColor = colors.body,
-                title = { Text(com.valoser.futacha.shared.ui.compat.COMPAT_VIDEO_UPS_TITLE) },
+                title = { Text(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_VIDEO_UPS_TITLE) },
                 text = { Text(question) },
                 confirmButton = {
                     TextButton(modifier = Modifier.testTag("futaber-video-ups-ok"), onClick = {
@@ -487,8 +487,8 @@ internal fun FutaberPostScreen(
                                     toolsState.message = "画像の位置情報を削除できませんでした"
                                     return@launch
                                 }
-                                toolsState.message = com.valoser.futacha.shared.ui.compat.uploadCompatVideoToUps(sent,
-                                    client?.let { c -> { v -> com.valoser.futacha.shared.ui.compat.uploadCompatUps(c, v, "", key, tools.appVersion).getOrThrow() } },
+                                toolsState.message = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sent,
+                                    client?.let { c -> { v -> com.valoser.futacha.shared.ui.toshiaki.uploadCompatUps(c, v, "", key, tools.appVersion).getOrThrow() } },
                                     appendName = { upsCommentChange(appendCompatPostText(upsComment, it)) })
                             } finally {
                                 videoUploadInProgress = false

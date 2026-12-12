@@ -117,6 +117,8 @@ internal suspend fun <T> persistAppStateListPreference(
         val encoded = withContext(AppDispatchers.parsing) {
             json.encodeToString(serializer, values)
         }
+        // Refused here, keeping the stored list: a longer one was saved, then read back as empty.
+        require(encoded.length <= APP_STATE_SETTINGS_JSON_MAX_CHARS) { "the list is longer than can be read back" }
         update(encoded)
     } catch (error: Exception) {
         rethrowIfCancellation(error)

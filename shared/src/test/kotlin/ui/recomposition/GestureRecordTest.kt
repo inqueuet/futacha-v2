@@ -23,8 +23,8 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.longClick
-import com.valoser.futacha.shared.compat.androidCompatibilityStore
-import com.valoser.futacha.shared.compat.close
+import com.valoser.futacha.shared.classic.androidCompatibilityStore
+import com.valoser.futacha.shared.classic.close
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -36,7 +36,7 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
-import com.valoser.futacha.shared.ui.compat.CompatibilityApp
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.screenshot.ScreenFixtures
@@ -96,7 +96,7 @@ class GestureRecordTest {
 
     // Made by each attempt and closed after it (@After runs inside the rules, so a retry starts clean).
     private lateinit var root: File
-    private lateinit var store: com.valoser.futacha.compat.AndroidCompatibilityStore
+    private lateinit var store: com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
     private val catalogLoads = AtomicInteger()
     private val threadLoads = AtomicInteger()
     /** Each line is also printed as it comes, so a run that stops half way shows how far it got. */
@@ -216,7 +216,7 @@ class GestureRecordTest {
         compose.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = repository, stateStore = appState,
+                    ToshiakiApp(store = store, repository = repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
@@ -390,16 +390,35 @@ class GestureRecordTest {
             var preferences by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(mapOf("compat.ftutter.deleteKey" to "shot0001")) }
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 com.valoser.futacha.shared.ui.ftutter.FtutterApp(
-                    boards = boards, history = emptyList(),
-                    repository = repository, stateStore = appState,
-                    preferences = preferences, ngRules = emptyList(), mediaServices = null, autoSavedThreadRepository = null,
-                    appVersion = "test", initialThreadDeepLink = null, onThreadDeepLinkConsumed = {},
-                    initialBoardDeepLink = null, onBoardDeepLinkConsumed = {},
-                    onWatchAlertSettingChangeRequested = null, externalNotice = null, onExternalNoticeShown = {},
-                    onArchiveReportEnqueued = null, onArchiveReportEnabledChanged = {}, aiInbox = null,
-                    mediaHost = { content -> content() }, onRefreshHistory = {},
-                    savePreference = { key, value -> preferences = preferences + (key to value) },
-                    editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } }
+                    data = com.valoser.futacha.shared.ui.ftutter.FtutterAppData(
+                        boards = boards,
+                        history = emptyList(),
+                        preferences = preferences,
+                        ngRules = emptyList(),
+                        appVersion = "test",
+                        initialThreadDeepLink = null,
+                        initialBoardDeepLink = null,
+                        externalNotice = null,
+                    ),
+                    actions = com.valoser.futacha.shared.ui.ftutter.FtutterAppActions(
+                        onThreadDeepLinkConsumed = {},
+                        onBoardDeepLinkConsumed = {},
+                        onWatchAlertSettingChangeRequested = null,
+                        onExternalNoticeShown = {},
+                        onArchiveReportEnqueued = null,
+                        onArchiveReportEnabledChanged = {},
+                        onRefreshHistory = {},
+                        savePreference = { key, value -> preferences = preferences + (key to value) },
+                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } },
+                    ),
+                    parts = com.valoser.futacha.shared.ui.ftutter.FtutterAppParts(
+                        repository = repository,
+                        stateStore = appState,
+                        mediaServices = null,
+                        autoSavedThreadRepository = null,
+                        aiInbox = null,
+                        mediaHost = { content -> content() },
+                    ),
                 )
             }
         }
@@ -498,7 +517,7 @@ class GestureRecordTest {
         compose.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
-                    CompatibilityApp(store = store, repository = ScreenFixtures.repositoryWithImages, stateStore = appState,
+                    ToshiakiApp(store = store, repository = ScreenFixtures.repositoryWithImages, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.compat.AimogeAvailability
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest

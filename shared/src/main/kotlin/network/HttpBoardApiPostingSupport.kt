@@ -4,18 +4,18 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.util.sanitizeForShiftJis
 import com.valoser.futacha.shared.network.http.MultipartPart
-import com.valoser.futacha.shared.network.web.ContentType
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.MimeType
+import com.valoser.futacha.shared.network.http.HttpHeaders
 
 private const val DEFAULT_UPLOAD_FILE_NAME = "upload.bin"
 private const val SHIFT_JIS_TEXT_MIME = "text/plain; charset=Shift_JIS"
 private const val UTF8_TEXT_MIME = "text/plain; charset=UTF-8"
 private const val ASCII_TEXT_MIME = "text/plain; charset=US-ASCII"
 private const val DEFAULT_MAX_FILE_SIZE_BYTES = 8_192_000L
-private val WEBP_CONTENT_TYPE = ContentType.parse("image/webp")
-private val WEBM_CONTENT_TYPE = ContentType.parse("video/webm")
-private val BMP_CONTENT_TYPE = ContentType.parse("image/bmp")
-private val MP4_CONTENT_TYPE = ContentType.parse("video/mp4")
+private val WEBP_CONTENT_TYPE = MimeType.parse("image/webp")
+private val WEBM_CONTENT_TYPE = MimeType.parse("video/webm")
+private val BMP_CONTENT_TYPE = MimeType.parse("image/bmp")
+private val MP4_CONTENT_TYPE = MimeType.parse("video/mp4")
 
 internal data class HttpBoardApiPostingConfig(
     val encoding: HttpBoardApiPostEncoding,
@@ -147,7 +147,7 @@ internal fun buildHttpBoardApiPostFormData(
             ByteArray(0),
             listOf(
                 HttpHeaders.ContentDisposition to "filename=\"\"",
-                HttpHeaders.ContentType to ContentType.Application.OctetStream.toString(),
+                HttpHeaders.ContentType to MimeType.OctetStream.toString(),
             )
         ))
     }

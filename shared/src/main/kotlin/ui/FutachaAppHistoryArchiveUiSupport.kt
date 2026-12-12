@@ -1,16 +1,13 @@
 package com.valoser.futacha.shared.ui
 
 import com.valoser.futacha.shared.state.room.StoreFactory
-import com.valoser.futacha.shared.model.HISTORY_ARCHIVE_VERSION
 import com.valoser.futacha.shared.model.HistoryArchiveManifest
 import com.valoser.futacha.shared.model.HistoryArchivePayloadStatus
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.HISTORY_ARCHIVE_DIRECTORY
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
-import com.valoser.futacha.shared.repository.MAX_HISTORY_ARCHIVE_ENTRIES
-import com.valoser.futacha.shared.repository.MAX_HISTORY_ARCHIVE_FILES_PER_ENTRY
 import com.valoser.futacha.shared.repository.MAX_HISTORY_ARCHIVE_MANIFEST_BYTES
-import com.valoser.futacha.shared.repository.MAX_HISTORY_ARCHIVE_TOTAL_FILES
+import com.valoser.futacha.shared.repository.historyArchiveManifestProblem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repository.safeHistoryArchiveExportSizeAdd
 import com.valoser.futacha.shared.repository.readHistoryArchiveBytes
@@ -38,6 +35,7 @@ internal fun futachaHistoryArchiveSources(
 ): List<SavedThreadRepository> = listOfNotNull(autoSaved, activeSaved, imported).distinct()
 
 private const val MAX_HISTORY_ARCHIVE_PREVIEW_CANDIDATES = 500
+
 private const val MAX_HISTORY_ARCHIVE_SCANNED_NAMES = 10_000
 
 data class FutachaHistoryArchivePreview(
@@ -291,25 +289,6 @@ internal suspend fun importLatestFutachaHistoryArchive(
     return buildFutachaHistoryArchiveImportMessage(result)
 }
 
-internal suspend fun findLatestFutachaHistoryArchiveDirectory(
-    fileSystem: FileSystem,
-    json: Json = Json { ignoreUnknownKeys = true }
-): String? = withContext(AppDispatchers.io) {
-    boundedHistoryArchiveCandidateNames(fileSystem)
-        .mapNotNull { fileName ->
-            val archiveName = fileName.trim().trim('/')
-            if (archiveName.isBlank()) {
-                return@mapNotNull null
-            }
-            val archiveDirectory = "$HISTORY_ARCHIVE_DIRECTORY/$archiveName"
-            val manifest = loadBoundedHistoryArchiveManifest(fileSystem, archiveDirectory, json)
-                ?: return@mapNotNull null
-            archiveDirectory to manifest.exportedAtEpochMillis
-        }
-        .maxByOrNull { it.second }
-        ?.first
-}
-
 internal suspend fun loadLatestFutachaHistoryArchivePreview(
     stateStore: AppStateStore,
     fileSystem: FileSystem?,
@@ -420,25 +399,9 @@ private suspend fun loadBoundedHistoryArchiveManifest(
             json.decodeFromString(HistoryArchiveManifest.serializer(), payload)
         }.getOrNull()
     } ?: return null
-    // External review 12-07: an archive the import refuses (a newer app's format) was still offered and picked over
-    // a readable one, and the import then failed.
-    if (manifest.archiveVersion !in 1..HISTORY_ARCHIVE_VERSION) return null
-    if (manifest.entries.size > MAX_HISTORY_ARCHIVE_ENTRIES) return null
-    if (manifest.entryCount != manifest.entries.size) return null
-    if (manifest.entries.mapTo(hashSetOf()) { it.snapshotId }.size != manifest.entries.size) return null
-    if (manifest.entries.sumOf { entry -> entry.payloadFiles.size.toLong() } > MAX_HISTORY_ARCHIVE_TOTAL_FILES) {
-        return null
-    }
-    if (manifest.entries.any { entry ->
-            entry.payloadFiles.size > MAX_HISTORY_ARCHIVE_FILES_PER_ENTRY ||
-                entry.payloadFiles.mapTo(hashSetOf()) { it.relativePath }.size != entry.payloadFiles.size ||
-                runCatching {
-                    entry.payloadFiles.fold(0L) { total, file ->
-                        safeHistoryArchiveExportSizeAdd(total, file.sizeBytes)
-                    }
-                }.isFailure
-        }
-    ) return null
+    // External review 12-07 / 12-C1: an archive the import refuses was still offered and picked over a readable
+    // one, and the import then failed. The import's own judgment decides.
+    if (historyArchiveManifestProblem(manifest) != null) return null
     return manifest
 }
 

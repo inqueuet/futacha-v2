@@ -15,7 +15,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import coil3.compose.AsyncImage
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.CancellationException
@@ -92,46 +92,115 @@ internal fun futaberWallpaperOpacityShown(percent: Int): String = "${percent / 1
 
 /**
  * Copies [bytes] (named [pickedName]) to the wallpaper folder as the picture of [slot] and stores its name; the file it
- * replaces is removed after the new one is stored. A name or size that is not a picture is refused.
+ * replaces is removed after the new one is stored. A name or size that is not a picture, or bytes that do not decode
+ * as one, are refused before anything is written. When the name cannot be stored, the new file is removed and the
+ * old picture stays.
  */
 internal suspend fun futaberSaveWallpaper(
-    store: CompatibilityStore,
+    store: ClassicStore,
     fileSystem: FileSystem,
     slot: FutaberWallpaperSlot,
     pickedName: String,
     bytes: ByteArray,
-    previous: String?
+    previous: String?,
+    decodes: (ByteArray) -> Boolean = ::futaberWallpaperDecodes,
 ): Result<String> {
     val extension = pickedName.substringAfterLast('.', "").lowercase()
     if (extension !in FUTABER_WALLPAPER_EXTENSIONS) return Result.failure(IllegalArgumentException("壁紙にできる画像はJPEG・PNG・WebPです"))
     if (bytes.isEmpty() || bytes.size > FUTABER_WALLPAPER_MAX_BYTES) {
         return Result.failure(IllegalArgumentException("壁紙の画像が大きすぎます（8MBまで）"))
     }
+    // A small decode of the whole picture, off the screen's thread.
+    val readable = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { decodes(bytes) }
+    if (!readable) return Result.failure(IllegalArgumentException(FUTABER_WALLPAPER_UNREADABLE_MESSAGE))
+    var written: String? = null
     return try {
         val name = "${slot.id}-${Clock.System.now().toEpochMilliseconds()}.$extension"
         fileSystem.createDirectory(FUTABER_WALLPAPER_DIRECTORY).getOrThrow()
         fileSystem.writeBytes("$FUTABER_WALLPAPER_DIRECTORY/$name", bytes).getOrThrow()
-        store.savePreference(slot.fileKey, name)
+        written = name
+        // Not cut short by a cancellation: once the name is stored, the file is never taken for an unstored one.
+        // written is cleared in the same block, so a cancellation seen as the block returns finds nothing to remove.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            store.savePreference(slot.fileKey, name)
+            written = null
+        }
         if (previous != null && previous != name && futaberWallpaperFileNameIsValid(previous)) {
+            futaberWallpaperBytesCache.remove(previous)
             fileSystem.delete("$FUTABER_WALLPAPER_DIRECTORY/$previous")
         }
         Result.success(name)
     } catch (cancelled: CancellationException) {
+        written?.let { removeUnstoredWallpaper(fileSystem, it) }
         throw cancelled
     } catch (failure: Throwable) {
+        written?.let { removeUnstoredWallpaper(fileSystem, it) }
         Result.failure(failure)
     }
 }
 
+internal const val FUTABER_WALLPAPER_UNREADABLE_MESSAGE = "壁紙にできる画像として読めませんでした"
+
+/** A new file whose name was not stored: nothing points at it, so it goes (it was left in the folder before). */
+private suspend fun removeUnstoredWallpaper(fileSystem: FileSystem, name: String) {
+    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        fileSystem.delete("$FUTABER_WALLPAPER_DIRECTORY/$name")
+    }
+}
+
+/**
+ * Whether [bytes] decode as a whole picture: a header with a size is not enough, the body is decoded too (made small,
+ * at most [WALLPAPER_CHECK_SIDE_PX] on its longer side, so no full-size picture is made). From Android 9 a picture
+ * that decodes only in part (a cut-off file) is refused; before it, one that decodes to nothing is.
+ */
+internal fun futaberWallpaperDecodes(bytes: ByteArray): Boolean {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+    val sample = wallpaperCheckSample(bounds.outWidth, bounds.outHeight)
+    return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        wholePictureDecodes(bytes, sample)
+    } else {
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { it.recycle(); true } ?: false
+    }
+}
+
+private const val WALLPAPER_CHECK_SIDE_PX = 512
+
+/** The power of two that brings the longer side of [width] × [height] to [WALLPAPER_CHECK_SIDE_PX] or less. */
+internal fun wallpaperCheckSample(width: Int, height: Int): Int {
+    var sample = 1
+    while (maxOf(width, height) / sample > WALLPAPER_CHECK_SIDE_PX) sample *= 2
+    return sample
+}
+
+@androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.P)
+private fun wholePictureDecodes(bytes: ByteArray, sample: Int): Boolean = try {
+    val source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+    android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+        decoder.setTargetSampleSize(sample)
+        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        // A picture cut off part way: refused (returning false makes the decode throw).
+        decoder.setOnPartialImageListener { false }
+    }.recycle()
+    true
+} catch (_: java.io.IOException) {
+    false
+}
+
 /** Takes [slot]'s picture away (「選択なし」): the name is cleared first, then the file removed. */
 internal suspend fun futaberClearWallpaper(
-    store: CompatibilityStore,
+    store: ClassicStore,
     fileSystem: FileSystem?,
     slot: FutaberWallpaperSlot,
     previous: String?
 ): Result<Unit> = try {
     store.savePreference(slot.fileKey, "")
-    if (previous != null && futaberWallpaperFileNameIsValid(previous)) fileSystem?.delete("$FUTABER_WALLPAPER_DIRECTORY/$previous")
+    if (previous != null && futaberWallpaperFileNameIsValid(previous)) {
+        futaberWallpaperBytesCache.remove(previous)
+        fileSystem?.delete("$FUTABER_WALLPAPER_DIRECTORY/$previous")
+    }
     Result.success(Unit)
 } catch (cancelled: CancellationException) {
     throw cancelled
@@ -241,8 +310,12 @@ internal fun FutaberWallpaperSections(
 /** The wallpaper files read so far, by file name; at most one per screen ([FutaberWallpaperSlot]), the oldest dropped. */
 internal class FutaberWallpaperBytesCache(private val capacity: Int) {
     private val entries = LinkedHashMap<String, ByteArray>()
-    fun get(name: String): ByteArray? = entries[name]
-    fun put(name: String, bytes: ByteArray) {
+    @Synchronized fun get(name: String): ByteArray? = entries[name]
+
+    /** A picture that was replaced or taken away: its bytes are not kept for a slot that no longer shows it. */
+    @Synchronized fun remove(name: String) { entries.remove(name) }
+
+    @Synchronized fun put(name: String, bytes: ByteArray) {
         entries.remove(name)
         entries[name] = bytes
         while (entries.size > capacity) entries.remove(entries.keys.first())

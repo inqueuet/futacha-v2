@@ -8,7 +8,7 @@ import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpResponseView
 import com.valoser.futacha.shared.network.http.HttpTimeouts
 import com.valoser.futacha.shared.network.http.MultipartPart
-import com.valoser.futacha.shared.network.web.HttpHeaders
+import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlin.coroutines.cancellation.CancellationException
 
 internal enum class HttpBoardApiPostResponseMode {

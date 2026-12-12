@@ -1,0 +1,654 @@
+package com.valoser.futacha.shared.ui.toshiaki
+
+
+import kotlinx.datetime.format
+import com.valoser.futacha.shared.util.FUTABA_IMAGE_EXTENSIONS
+import com.valoser.futacha.shared.util.FUTABA_VIDEO_EXTENSIONS
+import com.valoser.futacha.shared.network.defaultBoardPostingCapabilities
+import com.valoser.futacha.shared.network.readBoundedHttpResponseText
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.util.ImageData
+import com.valoser.futacha.shared.util.shiftJisSanitizedByteCount
+import com.valoser.futacha.shared.network.http.FutachaHttp
+import com.valoser.futacha.shared.network.http.HttpHeaders
+import com.valoser.futacha.shared.util.detectCompatPostImageFormat
+import com.valoser.futacha.shared.network.http.get
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.content.pm.ActivityInfo
+import androidx.exifinterface.media.ExifInterface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.speech.RecognizerIntent
+import android.telephony.TelephonyManager
+import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
+import com.valoser.futacha.shared.classic.ClassicImagePhash
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
+import com.valoser.futacha.shared.util.CompatImageOrientation
+import com.valoser.futacha.shared.util.CompatPostImageFormat
+import com.valoser.futacha.shared.util.compatExifOrientationTransform
+import com.valoser.futacha.shared.util.compatPostLosslessSanitizedImage
+import com.valoser.futacha.shared.util.compatPostSanitizedFileName
+import com.valoser.futacha.shared.util.CappedByteArrayOutputStream
+
+private val TOSHIAKI_NETWORK_INFO_ENDPOINTS = listOf(
+    "https://ipinfo.io/hostname",
+    "https://api.ipify.org"
+)
+private val TOSHIAKI_NETWORK_IDENTIFIER_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9.:-]{0,253}")
+private const val TOSHIAKI_NETWORK_INFO_RESPONSE_MAX_BYTES = 1024
+
+/**
+ * The reference app asks its cache service for the public reverse-DNS name.
+ * Do the same on demand instead of blocking the post screen; if the service
+ * is unavailable, retain the platform-specific fallback text.
+ */
+internal suspend fun fetchCompatPostNetworkInfo(
+    httpClient: FutachaHttp?,
+    userAgent: String
+): String {
+    val hostname = TOSHIAKI_NETWORK_INFO_ENDPOINTS.firstNotNullOfOrNull { endpoint ->
+        runSuspendCatchingPreservingCancellation {
+            httpClient?.get(endpoint, listOf(HttpHeaders.UserAgent to userAgent)) {
+                readBoundedHttpResponseText(it, TOSHIAKI_NETWORK_INFO_RESPONSE_MAX_BYTES)
+            }?.trim()
+                ?.takeIf { it.length <= 255 && TOSHIAKI_NETWORK_IDENTIFIER_REGEX.matches(it) }
+        }.getOrNull()
+    }
+    val platformInfo = toshiakiPostNetworkInfo().removePrefix("回線情報: ").trim()
+    return when {
+        hostname != null && platformInfo.isNotBlank() && platformInfo != "取得できません" &&
+            !platformInfo.equals(hostname, ignoreCase = true) ->
+            "回線情報: $platformInfo ($hostname)"
+        hostname != null -> "回線情報: $hostname"
+        else -> "回線情報: $platformInfo"
+    }
+}
+
+
+internal fun formatCompatPostDeviceInfo(
+    appVersion: String,
+    brand: String,
+    model: String,
+    platformVersion: String
+): String = buildString {
+    // Both reference app insert this application identity into the post.
+    // It belongs only to the compatibility profile, so keep it out of the
+    // normal Futacha UI without renaming it here.
+    append("ふたば＠アプリ としあき(仮)")
+    appVersion.trim().takeIf(String::isNotEmpty)?.let { append(' ').append(it) }
+    val platform = listOf(brand.trim(), model.trim(), platformVersion.trim())
+        .filter(String::isNotEmpty)
+        .joinToString("/")
+    if (platform.isNotEmpty()) append(' ').append(platform)
+}
+
+internal fun toshiakiPostAttachmentToolbarLabel(hasAttachment: Boolean): String =
+    if (hasAttachment) "添付削除" else "添付画像"
+
+
+
+
+internal data class ToshiakiDrawingPoint(val x: Float, val y: Float)
+internal data class ToshiakiDrawingStroke(
+    val colorArgb: Int,
+    val widthPx: Float,
+    val points: List<ToshiakiDrawingPoint>
+)
+
+internal const val TOSHIAKI_DRAWING_OUTPUT_WIDTH_PX = 344
+internal const val TOSHIAKI_DRAWING_OUTPUT_HEIGHT_PX = 135
+internal const val TOSHIAKI_DRAWING_BRUSH_PIXEL_SCALE = 3f
+internal const val TOSHIAKI_DRAWING_MAIN_COLOR_ARGB: Long = 0xFF800000
+internal const val TOSHIAKI_DRAWING_MAIN_SIZE = 6
+internal const val TOSHIAKI_DRAWING_SUB_COLOR_ARGB: Long = 0xFFF0E0D6
+internal const val TOSHIAKI_DRAWING_SUB_SIZE = 24
+internal const val TOSHIAKI_DRAWING_MIN_SIZE = 1
+internal const val TOSHIAKI_DRAWING_MAX_SIZE = 25
+
+internal data class ToshiakiDrawingBrush(
+    val colorArgb: Long,
+    val logicalSize: Int
+) {
+    init {
+        require(logicalSize in TOSHIAKI_DRAWING_MIN_SIZE..TOSHIAKI_DRAWING_MAX_SIZE)
+    }
+
+    val widthPx: Float get() = logicalSize * TOSHIAKI_DRAWING_BRUSH_PIXEL_SCALE
+}
+
+internal val toshiakiDrawingReferencePresets: List<Long> = listOf(
+    0xFF000000, 0xFF808080, 0xFF800000, 0xFFF0E0D6,
+    0xFFFFFFFF, 0xFFEC3323, 0xFFF8991D, 0xFFF6EB39,
+    0xFF64AD3B, 0xFF0791CC, 0xFF7C3692, 0xFFF19EC2
+)
+
+internal fun toshiakiDrawingReferencePoint(point: ToshiakiDrawingPoint, canvasWidthPx: Int, canvasHeightPx: Int): ToshiakiDrawingPoint {
+    require(canvasWidthPx > 0 && canvasHeightPx > 0) { "キャンバスを初期化できませんでした" }
+    return ToshiakiDrawingPoint(
+        point.x * TOSHIAKI_DRAWING_OUTPUT_WIDTH_PX / canvasWidthPx,
+        point.y * TOSHIAKI_DRAWING_OUTPUT_HEIGHT_PX / canvasHeightPx
+    )
+}
+
+/** Fixed at pen-down: resizing must not change the width halfway through one stroke. */
+internal fun toshiakiDrawingReferenceWidth(widthPx: Float, canvasWidthPx: Int, canvasHeightPx: Int): Float {
+    require(canvasWidthPx > 0 && canvasHeightPx > 0) { "キャンバスを初期化できませんでした" }
+    return widthPx * (TOSHIAKI_DRAWING_OUTPUT_WIDTH_PX.toFloat() / canvasWidthPx +
+        TOSHIAKI_DRAWING_OUTPUT_HEIGHT_PX.toFloat() / canvasHeightPx) / 2f
+}
+
+internal fun scaleCompatDrawingStrokesForReferencePng(
+    strokes: List<ToshiakiDrawingStroke>,
+    sourceWidthPx: Int,
+    sourceHeightPx: Int
+): List<ToshiakiDrawingStroke> {
+    require(sourceWidthPx > 0 && sourceHeightPx > 0) { "キャンバスを初期化できませんでした" }
+    val scaleX = TOSHIAKI_DRAWING_OUTPUT_WIDTH_PX.toFloat() / sourceWidthPx
+    val scaleY = TOSHIAKI_DRAWING_OUTPUT_HEIGHT_PX.toFloat() / sourceHeightPx
+    val widthScale = (scaleX + scaleY) / 2f
+    return strokes.map { stroke ->
+        stroke.copy(
+            widthPx = (stroke.widthPx * widthScale).coerceAtLeast(1f),
+            points = stroke.points.map { point ->
+                ToshiakiDrawingPoint(point.x * scaleX, point.y * scaleY)
+            }
+        )
+    }
+}
+
+private const val TOSHIAKI_DRAWING_MAX_PIXELS = 16_000_000L
+// Also the limits of the drawing kept for recovery (L69), so whatever comes back can be saved.
+internal const val TOSHIAKI_DRAWING_MAX_STROKES = 100_000
+internal const val TOSHIAKI_DRAWING_MAX_POINTS = 2_000_000L
+
+/**
+ * Whether a finished stroke of [newPoints] points still fits the limits a drawing can be saved with (L68): told as
+ * the stroke ends, rather than only when the whole drawing is saved and fails.
+ */
+internal fun toshiakiDrawingStrokeFits(strokes: List<ToshiakiDrawingStroke>, newPoints: Int): Boolean {
+    if (strokes.size + 1 > TOSHIAKI_DRAWING_MAX_STROKES) return false
+    var points = newPoints.toLong()
+    for (stroke in strokes) {
+        points += stroke.points.size
+        if (points > TOSHIAKI_DRAWING_MAX_POINTS) return false
+    }
+    return points <= TOSHIAKI_DRAWING_MAX_POINTS
+}
+
+internal const val TOSHIAKI_DRAWING_FULL_MESSAGE = "これ以上は描けません（線の数・点の数の上限です）"
+
+internal fun validateCompatDrawingRender(
+    strokes: List<ToshiakiDrawingStroke>,
+    widthPx: Int,
+    heightPx: Int
+) {
+    require(widthPx > 0 && heightPx > 0) { "キャンバスを初期化できませんでした" }
+    require(widthPx.toLong() * heightPx.toLong() <= TOSHIAKI_DRAWING_MAX_PIXELS) {
+        "キャンバスサイズが大きすぎます"
+    }
+    require(strokes.size <= TOSHIAKI_DRAWING_MAX_STROKES) { "描画データが大きすぎます" }
+    var pointCount = 0L
+    for (stroke in strokes) {
+        pointCount += stroke.points.size.toLong()
+        require(pointCount <= TOSHIAKI_DRAWING_MAX_POINTS) { "描画データが大きすぎます" }
+    }
+}
+
+
+
+
+
+
+
+
+internal fun normalizeCompatSpeechResult(raw: String): String = raw
+    .replace("開業", "\n")
+    .replace("改行", "\n")
+    .replace("、", "")
+    .replace("。", "\n")
+    .trimEnd()
+
+internal fun appendCompatPostText(current: String, added: String): String {
+    val normalized = added.trimEnd()
+    if (normalized.isEmpty()) return current
+    return if (current.isEmpty() || current.endsWith('\n')) current + normalized else "$current\n$normalized"
+}
+
+internal data class ToshiakiUpsUploadInitialFields(
+    val comment: String,
+    val deleteKey: String
+)
+
+/** Mirrors PostUpsUploadByUriDialogFragment in reference app. */
+internal fun toshiakiUpsUploadInitialFields(storedDeleteKey: String): ToshiakiUpsUploadInitialFields =
+    ToshiakiUpsUploadInitialFields(comment = "", deleteKey = storedDeleteKey)
+
+internal fun toshiakiPostShiftJisByteCount(comment: String): Int {
+    val crlf = comment
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .replace("\n", "\r\n")
+    // The multipart sender escapes characters unavailable in Shift_JIS (including emoji)
+    // as numeric character references before encoding. Count that actual wire payload so
+    // the legacy 1000-byte warning does not under-report an emoji-heavy post.
+    return shiftJisSanitizedByteCount(crlf)
+}
+
+internal fun toshiakiPostLineCount(comment: String, emptyIsOneLine: Boolean = true): Int {
+    if (comment.isEmpty()) return if (emptyIsOneLine) 1 else 0
+    return comment.replace("\r\n", "\n").replace('\r', '\n').count { it == '\n' } + 1
+}
+
+internal enum class ToshiakiPostAttachmentKind { IMAGE, VIDEO, UNSUPPORTED }
+
+internal sealed interface ToshiakiPostAttachmentDecision {
+    data object Accept : ToshiakiPostAttachmentDecision
+    data object EmptyPayload : ToshiakiPostAttachmentDecision
+    data object MissingFileName : ToshiakiPostAttachmentDecision
+    data object UnsupportedExtension : ToshiakiPostAttachmentDecision
+    data object OversizedVideo : ToshiakiPostAttachmentDecision
+    data object AskImageCompression : ToshiakiPostAttachmentDecision
+    /**
+     * A still picture in a format the board does not take (img/b: WebP) where JPEG is taken: it is drawn again as
+     * JPEG (transparency on white, an animation keeps its first frame) instead of being refused.
+     */
+    data object ConvertToJpeg : ToshiakiPostAttachmentDecision
+}
+
+internal fun toshiakiPostAttachmentDecisionMessage(
+    decision: ToshiakiPostAttachmentDecision,
+    fileName: String,
+    maxBytes: Int
+): String? = when (decision) {
+    ToshiakiPostAttachmentDecision.Accept -> null
+    ToshiakiPostAttachmentDecision.EmptyPayload -> "ファイルサイズが0です"
+    ToshiakiPostAttachmentDecision.MissingFileName -> "ファイル名が不明です"
+    ToshiakiPostAttachmentDecision.UnsupportedExtension ->
+        "対応しないフォーマットです\n${toshiakiPostAttachmentExtension(fileName)}"
+    ToshiakiPostAttachmentDecision.ConvertToJpeg ->
+        "この板は${toshiakiPostAttachmentExtension(fileName).uppercase()}を添付できないため、JPEGに変換して添付します"
+    ToshiakiPostAttachmentDecision.OversizedVideo,
+    ToshiakiPostAttachmentDecision.AskImageCompression ->
+        "ファイルサイズ超過です\n${toshiakiPostAttachmentLimitLabel(maxBytes)}まで"
+}
+
+private fun toshiakiPostAttachmentLimitLabel(maxBytes: Int): String = when (maxBytes) {
+    8_192_000 -> "8MB"
+    3_072_000 -> "3MB"
+    else -> "${(maxBytes.coerceAtLeast(1) + 1_023_999) / 1_024_000}MB"
+}
+
+private val TOSHIAKI_POST_IMAGE_EXTENSIONS = FUTABA_IMAGE_EXTENSIONS - "jpe"
+private val TOSHIAKI_POST_VIDEO_EXTENSIONS = FUTABA_VIDEO_EXTENSIONS
+
+internal fun toshiakiPostAttachmentExtension(fileName: String): String =
+    fileName.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+
+/**
+ * Some providers return an extension-less display name such as `1000012345`. The
+ * extension decides acceptance (here and when the form is posted), so a real image
+ * would be rejected as an unsupported format. Names that already carry an extension
+ * are returned unchanged; otherwise it is supplied from the image's leading bytes.
+ * Videos and unknown content are not guessed and keep their name.
+ */
+internal fun toshiakiPostAttachmentWithDetectedExtension(attachment: ImageData): ImageData {
+    if (attachment.isHandwriting) return attachment
+    val name = attachment.fileName
+    if (name.isBlank() || toshiakiPostAttachmentExtension(name).isNotEmpty()) return attachment
+    val extension = detectCompatPostImageFormat(attachment.bytes).extension ?: return attachment
+    return attachment.copy(fileName = "${name.trimEnd('.')}.$extension")
+}
+
+internal fun toshiakiPostAttachmentKind(fileName: String): ToshiakiPostAttachmentKind {
+    val extension = toshiakiPostAttachmentExtension(fileName)
+    return when (extension) {
+        in TOSHIAKI_POST_IMAGE_EXTENSIONS -> ToshiakiPostAttachmentKind.IMAGE
+        in TOSHIAKI_POST_VIDEO_EXTENSIONS -> ToshiakiPostAttachmentKind.VIDEO
+        else -> ToshiakiPostAttachmentKind.UNSUPPORTED
+    }
+}
+
+internal fun toshiakiPostAttachmentLimitBytes(boardUrl: String): Int =
+    defaultBoardPostingCapabilities(boardUrl).maxFileSizeBytes.toInt()
+
+internal fun decideCompatPostAttachment(
+    attachment: ImageData,
+    maxBytes: Int,
+    supportedExtensions: Set<String> = TOSHIAKI_POST_IMAGE_EXTENSIONS + TOSHIAKI_POST_VIDEO_EXTENSIONS
+): ToshiakiPostAttachmentDecision = when {
+    attachment.bytes.isEmpty() -> ToshiakiPostAttachmentDecision.EmptyPayload
+    attachment.fileName.isBlank() -> ToshiakiPostAttachmentDecision.MissingFileName
+    toshiakiPostAttachmentExtension(attachment.fileName) !in supportedExtensions.map(String::lowercase) &&
+        toshiakiPostAttachmentKind(attachment.fileName) == ToshiakiPostAttachmentKind.IMAGE &&
+        supportedExtensions.any { it.equals("jpg", ignoreCase = true) } ->
+        ToshiakiPostAttachmentDecision.ConvertToJpeg
+    toshiakiPostAttachmentExtension(attachment.fileName) !in supportedExtensions.map(String::lowercase) ->
+        ToshiakiPostAttachmentDecision.UnsupportedExtension
+    toshiakiPostAttachmentKind(attachment.fileName) == ToshiakiPostAttachmentKind.UNSUPPORTED ->
+        ToshiakiPostAttachmentDecision.UnsupportedExtension
+    attachment.bytes.size <= maxBytes -> ToshiakiPostAttachmentDecision.Accept
+    toshiakiPostAttachmentKind(attachment.fileName) == ToshiakiPostAttachmentKind.VIDEO ->
+        ToshiakiPostAttachmentDecision.OversizedVideo
+    else -> ToshiakiPostAttachmentDecision.AskImageCompression
+}
+
+private val toshiakiAndroidPreviewUnsafeFileNameRegex = Regex("[^A-Za-z0-9._-]")
+private const val TOSHIAKI_ANDROID_PREVIEW_MAX_FILES = 16
+private const val TOSHIAKI_ANDROID_DRAWING_MAX_PNG_BYTES = 32 * 1024 * 1024
+
+@Composable
+internal fun rememberCompatSpeechRecognizer(
+    onResult: (String) -> Unit,
+    onError: (String) -> Unit
+): () -> Unit {
+    val context = LocalContext.current
+    val currentOnResult by rememberUpdatedState(onResult)
+    val currentOnError by rememberUpdatedState(onError)
+    val launcher = rememberExperienceProfileActivityResultLauncher(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result, _ ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberExperienceProfileActivityResultLauncher
+        val candidate = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            .orEmpty()
+        if (candidate.isNotBlank()) currentOnResult(candidate)
+    }
+    return {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.JAPAN.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "コメントを入力")
+        }
+        try {
+            launcher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            currentOnError("音声入力を利用できません。Googleアプリをインストールしてください")
+            val market = Intent(
+                Intent.ACTION_VIEW,
+                "market://details?id=com.google.android.googlequicksearchbox".toUri()
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val _ = runCatching { context.startActivity(market) }.recoverCatching {
+                context.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        "https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox".toUri()
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+    }
+}
+
+@Volatile // set on the main thread at start, read from the threads that send
+private var toshiakiPostApplicationContext: Context? = null
+
+/** Supplies Android-only carrier context without exposing platform APIs to common code. */
+fun initializeCompatPostPlatformContext(context: Context) {
+    toshiakiPostApplicationContext = context.applicationContext
+}
+
+internal fun toshiakiPostNetworkInfo(): String = runCatching {
+    val context = toshiakiPostApplicationContext
+    val connectivity = context
+        ?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val capabilities = connectivity?.activeNetwork?.let(connectivity::getNetworkCapabilities)
+    val transport = when {
+        capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+        capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "モバイル"
+        capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "有線LAN"
+        capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) == true -> "Bluetooth"
+        capabilities != null -> "接続中"
+        else -> null
+    }
+    val carrier = (context?.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager)
+        ?.networkOperatorName
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && !it.equals("unknown", ignoreCase = true) }
+    // InetAddress.getLocalHost() is not a reliable network probe on Android:
+    // many devices return an empty/loopback hostname even while cellular data
+    // is fully usable.  The transport above is available without exposing an
+    // IP address and is enough for the legacy post-form information row.
+    val value = listOfNotNull(transport, carrier).distinct().joinToString(" / ")
+    "回線情報: ${value.ifBlank { "取得できません" }}"
+}.getOrElse { "回線情報: 取得できません" }
+
+internal fun toshiakiPostDeviceInfo(appVersion: String): String = formatCompatPostDeviceInfo(
+    appVersion = appVersion,
+    brand = Build.BRAND,
+    model = Build.MODEL,
+    platformVersion = Build.VERSION.RELEASE
+)
+
+internal fun toshiakiPostImageAspectRatio(bytes: ByteArray): Float? {
+    if (bytes.isEmpty()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    return if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+        (bounds.outWidth.toFloat() / bounds.outHeight.toFloat()).takeIf { it.isFinite() && it > 0f }
+    } else {
+        null
+    }
+}
+
+/** Decodes the image using the platform decoder, then applies the reference pHash algorithm. */
+internal suspend fun computeCompatImagePhashFromBytes(bytes: ByteArray): String? =
+    withContext(Dispatchers.Default) {
+        if (bytes.isEmpty()) return@withContext null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        var sampleSize = 1
+        while (
+            (bounds.outWidth.toLong() / sampleSize) *
+                (bounds.outHeight.toLong() / sampleSize) > TOSHIAKI_PHASH_MAX_DECODE_PIXELS
+        ) {
+            sampleSize = (sampleSize * 2).coerceAtMost(1 shl 15)
+            if (sampleSize == 1 shl 15) break
+        }
+        val bitmap = BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+        ) ?: return@withContext null
+        try {
+            val scaled = bitmap.scale(ClassicImagePhash.SIZE, ClassicImagePhash.SIZE, filter = true)
+            try {
+                val pixels = IntArray(ClassicImagePhash.SIZE * ClassicImagePhash.SIZE)
+                scaled.getPixels(
+                    pixels,
+                    0,
+                    ClassicImagePhash.SIZE,
+                    0,
+                    0,
+                    ClassicImagePhash.SIZE,
+                    ClassicImagePhash.SIZE
+                )
+                ClassicImagePhash.computeFromArgbPixels(pixels)
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+private const val TOSHIAKI_PHASH_MAX_DECODE_PIXELS = 4_000_000L
+
+internal suspend fun renderCompatDrawingPng(
+    strokes: List<ToshiakiDrawingStroke>,
+    backgroundArgb: Int,
+    widthPx: Int,
+    heightPx: Int
+): Result<ImageData> = withContext(Dispatchers.Default) {
+    runCatching {
+        validateCompatDrawingRender(strokes, widthPx, heightPx)
+        val bitmap = createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = AndroidCanvas(bitmap)
+            canvas.drawColor(backgroundArgb)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            strokes.forEach { stroke ->
+                paint.color = stroke.colorArgb
+                paint.strokeWidth = stroke.widthPx.coerceAtLeast(1f)
+                if (stroke.points.size == 1) {
+                    val point = stroke.points.single()
+                    canvas.drawPoint(point.x, point.y, paint)
+                } else {
+                    for (index in 1 until stroke.points.size) {
+                        val from = stroke.points[index - 1]
+                        val to = stroke.points[index]
+                        canvas.drawLine(from.x, from.y, to.x, to.y, paint)
+                    }
+                }
+            }
+            val output = CappedByteArrayOutputStream(TOSHIAKI_ANDROID_DRAWING_MAX_PNG_BYTES)
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { "手書き画像を保存できませんでした" }
+            val encoded = output.toByteArrayOrNull() ?: error("手書き画像が大きすぎます")
+            ImageData(
+                bytes = encoded,
+                fileName = "tegaki-${System.currentTimeMillis()}.png"
+            )
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ToshiakiDrawingLandscapeEffect() {
+    val context = LocalContext.current
+    val activity = context.findCompatPostActivity() ?: return
+    DisposableEffect(activity) {
+        val previous = activity.requestedOrientation
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { activity.requestedOrientation = previous }
+    }
+}
+
+@Composable
+internal fun rememberCompatVideoAttachmentPreviewLauncher(
+    onError: (String) -> Unit
+): (ImageData) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentOnError by rememberUpdatedState(onError)
+    return { attachment ->
+        scope.launch {
+            runSuspendCatchingPreservingCancellation {
+                val safeName = attachment.fileName.replace(toshiakiAndroidPreviewUnsafeFileNameRegex, "_")
+                    .ifBlank { "video.bin" }
+                    .take(120)
+                val target = withContext(Dispatchers.IO) {
+                    val previewDirectory = File(context.cacheDir, "compat_post_preview")
+                    if (!previewDirectory.exists() && !previewDirectory.mkdirs() && !previewDirectory.isDirectory) {
+                        error("動画の一時保存先を作成できませんでした")
+                    }
+                    File(previewDirectory, "${attachment.bytes.contentHashCode()}-$safeName")
+                        .also {
+                            it.writeBytes(attachment.bytes)
+                            pruneCompatAndroidPreviewFiles(previewDirectory, it)
+                        }
+                }
+                val uri = futachaShareUri(context, target)
+                val mime = when (target.extension.lowercase()) {
+                    "webm" -> "video/webm"
+                    "mp4" -> "video/mp4"
+                    "mov" -> "video/quicktime"
+                    else -> "video/*"
+                }
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mime)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }.onFailure { currentOnError("動画を開けませんでした: ${it.message.orEmpty()}") }
+        }
+    }
+}
+
+private fun pruneCompatAndroidPreviewFiles(directory: File, activeFile: File) {
+    directory.listFiles()
+        ?.asSequence()
+        ?.filter { it.isFile && it != activeFile }
+        ?.sortedByDescending(File::lastModified)
+        ?.drop(TOSHIAKI_ANDROID_PREVIEW_MAX_FILES - 1)
+        ?.forEach { stale -> stale.delete() }
+}
+
+@Composable
+internal fun ToshiakiPostImePolicyEffect() {
+    val context = LocalContext.current
+    val activity = context.findCompatPostActivity() ?: return
+    DisposableEffect(activity) {
+        val originalMode = activity.window.attributes.softInputMode
+        val resizedMode = (originalMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST.inv()) or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        activity.window.setSoftInputMode(resizedMode)
+        onDispose {
+            // Window#setSoftInputMode(0) clears its explicit-mode marker but
+            // leaves LayoutParams.softInputMode unchanged. Most hosts enter
+            // with UNSPECIFIED (0), so using that API to restore kept
+            // ADJUST_RESIZE active after the post screen had closed.
+            val restoredAttributes = activity.window.attributes
+            restoredAttributes.softInputMode = originalMode
+            activity.window.attributes = restoredAttributes
+        }
+    }
+}
+
+private tailrec fun Context.findCompatPostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findCompatPostActivity()
+    else -> null
+}
+
+
+/** aimg seq46: true where [ToshiakiDrawingLandscapeEffect] really turns the screen (Android). */
+internal val toshiakiCanForceLandscape: Boolean = true
+
+/** aimg seq46: turns the screen landscape while composed (the viewer's 90° video button). */
+@Composable
+internal fun ToshiakiVideoLandscapeEffect() = ToshiakiDrawingLandscapeEffect()

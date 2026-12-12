@@ -12,13 +12,12 @@ import com.valoser.futacha.shared.watch.WatchPhoneStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusUpdate
 import com.valoser.futacha.shared.watch.WatchSnapshot
-import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicLong
 
@@ -210,19 +209,16 @@ internal const val WATCH_CAPABILITY_LOOKUP_TIMEOUT_MILLIS = 3_000L
  * after the limit, or after the caller was cancelled, is dropped.
  */
 internal suspend fun <T> Task<T>.awaitOrNull(timeoutMillis: Long): T? {
+    // kotlinx-coroutines-play-services' await (Phase 14 stage 4, 11-S2). A failed or cancelled task still gives null:
+    // await throws for both, and a cancellation that is not this coroutine's own is turned into null here.
     return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
-        suspendCancellableCoroutine { continuation ->
-            val continuationRef = AtomicReference<CancellableContinuation<T?>?>(continuation)
-            continuation.invokeOnCancellation {
-                continuationRef.set(null)
-            }
-            addOnCompleteListener { task ->
-                val activeContinuation = continuationRef.getAndSet(null) ?: return@addOnCompleteListener
-                if (!activeContinuation.isActive) return@addOnCompleteListener
-                activeContinuation.resume(
-                    if (task.isSuccessful) task.result else null
-                )
-            }
+        try {
+            await()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 }

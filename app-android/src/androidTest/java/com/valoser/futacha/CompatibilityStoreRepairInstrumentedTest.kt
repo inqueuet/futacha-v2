@@ -4,21 +4,21 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.valoser.futacha.compat.AndroidCompatibilityStore
-import com.valoser.futacha.compat.CompatibilityDatabaseSchema
-import com.valoser.futacha.shared.compat.CompatBoard
-import com.valoser.futacha.shared.compat.CompatHistoryEntry
-import com.valoser.futacha.shared.compat.CompatTab
-import com.valoser.futacha.shared.compat.COMPAT_WATCH_RULES_KEY
-import com.valoser.futacha.shared.compat.CompatWatchRule
-import com.valoser.futacha.shared.compat.compatBoardDefaultNamePreferenceKey
-import com.valoser.futacha.shared.compat.compatBoardKey
-import com.valoser.futacha.shared.compat.compatCatalogExtraModePreferenceKey
-import com.valoser.futacha.shared.compat.synchronizeModernBoardsFromCompatibility
-import com.valoser.futacha.shared.ui.board.mockBoardSummaries
-import com.valoser.futacha.shared.compat.compatWatchRules
-import com.valoser.futacha.shared.compat.encodeValidCompatWatchRules
-import com.valoser.futacha.shared.compat.compatTabKey
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.ClassicDatabaseSchema
+import com.valoser.futacha.shared.classic.ClassicBoard
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.classic.ClassicTab
+import com.valoser.futacha.shared.classic.CLASSIC_WATCH_RULES_KEY
+import com.valoser.futacha.shared.classic.ClassicWatchRule
+import com.valoser.futacha.shared.classic.classicBoardDefaultNamePreferenceKey
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.classic.classicCatalogExtraModePreferenceKey
+import com.valoser.futacha.shared.classic.synchronizeModernBoardsFromCompatibility
+import com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries
+import com.valoser.futacha.shared.classic.classicWatchRules
+import com.valoser.futacha.shared.classic.encodeValidCompatWatchRules
+import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -66,9 +66,9 @@ class CompatibilityStoreRepairInstrumentedTest {
         val legacyKey = "legacy-futaba-php-board"
         val legacyUrl = "https://may.2chan.net/b/futaba.php"
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
-            (CompatibilityDatabaseSchema.createStatements + CompatibilityDatabaseSchema.initialWorkspaceStatement)
+            (ClassicDatabaseSchema.createStatements + ClassicDatabaseSchema.initialWorkspaceStatement)
                 .forEach(db::execSQL)
-            db.version = CompatibilityDatabaseSchema.version
+            db.version = ClassicDatabaseSchema.version
             val board = "INSERT INTO compat_board(board_key,name,canonical_url,original_url,sort_order) VALUES(?,?,?,?,?)"
             db.execSQL(board, arrayOf<Any?>(boardKey, "mayb", boardUrl, boardUrl, 0))
             db.execSQL(board, arrayOf<Any?>(legacyKey, "legacy", legacyUrl, legacyUrl, 1))
@@ -81,8 +81,8 @@ class CompatibilityStoreRepairInstrumentedTest {
             )
             // P4-2: board keys stored inside settings.
             val preference = "INSERT INTO compat_preference(key,value_json) VALUES(?,?)"
-            db.execSQL(preference, arrayOf<Any?>(COMPAT_WATCH_RULES_KEY, encodeValidCompatWatchRules(listOf(CompatWatchRule("猫", boardKey = legacyKey)))))
-            db.execSQL(preference, arrayOf<Any?>(compatBoardDefaultNamePreferenceKey(legacyKey), "としあき"))
+            db.execSQL(preference, arrayOf<Any?>(CLASSIC_WATCH_RULES_KEY, encodeValidCompatWatchRules(listOf(ClassicWatchRule("猫", boardKey = legacyKey)))))
+            db.execSQL(preference, arrayOf<Any?>(classicBoardDefaultNamePreferenceKey(legacyKey), "としあき"))
         }
 
         val store = openStore(name)
@@ -90,9 +90,9 @@ class CompatibilityStoreRepairInstrumentedTest {
         // The newer of the two drafts survives under the corrected key.
         assertEquals(200L, store.loadBuildDraft(boardKey)?.updatedAtEpochMillis)
         val preferences = store.preferences.first()
-        assertEquals(listOf(CompatWatchRule("猫", boardKey = boardKey)), compatWatchRules(preferences))
-        assertEquals("としあき", preferences[compatBoardDefaultNamePreferenceKey(boardKey)])
-        assertEquals(null, preferences[compatBoardDefaultNamePreferenceKey(legacyKey)])
+        assertEquals(listOf(ClassicWatchRule("猫", boardKey = boardKey)), classicWatchRules(preferences))
+        assertEquals("としあき", preferences[classicBoardDefaultNamePreferenceKey(boardKey)])
+        assertEquals(null, preferences[classicBoardDefaultNamePreferenceKey(legacyKey)])
         store.closeForTest()
         stores -= store
 
@@ -110,15 +110,15 @@ class CompatibilityStoreRepairInstrumentedTest {
     fun deletingABoardRemovesItsCatalogExtraOrder() = runBlocking {
         val store = openStore(newDatabaseName())
         val imgUrl = "https://img.2chan.net/b/"
-        store.upsertBoards(listOf(CompatBoard(boardKey, "may", boardUrl, boardUrl, 0),
-            CompatBoard(compatBoardKey(imgUrl), "img", imgUrl, imgUrl, 1)))
-        store.savePreference(compatCatalogExtraModePreferenceKey(boardKey), "SO")
-        store.savePreference(compatCatalogExtraModePreferenceKey(compatBoardKey(imgUrl)), "WATCH")
+        store.upsertBoards(listOf(ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0),
+            ClassicBoard(compatBoardKey(imgUrl), "img", imgUrl, imgUrl, 1)))
+        store.savePreference(classicCatalogExtraModePreferenceKey(boardKey), "SO")
+        store.savePreference(classicCatalogExtraModePreferenceKey(compatBoardKey(imgUrl)), "WATCH")
         store.deleteBoard(boardKey)
-        assertNull(store.preferences.first()[compatCatalogExtraModePreferenceKey(boardKey)])
-        assertEquals("WATCH", store.preferences.first()[compatCatalogExtraModePreferenceKey(compatBoardKey(imgUrl))])
-        store.upsertBoard(CompatBoard(boardKey, "may", boardUrl, boardUrl, 0))
-        assertNull(store.preferences.first()[compatCatalogExtraModePreferenceKey(boardKey)])
+        assertNull(store.preferences.first()[classicCatalogExtraModePreferenceKey(boardKey)])
+        assertEquals("WATCH", store.preferences.first()[classicCatalogExtraModePreferenceKey(compatBoardKey(imgUrl))])
+        store.upsertBoard(ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0))
+        assertNull(store.preferences.first()[classicCatalogExtraModePreferenceKey(boardKey)])
     }
 
     /**
@@ -138,17 +138,17 @@ class CompatibilityStoreRepairInstrumentedTest {
         assertEquals(appStateBoards, synchronizeModernBoardsFromCompatibility(appStateBoards, store.boards.first(),
             store.holdsBundledTutorialBoard))
         // A board added in としあき(仮): both are there.
-        store.upsertBoard(CompatBoard(boardKey, "may", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0))
         val back = synchronizeModernBoardsFromCompatibility(appStateBoards, store.boards.first(), store.holdsBundledTutorialBoard)
         assertEquals(listOf(appStateBoards.single().id, boardKey), back.map { it.id })
     }
 
     @Test
     fun backupRestoreAppliesTheTabLimitImmediately() = runBlocking {
-        val board = CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0)
-        fun tab(threadNo: Int, insertedAt: Long): CompatTab {
+        val board = ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0)
+        fun tab(threadNo: Int, insertedAt: Long): ClassicTab {
             val url = "${boardUrl}res/$threadNo.htm"
-            return CompatTab(
+            return ClassicTab(
                 key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = boardKey,
                 boardName = "mayb", threadNo = threadNo.toString(), title = "スレ$threadNo",
                 insertedAtEpochMillis = insertedAt, contentUpdatedAtEpochMillis = insertedAt
@@ -166,20 +166,20 @@ class CompatibilityStoreRepairInstrumentedTest {
 
         val tabs = target.tabs.first()
         // Audit round 4 M1: the saved limit is not restored, so the restore raises this device's limit to what it now holds
-        // (compatTabLimitAfterRestore) instead of trimming the tabs it just brought back. Nothing is closed.
+        // (classicTabLimitAfterRestore) instead of trimming the tabs it just brought back. Nothing is closed.
         assertEquals("restored ${tabs.size} tabs", 300, tabs.size)
         assertTrue(tabs.map { it.threadNo }.containsAll((1_001..1_200).map(Int::toString)))
         assertTrue(tabs.map { it.threadNo }.containsAll((2_001..2_100).map(Int::toString)))
-        assertEquals("300", target.loadPreference(com.valoser.futacha.shared.compat.COMPAT_SHARED_TAB_LIMIT_KEY))
+        assertEquals("300", target.loadPreference(com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_KEY))
     }
 
     @Test
     fun modernHistoryImportKeepsCompatibilityUpdateTime() = runBlocking {
         val store = openStore(newDatabaseName())
-        store.upsertBoard(CompatBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
+        store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
         val url = "${boardUrl}res/1.htm"
         store.recordHistoryVisit(
-            CompatHistoryEntry(url, url, boardKey, "mayb", "1", "スレ1", contentUpdatedAtEpochMillis = 150L, lastVisitedEpochMillis = 100L)
+            ClassicHistoryEntry(url, url, boardKey, "mayb", "1", "スレ1", contentUpdatedAtEpochMillis = 150L, lastVisitedEpochMillis = 100L)
         )
         val modern = ThreadHistoryEntry(
             threadId = "1", boardId = "may", title = "スレ1", titleImageUrl = "", boardName = "mayb",

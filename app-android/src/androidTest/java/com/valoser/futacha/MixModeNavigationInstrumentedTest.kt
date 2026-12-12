@@ -10,7 +10,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.test.espresso.Espresso
 import coil3.ImageLoader
-import com.valoser.futacha.compat.AndroidCompatibilityStore
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.mix.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
@@ -24,6 +24,8 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import kotlinx.coroutines.runBlocking
 import org.junit.*
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
 
 /** Real mode hosts and navigation, local catalogs and threads only. */
 class MixModeNavigationInstrumentedTest {
@@ -60,7 +62,7 @@ class MixModeNavigationInstrumentedTest {
             state.setHistory(emptyList())
             MixStore(store).create("Mode MIX", listOf(a.url, b.url), MixOrderKind.ALTERNATE, 77)
             val id = (MixStore(store).load() as MixLoadResult.Ok).mixes.single().id
-            com.valoser.futacha.shared.ui.board.futachaMixSessionCache.remove(id)
+            com.valoser.futacha.shared.ui.board.mix.futachaMixSessionCache.remove(id)
             store.savePreference("compat.futaber.lastBoardId", a.id)
         }
     }
@@ -90,9 +92,16 @@ class MixModeNavigationInstrumentedTest {
                     if (!ftutter) FutaberApp(boards, history, repository, state, prefs, rules, save, mediaServices = services,
                         initialThreadDeepLink = threadLink, onThreadDeepLinkConsumed = { threadLink = null },
                         initialBoardDeepLink = boardLink, onBoardDeepLinkConsumed = { boardLink = null })
-                    else FtutterApp(boards, history, repository, state, prefs, rules, services, null, "test",
-                        threadLink, { threadLink = null }, boardLink, { boardLink = null }, null, null, {}, null, {}, null,
-                        { it() }, {}, save, { k, edit -> runBlocking { edit(store.loadPreference(k))?.let { store.savePreference(k, it) } } })
+                    else FtutterApp(
+                        FtutterAppData(boards, history, prefs, rules, "test", threadLink, boardLink, externalNotice = null),
+                        FtutterAppActions(
+                            onThreadDeepLinkConsumed = { threadLink = null }, onBoardDeepLinkConsumed = { boardLink = null },
+                            onWatchAlertSettingChangeRequested = null, onExternalNoticeShown = {}, onArchiveReportEnqueued = null,
+                            onArchiveReportEnabledChanged = {}, onRefreshHistory = {}, savePreference = save,
+                            editPreference = { k, edit -> runBlocking { edit(store.loadPreference(k))?.let { store.savePreference(k, it) } } }
+                        ),
+                        FtutterAppParts(repository, state, services, null, aiInbox = null, mediaHost = { it() })
+                    )
                 }
             }
         }
@@ -158,7 +167,7 @@ class MixModeNavigationInstrumentedTest {
         rule.onNodeWithText("Audit A 502").assertDoesNotExist()
         runBlocking {
             state.updateCatalogNgWords { emptyList() }
-            store.savePreference(com.valoser.futacha.shared.ui.compat.COMPAT_COMMON_NG_APPLY_STORAGE_KEY, "OFF")
+            store.savePreference(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_COMMON_NG_APPLY_STORAGE_KEY, "OFF")
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Audit A 501").fetchSemanticsNodes().isNotEmpty() &&
             rule.onAllNodesWithText("Audit A 502").fetchSemanticsNodes().isNotEmpty() }
@@ -178,7 +187,7 @@ class MixModeNavigationInstrumentedTest {
         start(false, restoration = restoration)
         awaitTag("futaber-catalog-body"); openMix(false)
         val id = runBlocking { (MixStore(store).load() as MixLoadResult.Ok).mixes.single().id }
-        com.valoser.futacha.shared.ui.board.futachaMixSessionCache.remove(id)
+        com.valoser.futacha.shared.ui.board.mix.futachaMixSessionCache.remove(id)
         restoration.emulateSavedInstanceStateRestore()
         rule.waitUntil(10_000) { rule.onAllNodesWithText("切替").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(10_000) { rule.onAllNodesWithText("Audit A 501").fetchSemanticsNodes().isNotEmpty() }

@@ -19,12 +19,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.CompatibilityStore
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.state.AppStateStore
-import com.valoser.futacha.shared.ui.compat.COMPAT_COMMON_PRIVACY_STORAGE_KEY
-import com.valoser.futacha.shared.ui.compat.compatPrivacyEnabled
-import com.valoser.futacha.shared.ui.compat.compatPreferenceValue
-import com.valoser.futacha.shared.ui.compat.parseCompatPercent
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_COMMON_PRIVACY_STORAGE_KEY
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPrivacyEnabled
+import com.valoser.futacha.shared.classic.classicPreferenceValue
+import com.valoser.futacha.shared.ui.toshiaki.parseCompatPercent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -76,7 +76,7 @@ internal val LocalPrivacyMode = compositionLocalOf<PrivacyModeState?> { null }
 /** Both platforms share drawing and settings; no display-angle protection is claimed. */
 @Composable
 internal fun PrivacyModeHost(
-    store: CompatibilityStore,
+    store: ClassicStore,
     stateStore: AppStateStore?,
     compatibilityMode: Boolean,
     content: @Composable () -> Unit
@@ -90,12 +90,12 @@ internal fun PrivacyModeHost(
     val modernEnabled by stateStore?.isPrivacyFilterEnabled?.collectAsStateWithLifecycle(initialValue = true)
         ?: remember { mutableStateOf(false) }
     val options by remember(preferences) { derivedStateOf { privacyOptions(preferences.value) } }
-    val compatEnabled by remember(preferences) { derivedStateOf { preferences.value.compatPrivacyEnabled() } }
+    val compatEnabled by remember(preferences) { derivedStateOf { preferences.value.toshiakiPrivacyEnabled() } }
     // Read through a derived state like the options: reading the preferences here recomposed this host on every
     // saved preference, which handed every LocalPrivacyMode reader (each image cell, the title bars) a new state (L66).
     val inheritedImageStrength by remember(preferences, compatibilityMode) {
         derivedStateOf(structuralEqualityPolicy()) {
-            if (compatibilityMode) ((1f - parseCompatPercent(preferences.value.compatPreferenceValue("thread", "commonPrivacyAlpha"))) * 100f).toInt() else 50
+            if (compatibilityMode) ((1f - parseCompatPercent(preferences.value.classicPreferenceValue("thread", "commonPrivacyAlpha"))) * 100f).toInt() else 50
         }
     }
     val enabled = if (compatibilityMode) compatEnabled else modernEnabled
@@ -111,7 +111,7 @@ internal fun PrivacyModeHost(
     }
     val setEnabled: (Boolean) -> Unit = remember(store, stateStore, compatibilityMode, scope) {
         { next -> persist {
-            if (compatibilityMode) store.savePreference(COMPAT_COMMON_PRIVACY_STORAGE_KEY, if (next) "ON" else "OFF")
+            if (compatibilityMode) store.savePreference(TOSHIAKI_COMMON_PRIVACY_STORAGE_KEY, if (next) "ON" else "OFF")
             else stateStore?.setPrivacyFilterEnabled(next)
         } }
     }

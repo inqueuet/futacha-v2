@@ -23,10 +23,10 @@ import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.ui.compat.isCompatVideoMediaUrl
-import com.valoser.futacha.shared.ui.compat.isCompatWifiConnected
-import com.valoser.futacha.shared.ui.compat.resolveCompatViewerMediaUrl
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
+import com.valoser.futacha.shared.util.isCompatWifiConnected
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailPlan
@@ -44,7 +44,7 @@ import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
 
 /** Map media metadata and actual cell bounds into the same upgrade policy as shared thread thumbnails. */
 internal fun ftutterMediaThumbnailPlan(
-    post: CompatPostSnapshot,
+    post: ClassicPostSnapshot,
     mode: HighQualityThumbnailMode,
     box: IntSize,
     decodedThumbnailWidth: Int?,
@@ -65,7 +65,7 @@ internal fun ftutterMediaThumbnailPlan(
 
 /** reduceThumbnail=OFF improves stretched thumbnails without unbounded original requests (audit M40). */
 @Composable
-internal fun FtutterMediaHighQualityThumbnail(post: CompatPostSnapshot, modifier: Modifier = Modifier) {
+internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifier: Modifier = Modifier) {
     val context = LocalPlatformContext.current
     // Reuse the app's loader, original store and low-memory concurrency/cache policy.
     val imageLoader = LocalFutachaImageLoader.current

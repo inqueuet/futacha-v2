@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.futaber
 import com.valoser.futacha.shared.audio.SPEECH_PITCH_KEY
 import com.valoser.futacha.shared.audio.SPEECH_RATE_KEY
 import kotlin.math.roundToInt
+import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
 
 /*
  * L-B9: what futaber's settings show and in which order (look plan §2.9, C47・C25・C21・C23・C46・C45・C37), and this app's
@@ -390,8 +391,8 @@ internal fun futaberNgThreadTarget(input: String, boards: List<com.valoser.futac
         trimmed.startsWith("//") -> "https:$trimmed"
         else -> "https://$trimmed"
     }
-    val thread = com.valoser.futacha.shared.compat.canonicalizeSiteThreadUrlAsLegacy(withScheme) ?: return null
-    val key = com.valoser.futacha.shared.compat.compatBoardKey(thread.canonicalBoardUrl)
+    val thread = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(withScheme) ?: return null
+    val key = com.valoser.futacha.shared.site.compatBoardKey(thread.canonicalBoardUrl)
     if (boards.none { futaberNgScopeKey(it) == key }) return null
     return FutaberNgThreadTarget(key, thread.canonicalUrl)
 }
@@ -439,8 +440,8 @@ internal data class FutaberWatchWord(val index: Int, val word: String, val enabl
 internal const val FUTABER_WATCH_ALL_BOARDS = "すべての板"
 
 internal fun futaberWatchSections(
-    rules: List<com.valoser.futacha.shared.compat.CompatWatchRule>,
-    boards: List<com.valoser.futacha.shared.compat.CompatBoard>
+    rules: List<com.valoser.futacha.shared.classic.ClassicWatchRule>,
+    boards: List<com.valoser.futacha.shared.classic.ClassicBoard>
 ): List<FutaberWatchSection> {
     fun words(key: String?) = rules.mapIndexedNotNull { index, rule ->
         if (rule.boardKey == key) FutaberWatchWord(index, rule.word, rule.enabled) else null
@@ -455,11 +456,11 @@ internal fun futaberWatchSections(
 
 /** The rules after adding [word] to the section of [boardKey] (a word already there for the board is not added twice). */
 internal fun futaberWatchAdd(
-    rules: List<com.valoser.futacha.shared.compat.CompatWatchRule>,
+    rules: List<com.valoser.futacha.shared.classic.ClassicWatchRule>,
     boardKey: String?,
     word: String
-): List<com.valoser.futacha.shared.compat.CompatWatchRule> {
-    val value = word.trim().take(com.valoser.futacha.shared.compat.MAX_COMPAT_WATCH_RULE_WORD_CHARS)
+): List<com.valoser.futacha.shared.classic.ClassicWatchRule> {
+    val value = word.trim().take(com.valoser.futacha.shared.classic.MAX_COMPAT_WATCH_RULE_WORD_CHARS)
     if (value.isEmpty() || rules.any { it.boardKey == boardKey && it.word == value }) return rules
-    return rules + com.valoser.futacha.shared.compat.CompatWatchRule(value, boardKey)
+    return rules + com.valoser.futacha.shared.classic.ClassicWatchRule(value, boardKey)
 }

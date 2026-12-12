@@ -5,8 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.CompatPostSnapshot
-import com.valoser.futacha.shared.ui.compat.CompatPostContextDialog
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostContextDialog
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -14,12 +14,12 @@ import org.junit.Test
 /** 参考アプリ 18-20 「レスメニューの大きさ」: the 3×3 menu grows, stays on screen and still works. */
 class CompatPostMenuScaleInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    private val post = CompatPostSnapshot(position = 1, postNo = "100", timestamp = "t", messageHtml = "本文")
+    private val post = ClassicPostSnapshot(position = 1, postNo = "100", timestamp = "t", messageHtml = "本文")
 
     private fun widthOf(scale: Int, onCopy: () -> Unit = {}): Float {
         rule.setContent {
             MaterialTheme {
-                CompatPostContextDialog(post, {}, {}, {}, {}, {}, {}, {}, {}, {}, onCopy, menuScalePercent = scale)
+                ToshiakiPostContextDialog(post, {}, {}, {}, {}, {}, {}, {}, {}, {}, onCopy, menuScalePercent = scale)
             }
         }
         rule.waitForIdle()

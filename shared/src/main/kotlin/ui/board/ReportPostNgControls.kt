@@ -8,7 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.valoser.futacha.shared.compat.*
+import com.valoser.futacha.shared.classic.*
 import kotlinx.coroutines.launch
 
 /** The del confirmation's check in ふたばー風 and ふたったー風; the operation guide names it (L26). */
@@ -39,11 +39,11 @@ internal fun ReportPostConfirmation(postNo: String, offerNg: Boolean, onDismiss:
 
 /** These post-only rules survive closing the tab, and can be removed in the mode that created them. */
 @Composable
-internal fun ReportedPostNgSettings(store: CompatibilityStore?) {
+internal fun ReportedPostNgSettings(store: ClassicStore?) {
     if (store == null) return
     val rules by store.ngRules.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
-    val ownRules = rules.filter { it.kind == CompatNgKind.THREAD_POST_NO && compatPostNgScopeBoardKey(it.scopeKey) != null }
+    val ownRules = rules.filter { it.kind == ClassicNgKind.THREAD_POST_NO && classicPostNgScopeBoardKey(it.scopeKey) != null }
     var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Text("delと一緒に登録したレスNG：${ownRules.size}件")
