@@ -41,7 +41,16 @@ internal suspend fun FileSystem.writeByteStreamReplacingImpl(
     } else {
         // Under a dated name, written so that it never goes over a file that is there (a lookup that wrongly said
         // "free" used to let a failed write remove that file; see writeNewFile).
-        val alternate = writeNewAlternateSavedFile(base, relativePath, block)
+        // Counted, so the copy below can tell a whole copy from one a provider ended early.
+        var writtenBytes = 0L
+        val alternate = writeNewAlternateSavedFile(base, relativePath) { sink ->
+            block(object : FileWriteSink {
+                override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+                    sink.write(bytes, offset, length)
+                    writtenBytes += length
+                }
+            })
+        }
         // The new file is complete; only now may the previous one go away.
         if (exists(base, relativePath)) {
             val removed = delete(base, relativePath)
@@ -55,31 +64,50 @@ internal suspend fun FileSystem.writeByteStreamReplacingImpl(
             }
         }
         renameIfAbsent(base, alternate, relativePath).getOrNull()
-            ?: copyIntoTheNameOrKeep(base, alternate, relativePath)
+            ?: copyIntoTheNameOrKeep(base, alternate, relativePath, writtenBytes)
     }
 }
 
 /**
  * The provider would not rename: the whole new file is copied into [relativePath] (whose earlier file is gone by now),
- * so readers that look for that name still find it, and the dated copy is removed. When the copy fails, the cut file is
- * removed and the whole new file stays under [alternate], which is returned.
+ * so readers that look for that name still find it, and the dated copy is removed. The copy counts as whole only when it
+ * holds [expectedBytes] (a read the provider ends early is not taken for the end of the file). When it fails or is
+ * cancelled, the cut file this copy wrote is removed and the whole new file stays under [alternate], which is returned
+ * (a cancellation goes on after the clean-up).
  */
-private suspend fun FileSystem.copyIntoTheNameOrKeep(base: SaveLocation, alternate: String, relativePath: String): String {
-    val copied = runSuspendCatchingPreservingCancellation {
+private suspend fun FileSystem.copyIntoTheNameOrKeep(
+    base: SaveLocation,
+    alternate: String,
+    relativePath: String,
+    expectedBytes: Long,
+): String {
+    var startedWriting = false
+    try {
+        var copiedBytes = 0L
         readByteStream(base, alternate) { source ->
+            // Set before the write is opened: a provider makes the file when it opens it, before any byte is written.
+            startedWriting = true
             writeByteStream(base, relativePath) { sink ->
                 val buffer = ByteArray(COPY_INTO_NAME_BUFFER_BYTES)
                 while (true) {
                     val count = readWaitingThroughEmptyReads { source.read(buffer, 0, buffer.size) }
                     if (count < 0) break
                     sink.write(buffer, 0, count)
+                    copiedBytes += count
                 }
             }.getOrThrow()
         }.getOrThrow()
-    }
-    if (copied.isFailure) {
-        Logger.w("FileReplace", "Kept the new file as $alternate: ${copied.exceptionOrNull()?.message}")
-        withContext(NonCancellable) { delete(base, relativePath) }
+        if (copiedBytes != expectedBytes) {
+            throw java.io.IOException("Copied $copiedBytes of $expectedBytes bytes into $relativePath")
+        }
+        val size = runSuspendCatchingPreservingCancellation { getFileSize(base, relativePath) }.getOrNull()
+        if (size != null && size >= 0L && size != expectedBytes) {
+            throw java.io.IOException("$relativePath holds $size of $expectedBytes bytes after the copy")
+        }
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // cleaned up for every cause, then decided below
+        if (startedWriting) withContext(NonCancellable) { delete(base, relativePath) }
+        if (failure is kotlinx.coroutines.CancellationException || failure is Error) throw failure
+        Logger.w("FileReplace", "Kept the new file as $alternate: ${failure.message}")
         return alternate
     }
     withContext(NonCancellable) {

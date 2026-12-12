@@ -93,7 +93,7 @@ class SharedRestoredBoardsTest {
             // Before the import, both stores list the same board (as after any earlier synchronization).
             state.setBoards(listOf(may))
             compat.upsertBoards(modernBoardsToCompatibility(listOf(may)))
-            runSync(profile, state, compat) { boardUrls(state) == setOf(may.url) && compatBoards(compat) == setOf(mayKey) }
+            runSync(profile, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) { boardUrls(state) == setOf(may.url) && compatBoards(compat) == setOf(mayKey) }
 
             when (import) {
                 Import.SETTINGS_RESTORE -> compat.importSettingsBackup(
@@ -137,7 +137,7 @@ class SharedRestoredBoardsTest {
             }
 
             // The next start of the app, in [profile].
-            val settled = runSync(profile, state, compat) {
+            val settled = runSync(profile, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) {
                 img.url in boardUrls(state) && imgBoardKey in compatBoards(compat) &&
                     (!compatSide || compat.tabs.first().any { it.key == imgTab.key })
             }
@@ -163,7 +163,7 @@ class SharedRestoredBoardsTest {
                 compat.deleteBoard(imgBoardKey)
             }
             assertTrue(
-                runSync(profile, state, compat) { img.url !in boardUrls(state) && imgBoardKey !in compatBoards(compat) },
+                runSync(profile, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) { img.url !in boardUrls(state) && imgBoardKey !in compatBoards(compat) },
                 "$profile/$import: a board deleted in the mode's own list goes from both stores"
             )
             repeat(2) { round ->
@@ -217,3 +217,7 @@ class SharedRestoredBoardsTest {
         return reached
     }
 }
+
+/** A pass that waits for a real end condition returns as soon as it holds; this only bounds a pass that never gets
+ * there (the fixed window of the "run for a while" passes was too short under a full gate's load). */
+private const val SETTLE_LIMIT_MILLIS = 15_000L

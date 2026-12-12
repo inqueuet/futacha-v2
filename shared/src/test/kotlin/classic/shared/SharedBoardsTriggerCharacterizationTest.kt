@@ -171,7 +171,9 @@ class SharedBoardsTriggerCharacterizationTest {
 
     private suspend fun CoroutineScope.settle(state: AppStateStore, compat: AndroidCompatibilityStore) {
         state.setBoards(listOf(may, img, tutorial))
-        runSync(ExperienceProfile.FUTACHA, state, compat) { lists(state, compat) == start }
+        // A real end condition, so it waits for it (returning as soon as it holds), not for the fixed window the
+        // "run for a while" passes use: under a full gate's load the first pass took longer than that window.
+        runSync(ExperienceProfile.FUTACHA, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) { lists(state, compat) == start }
         assertEquals(start, lists(state, compat), "the start")
     }
 
@@ -210,3 +212,7 @@ class SharedBoardsTriggerCharacterizationTest {
         return reached
     }
 }
+
+/** A pass that waits for a real end condition returns as soon as it holds; this only bounds a pass that never gets
+ * there (the fixed window of the "run for a while" passes was too short under a full gate's load). */
+private const val SETTLE_LIMIT_MILLIS = 15_000L

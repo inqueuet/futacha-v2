@@ -134,7 +134,7 @@ class SharedBoardsModesCharacterizationTest {
             }
         }
         val wanted = expected(profile, change)
-        runSync(profile, state, compat) { lists(state, compat) == wanted }
+        runSync(profile, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) { lists(state, compat) == wanted }
         assertEquals(wanted, lists(state, compat), "$profile/$change: the lists after the mode's pass")
         // Then every mode in turn (a switch through all four): nothing moves.
         for (next in ExperienceProfile.entries) {
@@ -156,7 +156,7 @@ class SharedBoardsModesCharacterizationTest {
         } else {
             compat.deleteBoard(imgKey)
         }
-        runSync(profile, state, compat) { imgKey !in compat.boards.first().map { it.key } && state.boards.first().none { it.id == img.id } }
+        runSync(profile, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) { imgKey !in compat.boards.first().map { it.key } && state.boards.first().none { it.id == img.id } }
         assertEquals(emptySet(), what(compat, img), "$profile: everything under the deleted board goes")
         assertEquals(setOf("tab", "reply draft", "new-thread draft", "history", "catalog setting", "NG rule"), what(compat, may), "$profile: the other board keeps its own")
         assertEquals(Lists(listOf(app(may), app(tutorial)), listOf(mayStore)), lists(state, compat))
@@ -196,7 +196,7 @@ class SharedBoardsModesCharacterizationTest {
     /** The start: what one ふたちゃ pass leaves from the AppState boards on a fresh store. */
     private suspend fun CoroutineScope.settle(state: AppStateStore, compat: AndroidCompatibilityStore) {
         state.setBoards(listOf(may, img, tutorial))
-        runSync(ExperienceProfile.FUTACHA, state, compat) { lists(state, compat) == start }
+        runSync(ExperienceProfile.FUTACHA, state, compat, settleMillis = SETTLE_LIMIT_MILLIS) { lists(state, compat) == start }
         assertEquals(start, lists(state, compat), "the start")
     }
 
@@ -238,3 +238,7 @@ class SharedBoardsModesCharacterizationTest {
         return reached
     }
 }
+
+/** A pass that waits for a real end condition returns as soon as it holds; this only bounds a pass that never gets
+ * there (the fixed window of the "run for a while" passes was too short under a full gate's load). */
+private const val SETTLE_LIMIT_MILLIS = 15_000L

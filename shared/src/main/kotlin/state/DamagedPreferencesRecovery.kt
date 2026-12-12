@@ -24,19 +24,26 @@ internal sealed interface RecoveredPreference {
 internal class DamagedPreferencesRecovery(
     val values: Map<String, RecoveredPreference>,
     /** True when the damaged bytes show an app-lock password that could not be recovered. */
-    val appLockPasswordLost: Boolean
+    val appLockPasswordLost: Boolean,
+    /** True when the recovery stopped at its memory budget; the rest stays in the kept copy of the damaged file. */
+    val stoppedAtBudget: Boolean = false,
 )
 
 internal const val APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY = "app_lock_password_hash"
 internal const val APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY = "app_lock_biometric_enabled"
 private const val ENTRY_TAG = 0x0A
 private const val MAX_RESYNC_KEY_LENGTH = 256
+// A memory budget for one recovery (settings are a few hundred entries): a file of millions of small entries used to fill
+// the heap while it was being read at start-up.
+private const val MAX_RECOVERED_ENTRIES = 20_000
+private const val MAX_RECOVERED_CHARS = 8_000_000L
+private const val APP_LOCK_HASH_WINDOW_BYTES = 256
 private val appLockHashPattern = Regex("sha256-v1:[0-9a-f]{1,64}:[0-9a-f]{64}|pbkdf2-v1:[0-9]{1,7}:[0-9a-f]{32}:[0-9a-f]{64}")
 
 internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesRecovery {
-    val values = LinkedHashMap<String, RecoveredPreference>()
+    val values = BudgetedValues()
     var position = 0
-    while (position < bytes.size) {
+    while (position < bytes.size && !values.full) {
         val reader = ProtoReader(bytes, position, bytes.size)
         val tag = reader.varint()
         val advanced = when {
@@ -69,15 +76,34 @@ internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesReco
     // Owner 2026-12-07 (external review): a lost password does not turn the lock off. The marker keeps it set, and its
     // screen asks for the device's screen lock and then a new password (no screen lock: unlocked with a notice).
     if (lockLost) values[APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY] = RecoveredPreference.StringValue(APP_LOCK_DEVICE_CREDENTIAL_MARKER)
-    return DamagedPreferencesRecovery(values, appLockPasswordLost = lockLost)
+    return DamagedPreferencesRecovery(values, appLockPasswordLost = lockLost, stoppedAtBudget = values.full)
 }
 
-private fun MutableMap<String, RecoveredPreference>.putFirst(entry: Pair<String, RecoveredPreference>) {
-    if (entry.first !in this) put(entry.first, entry.second)
+/** The recovered entries, up to [MAX_RECOVERED_ENTRIES] and [MAX_RECOVERED_CHARS] characters of keys and strings. */
+private class BudgetedValues : LinkedHashMap<String, RecoveredPreference>() {
+    private var chars = 0L
+    var full = false
+        private set
+
+    fun putFirst(entry: Pair<String, RecoveredPreference>) {
+        if (full || entry.first in this) return
+        val cost = entry.first.length + when (val value = entry.second) {
+            is RecoveredPreference.StringValue -> value.value.length.toLong()
+            is RecoveredPreference.StringSetValue -> value.value.sumOf { it.length.toLong() }
+            is RecoveredPreference.BytesValue -> value.value.size.toLong()
+            else -> 0L
+        }
+        if (size >= MAX_RECOVERED_ENTRIES || chars + cost > MAX_RECOVERED_CHARS) {
+            full = true
+            return
+        }
+        chars += cost
+        put(entry.first, entry.second)
+    }
 }
 
 /** Finds the next offset at which a whole entry decodes, recording that entry. */
-private fun resync(bytes: ByteArray, from: Int, values: MutableMap<String, RecoveredPreference>): Int? {
+private fun resync(bytes: ByteArray, from: Int, values: BudgetedValues): Int? {
     var candidate = from
     while (candidate < bytes.size) {
         if (bytes[candidate].toInt() == ENTRY_TAG) {
@@ -94,17 +120,39 @@ private fun resync(bytes: ByteArray, from: Int, values: MutableMap<String, Recov
     return null
 }
 
-/** The hash has a fixed, self-checking shape, so it can be found even when its entry is broken. */
+/**
+ * The hash has a fixed, self-checking shape, so it can be found even when its entry is broken. Only a short window from
+ * each place a hash starts is read (the whole file as one string took several times its size in memory).
+ */
 private fun salvageAppLockHash(bytes: ByteArray, values: MutableMap<String, RecoveredPreference>) {
-    val text = CharArray(bytes.size) { index -> (bytes[index].toInt() and 0xff).toChar() }.concatToString()
-    val matches = appLockHashPattern.findAll(text)
-        .map { it.value }
+    val matches = (asciiIndices(bytes, "sha256-v1:") + asciiIndices(bytes, "pbkdf2-v1:")).asSequence()
+        .mapNotNull { start ->
+            val end = minOf(bytes.size, start + APP_LOCK_HASH_WINDOW_BYTES)
+            val window = CharArray(end - start) { index -> (bytes[start + index].toInt() and 0xff).toChar() }.concatToString()
+            appLockHashPattern.matchAt(window, 0)?.value
+        }
         .filter { sanitizeAppLockPasswordHash(it) != null }
         .distinct()
+        .take(2)
         .toList()
     // Two different candidates cannot be told apart; keep neither.
     if (matches.size == 1) values[APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY] = RecoveredPreference.StringValue(matches.single())
 }
+
+/** Where [needle] starts in [bytes], at most a few dozen places (two different hashes are already too many). */
+private fun asciiIndices(bytes: ByteArray, needle: String): List<Int> {
+    val pattern = needle.encodeToByteArray()
+    val found = ArrayList<Int>()
+    if (pattern.size > bytes.size) return found
+    outer@ for (start in 0..bytes.size - pattern.size) {
+        for (offset in pattern.indices) if (bytes[start + offset] != pattern[offset]) continue@outer
+        found += start
+        if (found.size >= MAX_HASH_CANDIDATES) break
+    }
+    return found
+}
+
+private const val MAX_HASH_CANDIDATES = 64
 
 private fun containsAscii(bytes: ByteArray, needle: String): Boolean {
     val pattern = needle.encodeToByteArray()

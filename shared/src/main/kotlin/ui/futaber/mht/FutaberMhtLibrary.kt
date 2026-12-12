@@ -16,6 +16,8 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.writeNewFile
+import com.valoser.futacha.shared.util.isStalePartialFile
+import com.valoser.futacha.shared.util.partialFileName
 import com.valoser.futacha.shared.service.withMediaSaveSource
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlin.io.encoding.Base64
@@ -80,6 +82,8 @@ private val mhtFolderLocks = KeyedMutex<String>()
 /** Choosing a file's name and writing it, for the whole process (a library is made by each screen that saves). */
 private val mhtNameLock = kotlinx.coroutines.sync.Mutex()
 private const val MAX_NAME_TRIES = 50
+private const val MHT_TEMP_NAME = "save.mht"
+private const val MAX_STALE_TEMPS_SWEPT = 16
 private const val MAX_VIEW_CACHE_FOLDERS = 6
 private const val MAX_TAB_MEDIA_FOLDERS = 20
 
@@ -192,14 +196,16 @@ internal class FutaberMhtLibrary(
         withContext(AppDispatchers.parsing) { saveNow(request, fullImages, nowMillis, onProgress) }
     }
 
-    // The name is chosen and the file written under one lock, so two saves or a save and an import never pick the same
-    // free name, nor take a name a file of another thread gets meanwhile.
+    // The file is fetched and written outside the lock, under a temporary name of this save's own (a picture that is
+    // slow to come never holds up another thread's save). Only choosing the name and putting the whole file in place
+    // run under one lock, so two saves or a save and an import never pick the same free name, nor take a name a file of
+    // another thread gets meanwhile.
     private suspend fun saveNow(
         request: FutaberMhtSaveRequest,
         fullImages: Boolean,
         nowMillis: Long,
         onProgress: (done: Int, total: Int) -> Unit
-    ): FutaberMhtSaveResult = mhtNameLock.withLock { saveNamed(request, fullImages, nowMillis, onProgress) }
+    ): FutaberMhtSaveResult = saveNamed(request, fullImages, nowMillis, onProgress)
 
     private suspend fun saveNamed(
         request: FutaberMhtSaveRequest,
@@ -213,8 +219,6 @@ internal class FutaberMhtLibrary(
         val posts = page.posts
         val title = request.title.ifBlank { posts.firstOrNull()?.subject.orEmpty() }.ifBlank { "(無題)" }
         val threadUrl = request.threadUrl
-        // This thread's earlier file is replaced (only by a whole one); otherwise a new file never goes over another.
-        val target = chooseFileName(request.boardUrl, request.threadId)
 
         val addresses = pictureAddresses(posts, fullImages)
         val firstThumb = posts.firstNotNullOfOrNull { post -> post.thumbnailUrl?.takeIf { it.isNotBlank() } }
@@ -255,11 +259,7 @@ internal class FutaberMhtLibrary(
 
         var pictureCount = 0
         var missing = 0
-        val write: suspend (suspend (FileWriteSink) -> Unit) -> String = when (target) {
-            is MhtTarget.Replace -> { block -> writeReplacing("$FUTABER_MHT_DIRECTORY/${target.name}", block) }
-            is MhtTarget.New -> { block -> writeNew(target.stem, target.names, block) }
-        }
-        val writtenPath = write { sink ->
+        val writtenPath = writeThenPlace(request.boardUrl, request.threadId) { sink ->
             pictureCount = 0
             missing = 0
             var written = 0L
@@ -307,6 +307,48 @@ internal class FutaberMhtLibrary(
         )
     }
 
+    /**
+     * Writes the file under a temporary name of its own, outside the name lock, then (under the lock) puts it where
+     * [chooseFileName] says: over this thread's own earlier file, or under the first free new name (a rename refuses a
+     * name that is taken). A failure or cancellation removes only the temporary file. Returns the path placed.
+     */
+    private suspend fun writeThenPlace(boardUrl: String, threadId: String, block: suspend (FileWriteSink) -> Unit): String {
+        val base = SaveLocation.Path(fileSystem.getAppDataDirectory())
+        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        sweepStaleMhtTemps(now)
+        val temp = "$FUTABER_MHT_DIRECTORY/" +
+            partialFileName(MHT_TEMP_NAME, now, kotlin.random.Random.nextLong().toULong().toString(16))
+        var placed: String? = null
+        try {
+            fileSystem.writeByteStream(base, temp, block).getOrThrow()
+            placed = mhtNameLock.withLock {
+                // This thread's earlier file is replaced (only by a whole one); otherwise a new file never goes over another.
+                when (val target = chooseFileName(boardUrl, threadId)) {
+                    is MhtTarget.Replace -> {
+                        val path = "$FUTABER_MHT_DIRECTORY/${target.name}"
+                        fileSystem.replaceAtomically(base, temp, path).getOrThrow()
+                        path
+                    }
+                    is MhtTarget.New -> target.names.firstNotNullOfOrNull { name ->
+                        fileSystem.renameIfAbsent(base, temp, "$FUTABER_MHT_DIRECTORY/$name").getOrThrow()
+                    } ?: throw java.io.IOException("保存する名前が空いていません")
+                }
+            }
+            return checkNotNull(placed)
+        } finally {
+            if (placed == null) withContext(kotlinx.coroutines.NonCancellable) { fileSystem.delete(base, temp) }
+        }
+    }
+
+    /** A save killed mid-write leaves its temporary file; those over an hour old are removed. */
+    private suspend fun sweepStaleMhtTemps(nowMillis: Long) {
+        val names = runCatching { fileSystem.listFiles(FUTABER_MHT_DIRECTORY) }.getOrNull().orEmpty()
+            .map { it.trimEnd('/').substringAfterLast('/') }
+            .filter { isStalePartialFile(it, MHT_TEMP_NAME, nowMillis) }
+            .take(MAX_STALE_TEMPS_SWEPT)
+        names.forEach { fileSystem.delete("$FUTABER_MHT_DIRECTORY/$it") }
+    }
+
     /** Writes a new file under the first free of [names], never over a file that is there. Returns the path written. */
     private suspend fun writeNew(stem: String, names: List<String>, block: suspend (FileWriteSink) -> Unit): String =
         fileSystem.writeNewFile(SaveLocation.Path(fileSystem.getAppDataDirectory()), FUTABER_MHT_DIRECTORY, stem, "mht", names, block)
@@ -317,9 +359,6 @@ internal class FutaberMhtLibrary(
         class New(val stem: String, val names: List<String>) : MhtTarget
     }
 
-    /** Writes [relativePath] so that an earlier file of that name is replaced only by a complete one. Returns the path written. */
-    private suspend fun writeReplacing(relativePath: String, block: suspend (FileWriteSink) -> Unit): String =
-        fileSystem.writeByteStreamReplacing(SaveLocation.Path(fileSystem.getAppDataDirectory()), relativePath, block).getOrThrow()
 
     /** At most [maxBytes] of the picture, or null: it could not be fetched, or it is bigger than that. */
     private suspend fun fetch(

@@ -13,6 +13,7 @@ import com.valoser.futacha.baselineprofile.launchTarget
 import com.valoser.futacha.baselineprofile.normalizeToBoardRoot
 import com.valoser.futacha.baselineprofile.openTutorialThread
 import com.valoser.futacha.baselineprofile.waitFor
+import com.valoser.futacha.baselineprofile.waitForTextOrDescription
 import com.valoser.futacha.baselineprofile.waitForProfileRoot
 
 /* Phase 12, 12-1: the steps of journeys 3 to 13 (docs/archive/v2-phase12-design.md, 3). No send or post button is pressed. */
@@ -159,7 +160,8 @@ internal fun visitMainSettings(device: UiDevice, profile: FutachaProfile) {
 private fun visitSettingsPages(device: UiDevice, root: BySelector, vararg pages: Pair<String, String>) {
     pages.forEach { (page, line) ->
         scrollAndClick(device, By.text(page), "設定の $page")
-        waitFor(device, By.textStartsWith(line), "$page の「$line」")
+        // A label that a switch reads out (TalkBack) is the switch's description, not a text of its own.
+        waitForTextOrDescription(device, line, "$page の「$line」")
         device.pressBack()
         device.waitForIdle()
         scrollTo(device, root, "設定の一覧（$page から戻った後）")

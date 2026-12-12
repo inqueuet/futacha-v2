@@ -159,4 +159,34 @@ class DamagedPreferencesRecoveryTest {
             assertFalse(APP_LOCK_BIOMETRIC_ENABLED_PREFERENCE_KEY in recoverDamagedPreferences(bytes).values)
         }
     }
+
+    /** Millions of small entries (24 MB): the recovery stops at its budget instead of filling the heap at start-up. */
+    @Test
+    fun aFileOfMillionsOfEntriesStopsAtTheBudget() {
+        val n = 1_600_000
+        val raw = ByteArray(n * 15 + 1)
+        for (i in 0 until n) {
+            val at = i * 15
+            raw[at] = 10; raw[at + 1] = 13; raw[at + 2] = 10; raw[at + 3] = 7
+            var v = i
+            for (j in 0 until 7) { raw[at + 4 + j] = ('0' + v % 10).code.toByte(); v /= 10 }
+            raw[at + 11] = 18; raw[at + 12] = 2; raw[at + 13] = 8; raw[at + 14] = 1
+        }
+        raw[raw.size - 1] = 10
+        val before = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
+        val recovered = recoverDamagedPreferences(raw)
+        val grown = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } - before
+        assertTrue(recovered.stoppedAtBudget)
+        assertTrue(recovered.values.size <= 20_000, "${recovered.values.size}")
+        assertTrue(grown < 192L * 1024 * 1024, "grew by $grown bytes")
+    }
+
+    /** A hash in a file far bigger than a window is still found (it is read from where it starts). */
+    @Test
+    fun theLockHashIsFoundInABigDamagedFile() {
+        val hash = "sha256-v1:" + "a".repeat(16) + ":" + "b".repeat(64)
+        val raw = ByteArray(4_000_000) { 0x7f } + hash.encodeToByteArray() + ByteArray(10) { 0x7f }
+        assertEquals(hash, (recoverDamagedPreferences(raw).values[APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY]
+            as? RecoveredPreference.StringValue)?.value)
+    }
 }

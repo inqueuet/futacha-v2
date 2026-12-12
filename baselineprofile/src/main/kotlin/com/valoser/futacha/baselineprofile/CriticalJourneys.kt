@@ -389,6 +389,16 @@ internal fun click(device: UiDevice, selector: androidx.test.uiautomator.BySelec
     }
 }
 
+/** Waits for a line that starts with [prefix], shown as a text or read out as a control's description. */
+internal fun waitForTextOrDescription(device: UiDevice, prefix: String, label: String) {
+    val deadline = System.currentTimeMillis() + 15_000
+    while (System.currentTimeMillis() < deadline) {
+        if (device.hasObject(By.textStartsWith(prefix)) || device.hasObject(By.descStartsWith(prefix))) return
+        device.wait(Until.hasObject(By.textStartsWith(prefix)), 500)
+    }
+    error("Timed out waiting for $label; visible=${visibleSemantics(device)}")
+}
+
 internal fun waitFor(
     device: UiDevice,
     selector: androidx.test.uiautomator.BySelector,
