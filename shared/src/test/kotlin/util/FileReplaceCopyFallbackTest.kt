@@ -29,6 +29,26 @@ class FileReplaceCopyFallbackTest {
 
     private fun wholeFiles(disk: FaultyFileSystem) = disk.snapshot().filterKeys { !it.contains(".partial-") }
 
+    /** Each rename in a chosen folder asks the provider for the folder afresh: a save renames once, into its name. */
+    @Test
+    fun aSaveIntoAChosenFolderRenamesOnlyOnce() = runBlocking {
+        val disk = FaultyFileSystem()
+        disk.writeBytes(base, path, old).getOrThrow()
+        val renames = mutableListOf<String>()
+        val fs = object : FileSystem by disk {
+            override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> {
+                renames += "$fromRelative -> $toRelative"
+                return disk.renameIfAbsent(base, fromRelative, toRelative)
+            }
+        }
+        val saved = fs.writeByteStreamReplacingImpl(base, path) { it.write(new) }.getOrThrow()
+        assertEquals(path, saved)
+        assertTrue(disk.readBytes(base, path).getOrThrow().contentEquals(new))
+        assertEquals(1, renames.size, "renames: $renames")
+        val left = wholeFiles(disk).keys.toList()
+        assertTrue(left.size == 1 && left.single().endsWith("/$path"), "only the saved file is left: $left")
+    }
+
     @Test
     fun aCopyTheProviderEndsEarlyKeepsTheWholeNewFile() = runBlocking {
         val disk = FaultyFileSystem()

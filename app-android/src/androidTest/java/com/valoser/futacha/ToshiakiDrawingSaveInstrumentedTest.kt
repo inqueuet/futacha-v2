@@ -140,6 +140,15 @@ class ToshiakiDrawingSaveInstrumentedTest {
                     realFs.writeBytes(base, relativePath, bytes)
                 } finally { activeWrites.decrementAndGet() }
             }
+            // The copy is written as a new file of its own and then named (it never goes over another drawing).
+            override suspend fun writeByteStream(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> {
+                copies.incrementAndGet()
+                activeWrites.incrementAndGet()
+                return try {
+                    if (holdCopy) { started.complete(Unit); release.await() }
+                    realFs.writeByteStream(base, relativePath, block)
+                } finally { activeWrites.decrementAndGet() }
+            }
         }
         rule.activity.deleteDatabase(db)
         // L69: a drawing another test left on the real files would be offered before anything could be drawn.

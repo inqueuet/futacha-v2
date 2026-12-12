@@ -321,6 +321,16 @@ class HandwritingModesInstrumentedTest {
                 copyRelease.await()
                 return real.writeBytes(base, relativePath, bytes)
             }
+            // The copy is written as a new file of its own and then named (it never goes over another drawing).
+            override suspend fun writeByteStream(
+                base: com.valoser.futacha.shared.model.SaveLocation,
+                relativePath: String,
+                block: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit
+            ): Result<Unit> {
+                copyStarted.countDown()
+                copyRelease.await()
+                return real.writeByteStream(base, relativePath, block)
+            }
         }
     }
 

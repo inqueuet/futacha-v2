@@ -155,8 +155,10 @@ internal fun siblingSavedFilePath(relativePath: String, fileName: String): Strin
 }
 
 /**
- * `thread_media.zip` written as a new file named `thread_media-20260924-112233.zip`, with a counter if taken (where the
- * storage cannot rename, `thread_media-20260924-112233-w<random>.zip`). Never over a file that is there.
+ * `thread_media.zip` written as a new file of its own, `thread_media-20260924-112233-w<random>.zip`: never over a file
+ * that is there. It is not renamed to a shorter dated name first: the caller renames it once, into the usual name, and
+ * in a chosen folder every rename asks the provider for the folder afresh (two renames doubled a save's folder scans).
+ * The name stays only when the file cannot take the usual name.
  */
 private suspend fun FileSystem.writeNewAlternateSavedFile(
     base: SaveLocation,
@@ -167,13 +169,9 @@ private suspend fun FileSystem.writeNewAlternateSavedFile(
     val dot = fileName.lastIndexOf('.').takeIf { it > 0 }
     val stem = if (dot == null) fileName else fileName.substring(0, dot)
     val extension = if (dot == null) "" else fileName.substring(dot + 1)
-    val dotExtension = if (dot == null) "" else ".$extension"
     val stamped = "$stem-${formatAlternateSavedFileStamp(Clock.System.now().toEpochMilliseconds())}"
-    val names = (1..ALTERNATE_SAVED_FILE_NAME_TRIES).map { if (it == 1) "$stamped$dotExtension" else "$stamped-$it$dotExtension" }
-    return writeNewFile(base, relativePath.substringBeforeLast('/', missingDelimiterValue = ""), stamped, extension, names, block)
+    return writeNewFile(base, relativePath.substringBeforeLast('/', missingDelimiterValue = ""), stamped, extension, emptyList(), block)
 }
-
-private const val ALTERNATE_SAVED_FILE_NAME_TRIES = 50
 
 internal fun formatAlternateSavedFileStamp(epochMillis: Long): String {
     val time = kotlin.time.Instant.fromEpochMilliseconds(epochMillis)

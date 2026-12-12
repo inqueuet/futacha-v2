@@ -207,6 +207,19 @@ class FtutterHtmlSaveProgressInstrumentedTest {
             return try { delegate.writeByteStream(base, relativePath, block) }
             finally { writingZip.set(false) }
         }
+        // The ZIP is written as a whole new file that then takes its name. Delegated, this call would run entirely
+        // inside the real file system and never reach the hooks here; the unfinished file is removed inside it too.
+        override suspend fun writeByteStreamReplacing(
+            base: SaveLocation,
+            relativePath: String,
+            block: suspend (FileWriteSink) -> Unit
+        ): Result<String> {
+            if (!relativePath.endsWith(".zip")) return delegate.writeByteStreamReplacing(base, relativePath, block)
+            zipPath.set(relativePath); writingZip.set(true)
+            if (failZip) { writingZip.set(false); return Result.failure(java.io.FileNotFoundException("File not found: $relativePath")) }
+            return try { delegate.writeByteStreamReplacing(base, relativePath, block) }
+            finally { writingZip.set(false); zipCleaned.complete(Unit) }
+        }
         override suspend fun readBytes(base: SaveLocation, relativePath: String): Result<ByteArray> {
             holdWhileZipping(relativePath)
             return delegate.readBytes(base, relativePath)
