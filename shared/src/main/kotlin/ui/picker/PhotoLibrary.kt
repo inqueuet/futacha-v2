@@ -125,9 +125,13 @@ internal suspend fun saveFileToPhotoLibrary(path: String, video: Boolean) {
                 runCatching { resolver.getType(uri) }.getOrNull(),
                 video
             )
-            AndroidPhotoLibrary.insert(resolver, name, video) {
-                resolver.openInputStream(uri) ?: error("保存したファイルが見つかりません")
-            }
+            // The copy ends before the caller goes on; a cancel still stops the other app's open and ends the read by
+            // closing the stream (OutsideDocuments).
+            com.valoser.futacha.shared.util.outsideWork {
+                AndroidPhotoLibrary.insert(resolver, name, video) {
+                    open(resolver, uri) ?: error("保存したファイルが見つかりません")
+                }
+            }.getOrThrow()
         } else {
             val file = File(path)
             AndroidPhotoLibrary.insert(resolver, AndroidPhotoLibrary.fileDisplayName(file, video), video) { file.inputStream() }

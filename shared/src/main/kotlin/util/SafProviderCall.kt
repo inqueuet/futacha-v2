@@ -6,10 +6,6 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.Closeable
-import java.util.concurrent.SynchronousQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resumeWithException
 
@@ -20,14 +16,10 @@ import kotlin.coroutines.resumeWithException
 // Threads still held by unanswered calls are capped: past the cap a new call
 // fails at once instead of adding threads without bound (G-2).
 internal const val MAX_SAF_PROVIDER_CALLS_IN_FLIGHT = 64
-private val inFlightSafProviderCalls = AtomicInteger()
-private val safProviderThreadCount = AtomicInteger()
+private val safProviderPlaces = CountedPlaces(MAX_SAF_PROVIDER_CALLS_IN_FLIGHT)
+// The threads' own limit apart from the count: a worker and a late close per call held.
 private val safProviderCalls = CoroutineScope(
-    SupervisorJob() + ThreadPoolExecutor(
-        0, Int.MAX_VALUE, 30L, TimeUnit.SECONDS, SynchronousQueue()
-    ) { runnable ->
-        Thread(runnable, "futacha-saf-${safProviderThreadCount.incrementAndGet()}").apply { isDaemon = true }
-    }.asCoroutineDispatcher()
+    SupervisorJob() + limitedOwnThreads(2 * MAX_SAF_PROVIDER_CALLS_IN_FLIGHT, "futacha-saf").asCoroutineDispatcher()
 )
 
 /**
@@ -39,12 +31,7 @@ private val safProviderCalls = CoroutineScope(
  */
 internal suspend fun <T> awaitSafProviderCall(block: suspend () -> T): T =
     suspendCancellableCoroutine { continuation ->
-        if (inFlightSafProviderCalls.incrementAndGet() > MAX_SAF_PROVIDER_CALLS_IN_FLIGHT) {
-            inFlightSafProviderCalls.decrementAndGet()
-            throw SaveProviderTimeoutException(
-                "保存先プロバイダが応答しない処理が多すぎます。しばらく待つか、別の保存先を試してください。"
-            )
-        }
+        val place = safProviderPlaces.tryTake() ?: throw SaveProviderTimeoutException(TOO_MANY_SAF_CALLS)
         val callerIndex = continuation.context[SafTreeIndex]
         val task = safProviderCalls.launch(callerIndex ?: EmptyCoroutineContext) {
             try {
@@ -56,10 +43,16 @@ internal suspend fun <T> awaitSafProviderCall(block: suspend () -> T): T =
                 if (continuation.isActive) continuation.resumeWithException(failure)
             }
         }
-        // Released only when the worker really returns, not when the caller gives up.
-        task.invokeOnCompletion { inFlightSafProviderCalls.decrementAndGet() }
+        // Given back once, when the worker really returns (not when the caller gives up), and also when it never ran
+        // (cancelled before its thread took it, or refused by the pool), where the caller is told too.
+        val _ = task.invokeOnCompletion {
+            val _ = place.giveBack()
+            if (continuation.isActive) continuation.resumeWithException(SaveProviderTimeoutException(TOO_MANY_SAF_CALLS))
+        }
         continuation.invokeOnCancellation { task.cancel() }
     }
 
 /** SAF calls whose worker has not returned yet (including abandoned, hung ones). */
-internal fun safProviderCallsInFlight(): Int = inFlightSafProviderCalls.get()
+internal fun safProviderCallsInFlight(): Int = safProviderPlaces.inUse()
+
+private const val TOO_MANY_SAF_CALLS = "保存先プロバイダが応答しない処理が多すぎます。しばらく待つか、別の保存先を試してください。"

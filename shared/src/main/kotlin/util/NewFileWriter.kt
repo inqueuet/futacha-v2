@@ -5,19 +5,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
+import kotlin.time.Clock
 
 /**
  * Writes a new file without ever replacing or removing one that is there: the shared way to save under a name that
  * may be taken (an earlier save of the same thing, a file taken in from outside).
  *
- * The bytes go under a name of this write's own first ([directory]/`<ownStem>-w<random>.<extension>`), which no
- * earlier file can hold, whatever a lookup said. Once whole, the file is renamed to the first of [names] that is free
- * at that moment: the rename itself refuses a name that is taken ([FileSystem.renameIfAbsent]), so a lookup that
- * wrongly answers "free" cannot cost a file. The lookup is only a hint to skip names that are taken. After a few names
- * the lookup called free and the rename still refused (the storage may not rename at all), or a rename that fails,
- * the file keeps its own name: it is whole, so the save is not failed for its name. When the write fails, only the
- * file this call wrote is removed. Returns the relative path. [directory] may be "" (the location itself);
- * [extension] may be "" (no extension).
+ * The bytes go under a hidden name of this write's own first (`.<ownStem>.<extension>.partial-t<time>-<random>`, recorded
+ * in the app's own folder while it is written; see [WriteJournal]), which no earlier file can hold and no reader takes
+ * for a saved file, so a killed process never leaves a cut file under a name (the next start removes it). Once whole,
+ * the file is renamed to the first of [names] that is free at that moment: the rename itself refuses a name that is
+ * taken ([FileSystem.renameIfAbsent]), so a lookup that wrongly answers "free" cannot cost a file. The lookup is only a
+ * hint to skip names that are taken. When every name is taken or a rename fails, the file takes a name of its own
+ * (`<ownStem>-w<random>.<extension>`); where the storage cannot rename, it is copied into that name. When the write
+ * fails, only the file this call wrote is removed. Returns the relative path. [directory] may be "" (the location
+ * itself); [extension] may be "" (no extension).
  */
 internal suspend fun FileSystem.writeNewFile(
     base: SaveLocation,
@@ -29,37 +31,106 @@ internal suspend fun FileSystem.writeNewFile(
 ): String {
     fun pathOf(name: String) = if (directory.isEmpty()) name else "$directory/$name"
     val dotExtension = if (extension.isEmpty()) "" else ".$extension"
-    val own = pathOf("$ownStem-w${Random.nextLong().toULong().toString(36)}$dotExtension")
-    try {
-        writeByteStream(base, own, block).getOrThrow()
-    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any failure, cancellation too, removes the own file
+    val random = Random.nextLong().toULong().toString(36)
+    val ownName = pathOf("$ownStem-w$random$dotExtension")
+    val hidden = pathOf(partialFileName("$ownStem$dotExtension", Clock.System.now().toEpochMilliseconds(), random))
+    return withWriteJournal(WriteJournalEntry(base, "", hidden, WriteState.Writing)) { journal ->
+        var writtenBytes = 0L
         try {
-            withContext(NonCancellable) { delete(base, own).getOrThrow() }
-        } catch (@Suppress("TooGenericExceptionCaught") cleanup: Throwable) { // kept with the failure, never instead of it
-            failure.addSuppressed(cleanup)
+            writeByteStream(base, hidden) { sink ->
+                block(object : FileWriteSink {
+                    override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+                        sink.write(bytes, offset, length)
+                        writtenBytes += length
+                    }
+                })
+            }.getOrThrow()
+            updateWrite(journal, journal.entry.copy(state = WriteState.Whole, bytes = writtenBytes))
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any failure, cancellation too, removes the own file
+            try {
+                withContext(NonCancellable) {
+                    delete(base, hidden).getOrThrow()
+                    endWrite(journal)
+                }
+            } catch (@Suppress("TooGenericExceptionCaught") cleanup: Throwable) { // kept with the failure, never instead of it
+                failure.addSuppressed(cleanup)
+            }
+            throw failure
         }
-        throw failure
+        for (name in names) {
+            val target = pathOf(name)
+            val takenAsFarAsKnown = try {
+                exists(base, target)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (@Suppress("TooGenericExceptionCaught") _: Exception) { // unknown: the rename decides
+                false
+            }
+            if (takenAsFarAsKnown) continue
+            val renamed = renameIfAbsent(base, hidden, target).getOrElse { error ->
+                Logger.w("NewFileWriter", "The rename into $target failed: ${error.message}")
+                break
+            }
+            when (renamed) {
+                is RenameOutcome.Renamed -> {
+                    endWrite(journal)
+                    return renamed.path
+                }
+                // Taken in the meantime: the next name.
+                RenameOutcome.Taken -> Unit
+                // This storage cannot rename: no other name would work either.
+                RenameOutcome.Unsupported -> return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
+            }
+        }
+        // Every name taken, or a rename failed: a name of its own.
+        val renamed = renameIfAbsent(base, hidden, ownName).getOrNull()
+        if (renamed is RenameOutcome.Renamed) {
+            endWrite(journal)
+            return renamed.path
+        }
+        return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
     }
-    var refused = 0
-    for (name in names) {
-        val target = pathOf(name)
-        val takenAsFarAsKnown = try {
-            exists(base, target)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (@Suppress("TooGenericExceptionCaught") _: Exception) { // unknown: the rename decides
-            false
-        }
-        if (takenAsFarAsKnown) continue
-        val renamed = renameIfAbsent(base, own, target).getOrElse { error ->
-            Logger.w("NewFileWriter", "Kept the saved file under its own name: ${error.message}")
-            return own
-        }
-        if (renamed != null) return renamed
-        if (++refused >= NEW_FILE_RENAME_REFUSALS) break
-    }
-    return own
 }
 
-/** Names called free that the rename refused before the file keeps its own name (a storage that cannot rename). */
-private const val NEW_FILE_RENAME_REFUSALS = 3
+/**
+ * The whole [hidden] file copied into [target] (a file the copy makes itself), where the storage cannot rename; the
+ * entry names the copy while it is written. On failure both go and the failure is thrown.
+ */
+private suspend fun FileSystem.copyNewFileInto(
+    base: SaveLocation,
+    target: String,
+    hidden: String,
+    journal: WriteJournal,
+    expectedBytes: Long,
+): String {
+    try {
+        updateWrite(journal, journal.entry.copy(state = WriteState.Copying, copy = target))
+        val copied = readByteStream(base, hidden) { source ->
+            writeNewByteStream(base, target) { sink ->
+                // Who the made file is, said before its first byte (see WriteJournalEntry.copyIdentity).
+                sink.identity?.let { made -> updateWrite(journal, journal.entry.copy(copyIdentity = made)) }
+                val buffer = ByteArray(NEW_FILE_COPY_BUFFER_BYTES)
+                var copiedBytes = 0L
+                while (true) {
+                    val count = readWaitingThroughEmptyReads { source.read(buffer, 0, buffer.size) }
+                    if (count < 0) break
+                    sink.write(buffer, 0, count)
+                    copiedBytes += count
+                }
+                if (copiedBytes != expectedBytes) throw java.io.IOException("Copied $copiedBytes of $expectedBytes bytes into $target")
+            }.getOrThrow()
+        }.getOrThrow() ?: throw java.io.IOException("$target is taken")
+        // Said before the hidden file goes: until then a file under the name is never taken for ours. Not said, the
+        // next start leaves the copy (ours, whole) and removes only the hidden file.
+        runSuspendCatchingPreservingCancellation { updateWrite(journal, journal.entry.copy(copyDone = true)) }
+            .onFailure { Logger.w("NewFileWriter", "The finished copy of $target was not recorded: ${it.message}") }
+        return copied
+    } finally {
+        withContext(NonCancellable) {
+            delete(base, hidden)
+            endWrite(journal)
+        }
+    }
+}
+
+private const val NEW_FILE_COPY_BUFFER_BYTES = 64 * 1024

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.ReadLimitExceededException
+import com.valoser.futacha.shared.util.readBytesWithin
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -340,10 +342,14 @@ fun getAiConnectionStore(platformContext: Context? = null): AiConnectionStore = 
 
 internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorage {
     private val appContext = context.applicationContext
-    private val file = AtomicFile(File(context.noBackupFilesDir, "openai-connection.enc"))
-    private val usageFile = AtomicFile(File(context.noBackupFilesDir, "openai-usage-v1.json"))
+    // The folders are looked up (and made, the first time) at the first read: the store is made on the main thread
+    // when a screen first needs it, and the reads themselves run in the background.
+    // The folders of the context given (not of appContext): a wrapper may name others, as the device tests do.
+    private val folders = context
+    private val file by lazy { AtomicFile(File(folders.noBackupFilesDir, "openai-connection.enc")) }
+    private val usageFile by lazy { AtomicFile(File(folders.noBackupFilesDir, "openai-usage-v1.json")) }
     /** The analysis cache before 11-S10: read once into the table, then deleted. */
-    private val legacyCacheFile = AtomicFile(File(context.cacheDir, "openai-analysis-v1.json"))
+    private val legacyCacheFile by lazy { AtomicFile(File(folders.cacheDir, "openai-analysis-v1.json")) }
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -354,7 +360,7 @@ internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorag
     }
     override fun read(): String? {
         if (!file.baseFile.exists()) return null
-        val bytes = file.readFully()
+        val bytes = file.openRead().use { it.readBytesWithin(MAX_AI_CREDENTIAL_BYTES + 28L, "AI connection") }
         check(bytes.size in 29..(MAX_AI_CREDENTIAL_BYTES + 28))
         return Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
@@ -365,7 +371,8 @@ internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorag
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         writeAtomic(file, cipher.iv + cipher.doFinal(value.encodeToByteArray()))
     }
-    override fun readUsage(): String? = if (usageFile.baseFile.exists() && usageFile.baseFile.length() <= OPENAI_USAGE_MAX_BYTES) usageFile.readFully().decodeToString() else null
+    // Bounded as read (the backup AtomicFile falls back to was never measured); a larger file reads as none, as before.
+    override fun readUsage(): String? = readWithin(usageFile, OPENAI_USAGE_MAX_BYTES.toLong())
     override fun writeUsage(value: String) {
         val bytes = value.encodeToByteArray()
         // Audit 94: never a file the read above would refuse.
@@ -379,7 +386,15 @@ internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorag
         ).build()
         RoomAiAnalysisCacheBackend(database.results())
     }.getOrNull()
-    override fun readLegacyCache(): String? = if (legacyCacheFile.baseFile.exists() && legacyCacheFile.baseFile.length() <= 4_000_000) legacyCacheFile.readFully().decodeToString() else null
+    override fun readLegacyCache(): String? = readWithin(legacyCacheFile, 4_000_000L)
+    private fun readWithin(target: AtomicFile, maxBytes: Long): String? {
+        if (!target.baseFile.exists()) return null
+        return try {
+            target.openRead().use { it.readBytesWithin(maxBytes, target.baseFile.name) }.decodeToString()
+        } catch (_: ReadLimitExceededException) {
+            null
+        }
+    }
     override fun deleteLegacyCache() = legacyCacheFile.delete()
     private fun writeAtomic(target: AtomicFile, value: ByteArray) {
         val stream = target.startWrite()

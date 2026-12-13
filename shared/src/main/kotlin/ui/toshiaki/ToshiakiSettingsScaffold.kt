@@ -135,6 +135,7 @@ internal fun ToshiakiSettingsScaffold(
     var ptmtValue by settingsDialogs.ptmtValueState
     var referenceVersionMessage by settingsStorage.referenceVersionMessageState
     var restoreBackupKind by settingsDialogs.restoreBackupKindState
+    var restoreFileBackupKind by settingsDialogs.restoreFileBackupKindState
     var savedValues by savedValuesRef
     var selectedCustomSearchEngines by selectedCustomSearchEnginesRef
     val threadCacheClearInProgress by threadCacheClearInProgressRef
@@ -555,7 +556,7 @@ internal fun ToshiakiSettingsScaffold(
                                 applyCustomImageSearch(!customImageSearchChecked)
                             }
                             else if ((isSettingsRestore || isNgRestore) && !backupInProgress) {
-                                restoreBackupKind = if (isSettingsRestore) "settings" else "ng"
+                                restoreFileBackupKind = if (isSettingsRestore) "settings" else "ng"
                                 backupFilePicker()
                             }
                             else if (isLegacyRestore && !backupInProgress) {

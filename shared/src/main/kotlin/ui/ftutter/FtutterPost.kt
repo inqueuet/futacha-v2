@@ -369,23 +369,23 @@ internal fun FtutterPostDialog(
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { error = it },
+        // Within the pick's own read: picking again cancels this one, and its busy mark ends with it (an older upload's
+        // end no longer cleared the mark of the newer one still under way).
         onImageSelected = { original ->
             val upload = uploadUps ?: return@rememberAttachmentPickerLauncher
             upsBusy = true
-            scope.launch {
+            try {
                 // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
                 val prepared = when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(
                     original, com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP
                 )) {
                     com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> {
                         error = "画像の位置情報を削除できませんでした"
-                        upsBusy = false
-                        return@launch
+                        return@rememberAttachmentPickerLauncher
                     }
                     com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> {
                         error = "サイズが大きすぎます！"
-                        upsBusy = false
-                        return@launch
+                        return@rememberAttachmentPickerLauncher
                     }
                     is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> pick.prepared
                 }
@@ -393,6 +393,7 @@ internal fun FtutterPostDialog(
                 upload(picked, deleteKeyNow)
                     .onSuccess { file -> comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, file) }
                     .onFailure { error = it.message ?: "アップロードできませんでした" }
+            } finally {
                 upsBusy = false
             }
         }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -230,7 +231,7 @@ internal suspend fun futaberSweepDraftFiles(
 ): Int {
     val noted = drafts.mapNotNullTo(mutableSetOf()) { draft -> draft.attachmentLocator?.let(::classicPostAttachmentContainer)?.substringAfterLast('/') }
     val ownPrefix = stableCompatHash(FUTABER_DRAFT_ATTACHMENT_OWNER) + "-"
-    val stale = fileSystem.listFiles(CLASSIC_POST_ATTACHMENT_DIRECTORY).filter { it.startsWith(ownPrefix) && it !in noted }
+    val stale = fileSystem.listFilesOrNothing(CLASSIC_POST_ATTACHMENT_DIRECTORY).filter { it.startsWith(ownPrefix) && it !in noted }
     var removed = 0
     for (folder in stale) {
         if (!stillIdle()) break

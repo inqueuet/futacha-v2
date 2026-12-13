@@ -44,8 +44,9 @@ internal suspend fun readLocalGenerationMetadata(url: String, platformContext: C
     require(isLocalPromptMediaUrl(url))
     if (!url.startsWith("content://", true)) return readLocalPromptPath(url)
     val resolver = requireNotNull(platformContext).contentResolver
-    return withContext(AppDispatchers.io) {
-        val descriptor = runInterruptible { resolver.openAssetFileDescriptor(url.toUri(), "r") }
+    // On a worker of its own: cancelling stops the other app's open instead of waiting on it (OutsideDocuments).
+    return com.valoser.futacha.shared.util.outsideCall {
+        val descriptor = runInterruptible { openAsset(resolver, url.toUri()) }
             ?: error("保存済みの原本を開けません")
         descriptor.use { asset ->
             asset.createInputStream().use { input ->
@@ -68,5 +69,5 @@ internal suspend fun readLocalGenerationMetadata(url: String, platformContext: C
                 result
             }
         }
-    }
+    }.getOrThrow()
 }

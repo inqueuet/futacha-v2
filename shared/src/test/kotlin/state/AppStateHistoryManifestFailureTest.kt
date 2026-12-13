@@ -18,8 +18,8 @@ class AppStateHistoryManifestFailureTest {
         var unreadable = emptySet<String>()
         var failWrites = false
         val readFailed = CompletableDeferred<Unit>()
-        override suspend fun readString(path: String): Result<String> {
-            if (path !in unreadable) return delegate.readString(path)
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
+            if (path !in unreadable) return delegate.readByteStream(path, block)
             readFailed.complete(Unit)
             return Result.failure(IllegalStateException("temporarily unavailable"))
         }
@@ -96,6 +96,28 @@ class AppStateHistoryManifestFailureTest {
         assertEquals(before, files.delegate.readString(backup).getOrThrow())
         files.unreadable = emptySet()
         assertEquals(original, writer.readHistorySnapshot { "[]" })
+    }
+
+    /**
+     * Broken manifests, and the entry files' folder cannot be listed just now: the history is not made again from
+     * nothing over the entries there, and it comes back once the folder lists. A failed listing read as an empty folder
+     * wrote an empty history over them.
+     */
+    @Test fun aFolderThatCannotBeListedDoesNotRebuildAnEmptyHistory(): Unit = runBlocking {
+        val backing = InMemoryFileSystem()
+        var listable = false
+        val files = object : FileSystem by backing {
+            override suspend fun listFiles(directory: String): List<String> =
+                if (!listable && directory.startsWith("private/history_store/entries")) throw java.io.IOException("cannot list")
+                else backing.listFiles(directory)
+        }
+        AppStateHistoryFileStore(files, json, "seed").persistHistorySnapshot(original)
+        backing.writeString(main, "corrupt").getOrThrow()
+        backing.writeString(backup, "corrupt").getOrThrow()
+        val read = runCatching { AppStateHistoryFileStore(files, json, "rebuild").readHistorySnapshot { "[]" } }
+        assertNotEquals(emptyList(), read.getOrNull(), "the history was not made from nothing")
+        listable = true
+        assertEquals(original.toSet(), AppStateHistoryFileStore(files, json, "later").readHistorySnapshot { "[]" }.toSet())
     }
 
     /** L134: broken manifests are made again from the entry files, not from a stale legacy copy. */

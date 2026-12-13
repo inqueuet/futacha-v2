@@ -180,7 +180,7 @@ private fun startExitReasonCapture(context: Context) {
                 )
             }
             val marker = File(context.noBackupFilesDir, exitMarkerFileName(processName))
-            val lastSeen = marker.takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+            val lastSeen = marker.takeIf { it.exists() }?.let { runCatching { it.readTextWithin(SMALL_STATE_FILE_MAX_BYTES) }.getOrNull() }?.trim()?.toLongOrNull()
                 ?: (System.currentTimeMillis() - EXIT_FIRST_LOOK_BACK_MILLIS)
             val (text, newest) = exitReasonLogText(records, processName, lastSeen)
             if (text.isEmpty() || appendPersistentLogNow("EXIT", "Android", text, lineByLine = true)) {
@@ -204,7 +204,7 @@ private fun persistUnseenRetainedCrash(context: Context, retained: String) {
     RandomAccessFile(File(directory, CRASH_CAPTURE_LOCK_FILE_NAME), "rw").use { lockFile ->
         val lock = lockFile.channel.lock()
         try {
-            val lastStored = markerFile.takeIf { it.exists() }?.readText()?.takeIf { it.isNotBlank() }
+            val lastStored = markerFile.takeIf { it.exists() }?.let { runCatching { it.readTextWithin(SMALL_STATE_FILE_MAX_BYTES) }.getOrNull() }?.takeIf { it.isNotBlank() }
                 ?: legacyStoredCrashLine(context, retained)
             val unseen = unseenRetainedCrashLines(retained, lastStored)
             if (unseen.isEmpty() || appendPersistentLogNow("CRASH", "Android", unseen, lineByLine = true)) {

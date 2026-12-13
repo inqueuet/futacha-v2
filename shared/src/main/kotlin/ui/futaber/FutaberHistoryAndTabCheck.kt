@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
@@ -133,7 +135,11 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     internal var compatibilityStore: ClassicStore? = null
     internal var appVersion: String? = null
     internal var onMessage: (String) -> Unit = {}
-    private val importPreviewLoad = LatestOnlyLoad()
+    /**
+     * What a dialog waits for before it opens (the import preview, the history for the export selection). Closing the
+     * dialog or opening another cancels it, so an older load never opens its dialog after it was closed.
+     */
+    private val dialogLoad = LatestOnlyLoad()
 
     /** Where the exported rows' saved bodies are copied from: ふたちゃ's auto-saved copies and the saved threads. */
     private val sourceRepositories: List<SavedThreadRepository>
@@ -142,7 +148,7 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     fun openArchive() { if (!running) dialog = FutaberHistoryDialog.ArchiveChooser }
     fun openClear() { if (!running) dialog = FutaberHistoryDialog.ConfirmClear }
     fun dismiss() {
-        importPreviewLoad.cancel()
+        dialogLoad.cancel()
         dialog = null
     }
 
@@ -151,18 +157,17 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     }
 
     fun openExportSelection() {
-        scope.launch {
-            val history = try {
-                stateStore.readHistory()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                dialog = null
-                onMessage(buildBoardManagementHistoryArchiveFailureMessage("エクスポート", failure))
-                return@launch
+        dialogLoad.start(
+            scope = scope,
+            load = { com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { stateStore.readHistory() } },
+            onResult = { read ->
+                read.onSuccess { history -> dialog = FutaberHistoryDialog.ExportSelection(history) }
+                    .onFailure { failure ->
+                        dialog = null
+                        onMessage(buildBoardManagementHistoryArchiveFailureMessage("エクスポート", failure))
+                    }
             }
-            dialog = FutaberHistoryDialog.ExportSelection(history)
-        }
+        )
     }
 
     fun exportSelected(entries: List<ThreadHistoryEntry>) = run("エクスポート") {
@@ -173,7 +178,7 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
 
     fun openImportSelection() {
         dialog = FutaberHistoryDialog.Import(HistoryImportSelectionState.Loading)
-        importPreviewLoad.start(
+        dialogLoad.start(
             scope = scope,
             load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem, importPick) } },
             onResult = { dialog = FutaberHistoryDialog.Import(it) }
@@ -665,6 +670,7 @@ internal fun rememberFutaberExternalWatcher(
  * Notes the open thread for the archive service after a page was read from the board (the thread screen's
  * "onLivePageConfirmed"; a saved copy, an MHT file and an archive's copy never call it). The shared switch decides.
  */
+@IgnorableReturnValue // whether a report was queued; the screens only note the thread
 internal suspend fun futaberNoteViewedThread(
     store: ClassicStore?,
     preferences: Map<String, String>,

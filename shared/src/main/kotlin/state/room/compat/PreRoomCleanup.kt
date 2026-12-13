@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.readTextWithin
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.valoser.futacha.shared.state.room.MigrationStamp
 import com.valoser.futacha.shared.util.Logger
@@ -152,6 +153,6 @@ class PreRoomCleanup(
 
         /** When [eraseNow] last ran for [number] while a source was not done, or null. Goes with `pre-room/`. */
         fun erasedAt(preRoomDirectory: File, number: String): Long? =
-            runCatching { File(preRoomDirectory, "$ERASED_PREFIX$number").readText().trim().toLong() }.getOrNull()
+            runCatching { File(preRoomDirectory, "$ERASED_PREFIX$number").readTextWithin(com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES).trim().toLong() }.getOrNull()
     }
 }

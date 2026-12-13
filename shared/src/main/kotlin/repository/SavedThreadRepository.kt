@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
@@ -913,8 +915,8 @@ class SavedThreadRepository(
 
     /** The picture and video folders still in the save's folder, relative to it: `src`, `<board>/src`, and `videos`. */
     private suspend fun leftoverMediaFolders(storageId: String): List<String> {
-        val parents = listOf("") + runSuspendCatchingNonCancellation { fileSystem.listFiles(buildStoragePath(storageId)) }
-            .getOrDefault(emptyList())
+        // Nothing is the safe reading: a folder that cannot be listed only leaves its media folders for later.
+        val parents = listOf("") + fileSystem.listFilesOrNothing(buildStoragePath(storageId))
             .map { it.trim().trimEnd('/').substringAfterLast('/') }
             .filter { it.isNotBlank() && it != ".." && it !in EVICTABLE_SAVED_MEDIA_FOLDERS }
             .map { "$it/" }
@@ -1101,10 +1103,10 @@ class SavedThreadRepository(
         if (fileSystem.exists(purgeMarkerPath)) {
             // A marker at the new location supersedes an old one: it lists everything left then.
             deleteLegacyPurgeMarker()
-            return fileSystem.readString(purgeMarkerPath).getOrNull()?.let(::decodeSavedThreadPurgeMarker)
+            return fileSystem.readStringWithin(purgeMarkerPath, indexByteLimit).getOrNull()?.let(::decodeSavedThreadPurgeMarker)
         }
         if (legacyPurgeMarkerPath == purgeMarkerPath || !fileSystem.exists(legacyPurgeMarkerPath)) return null
-        val encoded = fileSystem.readString(legacyPurgeMarkerPath).getOrNull() ?: return null
+        val encoded = fileSystem.readStringWithin(legacyPurgeMarkerPath, indexByteLimit).getOrNull() ?: return null
         val legacy = decodeSavedThreadPurgeMarker(encoded)
         if (legacy == null) {
             deleteLegacyPurgeMarker()
@@ -1176,8 +1178,9 @@ class SavedThreadRepository(
     /** Direct children of the root, by name, for the purge marker. */
     private suspend fun listRootChildrenForPurge(): List<String> {
         val prefix = baseDirectory.trimEnd('/') + "/"
-        return runSuspendCatchingNonCancellation { fileSystem.listFiles(baseDirectory) }
-            .getOrDefault(emptyList())
+        // A failed listing fails the purge before anything goes: taken as empty, the marker named nothing to finish,
+        // and a purge killed half way left the folders it had not reached as they were.
+        return fileSystem.listFiles(baseDirectory)
             .asSequence()
             .map { it.removePrefix(prefix) }
             .filter(::isRecoverableSavedThreadDirectory)

@@ -1,5 +1,9 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.fnv1a64OfUtf16Units
 import com.valoser.futacha.shared.util.hex16
 import com.valoser.futacha.shared.model.HistoryArchiveEntry
@@ -134,7 +138,7 @@ suspend fun exportHistoryArchive(
                     failedCopyCount += 1
                     return@forEach
                 }
-                val bytes = sourceRepository.readBytesAt(sourceFile.sourceRelativePath)
+                val bytes = sourceRepository.readBytesAtWithLimit(sourceFile.sourceRelativePath, MAX_HISTORY_ARCHIVE_SINGLE_PAYLOAD_BYTES)
                     .getOrElse {
                         failedCopyCount += 1
                         return@forEach
@@ -261,8 +265,7 @@ private suspend fun sweepAbandonedHistoryArchives(
         if (swept >= HISTORY_ARCHIVE_MAX_SWEPT_PER_EXPORT) break
         coroutineContext.ensureActive()
         // Unknown is treated as complete so a read error never deletes an archive.
-        val hasManifest = runCatching { fileSystem.exists("$archiveBaseDirectory/$name/manifest.json") }
-            .getOrDefault(true)
+        val hasManifest = fileSystem.presence("$archiveBaseDirectory/$name/manifest.json") != FilePresence.Missing
         if (!isAbandonedHistoryArchive(name, hasManifest, nowEpochMillis)) continue
         swept++
         withTimeoutOrNull(HISTORY_ARCHIVE_CLEANUP_TIMEOUT_MILLIS) {

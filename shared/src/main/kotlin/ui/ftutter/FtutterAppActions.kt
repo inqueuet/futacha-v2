@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.ftutter
 
 import androidx.compose.runtime.getValue

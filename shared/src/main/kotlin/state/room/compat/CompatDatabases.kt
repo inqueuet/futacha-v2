@@ -11,10 +11,12 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -72,12 +74,18 @@ object CompatDatabases {
 
     internal data class FileIdentity(val exists: Boolean, val inode: Long?)
 
+    /**
+     * Guards [entries] and the entries' fields. Held only for those: never across a disk read (a file's identity) or
+     * the closing of a connection, which run before or after it ([identity] and [close] fail when called holding it).
+     * The screens' calls ([status], [migrationProgress]) take no lock at all: a background start holding it on slow
+     * storage used to keep the main thread waiting (CompatDatabaseLockTest).
+     */
     private val lock = Any()
     private val entries = HashMap<String, Entry>()
     /** Per file, across its entries (a retry or a replaced file makes a new entry; the screens keep one flow). */
-    private val statuses = HashMap<String, MutableStateFlow<Status>>()
+    private val statuses = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<Status>>()
     /** Per file: the move's progress while it runs (design 1-4, "準備中"), null otherwise. */
-    private val progresses = HashMap<String, MutableStateFlow<CompatMigrationProgress?>>()
+    private val progresses = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<CompatMigrationProgress?>>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Files [restore] is putting back: nothing opens them meanwhile (start does nothing, a store's first read stops). */
     private val restoring = HashSet<String>()
@@ -85,39 +93,56 @@ object CompatDatabases {
     /** Tests: replaces the opener (space, checkpoints). Called with the context, the file name and the forced-helper flag. */
     @Volatile internal var openerForTest: ((Context, String, Boolean, (File) -> Unit) -> CompatDatabaseOpener)? = null
 
-    /** Starts opening [databaseName] in the background unless it is open, opening or stopped already. */
+    /**
+     * Starts opening [databaseName] in the background unless it is open, opening or stopped already. Called from
+     * Application.onCreate on the main thread: everything, the look at the file included (an entry made earlier by a
+     * store is checked for a replaced file), runs on [scope]. A store does not wait for this: its first read starts
+     * the opening itself ([acquire]).
+     */
     fun start(context: Context, databaseName: String = DEFAULT_NAME) {
+        val app = context.applicationContext
+        scope.launch { startNow(app, databaseName) }
+    }
+
+    private fun startNow(context: Context, databaseName: String) {
+        val app = context.applicationContext
+        val now = identityOfRecorded(app, databaseName, forceHelper = false)
+        val toClose = ArrayList<CompatOpenedDatabase>()
         synchronized(lock) {
-            if (key(context.applicationContext, databaseName, forceHelper = false) in restoring) return
-            val entry = entryLocked(context.applicationContext, databaseName, forceHelper = false)
+            if (key(app, databaseName, forceHelper = false) in restoring) return
+            val entry = entryLocked(app, databaseName, forceHelper = false, now, toClose)
             if (!entry.held) {
                 entry.held = true
                 if (entry.opened != null) entry.leases++
             }
-            if (entry.attempt == null) startLocked(entry, context.applicationContext, databaseName, forceHelper = false)
+            if (entry.attempt == null) startLocked(entry, app, databaseName, forceHelper = false)
         }
+        toClose.forEach(::close)
     }
 
     /**
      * The file's status, for a screen or a check to follow. Only the flow is handed out: the file itself is not looked
      * at (whether it was replaced is checked by [start] and a store's open), so a screen asking for it does no disk work.
      */
-    fun status(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<Status> = synchronized(lock) {
+    fun status(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<Status> =
         statusLocked(key(context.applicationContext, databaseName, forceHelper = false)).asStateFlow()
-    }
 
-    private fun statusLocked(key: String) = statuses.getOrPut(key) { MutableStateFlow(Status.Opening) }
+    private fun statusLocked(key: String) = statuses.computeIfAbsent(key) { MutableStateFlow(Status.Opening) }
 
     /** The move to Room while it runs (design 1-4); null when no move runs. The screens show "準備中" after 1 s. */
-    fun migrationProgress(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<CompatMigrationProgress?> = synchronized(lock) {
+    fun migrationProgress(context: Context, databaseName: String = DEFAULT_NAME): StateFlow<CompatMigrationProgress?> =
         progressLocked(key(context.applicationContext, databaseName, forceHelper = false)).asStateFlow()
-    }
 
-    private fun progressLocked(key: String) = progresses.getOrPut(key) { MutableStateFlow(null) }
+    private fun progressLocked(key: String) = progresses.computeIfAbsent(key) { MutableStateFlow(null) }
 
     /** Opened when the database opened, failed with the reason when it stopped (StoreOpenGate of 12-S0). */
-    fun gate(context: Context, databaseName: String = DEFAULT_NAME): StoreOpenGate = synchronized(lock) {
-        entryLocked(context.applicationContext, databaseName, forceHelper = false).gate
+    fun gate(context: Context, databaseName: String = DEFAULT_NAME): StoreOpenGate {
+        val app = context.applicationContext
+        val now = identityOfRecorded(app, databaseName, forceHelper = false)
+        val toClose = ArrayList<CompatOpenedDatabase>()
+        val gate = synchronized(lock) { entryLocked(app, databaseName, forceHelper = false, now, toClose).gate }
+        toClose.forEach(::close)
+        return gate
     }
 
     /**
@@ -129,20 +154,40 @@ object CompatDatabases {
         databaseName: String = DEFAULT_NAME,
         timeoutMillis: Long = BACKGROUND_WAIT_MILLIS,
     ): Boolean {
-        start(context, databaseName)
-        val flow = status(context, databaseName)
-        val settled = withTimeoutOrNull(timeoutMillis) { flow.first { it !is Status.Opening } }
+        val app = context.applicationContext
+        val flow = status(app, databaseName)
+        // Open already: the start (it looks whether the file was replaced) goes on in the registry's scope, and a
+        // store's first read looks again; the caller does not wait for the storage.
+        if (flow.value is Status.Open) {
+            scope.launch { startNow(app, databaseName) }
+            return true
+        }
+        // One deadline from the call to its return: the start (a disk look, the lock) counts too; before, it ran
+        // ahead of the deadline and a slow one kept the caller past it (CompatDatabaseLockTest). The start runs in the
+        // registry's own scope, so a caller that gives up does not stop it; it is awaited, not only launched, so the
+        // wait below sees this start's Opening, not a failure before it.
+        val settled = withTimeoutOrNull(timeoutMillis) {
+            scope.async { startNow(app, databaseName) }.await()
+            flow.first { it !is Status.Opening }
+        }
         return settled is Status.Open
     }
 
     /** "もう一度試す" after a stop: forgets the stop and opens the file again from the start. */
-    fun retry(context: Context, databaseName: String = DEFAULT_NAME) {
-        synchronized(lock) {
-            val key = key(context.applicationContext, databaseName, forceHelper = false)
-            val entry = entries[key]
-            if (entry != null && entry.status.value is Status.Stopped) dropLocked(entry)
+    suspend fun retry(context: Context, databaseName: String = DEFAULT_NAME) {
+        val app = context.applicationContext
+        // Off the caller's thread (dropping closes the old connection) and done before it returns, so a wait after it
+        // sees the new attempt.
+        withContext(Dispatchers.IO) {
+            val toClose = ArrayList<CompatOpenedDatabase>()
+            synchronized(lock) {
+                val key = key(app, databaseName, forceHelper = false)
+                val entry = entries[key]
+                if (entry != null && entry.status.value is Status.Stopped) dropLocked(entry, toClose)
+            }
+            toClose.forEach(::close)
+            startNow(app, databaseName)
         }
-        start(context, databaseName)
     }
 
     /** The user's database's files, for the stop screen. */
@@ -166,9 +211,8 @@ object CompatDatabases {
     }
 
     /** A newer app's file (version 18 and up) stopped the user's database: no restore is offered or done for it. */
-    private fun newerFileStopped(app: Context): Boolean = synchronized(lock) {
+    private fun newerFileStopped(app: Context): Boolean =
         (statuses[key(app, DEFAULT_NAME, forceHelper = false)]?.value as? Status.Stopped)?.newerFile == true
-    }
 
     /**
      * The user's database's sources (design 1-3), for [PreRoomCleanup] and "控えから戻す": futacha's history (12-S3; its
@@ -383,10 +427,8 @@ object CompatDatabases {
                 lease.release()
             }
         }
-        synchronized(lock) {
-            val flow = statuses[key(app, databaseName, forceHelper = false)]
-            if (flow != null && flow.value == open) flow.value = Status.Open(false, CompatLegacyReason.SchemaChangeFailed(0, tried = false))
-        }
+        val flow = statuses[key(app, databaseName, forceHelper = false)]
+        flow?.compareAndSet(open, Status.Open(false, CompatLegacyReason.SchemaChangeFailed(0, tried = false)))
         return true
     }
 
@@ -402,18 +444,20 @@ object CompatDatabases {
                 if (entries[entry.key] === entry) entries.remove(entry.key)
                 entry.opened.also { entry.opened = null; entry.attempt = null; entry.detached = true }
             }
-            toClose?.let { db -> runCatching { db.close() }.onFailure { Logger.w(TAG, "Closing ${entry.file.name} failed") } }
+            toClose?.let(::close)
         }
     }
 
     /** A store's first read or write: waits for the file to open. Throws CompatDatabaseStoppedException on a stop. */
     internal suspend fun acquire(context: Context, databaseName: String, forceHelper: Boolean): Lease {
         while (true) {
+            val now = identityOfRecorded(context.applicationContext, databaseName, forceHelper)
+            val toClose = ArrayList<CompatOpenedDatabase>()
             val (entry, attempt) = synchronized(lock) {
                 if (key(context.applicationContext, databaseName, forceHelper) in restoring) {
                     throw CompatDatabaseStoppedException("the database is being restored", null)
                 }
-                val entry = entryLocked(context.applicationContext, databaseName, forceHelper)
+                val entry = entryLocked(context.applicationContext, databaseName, forceHelper, now, toClose)
                 // Stopped after it opened (set aside mid-session): the finished attempt only holds the old connection.
                 val stop = entry.status.value as? Status.Stopped
                 if (stop != null && entry.attempt != null) {
@@ -421,6 +465,7 @@ object CompatDatabases {
                 }
                 entry to (entry.attempt ?: startLocked(entry, context.applicationContext, databaseName, forceHelper))
             }
+            toClose.forEach(::close)
             val database = try {
                 attempt.await()
             } catch (cancelled: CancellationException) {
@@ -456,43 +501,87 @@ object CompatDatabases {
         }
     }
 
-    /** Takes [lock] itself: some callers (the restore's first look, a start's check) ask before they hold it. */
+    /** No lock: the path is worked out without the disk, and the map is a concurrent one. */
     private fun key(context: Context, databaseName: String, forceHelper: Boolean): String =
-        synchronized(lock) {
-            databasePaths.getOrPut(context to databaseName) { context.getDatabasePath(databaseName).absolutePath }
-        } + if (forceHelper) "#helper" else ""
+        databasePaths.computeIfAbsent(context to databaseName) { databaseFile(context, databaseName).absolutePath } +
+            if (forceHelper) "#helper" else ""
 
-    /** The path of each file once found (finding it may create the databases folder). Read and written under [lock]. */
-    private val databasePaths = HashMap<Pair<Context, String>, String>()
+    /**
+     * The file getDatabasePath gives, found without the disk: getDatabasePath also makes the databases folder (a disk
+     * read and write), and screens ask for a file's status on the main thread. CompatDatabasePathKeyTest checks the two
+     * agree. The opener still calls getDatabasePath, off the main thread, and so makes the folder.
+     */
+    internal fun databaseFile(context: Context, databaseName: String): File =
+        if (databaseName.startsWith(File.separatorChar)) File(databaseName)
+        else File(File(context.applicationInfo.dataDir, "databases"), databaseName)
+
+    /** The path of each file once found. */
+    private val databasePaths = java.util.concurrent.ConcurrentHashMap<Pair<Context, String>, String>()
 
     /** Tests: the key of [databaseName], found the way every call finds it. */
     internal fun databaseKeyForTest(context: Context, databaseName: String): String = key(context, databaseName, forceHelper = false)
 
     /** Tests: how many paths are remembered. */
-    internal fun databasePathCountForTest(): Int = synchronized(lock) { databasePaths.size }
+    internal fun databasePathCountForTest(): Int = databasePaths.size
 
     /** Tests: how many times a file's identity was read (each is a disk check). */
     @Volatile internal var identityReadsForTest = 0
 
-    private fun identity(file: File): FileIdentity = identityReadsForTest++.let { _ -> readIdentity(file) }
+    /** Tests: how long each identity read takes (slow storage). */
+    @Volatile internal var identityDelayMillisForTest = 0L
+
+    /** A disk read: never while holding [lock] (see there). */
+    private fun identity(file: File): FileIdentity {
+        check(!Thread.holdsLock(lock)) { "a file's identity is read outside the registry's lock" }
+        identityReadsForTest++
+        if (identityDelayMillisForTest > 0) Thread.sleep(identityDelayMillisForTest)
+        return readIdentity(file)
+    }
+
+    /** Closes a connection: never while holding [lock] (see there). */
+    private fun close(database: CompatOpenedDatabase) {
+        check(!Thread.holdsLock(lock)) { "a connection is closed outside the registry's lock" }
+        runCatching { database.close() }.onFailure { Logger.w(TAG, "Closing the database failed") }
+    }
+
+    /**
+     * The identity of the file of an entry that recorded one, read now and before [lock] is taken (null when there is
+     * no such entry): [entryLocked] compares it with the recorded one to tell a replaced file.
+     */
+    private fun identityOfRecorded(context: Context, databaseName: String, forceHelper: Boolean): FileIdentity? {
+        val key = key(context, databaseName, forceHelper)
+        val file = synchronized(lock) { entries[key]?.takeIf { it.identity != null }?.file } ?: return null
+        return identity(file)
+    }
 
     private fun readIdentity(file: File): FileIdentity = FileIdentity(
         exists = file.exists(),
         inode = if (!file.exists()) null else runCatching { android.system.Os.stat(file.path).st_ino }.getOrNull()?.takeIf { it != 0L },
     )
 
-    private fun entryLocked(context: Context, databaseName: String, forceHelper: Boolean): Entry {
+    /**
+     * The entry of the file, made if needed. [now] is the file's identity read before the lock ([identityOfRecorded]);
+     * an entry that recorded one meanwhile is kept as it is (the next call looks again). Connections to close are put
+     * in [toClose], closed by the caller once the lock is let go.
+     */
+    private fun entryLocked(
+        context: Context,
+        databaseName: String,
+        forceHelper: Boolean,
+        now: FileIdentity?,
+        toClose: MutableList<CompatOpenedDatabase>,
+    ): Entry {
         val key = key(context, databaseName, forceHelper)
         entries[key]?.let { entry ->
             val recorded = entry.identity ?: return entry
-            val now = identity(entry.file)
+            if (now == null) return entry
             val replaced = !now.exists || (recorded.inode != null && now.inode != null && recorded.inode != now.inode)
             val stillStopped = entry.status.value is Status.Stopped && now == recorded
             // R-3: moved aside right now (renamed, the stop not recorded yet): the same entry, which stops in a moment.
             if (!replaced || stillStopped || com.valoser.futacha.shared.state.room.SetAsideInProgress.contains(entry.file)) return entry
             // Deleted or replaced under this entry: the next store opens the new file. Holders keep the old one.
             val held = entry.held
-            dropLocked(entry)
+            dropLocked(entry, toClose)
             // Held for the process by start(): the new file's entry is held too, without waiting for another start().
             return newEntryLocked(context, databaseName, key).also { it.held = held }
         }
@@ -501,7 +590,7 @@ object CompatDatabases {
 
     private fun newEntryLocked(context: Context, databaseName: String, key: String): Entry {
         val status = statusLocked(key)
-        return Entry(key, context.getDatabasePath(databaseName), status).also { entries[key] = it }
+        return Entry(key, databaseFile(context, databaseName), status).also { entries[key] = it }
     }
 
     /**
@@ -509,13 +598,13 @@ object CompatDatabases {
      * kept, the count never reached 0 and the old connection stayed open for the process. Stores still holding it keep
      * it; the last one's release closes it.
      */
-    private fun dropLocked(entry: Entry) {
+    private fun dropLocked(entry: Entry, toClose: MutableList<CompatOpenedDatabase>) {
         if (entries[entry.key] === entry) entries.remove(entry.key)
         entry.detached = true
         if (entry.held && entry.opened != null) entry.leases--
         entry.held = false
         if (entry.leases == 0) {
-            entry.opened?.let { db -> val _ = runCatching { db.close() }.onFailure { Logger.w(TAG, "Closing ${entry.file.name} failed") } }
+            entry.opened?.let(toClose::add)
             entry.opened = null
         }
     }
@@ -524,9 +613,10 @@ object CompatDatabases {
         entry.status.value = Status.Opening
         val onSetAside: (File) -> Unit = { aside ->
             // The file's identity now (gone): kept, entryLocked took the vanished file for a replaced one, dropped this
-            // stop, and the next status()/start()/acquire() opened the path again and lost setAsidePath (P12-01).
+            // stop, and the next status()/start()/acquire() opened the path again and lost setAsidePath.
+            val gone = identity(entry.file)
             synchronized(lock) {
-                entry.identity = identity(entry.file)
+                entry.identity = gone
                 entry.status.value = Status.Stopped("the database was corrupt and was set aside as ${aside.name}", aside.path)
             }
             entry.gate.fail("corrupt: set aside as ${aside.path}")
@@ -541,9 +631,10 @@ object CompatDatabases {
                     ?: defaultOpener(context, databaseName, forceHelper, onSetAside)
                 opener.onProgress = { progress.value = it }
                 val opened = opener.open()
+                val openedIdentity = identity(entry.file)
                 synchronized(lock) {
                     entry.opened = opened
-                    entry.identity = identity(entry.file)
+                    entry.identity = openedIdentity
                     if (entry.held) entry.leases++
                 }
                 entry.status.value = Status.Open(opened is CompatOpenedDatabase.OnRoom, (opened as? CompatOpenedDatabase.OnHelper)?.reason)
@@ -551,7 +642,8 @@ object CompatDatabases {
                 opened
             } catch (stopped: CompatDatabaseStoppedException) {
                 Logger.e(TAG, "The compatibility database stopped: ${stopped.reason}", stopped)
-                synchronized(lock) { entry.identity = identity(entry.file) }
+                val stoppedIdentity = identity(entry.file)
+                synchronized(lock) { entry.identity = stoppedIdentity }
                 entry.status.value = Status.Stopped(stopped.reason, stopped.setAside?.path, stopped.newerFile)
                 entry.gate.fail(stopped.reason, stopped)
                 throw stopped

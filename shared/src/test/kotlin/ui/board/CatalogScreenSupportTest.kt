@@ -1776,6 +1776,16 @@ private class NoOpFileSystem : com.valoser.futacha.shared.util.WholeReadFileSyst
 
     override suspend fun listFiles(base: SaveLocation, directory: String): List<String> = emptyList()
 
+    override suspend fun listFilesOrThrow(base: SaveLocation, directory: String): List<String> = emptyList()
+
+    override suspend fun resolveSavedFile(base: SaveLocation, relativePath: String): Result<String> =
+        Result.failure(IllegalStateException("unused"))
+
+    override suspend fun writeIntoNewFile(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Boolean> {
+        block(NoOpFileWriteSink)
+        return Result.success(true)
+    }
+
     override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> = Result.success(Unit)
 
     private object NoOpFileWriteSink : FileWriteSink {

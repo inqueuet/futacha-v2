@@ -280,6 +280,15 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(test
 // Konsist reads the whole project; with the Phase 14 readability splits the architecture tests ran out of Gradle's default
 // 512 MB worker heap (2026-12-12). Same value as the shared module's tests.
 tasks.withType<Test>().configureEach { maxHeapSize = "2g" }
+// The architecture tests read source text Gradle did not count as an input: the device tests and the shared module's
+// tests are compiled by nothing this task depends on, so a change there left the rules "up to date" and unrun (14-F:
+// a rule checked against an old test file passed because it never ran). Every folder a rule reads is an input.
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    listOf("src/main", "src/androidTest", "../shared/src/main", "../shared/src/test").forEach { folder ->
+        inputs.dir(file(folder)).withPropertyName("architectureSources-" + folder.replace('/', '-'))
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+}
 tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
     dependsOn(prepareAndroidTracking)
 }

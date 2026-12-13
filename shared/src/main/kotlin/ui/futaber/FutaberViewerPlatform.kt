@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -19,12 +18,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.writeChosenDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 private const val FUTABER_VIEWER_PLATFORM_TAG = "FutaberViewerPlatform"
 
@@ -32,7 +30,9 @@ private const val FUTABER_VIEWER_PLATFORM_TAG = "FutaberViewerPlatform"
  * Android's document creator (ACTION_CREATE_DOCUMENT): the picker the storage providers answer to; the saved file is copied to the chosen document.
  * The file waiting for the picker is kept with the instance state (A15): after the activity is made again while the picker
  * is open, the restored launcher still copies it and tells [onRestoredDone], since the first caller's onDone went with
- * the old composition. A document that could not be written is deleted, not left empty in the provider.
+ * the old composition. The write is [writeChosenDocument]: the source is opened first; after a write that fails, is
+ * cancelled or is killed, the document is never written again, and its earlier content is rescued to Downloads unless
+ * it is still there whole. No document is ever deleted.
  */
 @Composable
 internal fun rememberFutaberFileExporter(
@@ -50,24 +50,13 @@ internal fun rememberFutaberFileExporter(
         pendingDone[0] = null
         if (uri == null || path == null) return@rememberExperienceProfileActivityResultLauncher
         scope.launch {
-            // Some file managers hand back a document that is there (the person picked it to replace): that one is the
-            // person's own and is never deleted when the copy fails (only a new, empty one the picker made is).
-            val madeByThePicker = withContext(Dispatchers.IO) { futaberExportDocumentSize(context, uri) == 0L }
             val ok = try {
-                withContext(Dispatchers.IO) {
-                    // "wt" empties the document first ("w" may leave the end of a longer earlier file); a provider
-                    // that does not know "wt" gets "w".
-                    val out = runCatching { context.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
-                        ?: context.contentResolver.openOutputStream(uri, "w") ?: error("no output")
-                    out.use { sink -> File(path).inputStream().use { it.copyTo(sink) } }
-                }
+                withContext(Dispatchers.IO) { writeChosenDocument(context, uri, path) }.getOrThrow()
                 true
             } catch (cancelled: CancellationException) {
-                if (madeByThePicker) withContext(NonCancellable + Dispatchers.IO) { deleteFutaberExportDocument(context, uri) }
                 throw cancelled
-            } catch (error: Throwable) {
+            } catch (error: Exception) {
                 Logger.e(FUTABER_VIEWER_PLATFORM_TAG, "Failed to write the exported picture", error)
-                if (madeByThePicker) withContext(Dispatchers.IO) { deleteFutaberExportDocument(context, uri) }
                 false
             }
             done(ok)
@@ -84,25 +73,6 @@ internal fun rememberFutaberFileExporter(
             pendingDone[0] = null
             onDone(false)
         }
-    }
-}
-
-/** The document's size as its provider tells it, or null when it does not (then it is treated as the person's own). */
-internal fun futaberExportDocumentSize(context: Context, uri: Uri): Long? = try {
-    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
-    }
-} catch (error: Exception) {
-    Logger.w(FUTABER_VIEWER_PLATFORM_TAG, "Could not ask the document's size: ${error.javaClass.simpleName}")
-    null
-}
-
-/** Removes a document the picker made but the copy could not fill; a provider that cannot delete keeps it. */
-internal fun deleteFutaberExportDocument(context: Context, uri: Uri) {
-    try {
-        DocumentsContract.deleteDocument(context.contentResolver, uri)
-    } catch (error: Exception) {
-        Logger.w(FUTABER_VIEWER_PLATFORM_TAG, "Could not delete the unwritten document: ${error.javaClass.simpleName}")
     }
 }
 

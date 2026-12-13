@@ -303,7 +303,8 @@ private fun ToshiakiReverseImageSearchScreenContent(
                         onCookiesChanged = { url, header ->
                             if (cookieRepository != null && isCompatReverseSearchBrowserUrl(url)) {
                                 scope.launch {
-                                    runSuspendCatchingPreservingCancellation { cookieRepository.importCookieHeader(url, header) }
+                                    // Cookies not kept only mean the site asks again.
+                                    val _ = runSuspendCatchingPreservingCancellation { cookieRepository.importCookieHeader(url, header) }
                                 }
                             }
                         }

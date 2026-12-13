@@ -10,6 +10,8 @@ import com.valoser.futacha.shared.repository.buildLegacyThreadStorageId
 import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.RenameOutcome
+import com.valoser.futacha.shared.util.resolvePathSavedFile
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -1577,6 +1579,27 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
         return listFiles(resolvePath(base, directory))
     }
 
+    override suspend fun listFilesOrThrow(base: SaveLocation, directory: String): List<String> = listFiles(base, directory)
+
+    override suspend fun resolveSavedFile(base: SaveLocation, relativePath: String) =
+        runCatching { resolvePathSavedFile(base, relativePath) }
+
+    /** The name is checked and taken together, as File.createNewFile and a provider's createFile do. */
+    override suspend fun writeIntoNewFile(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Boolean> {
+        val made = runCatching {
+            val path = normalize(resolvePath(base, relativePath))
+            val made = synchronized(files) {
+                if (path in files || path in directories) false else { files[path] = ByteArray(0); true }
+            }
+            if (made) writeBytes(base, relativePath, ByteArray(0)).getOrThrow()
+            made
+        }.getOrElse { return Result.failure(it) }
+        if (!made) return Result.success(false)
+        return writeByteStream(base, relativePath, block).map { true }.onFailure {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { delete(base, relativePath) }
+        }
+    }
+
     override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> {
         return deleteRecursively(resolvePath(base, relativePath))
     }
@@ -1597,16 +1620,16 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
     }
 
     /** As on the devices: the rename refuses a name that is taken. */
-    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> =
         runCatching {
             val from = normalize(resolvePath(base, fromRelative))
             val to = normalize(resolvePath(base, toRelative))
             synchronized(files) {
-                if (to in files || to in directories) return@runCatching null
+                if (to in files || to in directories) return@runCatching RenameOutcome.Taken
                 val bytes = files.remove(from) ?: error("Missing file: $fromRelative")
                 files[to] = bytes
             }
-            toRelative
+            RenameOutcome.Renamed(toRelative)
         }
 
     private fun resolvePath(base: SaveLocation, relativePath: String): String {
@@ -1658,10 +1681,10 @@ private class CountingIndexWriteFileSystem(
         return readCounts[normalizeKey(path)] ?: 0
     }
 
-    override suspend fun readString(path: String): Result<String> {
+    override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
         val key = normalizeKey(path)
         readCounts[key] = (readCounts[key] ?: 0) + 1
-        return delegate.readString(path)
+        return delegate.readByteStream(path, block)
     }
 
     override suspend fun writeString(path: String, content: String): Result<Unit> {
@@ -1673,6 +1696,12 @@ private class CountingIndexWriteFileSystem(
         recordIndexWrite("${baseKey(base)}/$relativePath")
         return delegate.writeString(base, relativePath, content)
     }
+
+    /** A chosen folder's file is written beside and renamed into its name: that rename is its write. */
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<com.valoser.futacha.shared.util.RenameOutcome> =
+        delegate.renameIfAbsent(base, fromRelative, toRelative).onSuccess {
+            if (it is com.valoser.futacha.shared.util.RenameOutcome.Renamed) recordIndexWrite("${baseKey(base)}/$toRelative")
+        }
 
     private fun recordIndexWrite(path: String) {
         val key = normalizeKey(path)
@@ -1705,10 +1734,10 @@ private class DispatcherRecordingFileSystem(
 ) : FileSystem by delegate {
     val recordedInterceptors = mutableListOf<kotlin.coroutines.ContinuationInterceptor?>()
 
-    override suspend fun readString(path: String): Result<String> {
+    override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
         if (marker in path) {
             recordedInterceptors += kotlinx.coroutines.currentCoroutineContext()[kotlin.coroutines.ContinuationInterceptor]
         }
-        return delegate.readString(path)
+        return delegate.readByteStream(path, block)
     }
 }

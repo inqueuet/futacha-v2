@@ -1,5 +1,12 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.presence
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.replaceFile
+import com.valoser.futacha.shared.util.ReadLimitExceededException
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SaveLocation
@@ -583,13 +590,12 @@ class ThreadSaveService(
         val payload = runSuspendCatchingPreservingCancellation { readThreadSaveText(target, relativePath) }
             .getOrElse { error ->
                 if (error is IllegalArgumentException) return ThreadSaveMetadataRead.None // too large: broken for good
-                val there = runSuspendCatchingPreservingCancellation {
-                    if (target.saveLocation != null) {
-                        fileSystem.exists(target.saveLocation, target.relativeStoragePath(relativePath))
-                    } else {
-                        fileSystem.exists(target.absoluteStoragePath(relativePath))
-                    }
-                }.getOrDefault(true)
+                // A lookup that fails keeps it as unreadable, never "not there".
+                val there = if (target.saveLocation != null) {
+                    fileSystem.presence(target.saveLocation, target.relativeStoragePath(relativePath))
+                } else {
+                    fileSystem.presence(target.absoluteStoragePath(relativePath))
+                } != FilePresence.Missing
                 return if (there) ThreadSaveMetadataRead.Unreadable(error) else ThreadSaveMetadataRead.None
             }
         return runSuspendCatchingPreservingCancellation {
@@ -608,21 +614,14 @@ class ThreadSaveService(
         target: ThreadSaveStorageTarget,
         relativePath: String
     ): String {
-        val sizeBeforeRead = if (target.saveLocation != null) {
-            fileSystem.getFileSize(target.saveLocation, target.relativeStoragePath(relativePath))
-        } else {
-            fileSystem.getFileSize(target.absoluteStoragePath(relativePath))
-        }
-        require(sizeBeforeRead in 0L..MAX_EXISTING_METADATA_BYTES) {
-            "Existing thread metadata is too large"
-        }
         val payload = if (target.saveLocation != null) {
-            fileSystem.readString(target.saveLocation, target.relativeStoragePath(relativePath)).getOrThrow()
+            // Written by writeByteStreamReplacing: a save cut short may have left it under its dated name.
+            fileSystem.readStringWithin(target.saveLocation, target.relativeStoragePath(relativePath), MAX_EXISTING_METADATA_BYTES)
         } else {
-            fileSystem.readString(target.absoluteStoragePath(relativePath)).getOrThrow()
-        }
-        require(payload.encodeToByteArray().size.toLong() <= MAX_EXISTING_METADATA_BYTES) {
-            "Existing thread metadata grew beyond its permitted size while reading"
+            fileSystem.readStringWithin(target.absoluteStoragePath(relativePath), MAX_EXISTING_METADATA_BYTES)
+        }.getOrElse { failure ->
+            if (failure is ReadLimitExceededException) throw IllegalArgumentException("Existing thread metadata is too large", failure)
+            throw failure
         }
         return payload
     }
@@ -666,7 +665,7 @@ class ThreadSaveService(
         )
         runSuspendCatchingPreservingCancellation {
             if (target.saveLocation != null) {
-                fileSystem.writeString(target.saveLocation, target.relativeStoragePath(THREAD_SAVE_PARTIAL_MEDIA_FILE), payload).getOrThrow()
+                fileSystem.replaceFile(target.saveLocation, target.relativeStoragePath(THREAD_SAVE_PARTIAL_MEDIA_FILE), payload).getOrThrow()
             } else {
                 fileSystem.writeString(target.absoluteStoragePath(THREAD_SAVE_PARTIAL_MEDIA_FILE), payload).getOrThrow()
             }
@@ -692,7 +691,7 @@ class ThreadSaveService(
     ) {
         runSuspendCatchingPreservingCancellation {
             if (target.saveLocation != null) {
-                fileSystem.writeString(
+                fileSystem.replaceFile(
                     target.saveLocation,
                     target.relativeStoragePath("metadata.json.backup"),
                     payload

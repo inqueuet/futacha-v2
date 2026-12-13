@@ -263,6 +263,25 @@ internal class JvmFileSystem(private val rootDirectory: File) : WholeReadFileSys
         }
     }
 
+    override suspend fun listFilesOrThrow(base: SaveLocation, directory: String): List<String> = listFiles(base, directory)
+
+    override suspend fun resolveSavedFile(base: SaveLocation, relativePath: String) =
+        runSuspendCatchingPreservingCancellation { resolvePathSavedFile(base, relativePath) }
+
+    override suspend fun writeIntoNewFile(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Boolean> {
+        val made = withContext(Dispatchers.IO) { runCatching {
+            val path = base as? SaveLocation.Path ?: throw UnsupportedOperationException("Only folders on JVM")
+            validateFileSystemPath(relativePath)
+            val file = File(resolveAbsolutePath(join(path.path, relativePath)))
+            file.parentFile?.mkdirs()
+            file.createNewFile()
+        } }.getOrElse { return Result.failure(it) }
+        if (!made) return Result.success(false)
+        return writeByteStream(base, relativePath, block).map { true }.onFailure {
+            withContext(kotlinx.coroutines.NonCancellable) { delete(base, relativePath) }
+        }
+    }
+
     override suspend fun listFiles(base: SaveLocation, directory: String): List<String> {
         if (validateRelativePathResult(directory, "directory", allowEmpty = true) != null) return emptyList()
         return when (base) {
@@ -321,9 +340,9 @@ internal class JvmFileSystem(private val rootDirectory: File) : WholeReadFileSys
     } }
 
     /** As on the devices: a hard link refuses a name that is taken; then the old name goes. */
-    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> =
         withContext(Dispatchers.IO) { runCatching {
-            val path = base as? SaveLocation.Path ?: return@runCatching null
+            val path = base as? SaveLocation.Path ?: return@runCatching RenameOutcome.Unsupported
             validateFileSystemPath(fromRelative)
             validateFileSystemPath(toRelative)
             val from = File(resolveAbsolutePath(join(path.path, fromRelative))).toPath()
@@ -331,10 +350,10 @@ internal class JvmFileSystem(private val rootDirectory: File) : WholeReadFileSys
             try {
                 java.nio.file.Files.createLink(to, from)
             } catch (_: java.nio.file.FileAlreadyExistsException) {
-                return@runCatching null
+                return@runCatching RenameOutcome.Taken
             }
             java.nio.file.Files.delete(from)
-            toRelative
+            RenameOutcome.Renamed(toRelative)
         } }
 
     private fun join(base: String, relativePath: String): String =

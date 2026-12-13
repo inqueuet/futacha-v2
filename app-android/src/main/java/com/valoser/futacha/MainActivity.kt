@@ -900,14 +900,18 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
 
     /** An approved pending purchase is consumed here too, not only when the support screen opens (P0-4). */
     private fun recoverSupportPurchasesIfDue() {
-        val prefs = getSharedPreferences(SUPPORT_RECOVERY_PREFS, MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (supportRecoveryRunning.get()) return
-        if (!com.valoser.futacha.shared.billing.isSupportPurchaseRecoveryDue(prefs.getLong(KEY_SUPPORT_RECOVERY_AT, 0L), now)) return
         // Process-wide: a MainActivity recreated (rotation) mid-run would otherwise start a second run.
         if (!supportRecoveryRunning.compareAndSet(false, true)) return
         lifecycleScope.launch {
             try {
+                // Read off the main thread: on a resume its first read of the file used to hold the screen.
+                val prefs = withContext(Dispatchers.IO) {
+                    getSharedPreferences(SUPPORT_RECOVERY_PREFS, MODE_PRIVATE).also { it.getLong(KEY_SUPPORT_RECOVERY_AT, 0L) }
+                }
+                if (!com.valoser.futacha.shared.billing.isSupportPurchaseRecoveryDue(prefs.getLong(KEY_SUPPORT_RECOVERY_AT, 0L), now)) {
+                    return@launch
+                }
                 // Recorded only after the owned purchases were read: a failed run (offline, cancelled
                 // in the background) is tried again on the next resume instead of a day later.
                 if (com.valoser.futacha.shared.billing.newSupportPurchaseRecoveryClient(this@MainActivity).recoverAndClose()) {

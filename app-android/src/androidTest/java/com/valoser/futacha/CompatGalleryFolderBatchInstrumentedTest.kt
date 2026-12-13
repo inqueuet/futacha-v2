@@ -223,9 +223,9 @@ class CompatGalleryFolderBatchInstrumentedTest {
             batches.incrementAndGet()
             return delegate.saveBatchContext() + BatchToken()
         }
-        override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<String> {
+        override suspend fun writeByteStream(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> {
             tokens += coroutineContext[BatchToken]
-            return delegate.writeByteStreamReplacing(base, relativePath, block)
+            return delegate.writeByteStream(base, relativePath, block)
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.readTextWithin
+import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
@@ -36,8 +38,7 @@ internal fun recoveringPreferencesCorruptionHandler(
 }
 
 internal fun recoverCorruptPreferencesFile(file: File?, error: CorruptionException, nowMillis: Long): Preferences {
-    val bytes = file?.takeIf { it.isFile && it.length() <= MAX_RECOVERY_INPUT_BYTES }
-        ?.let { runCatching { it.readBytes() }.getOrNull() }
+    val bytes = file?.takeIf { it.isFile }?.let { runCatching { it.readBytesWithin(MAX_RECOVERY_INPUT_BYTES) }.getOrNull() }
     val backup = file?.let { runCatching { backUpCorruptFile(it, nowMillis) }.onFailure { failure ->
         Logger.e(RECOVERY_LOG_TAG, "Could not keep a copy of the damaged settings file", failure)
     }.getOrNull() }
@@ -69,7 +70,7 @@ internal fun recoverCorruptPreferencesFile(file: File?, error: CorruptionExcepti
 internal fun restorePendingSettingsRecoveryNotice(settingsFile: File) {
     val noticeFile = recoveryNoticeFile(settingsFile)
     if (!noticeFile.isFile) return
-    val message = runCatching { noticeFile.readText() }.getOrNull()?.takeIf(String::isNotBlank) ?: run {
+    val message = runCatching { noticeFile.readTextWithin(com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES) }.getOrNull()?.takeIf(String::isNotBlank) ?: run {
         noticeFile.delete()
         return
     }

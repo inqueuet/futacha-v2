@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.util
 
 import android.graphics.Bitmap

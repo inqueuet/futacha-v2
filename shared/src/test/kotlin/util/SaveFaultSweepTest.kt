@@ -54,6 +54,45 @@ class SaveFaultSweepTest {
         }
     }
 
+    /**
+     * Read back by its usual name after a replace failed or killed at any step (and the next start), the file is the old
+     * one or the whole new one, and no cut file is under a name: in a chosen folder a cut between removing the old file
+     * and renaming the new one left the new file only under its dated name, and a killed copy into the name (a provider
+     * that cannot rename) left a cut file there that was read as the saved one.
+     */
+    @Test
+    fun aReplacedFileReadsAsOldOrWholeNewAfterAnyCut() = runBlocking {
+        for (location in listOf(folder, SaveLocation.TreeUri("content://tree/x"))) {
+            // A storage that renames, and one whose provider cannot (the new file is copied into the name).
+            for (renames in listOf(true, false)) {
+                fun on(fs: FaultyFileSystem): FileSystem = if (renames) fs else object : FileSystem by fs {
+                    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String) =
+                        Result.success<RenameOutcome>(RenameOutcome.Unsupported)
+                }
+                sweepFileFaults(
+                    setup = { fs -> fs.writeBytes(location, "d/kept.json", old).getOrThrow() },
+                    action = { fs -> on(fs).writeByteStreamReplacing(location, "d/kept.json") { it.write(new) }.getOrThrow() },
+                    check = { fs, _, _, failed ->
+                        on(fs).finishInterruptedWrites()
+                        val read = on(fs).readBytesWithin(location, "d/kept.json", 1_000_000).getOrNull()?.toList()
+                        // The one step this allows, and why: killed after the copy made its empty file and before the
+                        // record said who that file is. An empty file under the name cannot be told from one another
+                        // app made, so it is left (never removed on its bytes), and the whole new file is kept beside it
+                        // under a dated name: nothing is lost, the name holds an empty file.
+                        val unsaidCopy = !renames && read == emptyList<Byte>() && failed?.contains("write-journal") == true &&
+                            fs.snapshot().any { (path, bytes) -> bytes == new.toList() && "/d/kept-" in path }
+                        assertTrue(read == old.toList() || read == new.toList() || unsaidCopy,
+                            "$location (renames $renames) with $failed: read ${read?.size} bytes; ${fs.snapshot().mapValues { it.value.size }}")
+                        val cut = fs.snapshot().filterValues { it != old.toList() && it != new.toList() }.keys
+                            .filterNot { it.contains(".partial-") }
+                            .filterNot { unsaidCopy && it.endsWith("/d/kept.json") }
+                        assertTrue(cut.isEmpty(), "$location (renames $renames) with $failed a cut file: $cut")
+                    },
+                )
+            }
+        }
+    }
+
     @Test
     fun theHistoryIsTheOldOrTheNewAfterAnyFailure() = runBlocking {
         val json = Json { ignoreUnknownKeys = true }
@@ -74,13 +113,12 @@ class SaveFaultSweepTest {
     }
 
     /**
-     * The shared font (all modes): changed from TTF to OTF with the setting saved, failed anywhere. Afterwards the old
-     * font with the old name, or the new font with the new name; never a cut file, two fonts, or no font under a name.
+     * The shared font (all modes): changed from TTF to OTF with the setting saved, failed or killed anywhere. Afterwards
+     * the old font with the old name, or the new font with the new name, as every mode loads it; never a cut file or no
+     * font under a name.
      */
     @Test
     fun theSharedFontIsTheOldOrTheNewAfterAnyFailure() = runBlocking {
-        val ttf = "/data/private/compat_font/font.ttf"
-        val otf = "/data/private/compat_font/font.otf"
         var saved: String? = null
         val store = java.lang.reflect.Proxy.newProxyInstance(
             com.valoser.futacha.shared.classic.ClassicStore::class.java.classLoader,
@@ -91,13 +129,18 @@ class SaveFaultSweepTest {
         sweepFileFaults(
             setup = { fs -> saved = "old.ttf"; fs.writeBytes("private/compat_font/font.ttf", old).getOrThrow() },
             action = { fs ->
-                com.valoser.futacha.shared.ui.futaber.futaberSaveCustomFont(store, fs, ImageData(new, "new.otf")).getOrThrow()
+                com.valoser.futacha.shared.ui.futaber.futaberSaveCustomFont(store, fs, ImageData(new, "new.otf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).getOrThrow()
             },
             check = { fs, _, _, failed ->
+                // What every mode shows: the font file the saved name points to. A file of the other kind may be left
+                // behind (a killed process, a failed removal); it is never loaded, and the next change removes it.
                 val files = fs.snapshot().filterKeys { it.startsWith("/data/private/compat_font/") }
-                val oldState = files == mapOf(ttf to old.toList()) && saved == "old.ttf"
-                val newState = files == mapOf(otf to new.toList()) && saved == "new.otf"
+                val loaded = com.valoser.futacha.shared.ui.toshiaki.sharedCustomFontFile(fs, saved.orEmpty())
+                    ?.let { files[fs.resolveAbsolutePath(it)] }
+                val oldState = saved == "old.ttf" && loaded == old.toList()
+                val newState = saved == "new.otf" && loaded == new.toList()
                 assertTrue(oldState || newState, "with $failed: name $saved, files ${files.mapValues { it.value.size }}; ${fs.log}")
+                assertTrue(files.values.all { it == old.toList() || it == new.toList() }, "with $failed a cut font: ${files.keys}")
             },
         )
     }
@@ -160,6 +203,24 @@ class SaveFaultSweepTest {
                     assertTrue(texts.all { it == "old backup" || it == "new backup" }, "with $failed: $texts")
                     assertTrue(texts.isNotEmpty(), "with $failed no backup is left")
                 },
+            )
+        }
+    }
+
+    /**
+     * A new file written in place (the media of a saved thread): any step failing, the record's removal too. A save that
+     * reported success keeps its file after the next start; before, a record whose removal failed still said the file
+     * was being written, and the next start removed the finished file.
+     */
+    @Test
+    fun aFileWrittenInPlaceThatWasSavedStays() = runBlocking {
+        for (location in listOf(folder, SaveLocation.TreeUri("content://tree/x"))) {
+            sweepFileFaults(
+                setup = { _ -> },
+                action = { fs -> fs.writeNewInPlace(location, "d/media.jpg") { it.write(new) }.getOrThrow() },
+                // A failed write is its caller's to clean up (the thread save removes its media); what is checked here
+                // is the sweep's own: a save that reported success keeps its file.
+                check = { _, _, _, _ -> },
             )
         }
     }

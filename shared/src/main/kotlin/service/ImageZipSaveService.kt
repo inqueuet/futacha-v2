@@ -1,5 +1,8 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -246,10 +249,11 @@ class ImageZipSaveService(
                 fileSystem.writeByteStream(stagingPath) { staged ->
                     val buffer = ByteArray(512 * 1024)
                     while (true) {
-                        val read = withTimeoutOrNull(READ_IDLE_TIMEOUT_MILLIS) { source.read(buffer) }
-                            ?: error("メディアの読み込みがタイムアウトしました")
+                        // Reads that give nothing are waited through and end with a failure (they went round for ever).
+                        val read = withTimeoutOrNull(READ_IDLE_TIMEOUT_MILLIS) {
+                            com.valoser.futacha.shared.util.readWaitingThroughEmptyReads { source.read(buffer) }
+                        } ?: error("メディアの読み込みがタイムアウトしました")
                         if (read < 0) break
-                        if (read == 0) continue
                         require(read.toLong() <= MAX_ZIP_ENTRY_BYTES - currentBytes) { "ファイルが大きすぎます" }
                         staged.write(buffer, 0, read)
                         checksum.update(buffer, 0, read)
@@ -414,7 +418,8 @@ internal class StreamingStoredZipWriter(
         blockLength = 0
         while (true) {
             val count = try {
-                read(buffer)
+                // Reads that give nothing are waited through and end with a failure (they went round for ever).
+                com.valoser.futacha.shared.util.readWaitingThroughEmptyReads { read(buffer) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (sourceFailure: Throwable) {
@@ -422,7 +427,6 @@ internal class StreamingStoredZipWriter(
                 break
             }
             if (count == -1) break
-            if (count == 0) continue
             if (size + count > maxEntryBytes.coerceAtMost(UINT_MAX)) {
                 failure = IllegalArgumentException("ZIP内のファイルが上限を超えています")
                 break

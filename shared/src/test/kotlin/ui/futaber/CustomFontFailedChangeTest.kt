@@ -27,11 +27,11 @@ class CustomFontFailedChangeTest {
     fun aSaveThatFailsKeepsTheOldFile() = runBlocking<Unit> {
         val fs = MhtTestFileSystem()
         fs.writeBytes(ttf, byteArrayOf(1)).getOrThrow()
-        assertTrue(futaberSaveCustomFont(failingStore, fs, ImageData(byteArrayOf(2), "new.ttf")).isFailure)
+        assertTrue(futaberSaveCustomFont(failingStore, fs, ImageData(byteArrayOf(2), "new.ttf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
         assertContentEquals(byteArrayOf(1), fs.readBytes(ttf).getOrThrow())
 
         // Another extension: the new file goes and the old one is back.
-        assertTrue(futaberSaveCustomFont(failingStore, fs, ImageData(byteArrayOf(3), "new.otf")).isFailure)
+        assertTrue(futaberSaveCustomFont(failingStore, fs, ImageData(byteArrayOf(3), "new.otf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
         assertContentEquals(byteArrayOf(1), fs.readBytes(ttf).getOrThrow())
         assertFalse(fs.exists(otf))
     }
@@ -40,14 +40,14 @@ class CustomFontFailedChangeTest {
     fun aResetThatFailsKeepsTheFile() = runBlocking<Unit> {
         val fs = MhtTestFileSystem()
         fs.writeBytes(ttf, byteArrayOf(1)).getOrThrow()
-        assertTrue(futaberResetCustomFont(failingStore, fs).isFailure)
+        assertTrue(futaberResetCustomFont(failingStore, fs, com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
         assertContentEquals(byteArrayOf(1), fs.readBytes(ttf).getOrThrow())
     }
 
     @Test
     fun aSaveWithNoFontBeforeLeavesNoneWhenItFails() = runBlocking<Unit> {
         val fs = MhtTestFileSystem()
-        assertTrue(futaberSaveCustomFont(failingStore, fs, ImageData(byteArrayOf(2), "new.ttf")).isFailure)
+        assertTrue(futaberSaveCustomFont(failingStore, fs, ImageData(byteArrayOf(2), "new.ttf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
         assertFalse(fs.exists(ttf))
     }
 }

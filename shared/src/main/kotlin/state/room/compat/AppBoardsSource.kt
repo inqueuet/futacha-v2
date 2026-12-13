@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.readTextWithin
 import android.util.AtomicFile
 import androidx.core.util.writeText
 import java.io.File
@@ -43,7 +44,7 @@ internal class AppBoardsSource(
             // The copy is read only when it is needed: a damaged one no longer stops a usable value from being read
             // (audit 2026-12-08 G04).
             if (current == null || current == MOVED) {
-                val copy = decode(restored.readText())
+                val copy = decode(restored.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L))
                 if (copy.present) writeValue(checkNotNull(copy.boards_json)) else clearValue()
             }
         }

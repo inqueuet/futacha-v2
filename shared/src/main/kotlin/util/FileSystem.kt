@@ -3,9 +3,17 @@ package com.valoser.futacha.shared.util
 import com.valoser.futacha.shared.model.SaveLocation
 import android.content.Context
 import java.io.IOException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 interface FileWriteSink {
     suspend fun write(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size)
+
+    /**
+     * Who the file being written is, where the storage can tell ([FileSystem.fileIdentity] answers the same of it
+     * while it is under its name): a file another app makes under the name later is someone else. Null where unknown.
+     */
+    val identity: String? get() = null
 }
 
 interface FileReadSource {
@@ -31,6 +39,20 @@ suspend fun readWaitingThroughEmptyReads(read: suspend () -> Int): Int {
 /** [FileReadSource.read] with [readWaitingThroughEmptyReads] (for a non-empty [length]). */
 suspend fun FileReadSource.readSome(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size): Int =
     if (length == 0) 0 else readWaitingThroughEmptyReads { read(bytes, offset, length) }
+
+/**
+ * [readWaitingThroughEmptyReads] for a blocking stream: waits through reads that give nothing (a stream against its
+ * contract) and fails after [MAX_EMPTY_READS] of them in a row. Call it off the main thread.
+ */
+fun readBlockingWaitingThroughEmptyReads(read: () -> Int): Int {
+    var empty = 0
+    while (true) {
+        val count = read()
+        if (count != 0) return count
+        if (++empty >= MAX_EMPTY_READS) throw IOException("読み込みが進まないため中止しました")
+        Thread.sleep(EMPTY_READ_WAIT_MILLIS)
+    }
+}
 
 const val MAX_EMPTY_READS = 200
 const val EMPTY_READ_WAIT_MILLIS = 25L
@@ -70,15 +92,11 @@ const val EMPTY_READ_WAIT_MILLIS = 25L
  */
 @MustUseReturnValues
 interface FileSystem {
-    /** Resolve a saved file for native sharing without guessing document provider IDs. */
-    suspend fun resolveSavedFile(base: SaveLocation, relativePath: String): Result<String> =
-        runSuspendCatchingPreservingCancellation {
-            require(relativePath.isNotBlank() && !relativePath.startsWith('/') &&
-                relativePath.split('/').none { it == ".." })
-            val path = (base as? SaveLocation.Path)?.path
-                ?: error("この保存先のファイルを開けません")
-            resolveAbsolutePath(path).trimEnd('/') + "/" + relativePath
-        }
+    /**
+     * Resolve a saved file for native sharing without guessing document provider IDs. A file system of folders only
+     * answers with [resolvePathSavedFile].
+     */
+    suspend fun resolveSavedFile(base: SaveLocation, relativePath: String): Result<String>
 
     /**
      * ディレクトリを作成
@@ -157,6 +175,9 @@ interface FileSystem {
      * ファイルまたはディレクトリが存在するか確認
      * @param path ファイル/ディレクトリパス
      *
+     * Throws when the lookup itself fails: "false" means only "not there". Where the answer leads to removing or dropping
+     * something, ask [presence], which tells the three answers apart.
+     *
      * FIX: パフォーマンス注意事項
      * - この操作はI/Oスレッドで実行されますが、頻繁な呼び出しはパフォーマンスに影響します
      * - 可能な限り、複数のファイルチェックをバッチ処理してください
@@ -173,12 +194,18 @@ interface FileSystem {
     /**
      * ファイルサイズを取得
      * @param path ファイルパス
+     *
+     * 0 when there is no such file. Throws when the lookup itself fails: a failed lookup read as 0 took a file for
+     * missing or empty. Where an unknown size is fine, [getFileSizeOrUnknown].
      */
     suspend fun getFileSize(path: String): Long
 
     /**
      * ディレクトリ内のファイル一覧を取得
      * @param directory ディレクトリパス
+     *
+     * Empty when there is no such folder. Throws when the lookup itself fails: a failed listing read as an empty folder
+     * rebuilt the history from nothing over the one there. Where nothing is the safe reading, [listFilesOrNothing].
      */
     suspend fun listFiles(directory: String): List<String>
 
@@ -258,6 +285,8 @@ interface FileSystem {
      * ファイルまたはディレクトリが存在するか確認 (SaveLocation版)
      * @param base ベース保存先 (Path/TreeUri/Bookmark)
      * @param relativePath ベースからの相対パス (空文字列の場合はベース自体を確認)
+     *
+     * Throws when the lookup itself fails (as [exists] by path); see [presence].
      */
     suspend fun exists(base: SaveLocation, relativePath: String = ""): Boolean
 
@@ -265,6 +294,8 @@ interface FileSystem {
      * ファイルサイズを取得 (SaveLocation版)
      * @param base ベース保存先 (Path/TreeUri/Bookmark)
      * @param relativePath ベースからの相対パス
+     *
+     * As [getFileSize] by path: 0 when there is no such file, a throw when the lookup fails.
      */
     suspend fun getFileSize(base: SaveLocation, relativePath: String): Long
 
@@ -272,17 +303,17 @@ interface FileSystem {
      * ディレクトリ内の直下ファイル/ディレクトリ名一覧を取得 (SaveLocation版)
      * @param base ベース保存先 (Path/TreeUri/Bookmark)
      * @param directory ベースからの相対ディレクトリ
+     *
+     * As [listFiles] by path: empty when there is no such folder, a throw when the lookup fails.
      */
     suspend fun listFiles(base: SaveLocation, directory: String = ""): List<String>
 
     /**
      * Like [listFiles], but a failure of the storage provider is thrown instead of being
      * reported as an empty folder, so a caller can tell "nothing there" from "could not
-     * look". Cancellation is always rethrown. Locations that cannot fail this way keep the
-     * default.
+     * look". Cancellation is always rethrown.
      */
-    suspend fun listFilesOrThrow(base: SaveLocation, directory: String = ""): List<String> =
-        listFiles(base, directory)
+    suspend fun listFilesOrThrow(base: SaveLocation, directory: String = ""): List<String>
 
     /**
      * ファイルまたはディレクトリを削除 (SaveLocation版)
@@ -291,17 +322,6 @@ interface FileSystem {
      */
     @IgnorableReturnValue // clean-up; a delete that must happen reads its Result (getOrThrow)
     suspend fun delete(base: SaveLocation, relativePath: String = ""): Result<Unit>
-
-    /**
-     * Writes [relativePath] without ever truncating an existing file before a
-     * complete replacement exists. Returns the relative path that was written;
-     * it differs from [relativePath] when the location cannot rename files.
-     */
-    suspend fun writeByteStreamReplacing(
-        base: SaveLocation,
-        relativePath: String,
-        block: suspend (FileWriteSink) -> Unit
-    ): Result<String> = writeByteStreamReplacingImpl(base, relativePath, block)
 
     /**
      * Makes [toPath] hold the bytes of [fromPath], preferring a hard link so a
@@ -329,12 +349,106 @@ interface FileSystem {
         Result.failure(UnsupportedOperationException("Atomic replace is not supported here"))
 
     /**
-     * Renames [fromRelative] to the unused name [toRelative] in the same
-     * directory. Returns the resulting relative path (a provider may adjust the
-     * name) or null when renaming is not possible; nothing changes then.
+     * Renames [fromRelative] to the unused name [toRelative] in the same directory. The answer says what happened, so
+     * a caller never takes one case for another: [RenameOutcome.Renamed] with the resulting path (a provider may adjust
+     * the name), [RenameOutcome.Taken] when a file is at [toRelative], [RenameOutcome.Unsupported] when this storage
+     * cannot rename there. Nothing changes unless it is renamed; a failure (I/O, permission) is a failed [Result].
      */
-    suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
-        Result.success(null)
+    suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> =
+        Result.success(RenameOutcome.Unsupported)
+
+    /**
+     * Makes a file at [relativePath] only if no file is there, in one step (another save or app making the name at the
+     * same moment cannot be taken for a free name), and writes [block] into that very file: the file made is held, not
+     * looked up again by its name, so another app that swaps the name meanwhile never has its file written or removed.
+     * A write that fails (or is cancelled) removes the file this call made, and only it. True when this call made and
+     * wrote it; false when the name is taken (nothing changes then). A chosen folder on Android keeps the document only
+     * when the provider gave it this very name. The parent folders are made as needed. Used by [writeNewByteStream].
+     */
+    suspend fun writeIntoNewFile(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Boolean>
+
+    /**
+     * Who the file under [relativePath] is (a document's address, a file's device and inode), as the sink of
+     * [writeIntoNewFile] said of the file it made; null when none is there or the storage cannot tell. Same bytes say
+     * nothing of who made a file: this does. Fails when the lookup fails.
+     */
+    suspend fun fileIdentity(base: SaveLocation, relativePath: String): String? = null
+}
+
+/*
+ * The steps made of several calls are extensions, never members of [FileSystem] (a structural test keeps it so): a
+ * member with a body is forwarded whole by a wrapper written "FileSystem by delegate", so the wrapper's own versions of
+ * the calls inside (a test's fault on writeByteStream, a counter) were skipped without a sign. An extension always calls
+ * the wrapper. Members with a body may only answer a constant.
+ */
+
+/**
+ * Writes [relativePath] only as a file this call makes ([FileSystem.createNewFile]). Returns the path written, or null
+ * when the name is taken (nothing is written then and the file there is left alone). A failed or cancelled write
+ * removes only the file this call made.
+ */
+suspend fun FileSystem.writeNewByteStream(
+    base: SaveLocation,
+    relativePath: String,
+    block: suspend (FileWriteSink) -> Unit
+): Result<String?> = runSuspendCatchingPreservingCancellation {
+    if (!writeIntoNewFile(base, relativePath, block).getOrThrow()) return@runSuspendCatchingPreservingCancellation null
+    relativePath
+}
+
+/** [FileSystem.resolveSavedFile] of a file system of folders only: the absolute path of a file in a [SaveLocation.Path]. */
+/**
+ * What a lookup found: the file is there, is not there, or the lookup failed and nobody knows. A failed lookup used to
+ * read as "not there", and what came next removed the file that was there (a thread save cleared the name before its
+ * download; the history dropped an entry it could not read, and its next write removed the file).
+ */
+sealed interface FilePresence {
+    data object Exists : FilePresence
+    data object Missing : FilePresence
+    data class Unknown(val cause: Throwable) : FilePresence
+}
+
+/** [FileSystem.exists] with a failed lookup kept apart from "not there". */
+suspend fun FileSystem.presence(path: String): FilePresence =
+    runSuspendCatchingPreservingCancellation { exists(path) }
+        .fold({ if (it) FilePresence.Exists else FilePresence.Missing }, { FilePresence.Unknown(it) })
+
+/** [FileSystem.exists] in a [SaveLocation], with a failed lookup kept apart from "not there". */
+suspend fun FileSystem.presence(base: SaveLocation, relativePath: String = ""): FilePresence =
+    runSuspendCatchingPreservingCancellation { exists(base, relativePath) }
+        .fold({ if (it) FilePresence.Exists else FilePresence.Missing }, { FilePresence.Unknown(it) })
+
+/**
+ * [FileSystem.listFiles] with a failed listing read as an empty folder. Only where nothing is the safe reading: a sweep
+ * that then removes nothing, a list shown to the person, a count. Never where the answer decides what is written or
+ * removed.
+ */
+suspend fun FileSystem.listFilesOrNothing(directory: String): List<String> =
+    runSuspendCatchingPreservingCancellation { listFiles(directory) }
+        .onFailure { Logger.w("FileSystem", "Could not list $directory; taken as nothing: ${it.message}") }
+        .getOrDefault(emptyList())
+
+/** [listFilesOrNothing] in a [SaveLocation]. */
+suspend fun FileSystem.listFilesOrNothing(base: SaveLocation, directory: String = ""): List<String> =
+    runSuspendCatchingPreservingCancellation { listFiles(base, directory) }
+        .onFailure { Logger.w("FileSystem", "Could not list $directory; taken as nothing: ${it.message}") }
+        .getOrDefault(emptyList())
+
+/**
+ * [FileSystem.getFileSize], or -1 (the size not known) when the lookup fails. Only where a size is a hint: a buffer's
+ * first size, a check a bounded read makes again, a number shown.
+ */
+suspend fun FileSystem.getFileSizeOrUnknown(path: String): Long =
+    runSuspendCatchingPreservingCancellation { getFileSize(path) }.getOrDefault(-1L)
+
+/** [getFileSizeOrUnknown] in a [SaveLocation]. */
+suspend fun FileSystem.getFileSizeOrUnknown(base: SaveLocation, relativePath: String): Long =
+    runSuspendCatchingPreservingCancellation { getFileSize(base, relativePath) }.getOrDefault(-1L)
+
+fun FileSystem.resolvePathSavedFile(base: SaveLocation, relativePath: String): String {
+    require(relativePath.isNotBlank() && !relativePath.startsWith('/') && relativePath.split('/').none { it == ".." })
+    val path = (base as? SaveLocation.Path)?.path ?: error("この保存先のファイルを開けません")
+    return resolveAbsolutePath(path).trimEnd('/') + "/" + relativePath
 }
 
 /**
@@ -349,6 +463,16 @@ class SaveProviderTimeoutException(message: String, cause: Throwable? = null) : 
 /**
  * プラットフォーム固有のFileSystem実装を取得
  */
+/** What [FileSystem.renameIfAbsent] did. Each case asks for something different of the caller. */
+sealed interface RenameOutcome {
+    /** The file is now at [path] (a provider may have adjusted the name) and no longer at its old name. */
+    data class Renamed(val path: String) : RenameOutcome
+    /** A file is at the target name; nothing changed. That file belongs to someone else: never write over it. */
+    data object Taken : RenameOutcome
+    /** This storage cannot rename here (a provider without rename); nothing changed. */
+    data object Unsupported : RenameOutcome
+}
+
 fun createFileSystem(platformContext: Context? = null): FileSystem {
     require(platformContext != null) { "Android requires Context" }
     return AndroidFileSystem(platformContext.applicationContext)

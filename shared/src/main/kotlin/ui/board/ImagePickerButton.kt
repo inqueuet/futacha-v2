@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -139,12 +140,13 @@ fun rememberMultipleImagePickerLauncher(
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
     val selected by rememberUpdatedState(onImagesSelected)
     val failed by rememberUpdatedState(onSelectionError)
+    val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
     if (context !is Activity) return null
     val launcher = rememberExperienceProfileActivityResultLauncher(
         contract = ActivityResultContracts.PickMultipleVisualMedia(multiplePickerMaxItems(maxCount))
     ) { uris, session ->
         if (uris.isEmpty() || isActivityUnavailable(context)) return@rememberExperienceProfileActivityResultLauncher
-        coroutineScope.launch {
+        reads.start { isLatest ->
             val directory = java.io.File(context.cacheDir, com.valoser.futacha.shared.util.PICKED_PICTURES_DIRECTORY)
             withContext(Dispatchers.IO) { com.valoser.futacha.shared.util.PickedPicture.sweep(directory) }
             val picked = mutableListOf<com.valoser.futacha.shared.util.PickedPicture>()
@@ -161,15 +163,16 @@ fun rememberMultipleImagePickerLauncher(
             } finally {
                 if (!read) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
             }
-            if (!isExperienceProfileSessionCurrent(session, profileController)) {
+            if (!isLatest() || !isExperienceProfileSessionCurrent(session, profileController)) {
                 picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
-                return@launch
+                return@start
             }
             val notice = multiplePickNotice(readInOrder, chosen = uris.size, maxCount = maxCount)
             if (picked.isNotEmpty()) selected(picked, notice) else notice?.let(failed)
         }
     }
     return {
+        reads.cancel()
         launchPickerOrNotify(
             context,
             launcher,
@@ -231,7 +234,11 @@ fun rememberAttachmentPickerLauncher(
     preference: AttachmentPickerPreference = AttachmentPickerPreference.MEDIA,
     mimeType: String = "image/*",
     maxBytes: Long = MAX_PICKED_IMAGE_BYTES,
-    onImageSelected: (com.valoser.futacha.shared.util.ImageData) -> Unit,
+    /**
+     * Run inside the pick's own read: a follow-up it awaits (a strip, a shrink) is cancelled with it when the picker
+     * opens again, so an older pick never lands after a newer one (PickerReadArchitectureTest).
+     */
+    onImageSelected: suspend (com.valoser.futacha.shared.util.ImageData) -> Unit,
     preferredFileManagerPackage: String? = null,
     onSelectionError: (String) -> Unit = {},
     /**
@@ -245,6 +252,7 @@ fun rememberAttachmentPickerLauncher(
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
     val currentOnSelectionError by rememberUpdatedState(onSelectionError)
     val currentOnImageSelected by rememberUpdatedState(onImageSelected)
+    val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
     if (context !is Activity) {
         return {
             Logger.w("ImagePicker", "ActivityResultRegistryOwner is unavailable; attachment picker is disabled")
@@ -261,24 +269,25 @@ fun rememberAttachmentPickerLauncher(
             Logger.w("ImagePicker", "Ignoring picker result because Activity is unavailable")
             return
         }
-        coroutineScope.launch {
+        reads.start { isLatest ->
             if (isActivityUnavailable(context)) {
                 Logger.w("ImagePicker", "Skipping image read because Activity is unavailable")
-                return@launch
+                return@start
             }
             val imageData = withContext(Dispatchers.IO) {
                 readImageDataFromUri(context, uri, maxBytes)
             }
+            if (!isLatest()) return@start
             if (!isExperienceProfileSessionCurrent(session, profileController)) {
                 Logger.w("ImagePicker", "Dropping decoded image because the experience profile session changed")
-                return@launch
+                return@start
             }
             if (imageData != null) {
                 val normalized = if (imageData.fileName.substringAfterLast('.', "").lowercase() in setOf("heic", "heif")) {
                     compressCompatPostImage(imageData, maxBytes.toInt()).getOrNull()
                 } else imageData
                 // Decoding may suspend while the user switches profiles.
-                if (!isExperienceProfileSessionCurrent(session, profileController)) return@launch
+                if (!isLatest() || !isExperienceProfileSessionCurrent(session, profileController)) return@start
                 if (normalized != null) currentOnImageSelected(normalized)
                 else currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
             } else {
@@ -308,6 +317,7 @@ fun rememberAttachmentPickerLauncher(
     }
 
     return {
+        reads.cancel()
         when (preference) {
             AttachmentPickerPreference.MEDIA -> {
                 val preferredPackage = preferredFileManagerPackage
@@ -503,12 +513,17 @@ fun ImagePickerButton(
  */
 @Composable
 fun rememberDirectoryPickerLauncher(
-    onDirectorySelected: (SaveLocation) -> Unit,
+    /**
+     * Run inside the pick's own read: what it awaits (recording the folder as a setting) is cancelled with it when the
+     * picker opens again, so an older folder is never recorded after a newer one (PickerReadArchitectureTest).
+     */
+    onDirectorySelected: suspend (SaveLocation) -> Unit,
     preferredFileManagerPackage: String? = null
 ): () -> Unit {
     val context = pickerHostContext(LocalContext.current)
     val coroutineScope = rememberCoroutineScope()
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
+    val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
     if (context !is Activity) {
         return {
             Logger.w("DirectoryPicker", "ActivityResultRegistryOwner is unavailable; directory picker is disabled")
@@ -546,7 +561,7 @@ fun rememberDirectoryPickerLauncher(
             ).show()
             return@rememberExperienceProfileActivityResultLauncher
         }
-        coroutineScope.launch {
+        reads.start { isLatest ->
             // A persisted grant counts against the per-app cap. Release it on
             // every path that does not hand the folder to the caller, including
             // the screen being disposed while the write probe runs.
@@ -554,7 +569,7 @@ fun rememberDirectoryPickerLauncher(
             try {
                 if (isActivityUnavailable(context)) {
                     Logger.w("DirectoryPicker", "Skipping URI permission check because Activity is unavailable")
-                    return@launch
+                    return@start
                 }
                 val canWrite = withContext(Dispatchers.IO) {
                     canWriteToDocumentTree(context, uri)
@@ -566,17 +581,18 @@ fun rememberDirectoryPickerLauncher(
                         "選択したフォルダに書き込み権限がありません",
                         android.widget.Toast.LENGTH_LONG
                     ).show()
-                    return@launch
+                    return@start
                 }
                 if (isActivityUnavailable(context)) {
                     Logger.w("DirectoryPicker", "Skipping directory selection callback because Activity is unavailable")
-                    return@launch
+                    return@start
                 }
                 if (!isExperienceProfileSessionCurrent(session, profileController)) {
                     Logger.w("DirectoryPicker", "Dropping directory result because the experience profile session changed")
-                    return@launch
+                    return@start
                 }
                 val treeUri = SaveLocation.TreeUri(uri.toString())
+                if (!isLatest()) return@start
                 selectionAccepted = true
                 onDirectorySelected(treeUri)
             } finally {
@@ -608,7 +624,7 @@ fun rememberDirectoryPickerLauncher(
                 android.widget.Toast.makeText(context, "フォルダへのアクセス権限を保存できませんでした。別のフォルダを選択してください。", android.widget.Toast.LENGTH_LONG).show()
                 return@rememberExperienceProfileActivityResultLauncher
             }
-            coroutineScope.launch {
+            reads.start { isLatest ->
                 // A persisted grant counts against the per-app cap. Release it on
                 // every path that does not hand the folder to the caller, including
                 // the screen being disposed while the write probe runs.
@@ -616,7 +632,7 @@ fun rememberDirectoryPickerLauncher(
                 try {
                     if (isActivityUnavailable(context)) {
                         Logger.w("DirectoryPicker", "Skipping URI permission check because Activity is unavailable")
-                        return@launch
+                        return@start
                     }
                     val canWrite = withContext(Dispatchers.IO) {
                         canWriteToDocumentTree(context, uri)
@@ -624,17 +640,18 @@ fun rememberDirectoryPickerLauncher(
                     if (!canWrite) {
                         Logger.w("DirectoryPicker", "Cannot write to selected URI: $uri")
                         android.widget.Toast.makeText(context, "選択したフォルダに書き込みできません。別のフォルダを選択してください。", android.widget.Toast.LENGTH_LONG).show()
-                        return@launch
+                        return@start
                     }
                     if (isActivityUnavailable(context)) {
                         Logger.w("DirectoryPicker", "Skipping directory selection callback because Activity is unavailable")
-                        return@launch
+                        return@start
                     }
                     if (!isExperienceProfileSessionCurrent(session, profileController)) {
                         Logger.w("DirectoryPicker", "Dropping default directory result because the experience profile session changed")
-                        return@launch
+                        return@start
                     }
                     val treeUri = SaveLocation.TreeUri(uri.toString())
+                    if (!isLatest()) return@start
                     selectionAccepted = true
                     onDirectorySelected(treeUri)
                 } finally {
@@ -649,6 +666,7 @@ fun rememberDirectoryPickerLauncher(
     }
 
     return {
+        reads.cancel()
         if (preferredFileManagerPackage != null) {
             // 端末によっては OPEN_DOCUMENT_TREE を持たず、OPEN_DOCUMENT でディレクトリを返すファイラーもあるため二段階で試す
             val intents = listOf(

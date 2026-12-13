@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.analytics
 
 internal inline fun <T> runAnalyticsSdkCatching(block: () -> T): Result<T> {

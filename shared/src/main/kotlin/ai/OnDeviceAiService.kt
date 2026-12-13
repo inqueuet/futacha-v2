@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ai
 
 
@@ -304,7 +306,7 @@ private class AndroidOnDeviceAiService(
 
     private val downloadOwner = Any()
 
-    override suspend fun summarizeThread(input: ThreadSummaryInput): Result<ThreadSummary> {
+    override suspend fun summarizeThread(input: ThreadSummaryInput): Result<ThreadSummary> = com.valoser.futacha.shared.util.resultCatching {
         val appContext = context?.applicationContext
             ?: return Result.failure(IllegalStateException("Android Context is not available"))
         requestRemoteThreadSummary(appContext, input, owner = this@AndroidOnDeviceAiService)?.let {
@@ -1002,7 +1004,7 @@ private suspend fun performAvailabilityCheck(
 private suspend fun performLocalThreadSummary(
     appContext: Context,
     input: ThreadSummaryInput
-): Result<ThreadSummary> {
+): Result<ThreadSummary> = com.valoser.futacha.shared.util.resultCatching {
         val sourceText = buildThreadSummarySourceText(input)
         if (sourceText.isBlank()) {
             return Result.success(buildExtractiveThreadSummary(input, providerLabel = "Gemini Nano"))
@@ -1041,7 +1043,7 @@ private suspend fun performLocalThreadSummary(
         }
 }
 
-private suspend fun performLocalPostModeration(sourceText: String): Result<List<PostModerationResult>> {
+private suspend fun performLocalPostModeration(sourceText: String): Result<List<PostModerationResult>> = com.valoser.futacha.shared.util.resultCatching {
     if (sourceText.isBlank()) return Result.success(emptyList())
     return withContext(AppDispatchers.io) {
         val promptModel = runCatching { Generation.getClient() }.getOrElse { return@withContext Result.failure(it) }

@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.util
 
 /** A file name with a video extension (webm, mp4, mov, m4v). */

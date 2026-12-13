@@ -20,9 +20,9 @@ class MediaSaveDestinationTest {
             return if (writable) backing.createDirectory(base, relativePath)
                 else Result.failure(IllegalStateException("permission lost"))
         }
-        override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
-            block: suspend (FileWriteSink) -> Unit): Result<String> =
-            if (writable) backing.writeByteStreamReplacing(base, relativePath, block)
+        override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
+            block: suspend (FileWriteSink) -> Unit): Result<Unit> =
+            if (writable) backing.writeByteStream(base, relativePath, block)
             else Result.failure(IllegalStateException("permission lost"))
     }
     @Test fun unavailableFolderIsRejectedBeforeAnyMediaRequestForRootAndNestedSaves() = runBlocking {

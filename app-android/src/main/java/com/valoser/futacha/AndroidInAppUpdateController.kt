@@ -2,6 +2,13 @@ package com.valoser.futacha
 
 import androidx.core.content.edit
 import android.app.Activity
+import android.content.Context
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
@@ -114,9 +121,8 @@ internal class AndroidInAppUpdateController(
     private var pendingCheckAllowsOptionalUpdate = true
     private var flowInFlight = false
 
-    // Created with the Activity so the file is loaded before Play's callbacks read it.
-    private val flowRecordPreferences = activity.applicationContext
-        .getSharedPreferences(FLOW_RECORD_PREFERENCES, android.content.Context.MODE_PRIVATE)
+    // Read with the Activity's start, in the background, so the file is loaded before Play's callbacks need it.
+    private val flowRecord = InAppUpdateFlowRecord(activity.applicationContext)
 
     private val installStateListener = InstallStateUpdatedListener { state ->
         when (state.installStatus()) {
@@ -179,13 +185,11 @@ internal class AndroidInAppUpdateController(
     }
 
     private fun recordFlow(kind: AndroidInAppUpdateKind, info: AppUpdateInfo) {
-        flowRecordPreferences.edit {
-            putString(KEY_STARTED_FLOW, encodeInAppUpdateFlowRecord(kind, info.availableVersionCode()))
-        }
+        flowRecord.set(encodeInAppUpdateFlowRecord(kind, info.availableVersionCode()))
     }
 
     private fun clearFlowRecord() {
-        flowRecordPreferences.edit { remove(KEY_STARTED_FLOW) }
+        flowRecord.set(null)
     }
 
     fun completeFlexibleUpdate() {
@@ -204,33 +208,7 @@ internal class AndroidInAppUpdateController(
         updateCheckInFlight = true
         appUpdateManager.appUpdateInfo
             .addOnSuccessListener { info ->
-                updateCheckInFlight = false
-                if (destroyed) return@addOnSuccessListener
-                val installStatus = info.installStatus()
-                if (installStatus == InstallStatus.CANCELED || installStatus == InstallStatus.FAILED) {
-                    clearFlowRecord()
-                }
-                val action = resolveAndroidInAppUpdateAction(
-                    installStatus = installStatus,
-                    updateAvailability = info.updateAvailability(),
-                    flexibleFlowRecorded = isFlexibleInAppUpdateFlowRecordFor(
-                        flowRecordPreferences.getString(KEY_STARTED_FLOW, null),
-                        info.availableVersionCode()
-                    ),
-                    allowStartingNewUpdate = allowStartingNewUpdate
-                )
-                when (action) {
-                    AndroidInAppUpdateAction.SHOW_DOWNLOADED -> {
-                        flowInFlight = false
-                        onFlexibleUpdateDownloaded()
-                    }
-                    // The registered install listener reports the finished download.
-                    AndroidInAppUpdateAction.AWAIT_FLEXIBLE_DOWNLOAD -> Unit
-                    AndroidInAppUpdateAction.RESUME_IMMEDIATE -> resumeImmediateUpdate(info)
-                    AndroidInAppUpdateAction.START_NEW -> startNewUpdate(info, allowOptionalUpdate)
-                    AndroidInAppUpdateAction.NONE -> Unit
-                }
-                runPendingNewUpdateCheck()
+                flowRecord.whenLoaded(activity) { onUpdateInfo(info, allowStartingNewUpdate, allowOptionalUpdate) }
             }
             .addOnFailureListener { error ->
                 updateCheckInFlight = false
@@ -239,6 +217,36 @@ internal class AndroidInAppUpdateController(
                 Logger.w(TAG, "Google Play in-app update check unavailable: ${error.message}")
                 runPendingNewUpdateCheck()
             }
+    }
+
+    private fun onUpdateInfo(info: AppUpdateInfo, allowStartingNewUpdate: Boolean, allowOptionalUpdate: Boolean) {
+        updateCheckInFlight = false
+        if (destroyed) return
+        val installStatus = info.installStatus()
+        if (installStatus == InstallStatus.CANCELED || installStatus == InstallStatus.FAILED) {
+            clearFlowRecord()
+        }
+        val action = resolveAndroidInAppUpdateAction(
+            installStatus = installStatus,
+            updateAvailability = info.updateAvailability(),
+            flexibleFlowRecorded = isFlexibleInAppUpdateFlowRecordFor(
+                flowRecord.value,
+                info.availableVersionCode()
+            ),
+            allowStartingNewUpdate = allowStartingNewUpdate
+        )
+        when (action) {
+            AndroidInAppUpdateAction.SHOW_DOWNLOADED -> {
+                flowInFlight = false
+                onFlexibleUpdateDownloaded()
+            }
+            // The registered install listener reports the finished download.
+            AndroidInAppUpdateAction.AWAIT_FLEXIBLE_DOWNLOAD -> Unit
+            AndroidInAppUpdateAction.RESUME_IMMEDIATE -> resumeImmediateUpdate(info)
+            AndroidInAppUpdateAction.START_NEW -> startNewUpdate(info, allowOptionalUpdate)
+            AndroidInAppUpdateAction.NONE -> Unit
+        }
+        runPendingNewUpdateCheck()
     }
 
     private fun runPendingNewUpdateCheck() {
@@ -306,6 +314,44 @@ internal class AndroidInAppUpdateController(
 
     private companion object {
         const val TAG = "AndroidInAppUpdate"
+    }
+}
+
+/**
+ * The record of the update flow this app started, kept in a small settings file. It is read once in the background;
+ * Play's callbacks, on the main thread, read the copy in memory ([whenLoaded] waits for the read when it is not done
+ * yet). Writes change the copy at once and reach the file in the background, one after another in order.
+ */
+private class InAppUpdateFlowRecord(context: Context) {
+    private val files = Dispatchers.IO.limitedParallelism(1)
+    // Not tied to an Activity: a record written as one closes still reaches the file.
+    private val scope = CoroutineScope(SupervisorJob() + files)
+    private val preferences by lazy { context.getSharedPreferences(FLOW_RECORD_PREFERENCES, Context.MODE_PRIVATE) }
+    @Volatile
+    private var setSinceStart = false
+    // A record set before the read finished is newer than the file's.
+    private val loaded = scope.async { preferences.getString(KEY_STARTED_FLOW, null).also { if (!setSinceStart) value = it } }
+
+    @Volatile
+    var value: String? = null
+        private set
+
+    fun set(record: String?) {
+        setSinceStart = true
+        value = record
+        scope.launch { preferences.edit { if (record == null) remove(KEY_STARTED_FLOW) else putString(KEY_STARTED_FLOW, record) } }
+    }
+
+    /** Runs [action] on the main thread once the record is read: at once when it already is. */
+    fun whenLoaded(activity: ComponentActivity, action: () -> Unit) {
+        if (loaded.isCompleted) {
+            action()
+        } else {
+            activity.lifecycleScope.launch { loaded.await(); action() }
+        }
+    }
+
+    private companion object {
         const val FLOW_RECORD_PREFERENCES = "in_app_update"
         const val KEY_STARTED_FLOW = "started_flow"
     }

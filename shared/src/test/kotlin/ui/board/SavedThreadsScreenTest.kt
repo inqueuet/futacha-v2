@@ -338,19 +338,19 @@ private class CountingIndexReadFileSystem(
 ) : FileSystem by delegate {
     var indexReadCount: Int = 0
 
-    override suspend fun readString(path: String): Result<String> {
+    override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
         if (path == "saved_threads/index.json") {
             indexReadCount += 1
         }
-        return delegate.readString(path)
+        return delegate.readByteStream(path, block)
     }
 }
 
 private class SlowIndexReadFileSystem(
     private val delegate: InMemoryFileSystem
 ) : FileSystem by delegate {
-    override suspend fun readString(path: String): Result<String> {
+    override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
         if (path.startsWith("saved_threads/index.json")) delay(5_000)
-        return delegate.readString(path)
+        return delegate.readByteStream(path, block)
     }
 }

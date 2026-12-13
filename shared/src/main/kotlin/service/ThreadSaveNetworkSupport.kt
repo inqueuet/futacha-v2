@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
@@ -162,7 +164,8 @@ internal suspend fun streamThreadSaveSourceToStorage(
     fileSystem: FileSystem,
     request: ThreadSaveResponseStreamRequest
 ): ThreadSaveStreamedMedia {
-    if (!request.replaceExisting) cleanupThreadSaveBinaryWriteTarget(fileSystem, request.binaryTarget)
+    // Nothing is removed before the write: a name known to be free is written in place, any other is replaced beside
+    // it (a failed lookup read as "free" made this removal take the file that was there).
     val buffer = ByteArray(request.streamReadBufferBytes)
     var totalBytesRead = 0L
     var zeroReadCount = 0
@@ -310,10 +313,9 @@ internal suspend fun downloadAndStoreThreadSaveMedia(
                             ?.let { name -> savedRelativePath = relativePath.substringBeforeLast('/', "").let { if (it.isEmpty()) name else "$it/$name" } }
                         streamed.bytes
                     } finally {
-                        // A replacement never touched the earlier file; only an in-place write leaves a part to remove.
-                        if (!completed && !replaceExisting) {
-                            cleanupThreadSaveBinaryWriteTarget(fileSystem, binaryTarget)
-                        }
+                        // Nothing is removed by name here: a replacement never touched the earlier file, and a failed
+                        // in-place write removed the very file it made (another app may hold the name by now).
+                        if (!completed) Logger.d("ThreadSave", "The write of $relativePath did not end")
                     }
                 }
 

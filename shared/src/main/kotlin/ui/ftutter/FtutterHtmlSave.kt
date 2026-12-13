@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -67,7 +70,7 @@ internal fun ftutterZipFailureReason(failure: Throwable): String = when (failure
 internal suspend fun ftutterZipSavedThread(fs: FileSystem, base: SaveLocation, id: String,
     mediaPaths: Set<String>): String = withContext(fs.saveBatchContext()) {
     val metadata = FtutterSavedMetadataJson.decodeFromString<SavedThreadMetadata>(
-        fs.readString(base, "$id/metadata.json").getOrThrow())
+        fs.readStringWithin(base, "$id/metadata.json", com.valoser.futacha.shared.repository.MAX_SAVED_THREAD_METADATA_BYTES).getOrThrow())
     val paths = linkedSetOf("metadata.json").apply {
         metadata.rawHtmlPath?.let(::add)
         addAll(mediaPaths)
@@ -80,14 +83,16 @@ internal suspend fun ftutterZipSavedThread(fs: FileSystem, base: SaveLocation, i
         val zip = StreamingStoredZipWriter(sink)
         paths.forEach { path ->
             require(!path.startsWith('/') && path.split('/').none { it == ".." }) { "ZIPに含められないファイル名があります" }
-            val size = fs.getFileSize(base, "$id/$path")
+            // A pre-check only: the streamed copy below holds the same limit whatever the size said.
+            val size = fs.getFileSizeOrUnknown(base, "$id/$path")
             require(size <= 64L * 1024 * 1024) { "ZIPに含めるファイルが大きすぎます" }
             // Streamed (audit 25): a video is no longer read whole into memory before it is copied in pieces.
             val _ = fs.readByteStream(base, "$id/$path") { source ->
                 zip.writeEntry(path, 64L * 1024 * 1024) { buffer -> source.read(buffer, 0, buffer.size) }
             }.getOrThrow()
         }
-        zip.finish()
+        // The size written; the stream itself fails the save when the end cannot be written.
+        val _ = zip.finish()
     }.getOrThrow()
 }
 

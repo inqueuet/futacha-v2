@@ -18,9 +18,9 @@ class AppStateHistoryFileStoreUnreadableEntryTest {
     ) : FileSystem by delegate {
         var unreadablePath: String? = null
 
-        override suspend fun readString(path: String): Result<String> =
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> =
             if (path == unreadablePath) Result.failure(IllegalStateException("provider unavailable"))
-            else delegate.readString(path)
+            else delegate.readByteStream(path, block)
     }
 
     private fun entry(threadId: String) = ThreadHistoryEntry(
@@ -65,6 +65,24 @@ class AppStateHistoryFileStoreUnreadableEntryTest {
         files.unreadablePath = null
         val third = AppStateHistoryFileStore(files, json, "third")
         assertEquals(setOf("a", "c", "b"), third.readHistorySnapshot { null }.map { it.threadId }.toSet())
+    }
+
+    @Test
+    fun entriesLeftOutBecauseTheLoadUsedUpItsMemoryAreKeptAndReadLater() = runBlocking {
+        val files = FlakyReadFileSystem()
+        val all = (1..10).map { entry("t$it") }
+        AppStateHistoryFileStore(files, json, "first").persistHistorySnapshot(all)
+        val oneEntry = files.delegate.getFileSize(pathOfEntry(files, "t1"))
+
+        val tight = AppStateHistoryFileStore(files, json, "tight").apply { loadBudgetBytes = oneEntry * 4 }
+        val partial = tight.readHistorySnapshot { null }
+        assertTrue(partial.size in 1..5, "only what fits is read (${partial.size})")
+        // A write after the short read must not take the entries it left out for gone.
+        tight.persistHistorySnapshot(partial)
+        assertEquals(10, files.delegate.listFiles("private/history_store/entries").size)
+
+        val roomy = AppStateHistoryFileStore(files, json, "roomy")
+        assertEquals(all.map { it.threadId }.toSet(), roomy.readHistorySnapshot { null }.map { it.threadId }.toSet())
     }
 
     @Test

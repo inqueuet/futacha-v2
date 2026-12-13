@@ -1,0 +1,239 @@
+package com.valoser.futacha.architecture
+
+import com.lemonappdev.konsist.api.Konsist
+import com.valoser.futacha.architecture.AttachmentSanitizationArchitectureTest.Companion.blankCommentsAndStrings
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * A picker's result is read and handed on through `LatestPickedRead` (util), never from a coroutine of its own: an
+ * earlier pick still being read (a large photo, a HEIC compression, a folder's write check) finished after a newer pick
+ * and replaced it, or brought back what was cleared (the futaber wallpaper, the shared image and folder pickers, the
+ * custom font). The result callback of every `rememberExperienceProfileActivityResultLauncher`, and the local function
+ * it calls, may not start a coroutine with `scope.launch`. The few that may say why below.
+ */
+class PickerReadArchitectureTest {
+    private val files by lazy {
+        Konsist.scopeFromProduction(moduleName = "shared", sourceSetName = "main").files +
+            Konsist.scopeFromProduction(moduleName = "app-android", sourceSetName = "main").files
+    }
+
+    /** Callbacks that may start their own coroutine, and why. */
+    private val allowed = mapOf(
+        // One import at a time: a second pick is refused while one is under way (pending/active), and a permit is
+        // checked before it is committed.
+        "ModelImportPicker.kt" to 1,
+        "DeviceVideoPicker.kt" to 1,
+        // Each export is written into the document the person chose for it: two exports never write the same thing.
+        "FutaberViewerPlatform.kt" to 1,
+        // The notification permission's answer (no file read): the switch is saved only for the session that asked
+        // (commitWatchAlertSettingIfCurrent), and only one request is asked at a time.
+        "MainActivity.kt" to 1,
+    )
+
+    @Test fun theScopeIsTheProductionCode() {
+        assertTrue("Konsist reads both modules (${files.size} files)", files.size > 1000)
+    }
+
+    /**
+     * Another app's document is queried, opened and read only through OutsideDocuments (util), where cancelling the
+     * caller stops the other app instead of waiting on it: the image picker's 30-second limit did not cover its queries
+     * and open, which ran as blocking calls on the waiting coroutine. getType has no form that can be cancelled, and
+     * writes are outside this rule.
+     */
+    @Test fun anotherAppsDocumentIsReadOnlyThroughOutsideDocuments() {
+        val call = Regex("""(?i)resolver\s*\.\s*(query|openInputStream|openFileDescriptor|openAssetFileDescriptor|openTypedAssetFileDescriptor)\s*\(""")
+        val found = files.filter { it.nameWithExtension != "OutsideDocuments.kt" }.associate { file ->
+            file.nameWithExtension to call.findAll(blankCommentsAndStrings(file.text)).count()
+        }.filterValues { it > 0 }
+        assertEquals("direct queries and opens of another app's documents", allowedDirectProviderCalls, found)
+    }
+
+    /** Files that may still query or open a document directly, and why. */
+    private val allowedDirectProviderCalls = mapOf(
+        // The save folder the person chose, reached through the FileSystem: its calls run inside saves and reads that
+        // have their own controls (write timeouts, the write record), not a picker waiting on another app.
+        "AndroidFileSystem.kt" to 4,
+        // Only this app's own provider (checked first), asked from the WebView's request thread, which must answer
+        // there and then: no other app is waited on.
+        "SavedHtmlViewerActivity.kt" to 1,
+    )
+
+    /**
+     * A document another app keeps is written only where what was there cannot be lost: through [writeChosenDocument]
+     * (the earlier content kept aside first and put back on a failure, a cancel or a kill), or into something this app
+     * has just made itself. The futaber export emptied a file the person picked to replace before it opened its source,
+     * and a failed export left it at 0 bytes.
+     */
+    @Test fun anotherAppsDocumentIsWrittenOnlyWhereWhatWasThereIsKept() {
+        val output = Regex("""(?i)resolver\s*\.\s*openOutputStream\s*\(""")
+        val descriptor = Regex("""(?i)resolver\s*\.\s*open(Asset)?FileDescriptor\s*\(""")
+        val writeMode = Regex(""""r?w[ta]?"|"rwt"|"wa"""")
+        val found = files.associate { file ->
+            val code = blankCommentsAndStrings(file.text)
+            val raw = file.text.lines()
+            // A descriptor opened for writing: the mode is a string, so it is read from the line itself.
+            val writtenDescriptors = code.lines().withIndex().count { (n, line) -> descriptor.containsMatchIn(line) && writeMode.containsMatchIn(raw[n]) }
+            file.nameWithExtension to output.findAll(code).count() + writtenDescriptors
+        }.filterValues { it > 0 }
+        assertEquals("direct writes to another app's documents", allowedDirectWrites, found)
+    }
+
+    /** Files that may still write to a document directly, and why. */
+    private val allowedDirectWrites = mapOf(
+        // The shared part: keeps what was there first (2), and rescues it into a Downloads row it has just made (1).
+        "ChosenDocumentAndroid.kt" to 3,
+        // The save folder the person chose: written under hidden names with the write record, never over a file in place.
+        "AndroidFileSystem.kt" to 3,
+        // A gallery row this save has just made (pending, removed on failure): nobody else's content is in it.
+        "PhotoLibrary.kt" to 1,
+        // A probe file just made to check the folder is writable, removed on every path.
+        "ImagePickerButton.kt" to 1,
+    )
+
+    @Test fun aPickersResultIsHandedOnOnlyWhileItIsTheNewest() {
+        val found = files.flatMap { file ->
+            val code = blankCommentsAndStrings(file.text)
+            launchesInPickerCallbacks(code).map { file.nameWithExtension }
+        }.groupingBy { it }.eachCount()
+        assertEquals("picker callbacks that start their own coroutine (use LatestPickedRead)", allowed, found)
+    }
+
+    /**
+     * What a picker hands its result to (`onImageSelected = { ... }` and the like) does its follow-up inside the pick's
+     * own read, not in a coroutine of its own: the あぷ小 pickers stripped and shrank the picture in a launch of their own,
+     * so an older, slower picture opened its dialog after a newer one.
+     */
+    @Test fun whatAPickerHandsOnIsNotLaunchedApart() {
+        val found = files.flatMap { file ->
+            launchesInReceivers(blankCommentsAndStrings(file.text)).map { "${file.nameWithExtension}:$it" }
+        }.groupingBy { it.substringBefore(':') }.eachCount()
+        assertEquals("picker receivers that start their own coroutine", allowedReceivers, found)
+    }
+
+    /** Receivers that may start their own coroutine, and why. */
+    private val allowedReceivers = mapOf(
+        // One at a time: the receiver starts nothing while its own work (the MHT import, the several-picture upload,
+        // the backup) is under way, and a pick is refused meanwhile. ToshiakiSettingsScreen also has the font below.
+        "FutachaMhtList.kt" to 1,
+        "FtutterPost.kt" to 1,
+        "ToshiakiPostScreen.kt" to 1,
+        "ToshiakiSettingsScreen.kt" to 3,
+        // The newest wins by its own control: the font change carries the number taken when the picker opened and is
+        // made only while it is the newest (changeCompatCustomFont); the old-settings import cancels the earlier one.
+        "FutaberCustomFont.kt" to 1,
+        "FtutterApp.kt" to 1,
+    )
+
+    /**
+     * A change is asked for when the person acts (the picker opens, the button is pressed), never in what a picker hands
+     * its file to: the wallpaper asked for its change only once the picked file was read, so a 「選択なし」 pressed while
+     * the file was still read was older than the picture and the picture came back.
+     */
+    @Test fun aChangeIsAskedForWhenThePersonActsNotWhenTheFileIsRead() {
+        val found = files.flatMap { file ->
+            asksInReceivers(blankCommentsAndStrings(file.text)).map { "${file.nameWithExtension}:$it" }
+        }
+        assertEquals("requests taken in a picker's receiver", emptyList<String>(), found)
+    }
+
+    /**
+     * Each [com.valoser.futacha.shared.util.LatestChanges] is a top-level value: one made per screen forgot the requests
+     * of a screen that was closed (or of the mode before), so a change still under way there could finish last.
+     */
+    @Test fun latestChangesLiveAsLongAsTheirData() {
+        val made = Regex("""\bLatestChanges<[^>]*>\s*\(""")
+        val found = files.flatMap { file ->
+            blankCommentsAndStrings(file.text).lines().withIndex()
+                .filter { (_, line) -> made.containsMatchIn(line) && !Regex("""^(internal |private )?val\s""").containsMatchIn(line) }
+                .map { (index, _) -> "${file.nameWithExtension}:${index + 1}" }
+        }
+        assertEquals("LatestChanges made below the top level", emptyList<String>(), found)
+    }
+
+    /** The rule finds the wallpaper as it was: the change asked for in the receiver, after the read. */
+    @Test fun theRuleFindsARequestTakenAfterTheRead() {
+        val earlier = """
+            val pick = rememberFutaberPhotoPicker(onPicked = { image -> changes.start(scope, changes.ask(slot)) { save(image) } })
+            val font = rememberToshiakiFontPicker(onSelected = { selected -> val asked = newSharedFontChange(); save(selected, asked) })
+        """.trimIndent()
+        assertEquals(2, asksInReceivers(earlier).size)
+        val now = """
+            val pick = rememberFutaberPhotoPicker(onPicked = { image -> changes.start(scope, picking) { save(image) } })
+            Row(onClick = { picking = changes.ask(slot); pick() })
+        """.trimIndent()
+        assertEquals(0, asksInReceivers(now).size)
+    }
+
+    /** The rule finds what it is for: the shared attachment picker as it was. */
+    @Test fun theRuleFindsALaunchInTheCallbackAndInWhatItCalls() {
+        val earlier = """
+            fun picker() {
+                fun handleImageUri(uri: Uri) {
+                    coroutineScope.launch { read(uri) }
+                }
+                val a = rememberExperienceProfileActivityResultLauncher(GetContent()) { uri, session -> uri?.let { handleImageUri(it) } }
+                val b = rememberExperienceProfileActivityResultLauncher(OpenDocument()) { uri, _ -> scope.launch { read(uri) } }
+            }
+        """.trimIndent()
+        assertEquals(2, launchesInPickerCallbacks(earlier).size)
+        val now = """
+            fun picker() {
+                val b = rememberExperienceProfileActivityResultLauncher(OpenDocument()) { uri, _ -> reads.start { isLatest -> read(uri) } }
+            }
+        """.trimIndent()
+        assertEquals(0, launchesInPickerCallbacks(now).size)
+    }
+
+    companion object {
+        private val registration = Regex("""\brememberExperienceProfileActivityResultLauncher\s*\(""")
+        private val launch = Regex("""\b\w*[sS]cope\.launch\b""")
+        private val localFunction = Regex("""\bfun\s+(\w+)\s*\(""")
+
+        /** One entry per `scope.launch` in a picker's result callback or in a local function it calls. */
+        fun launchesInPickerCallbacks(code: String): List<String> = registration.findAll(code).flatMap { match ->
+            val argumentsEnd = closing(code, match.range.last, '(', ')')
+            val braceStart = code.indexOf('{', argumentsEnd)
+            if (braceStart < 0 || code.substring(argumentsEnd + 1, braceStart).isNotBlank()) return@flatMap emptySequence()
+            val callback = code.substring(braceStart, closing(code, braceStart, '{', '}') + 1)
+            val called = localFunction.findAll(code).map { it.groupValues[1] to it }
+                .filter { (name, _) -> Regex("""\b$name\s*\(""").containsMatchIn(callback) }
+                .map { (_, function) ->
+                    val body = code.indexOf('{', function.range.last)
+                    code.substring(body, closing(code, body, '{', '}') + 1)
+                }
+            (sequenceOf(callback) + called).flatMap { launch.findAll(it).map { found -> found.value } }
+        }.toList()
+
+        private val receiver = Regex("""\b(onImageSelected|onImagesSelected|onDirectorySelected|onPicked|onSelected)\s*=\s*\{""")
+        private val anyLaunch = Regex("""\b\w*[sS]cope\.launch\w*\b|\blaunch(Settings\w*|Screen\w*|Compat\w*)\b""")
+
+        /** The line of each launch in a lambda handed to a picker as its receiver. */
+        fun launchesInReceivers(code: String): List<Int> = receiver.findAll(code).flatMap { match ->
+            val open = match.range.last
+            val body = code.substring(open, closing(code, open, '{', '}') + 1)
+            anyLaunch.findAll(body).map { code.substring(0, open + it.range.first).count { c -> c == '\n' } + 1 }
+        }.toList()
+
+        private val asking = Regex("""\.ask\s*\(|\bnewSharedFontChange\s*\(""")
+
+        /** The line of each request taken in a lambda handed to a picker as its receiver. */
+        fun asksInReceivers(code: String): List<Int> = receiver.findAll(code).flatMap { match ->
+            val open = match.range.last
+            val body = code.substring(open, closing(code, open, '{', '}') + 1)
+            asking.findAll(body).map { code.substring(0, open + it.range.first).count { c -> c == '\n' } + 1 }
+        }.toList()
+
+        private fun closing(code: String, open: Int, opening: Char, closingChar: Char): Int {
+            var depth = 0
+            for (i in open until code.length) {
+                when (code[i]) {
+                    opening -> depth++
+                    closingChar -> if (--depth == 0) return i
+                }
+            }
+            return code.length - 1
+        }
+    }
+}

@@ -83,11 +83,9 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
     val location = chosen ?: persisted
     val directoryPicker = rememberDirectoryPickerLauncher(onDirectorySelected = { selected ->
         chosen = selected
-        scope.launch {
-            try { stateStore.setManualSaveLocation(selected) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { error = "保存先を設定に記録できませんでした。今回の保存には選んだ場所を使います。" }
-        }
+        try { stateStore.setManualSaveLocation(selected) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { error = "保存先を設定に記録できませんでした。今回の保存には選んだ場所を使います。" }
     })
     val share = rememberCompatShareLauncher()
     fun commit(value: MosaicDocument) { history.commit(value); document = history.current }

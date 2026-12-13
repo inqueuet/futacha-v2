@@ -299,7 +299,8 @@ class CompatLocationOnlyStripTest {
         // type's factory (SanitizedAttachment.locationOnly).
         assertTrue(accept.substring(0, 600).contains("SanitizedAttachment.locationOnly(picked)"))
         assertTrue(accept.substring(0, 600).contains("attachmentWork.begin()"), "the send waits for it")
-        val ups = screen.substring(screen.indexOf("    fun acceptUpsAttachment(picked: ImageData) {"))
+        // Runs inside the pick's own read (suspend), so an older pick never opens the dialog last.
+        val ups = screen.substring(screen.indexOf("    suspend fun acceptUpsAttachment(picked: ImageData) {").also { check(it >= 0) })
         assertTrue(ups.indexOf("SanitizedAttachment.locationOnly(picked)") in 0 until ups.indexOf("prepareCompatUpsUpload("))
         // Owner 2026-12-07 (external review 12-07): one at a time from the temp files, in locateCompatPickedPictures.
         assertTrue(screen.contains("val located = locateCompatPickedPictures(picked)"))

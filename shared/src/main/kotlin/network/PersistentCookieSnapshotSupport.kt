@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.ReadLimitExceededException
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -20,17 +22,9 @@ internal suspend fun readPersistentCookieFileContent(
     maxCookieFileBytes: Long,
     logTag: String
 ): String? {
-    val size = runSuspendCatchingPreservingCancellation { fileSystem.getFileSize(path) }.getOrNull()
-        ?: return null
-    if (size !in 0L..maxCookieFileBytes) {
-        Logger.w(
-            logTag,
-            "Skipping oversized cookie file '$path' (${size} bytes > $maxCookieFileBytes bytes)"
-        )
-        return null
-    }
-    return fileSystem.readString(path).getOrNull()?.takeIf { content ->
-        content.encodeToByteArray().size.toLong() <= maxCookieFileBytes
+    return fileSystem.readStringWithin(path, maxCookieFileBytes).getOrElse { failure ->
+        if (failure is ReadLimitExceededException) Logger.w(logTag, "Skipping oversized cookie file '$path' (over $maxCookieFileBytes bytes)")
+        null
     }
 }
 
@@ -133,13 +127,8 @@ internal suspend fun persistPersistentCookieSnapshot(
     }
     val backupPath = "$storagePath.backup"
     if (fileSystem.exists(storagePath)) {
-        val currentSize = fileSystem.getFileSize(storagePath)
-        val currentContent = if (currentSize in 0L..maxCookieFileBytes) {
-            fileSystem.readString(storagePath).getOrNull()?.takeIf { existing ->
-                existing.encodeToByteArray().size.toLong() <= maxCookieFileBytes
-            }
-        } else {
-            Logger.w(logTag, "Skipped oversized cookie backup at '$storagePath'")
+        val currentContent = fileSystem.readStringWithin(storagePath, maxCookieFileBytes).getOrElse { failure ->
+            if (failure is ReadLimitExceededException) Logger.w(logTag, "Skipped oversized cookie backup at '$storagePath'")
             null
         }
         // Only a file that reads as cookies replaces the backup: a damaged one (restored from the backup at load)

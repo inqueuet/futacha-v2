@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
@@ -141,14 +142,14 @@ internal object AimogeRefreshCursor {
         fs ?: return null
         return com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
             if (!fs.exists(path)) return@runSuspendCatchingPreservingCancellation null
-            require(fs.getFileSize(path) in 0L..4096L)
-            json.decodeFromString(PersistedAimogeCursor.serializer(), fs.readString(path).getOrThrow()).threadId
+            json.decodeFromString(PersistedAimogeCursor.serializer(), fs.readStringWithin(path, 4096L).getOrThrow()).threadId
         }.getOrNull()
     }
 
     suspend fun write(fs: com.valoser.futacha.shared.util.FileSystem?, path: String, threadId: String?) {
         fs ?: return
-        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+        // A cursor not saved only makes the next refresh start from the top.
+        val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
             fs.createDirectory(path.substringBeforeLast('/')).getOrThrow()
             fs.writeString(path, json.encodeToString(PersistedAimogeCursor.serializer(), PersistedAimogeCursor(threadId))).getOrThrow()
         }

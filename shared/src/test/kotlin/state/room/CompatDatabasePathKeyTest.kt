@@ -20,6 +20,14 @@ import org.robolectric.RobolectricTestRunner
 class CompatDatabasePathKeyTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
+    /** The path is found without the disk; it must be the very file getDatabasePath gives, which the opener opens. */
+    @Test
+    fun thePathFoundWithoutTheDiskIsGetDatabasePaths() {
+        for (name in listOf(CompatDatabases.DEFAULT_NAME, "other.db", context.cacheDir.absolutePath + "/abs.db")) {
+            assertEquals(context.getDatabasePath(name).absolutePath, CompatDatabases.databaseFile(context, name).absolutePath, name)
+        }
+    }
+
     @Test
     fun firstLookUpsFromManyThreadsAtOnceAreAllRemembered() {
         val before = CompatDatabases.databasePathCountForTest()

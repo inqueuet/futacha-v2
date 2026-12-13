@@ -1,5 +1,13 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.readBytesWithin
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.replaceFile
+import com.valoser.futacha.shared.util.readBytesWithin
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 
@@ -34,35 +42,22 @@ internal fun SavedThreadRepository.buildStoragePath(relativePath: String): Strin
     }
 }
 
-internal suspend fun SavedThreadRepository.readStringAt(relativePath: String): Result<String> {
-    return if (useSaveLocationApi) {
-        fileSystem.readString(resolvedSaveLocation, relativePath)
+/** A file of this repository as text, at most [maxBytes] of it (a larger one fails: taken for damaged). */
+internal suspend fun SavedThreadRepository.readStringAtWithLimit(relativePath: String, maxBytes: Long): Result<String> =
+    if (useSaveLocationApi) {
+        // Written by writeByteStreamReplacing: a save cut short may have left it under its dated name.
+        fileSystem.readStringWithin(resolvedSaveLocation, relativePath, maxBytes)
     } else {
-        fileSystem.readString(buildStoragePath(relativePath))
+        fileSystem.readStringWithin(buildStoragePath(relativePath), maxBytes)
     }
-}
 
-internal suspend fun SavedThreadRepository.readStringAtWithLimit(
-    relativePath: String,
-    maxBytes: Long
-): Result<String> = runSuspendCatchingPreservingCancellation {
-    require(maxBytes >= 0L) { "maxBytes must be non-negative" }
-    val sizeBeforeRead = getFileSizeAt(relativePath)
-    require(sizeBeforeRead in 0L..maxBytes) { "File exceeds its permitted size" }
-    val content = readStringAt(relativePath).getOrThrow()
-    require(content.encodeToByteArray().size.toLong() <= maxBytes) {
-        "File grew beyond its permitted size while reading"
-    }
-    content
-}
-
-internal suspend fun SavedThreadRepository.readBytesAt(relativePath: String): Result<ByteArray> {
-    return if (useSaveLocationApi) {
-        fileSystem.readBytes(resolvedSaveLocation, relativePath)
+/** A file of this repository, at most [maxBytes] of it (a larger one fails). */
+internal suspend fun SavedThreadRepository.readBytesAtWithLimit(relativePath: String, maxBytes: Long): Result<ByteArray> =
+    if (useSaveLocationApi) {
+        fileSystem.readBytesWithin(resolvedSaveLocation, relativePath, maxBytes)
     } else {
-        fileSystem.readBytes(buildStoragePath(relativePath))
+        fileSystem.readBytesWithin(buildStoragePath(relativePath), maxBytes)
     }
-}
 
 internal suspend fun SavedThreadRepository.getFileSizeAt(relativePath: String): Long {
     return if (useSaveLocationApi) {
@@ -96,16 +91,8 @@ internal suspend fun SavedThreadRepository.writeStringAt(
     relativePath: String,
     content: String
 ): Result<Unit> {
-    return if (useSaveLocationApi && !fileSystem.supportsAtomicReplace(resolvedSaveLocation)) {
-        // A chosen folder writes in place, so a failed write cut the earlier index backup or thread record. Written
-        // beside it and swapped in only once whole.
-        val bytes = content.encodeToByteArray()
-        fileSystem.writeByteStreamReplacing(resolvedSaveLocation, relativePath) { sink -> sink.write(bytes, 0, bytes.size) }
-            .mapCatching { written ->
-                if (written != relativePath) throw java.io.IOException("保存先のファイル名を変えられませんでした（$written に残しました）")
-            }
-    } else if (useSaveLocationApi) {
-        fileSystem.writeString(resolvedSaveLocation, relativePath, content)
+    return if (useSaveLocationApi) {
+        fileSystem.replaceFile(resolvedSaveLocation, relativePath, content)
     } else {
         fileSystem.writeString(buildStoragePath(relativePath), content)
     }
@@ -116,7 +103,7 @@ internal suspend fun SavedThreadRepository.writeBytesAt(
     bytes: ByteArray
 ): Result<Unit> {
     return if (useSaveLocationApi) {
-        fileSystem.writeBytes(resolvedSaveLocation, relativePath, bytes)
+        fileSystem.replaceFile(resolvedSaveLocation, relativePath, bytes)
     } else {
         fileSystem.writeBytes(buildStoragePath(relativePath), bytes)
     }

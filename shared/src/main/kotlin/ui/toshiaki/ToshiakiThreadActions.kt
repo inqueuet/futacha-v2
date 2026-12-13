@@ -113,6 +113,7 @@ internal fun searchToshiakiAscii2d(
     preferences: Map<String, String>,
     scope: CoroutineScope,
 ) {
+    opening.cancelImageSearch()
     var ascii2dRegisterPost by dialogs.ascii2dRegisterPostState
     var ascii2dRegistrationUrl by dialogs.ascii2dRegistrationUrlState
     var error by opening.errorState
@@ -143,7 +144,7 @@ internal fun searchToshiakiAscii2d(
         return
     }
     error = "二次元画像検索中…"
-    scope.launch {
+    opening.startImageSearch(scope) {
         searchCompatAscii2d(client, endpoint, mediaUrl)
             .onSuccess { resultUrl ->
                 error = null
@@ -183,6 +184,7 @@ internal fun searchToshiakiFileTarget(
     dialogs: ToshiakiThreadDialogState,
     scope: CoroutineScope,
 ) {
+    opening.cancelImageSearch()
     var error by opening.errorState
     var reverseSearchResult by dialogs.reverseSearchResultState
 
@@ -197,7 +199,7 @@ internal fun searchToshiakiFileTarget(
         return
     }
     error = "${target.label}に画像を送信中…"
-    scope.launch {
+    opening.startImageSearch(scope) {
         runCompatImageSearchCall { searchCompatImageFileTarget(client, target, mediaUrl) }
             .onSuccess { result -> error = null; reverseSearchResult = result }
             .onFailure { failure ->
@@ -1157,6 +1159,7 @@ internal fun searchToshiakiGoogle(
     openSearchResult: (String, String) -> Unit,
     scope: CoroutineScope,
 ) {
+    opening.cancelImageSearch()
     var error by opening.errorState
 
     val mediaUrl = resolveCompatViewerMediaUrl(post)
@@ -1178,7 +1181,7 @@ internal fun searchToshiakiGoogle(
                 return
             }
             error = "Google画像検索に画像を送信中…"
-            scope.launch {
+            opening.startImageSearch(scope) {
                 runCompatImageSearchCall { searchCompatGoogleClassicFile(client, mediaUrl) }
                     .onSuccess { resultUrl -> error = null; openSearchResult(resultUrl, mode.label) }
                     .onFailure { failure ->
@@ -1199,7 +1202,7 @@ internal fun searchToshiakiGoogle(
                 return
             }
             error = "Google Lensに画像を送信中…"
-            scope.launch {
+            opening.startImageSearch(scope) {
                 runCompatImageSearchCall { searchCompatGoogleLensFile(client, mediaUrl) }
                     .onSuccess { resultUrl ->
                         error = null

@@ -762,7 +762,8 @@ private fun ToshiakiCatalogScreenContent(
             } }
                 .onSuccess { phash ->
                     // Stored under the catalog's own cache key first, so this cell is hidden at once.
-                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                    // A cache: the cell is hidden by the rule either way; only the hash is computed again.
+                    val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                         store.saveImagePhashes(mapOf(classicImagePhashCachePreferenceKey(url) to phash))
                     }
                     val scopeKey = classicThreadImageNgScopeKey(board.key, localOnly)

@@ -53,9 +53,9 @@ abstract class SavedThreadRepositoryRobustnessCases {
     ) : FileSystem by delegate {
         var metadataReads = 0
 
-        override suspend fun readString(path: String): Result<String> {
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
             if (path.endsWith("metadata.json")) metadataReads += 1
-            return delegate.readString(path)
+            return delegate.readByteStream(path, block)
         }
     }
 

@@ -636,6 +636,9 @@ internal fun FtutterThreadScreen(
     // 画像一覧・ビューア（スレッドの上に全画面で重ねる）。ビューアを一覧から開いた時は、閉じると一覧へ戻る。
     var galleryOpen by threadSheets.galleryOpenState
     var viewer by threadSheets.viewerState
+    // The list of pictures for the viewer is made off the main thread; a newer tap cancels the older one, so the
+    // viewer never opens late on the picture tapped first.
+    val viewerOpening = remember { com.valoser.futacha.shared.ui.board.boards.LatestOnlyLoad() }
     val mediaSettings = remember(preferences) { parseFtutterMediaSettings(preferences) }
     val mediaHiddenIds = remember(posts, hidden) {
         hidden.ngIncludingChained.mapNotNullTo(HashSet()) { posts.getOrNull(it)?.id }
@@ -752,10 +755,11 @@ internal fun FtutterThreadScreen(
                     val tappedPosts = posts
                     val excludeDeleted = mediaSettings.excludeDeleted
                     val connectAll = mediaSettings.connectAll
-                    scope.launch {
-                        val media = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+                    viewerOpening.start(scope, load = {
+                        kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                             ftutterMediaPosts(tappedPosts, excludeDeleted, keepPostId = post.id, onlyPostId = if (connectAll) null else post.id)
                         }
+                    }) { media ->
                         val at = media.indexOfFirst { it.position == index && it.postNo !in mediaHiddenIds }
                         if (at >= 0) viewer = media to at
                     }
@@ -766,11 +770,12 @@ internal fun FtutterThreadScreen(
             imageLongPressOn = imageMenuOn,
             onInlineImageTap = { index, url ->
                 val post = posts.getOrNull(index)
-                if (post != null) scope.launch {
-                    val media = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+                if (post != null) viewerOpening.start(scope, load = {
+                    kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                         ftutterMediaPosts(posts, mediaSettings.excludeDeleted, keepPostId = post.id,
                             onlyPostId = if (mediaSettings.connectAll) null else post.id)
                     }
+                }) { media ->
                     val at = media.indexOfFirst { it.postNo !in mediaHiddenIds && com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl(it) == url }
                     if (at >= 0) viewer = media to at
                 }

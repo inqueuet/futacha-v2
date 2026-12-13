@@ -37,9 +37,15 @@ internal fun rememberModelImportPicker(onBusy: (Boolean) -> Unit, onImported: (A
             !isExperienceProfileSessionCurrent(session, controller)) busy(false)
         else active = scope.launch {
             try {
-                request.store.import(request.model, request.permit) {
-                    requireNotNull(context.contentResolver.openInputStream(uri)) { "モデルファイルを開けません" }.source()
-                }
+                // One import at a time, so the caller waits for it to end; a cancel still stops the other app's open and
+                // ends the read by closing the stream (OutsideDocuments).
+                val _ = com.valoser.futacha.shared.util.outsideWork {
+                    request.store.import(request.model, request.permit) {
+                        requireNotNull(kotlinx.coroutines.runInterruptible(com.valoser.futacha.shared.util.AppDispatchers.io) {
+                            open(context.contentResolver, uri)
+                        }) { "モデルファイルを開けません" }.source()
+                    }
+                }.getOrThrow()
                 ensureActive()
                 if (request.gate.isCurrent(request.permit) && isExperienceProfileSessionCurrent(session, controller)) imported(request.model)
             } catch (cancelled: CancellationException) { throw cancelled }

@@ -1,5 +1,8 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.model.HistoryArchiveEntry
 import com.valoser.futacha.shared.model.HistoryArchiveFile
 import com.valoser.futacha.shared.model.HistoryArchiveFileKind
@@ -113,8 +116,9 @@ suspend fun importHistoryArchive(
         val importStartedAtMillis = Clock.System.now().toEpochMilliseconds()
         val archiveDirectory = request.archiveDirectory.trim().trimEnd('/')
         val manifestPath = "$archiveDirectory/manifest.json"
-        val manifestSize = fileSystem.getFileSize(manifestPath)
-        require(manifestSize in 0L..MAX_HISTORY_ARCHIVE_MANIFEST_BYTES) {
+        // Unknown (-1) when the size cannot be read: the bounded read below holds the limit then.
+        val manifestSize = fileSystem.getFileSizeOrUnknown(manifestPath)
+        require(manifestSize <= MAX_HISTORY_ARCHIVE_MANIFEST_BYTES) {
             "History archive manifest is too large"
         }
         val manifestPayload = fileSystem.readHistoryArchiveBytes(manifestPath, MAX_HISTORY_ARCHIVE_MANIFEST_BYTES)

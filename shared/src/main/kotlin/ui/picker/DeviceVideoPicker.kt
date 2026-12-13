@@ -41,23 +41,25 @@ internal fun rememberDeviceVideoPicker(onSelected: suspend (VideoEditSource) -> 
             var source: VideoEditSource? = null
             try {
                 if (cancelled || uri == null || !request.gate.isCurrent(request.permit)) return@launch
-                withContext(AppDispatchers.io) {
+                // One import at a time, so the caller waits for it to end; a cancel still stops the other app's query
+                // and ends the read by closing the stream (OutsideDocuments).
+                withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.outsideWork {
                     var name = "video"
-                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    runInterruptible { query(context.contentResolver, uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)) { cursor ->
                         if (cursor.moveToFirst()) {
                             val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                             if (nameColumn >= 0) name = cursor.getString(nameColumn) ?: name
                             val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
                             if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) require(cursor.getLong(sizeColumn) <= VIDEO_EDIT_MAX_BYTES) { "動画は1GB以内で選択してください" }
                         }
-                    }
-                    requireNotNull(context.contentResolver.openInputStream(uri)) { "動画を開けません" }.use { input ->
+                    } }
+                    requireNotNull(runInterruptible { open(context.contentResolver, uri) }) { "動画を開けません" }.use { input ->
                         source = VideoEditSource.import(request.fileSystem, context.cacheDir.absolutePath, name,
                             object : FileReadSource {
                                 override suspend fun read(bytes: ByteArray, offset: Int, length: Int) = runInterruptible { input.read(bytes, offset, length) }
                             }, request.gate, request.permit)
                     }
-                }
+                }.getOrThrow() }
                 ensureActive()
                 if (!isExperienceProfileSessionCurrent(session, profileController)) return@launch
                 source?.let { it.checkActive(); busy(false); selected(it) }

@@ -1,5 +1,11 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.readBytesWithin
 import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.util.readSome
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
@@ -295,7 +301,8 @@ internal class FutaberMhtLibrary(
         onProgress(addresses.size, addresses.size)
         val finalName = writtenPath.substringAfterLast('/')
         clearCaches(finalName)
-        val size = fileSystem.getFileSize(writtenPath)
+        // Only shown in the list: a size that cannot be read shows as 0.
+        val size = fileSystem.getFileSizeOrUnknown(writtenPath).coerceAtLeast(0L)
         return FutaberMhtSaveResult(
             entry = FutaberMhtEntry(
                 fileName = finalName, relativePath = writtenPath, sizeBytes = size, title = title, boardName = request.boardName,
@@ -320,6 +327,7 @@ internal class FutaberMhtLibrary(
             partialFileName(MHT_TEMP_NAME, now, kotlin.random.Random.nextLong().toULong().toString(16))
         var placed: String? = null
         try {
+            // In place: a hidden temporary name in the app's own folder, swept when stale.
             fileSystem.writeByteStream(base, temp, block).getOrThrow()
             placed = mhtNameLock.withLock {
                 // This thread's earlier file is replaced (only by a whole one); otherwise a new file never goes over another.
@@ -330,7 +338,12 @@ internal class FutaberMhtLibrary(
                         path
                     }
                     is MhtTarget.New -> target.names.firstNotNullOfOrNull { name ->
-                        fileSystem.renameIfAbsent(base, temp, "$FUTABER_MHT_DIRECTORY/$name").getOrThrow()
+                        when (val renamed = fileSystem.renameIfAbsent(base, temp, "$FUTABER_MHT_DIRECTORY/$name").getOrThrow()) {
+                            is com.valoser.futacha.shared.util.RenameOutcome.Renamed -> renamed.path
+                            com.valoser.futacha.shared.util.RenameOutcome.Taken -> null
+                            com.valoser.futacha.shared.util.RenameOutcome.Unsupported ->
+                                throw java.io.IOException("この保存先では名前を付けられません")
+                        }
                     } ?: throw java.io.IOException("保存する名前が空いていません")
                 }
             }
@@ -394,7 +407,8 @@ internal class FutaberMhtLibrary(
 
     suspend fun list(): List<FutaberMhtEntry> {
         if (!fileSystem.exists(FUTABER_MHT_DIRECTORY)) return emptyList()
-        return fileSystem.listFiles(FUTABER_MHT_DIRECTORY)
+        // A list shown to the person: one that cannot be read shows as empty (nothing is removed from it).
+        return fileSystem.listFilesOrNothing(FUTABER_MHT_DIRECTORY)
             .map { it.substringAfterLast('/') }
             .filter { it.endsWith(".mht", ignoreCase = true) && !it.startsWith(".") }
             .mapNotNull { name -> readEntry("$FUTABER_MHT_DIRECTORY/$name") }
@@ -403,7 +417,7 @@ internal class FutaberMhtLibrary(
 
     /** Reads only the beginning of the file, where the header block is. */
     private suspend fun readEntry(relativePath: String): FutaberMhtEntry? {
-        val size = fileSystem.getFileSize(relativePath)
+        val size = fileSystem.getFileSizeOrUnknown(relativePath).coerceAtLeast(0L)
         val head = fileSystem.readByteStream(relativePath) { source ->
             val out = GrowableBytes()
             val buffer = ByteArray(16 * 1024)
@@ -495,13 +509,12 @@ internal class FutaberMhtLibrary(
      */
     suspend fun open(entry: FutaberMhtEntry, keepForTab: Boolean = false): Result<FutaberMhtOpened> = runCatchingMht {
         if (!fileSystem.exists(entry.relativePath)) throw FutaberMhtFormatException("MHTファイルが見つかりません")
-        val size = fileSystem.getFileSize(entry.relativePath)
-        if (size > FUTABER_MHT_MAX_READ_BYTES) {
-            throw FutaberMhtFormatException(FUTABER_MHT_TOO_LARGE_MESSAGE)
+        // The size limit, the memory check (NotEnoughMemoryException with the message) and the IO thread are the
+        // shared read's own; the open asks for nothing of them itself.
+        val bytes = fileSystem.readBytesWithin(entry.relativePath, FUTABER_MHT_MAX_READ_BYTES).getOrElse { failure ->
+            if (failure is com.valoser.futacha.shared.util.ReadLimitExceededException) throw FutaberMhtFormatException(FUTABER_MHT_TOO_LARGE_MESSAGE)
+            throw failure
         }
-        // Asked before the file is read whole (throws NotEnoughMemoryException with the message).
-        com.valoser.futacha.shared.util.HeapHeadroom.require(size)
-        val bytes = fileSystem.readBytes(entry.relativePath).getOrThrow()
         withContext(AppDispatchers.parsing) { openBytes(entry, bytes, keepForTab) }
     }
 
@@ -526,7 +539,7 @@ internal class FutaberMhtLibrary(
         mhtFolderLocks.withLock(root) {
             val marker = "$folder/$EXTRACTED_MARKER"
             val reusable = fileSystem.exists(marker) &&
-                fileSystem.readString(marker).getOrNull() == fingerprint
+                fileSystem.readStringWithin(marker, com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES).getOrNull() == fingerprint
             try {
                 if (!reusable) {
                     // Not removed: stopped here. A picture already in the folder is shown without decoding, so an old
@@ -587,7 +600,7 @@ internal class FutaberMhtLibrary(
             val existing = if (fileSystem.exists(root)) {
                 fileSystem.listFiles(root).map { it.substringAfterLast('/') }.filter { !it.startsWith(".") }
             } else emptyList()
-            val recent = fileSystem.readString("$root/$RECENT_FILE").getOrNull().orEmpty()
+            val recent = fileSystem.readStringWithin("$root/$RECENT_FILE", com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES).getOrNull().orEmpty()
                 .lines().map { it.trim() }.filter { it.isNotEmpty() }
             val keepSet = LinkedHashSet<String>()
             for (stem in listOf(current) + recent) {

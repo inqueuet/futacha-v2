@@ -26,9 +26,17 @@ class WorkerFactoryHiltInstrumentedTest {
     @Inject
     lateinit var workerFactory: HiltWorkerFactory
 
+    @Inject
+    lateinit var appStateStoreForStart: com.valoser.futacha.shared.state.AppStateStore
+
     @Before
     fun inject() {
         hiltRule.inject()
+        // As FutachaApplication would: the storage start steps, from the app's own list.
+        com.valoser.futacha.AppStorageStart.all(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            appStateStoreForStart,
+        )
     }
 
     @Test

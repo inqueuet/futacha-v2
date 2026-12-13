@@ -1,5 +1,15 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.presence
+import com.valoser.futacha.shared.util.readBytesWithin
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.ReadLimitExceededException
+import com.valoser.futacha.shared.util.DecodeBudget
 import com.valoser.futacha.shared.util.HeapHeadroom
 import com.valoser.futacha.shared.util.fnv1a64
 import com.valoser.futacha.shared.util.hex16
@@ -31,6 +41,8 @@ private const val HISTORY_FILE_KEY_PREFIX_MAX_LENGTH = 48
 private const val HISTORY_FILE_STORE_MAX_ENTRIES = APP_STATE_HISTORY_MAX_ENTRIES
 private const val HISTORY_FILE_STORE_MAX_MANIFEST_BYTES = 8L * 1024L * 1024L
 private const val HISTORY_FILE_STORE_MAX_ENTRY_BYTES = 2L * 1024L * 1024L
+/** All entry files of one load together (an entry is about a kilobyte: 20,000 of them are some 20 MiB). */
+internal const val HISTORY_FILE_STORE_MAX_TOTAL_BYTES = 96L * 1024L * 1024L
 private const val HISTORY_FILE_STORE_MAX_KEY_LENGTH = 96
 private const val HISTORY_FILE_STORE_MAX_IDENTITY_LENGTH = 8_192
 private const val HISTORY_FILE_STORE_READ_PARALLELISM = 8
@@ -62,6 +74,9 @@ internal class AppStateHistoryFileStore(
     override val maxEntries: Int = APP_STATE_HISTORY_MAX_ENTRIES
 ) : AppStateHistoryStore {
     private val mutex = Mutex()
+
+    /** What the entry files of one load may hold together; a test makes it small. */
+    internal var loadBudgetBytes = HISTORY_FILE_STORE_MAX_TOTAL_BYTES
 
     /** The deletions kept across restarts, in their own file beside this store (not in its folder or manifest). */
     override fun tombstonePersistence(): AppStateHistoryTombstonePersistence = AppStateHistoryTombstoneFile(fileSystem, json, tag)
@@ -203,8 +218,10 @@ internal class AppStateHistoryFileStore(
                     // Every skipped file is kept whole until it is stored, all of them at once: the check counts the
                     // ones already kept with this one (each checked alone, many files just under the limit added up
                     // past it), and a set that would not fit is refused with a message instead of running out of memory.
-                    HeapHeadroom.require(keptTotal + fileSystem.getFileSize(path).coerceAtLeast(0L) * 2)
-                    val raw = fileSystem.readBytes(path).getOrElse {
+                    HeapHeadroom.require(keptTotal + fileSystem.getFileSizeOrUnknown(path).coerceAtLeast(0L) * 2)
+                    // Kept whole on purpose, an oversized one too (stored as "too_large"); the memory is checked above.
+                    // The limit is the file system's own: past it the file cannot be read at all, as before.
+                    val raw = fileSystem.readBytesWithin(path, com.valoser.futacha.shared.util.MAX_FILE_SYSTEM_FILE_SIZE).getOrElse {
                         unreadable++
                         return@mapNotNull null
                     }
@@ -238,9 +255,11 @@ internal class AppStateHistoryFileStore(
         // and decoded a few at a time; the results are applied below in manifest order, and
         // the caches and the unreadable set are only touched there, from this one coroutine.
         val gate = Semaphore(HISTORY_FILE_STORE_READ_PARALLELISM)
+        // All the entry files together, not only each one: 20,000 files each under its limit added up past the memory.
+        val budget = DecodeBudget(loadBudgetBytes)
         val loads = coroutineScope {
             manifest.orderedEntries.map { entry ->
-                async { gate.withPermit { loadHistoryEntryFile(entry) } }
+                async { gate.withPermit { loadHistoryEntryFile(entry, budget) } }
             }.awaitAll()
         }
         val snapshot = loads.mapNotNull { load ->
@@ -272,13 +291,13 @@ internal class AppStateHistoryFileStore(
     )
 
     /** Reads and decodes one entry file; touches no shared state. */
-    private suspend fun loadHistoryEntryFile(entry: AppStateHistoryFileManifestEntry): HistoryEntryLoad {
+    private suspend fun loadHistoryEntryFile(entry: AppStateHistoryFileManifestEntry, budget: DecodeBudget): HistoryEntryLoad {
         val path = historyEntryPath(entry.key)
-        val raw = readBoundedString(path, HISTORY_FILE_STORE_MAX_ENTRY_BYTES).getOrElse { error ->
+        val raw = readBoundedString(path, HISTORY_FILE_STORE_MAX_ENTRY_BYTES, budget).getOrElse { error ->
             // An oversized or missing file is permanently unusable; anything else that
             // fails on an existing file may succeed on a later read.
-            val retain = error !is IllegalArgumentException &&
-                runSuspendCatchingPreservingCancellation { fileSystem.exists(path) }.getOrDefault(false)
+            // A lookup that fails keeps it too: dropped, the next write would remove a file that may be there.
+            val retain = error !is IllegalArgumentException && fileSystem.presence(path) != FilePresence.Missing
             return HistoryEntryLoad(entry, readError = error, retainAsUnreadable = retain)
         }
         val decoded = withContext(AppDispatchers.io) {
@@ -456,11 +475,8 @@ internal class AppStateHistoryFileStore(
         }
         // Best-effort fallback for providers that cannot remove a directory
         // recursively but still support deleting its direct children.
-        val fileNames = runSuspendCatchingPreservingCancellation {
-            fileSystem.listFiles(HISTORY_FILE_STORE_ENTRIES_DIR)
-        }.onFailure { error ->
-            Logger.w(tag, "Failed to enumerate split history entries during clear: ${error.message}")
-        }.getOrDefault(emptyList())
+        // A clean-up: a folder that cannot be listed leaves its files for the next clear.
+        val fileNames = fileSystem.listFilesOrNothing(HISTORY_FILE_STORE_ENTRIES_DIR)
         fileNames.asSequence().take(HISTORY_FILE_STORE_MAX_ENTRIES * 2).forEach { fileName ->
             fileSystem.delete("$HISTORY_FILE_STORE_ENTRIES_DIR/$fileName")
                 .onFailure { error ->
@@ -509,17 +525,18 @@ internal class AppStateHistoryFileStore(
         val loaded = ArrayList<Pair<String, ThreadHistoryEntry>>()
         // Files that are there but could not be read now (a read error, not broken contents): they may read later.
         val unread = ArrayList<String>()
+        val budget = DecodeBudget(loadBudgetBytes)
         for (slice in keys.chunked(HISTORY_FILE_STORE_REBUILD_SLICE)) {
             coroutineScope {
                 slice.map { key ->
                     async {
                         gate.withPermit {
                             val path = historyEntryPath(key)
-                            val raw = readBoundedString(path, HISTORY_FILE_STORE_MAX_ENTRY_BYTES).getOrElse { error ->
+                            val raw = readBoundedString(path, HISTORY_FILE_STORE_MAX_ENTRY_BYTES, budget).getOrElse { error ->
                                 // As the normal read: an oversized or missing file is gone for good, any other failure
                                 // on a file that is there may pass.
                                 val retry = error !is IllegalArgumentException &&
-                                    runSuspendCatchingPreservingCancellation { fileSystem.exists(path) }.getOrDefault(false)
+                                    fileSystem.presence(path) != FilePresence.Missing
                                 return@withPermit if (retry) RebuiltEntry.Unread(key) else null
                             }
                             if (raw == HISTORY_FILE_STORE_TOMBSTONE) return@withPermit null
@@ -622,17 +639,15 @@ internal class AppStateHistoryFileStore(
         }
     }
 
-    private suspend fun readBoundedString(path: String, maxBytes: Long): Result<String> {
-        return runSuspendCatchingPreservingCancellation {
-            val size = fileSystem.getFileSize(path)
-            require(size in 0L..maxBytes) { "File exceeds its permitted size" }
-            val raw = fileSystem.readString(path).getOrThrow()
-            require(raw.encodeToByteArray().size.toLong() <= maxBytes) {
-                "File grew beyond its permitted size while reading"
-            }
-            raw
+    /**
+     * A file over [maxBytes] fails with an [IllegalArgumentException] (taken for damaged); one refused because
+     * [budget] is used up fails otherwise (the file is kept, see [loadHistoryEntryFile]).
+     */
+    private suspend fun readBoundedString(path: String, maxBytes: Long, budget: DecodeBudget? = null): Result<String> =
+        fileSystem.readStringWithin(path, maxBytes, budget).recoverCatching { failure ->
+            if (failure is ReadLimitExceededException) throw IllegalArgumentException("File exceeds its permitted size", failure)
+            throw failure
         }
-    }
 
     private fun historyEntryPath(key: String): String {
         return "$HISTORY_FILE_STORE_ENTRIES_DIR/$key.json"

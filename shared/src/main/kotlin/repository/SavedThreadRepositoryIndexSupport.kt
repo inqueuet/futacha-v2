@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.replaceFile
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
@@ -126,9 +129,10 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
 
     suspend fun readIndexFromPath(path: String, isBackup: Boolean): SavedThreadIndex? {
         if (!fileSystem.exists(path)) return null
-        val size = fileSystem.getFileSize(path)
+        // Unknown (-1) when the size cannot be read: the bounded read below decides then.
+        val size = fileSystem.getFileSizeOrUnknown(path)
         if (!isBackup) primarySize = size
-        if (size !in 0L..indexByteLimit) {
+        if (size > indexByteLimit) {
             markCorruption(
                 path,
                 SerializationException("Saved thread index exceeds $indexByteLimit bytes"),
@@ -136,7 +140,7 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
             )
             return null
         }
-        val jsonString = fileSystem.readString(path).getOrElse { error ->
+        val jsonString = fileSystem.readStringWithin(path, indexByteLimit).getOrElse { error ->
             if (isPathAlreadyDeleted(error)) {
                 return null
             }
@@ -165,9 +169,10 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
 
     suspend fun readIndexFromLocation(relativePath: String, isBackup: Boolean): SavedThreadIndex? {
         if (!fileSystem.exists(resolvedSaveLocation, relativePath)) return null
-        val size = fileSystem.getFileSize(resolvedSaveLocation, relativePath)
+        // Unknown (-1) when the size cannot be read: the bounded read below decides then.
+        val size = fileSystem.getFileSizeOrUnknown(resolvedSaveLocation, relativePath)
         if (!isBackup) primarySize = size
-        if (size !in 0L..indexByteLimit) {
+        if (size > indexByteLimit) {
             markCorruption(
                 relativePath,
                 SerializationException("Saved thread index exceeds $indexByteLimit bytes"),
@@ -175,7 +180,7 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
             )
             return null
         }
-        val jsonString = fileSystem.readString(resolvedSaveLocation, relativePath).getOrElse { error ->
+        val jsonString = fileSystem.readStringWithin(resolvedSaveLocation, relativePath, indexByteLimit).getOrElse { error ->
             if (isPathAlreadyDeleted(error)) {
                 return null
             }
@@ -330,7 +335,7 @@ internal suspend fun SavedThreadRepository.saveSavedThreadIndexUnlocked(
 ) {
     suspend fun writeIndexPayload(relativePath: String, jsonString: String) {
         if (useSaveLocationApi) {
-            fileSystem.writeString(resolvedSaveLocation, relativePath, jsonString).getOrThrow()
+            fileSystem.replaceFile(resolvedSaveLocation, relativePath, jsonString).getOrThrow()
         } else {
             fileSystem.writeString(buildStoragePath(relativePath), jsonString).getOrThrow()
         }

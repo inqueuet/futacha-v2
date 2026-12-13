@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
@@ -97,6 +99,7 @@ internal suspend fun futaberSaveFavoriteImages(
  * folder's lock, removes only if nothing was asked after it. A favourite put back while this waited keeps its new
  * pictures (the removal used to run last and take them).
  */
+@IgnorableReturnValue // clean-up: false only when a newer save of the folder came first, which keeps its pictures
 internal suspend fun futaberDeleteFavoriteImages(fileSystem: FileSystem, boardId: String, threadId: String): Boolean =
     withContext(NonCancellable) {
         val folder = futaberFavoriteImagesFolder(boardId, threadId)

@@ -65,15 +65,13 @@ class LegacyBackupDamagedFileTest {
         }
     }
 
-    /** A location that does not tell the size is read in pieces and stopped one past the limit, not read whole. */
+    /** A location that does not tell the size is read in pieces and stopped one byte past the limit, not read whole. */
     @Test
     fun anUntoldSizeStopsAtTheLimit() = runBlocking<Unit> {
         val location = SaveLocation.Path("/backup")
         var handed = 0L
         val files = object : com.valoser.futacha.shared.util.FileSystem by InMemoryFileSystem() {
             override suspend fun getFileSize(base: SaveLocation, relativePath: String): Long = -1L
-            override suspend fun readString(base: SaveLocation, relativePath: String): Result<String> =
-                error("read whole")
             override suspend fun <T> readByteStream(
                 base: SaveLocation,
                 relativePath: String,
@@ -89,7 +87,7 @@ class LegacyBackupDamagedFileTest {
             }
         }
         assertFailsWith<IllegalArgumentException> { files.readCompatBackupTextWithLimit(location, "keyword.cfg", 100_000) }
-        assertTrue(handed <= 100_000 + 8 * 1024, "read $handed bytes")
+        assertTrue(handed <= 100_000 + 1, "read $handed bytes")
     }
 
     /** A source that keeps giving nothing is given up on instead of being read forever; a few empty reads are waited through. */

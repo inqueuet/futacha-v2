@@ -181,18 +181,12 @@ class ThreadSaveServiceTest {
         val backing = InMemoryFileSystem()
         var unreadable = false
         val fileSystem = object : com.valoser.futacha.shared.util.FileSystem by backing {
-            override suspend fun readString(path: String): Result<String> =
-                if (unreadable && path.endsWith("metadata.json")) Result.failure(java.io.IOException("busy"))
-                else backing.readString(path)
             override suspend fun <T> readByteStream(
                 path: String,
                 block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T
             ): Result<T> =
                 if (unreadable && path.endsWith("metadata.json")) Result.failure(java.io.IOException("busy"))
                 else backing.readByteStream(path, block)
-            override suspend fun readBytes(path: String): Result<ByteArray> =
-                if (unreadable && path.endsWith("metadata.json")) Result.failure(java.io.IOException("busy"))
-                else backing.readBytes(path)
         }
         val service = ThreadSaveService(httpClient = createClient(), fileSystem = fileSystem)
         val storageId = buildThreadStorageId("b", "557")

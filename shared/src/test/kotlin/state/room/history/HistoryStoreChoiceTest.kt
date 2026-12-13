@@ -60,8 +60,8 @@ class HistoryStoreChoiceTest {
 
     private class FlakyReadFileSystem(val delegate: InMemoryFileSystem = InMemoryFileSystem()) : FileSystem by delegate {
         var unreadable = false
-        override suspend fun readString(path: String): Result<String> =
-            if (unreadable && path.contains("/entries/")) Result.failure(IllegalStateException("provider unavailable")) else delegate.readString(path)
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> =
+            if (unreadable && path.contains("/entries/")) Result.failure(IllegalStateException("provider unavailable")) else delegate.readByteStream(path, block)
     }
 
     private suspend fun choose(name: String, files: FileSystem, fileStore: AppStateHistoryFileStore): AppStateHistoryStore =

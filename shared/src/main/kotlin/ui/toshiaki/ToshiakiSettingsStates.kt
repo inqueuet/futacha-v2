@@ -50,7 +50,16 @@ internal class ToshiakiSettingsDialogState {
     var confirmArchiveReportClear by confirmArchiveReportClearState
     val archiveReportInfoOpenState = mutableStateOf(false)
     var archiveReportInfoOpen by archiveReportInfoOpenState
+    /**
+     * What the folder picker was opened for (legacy, save_settings, save_ng). The file picker has its own
+     * ([restoreFileBackupKindState]): a file still being read when a save was started read the save's kind and was
+     * restored as the wrong one. Each picker's kind changes only as that picker opens, and opening it again cancels its
+     * earlier read.
+     */
     val restoreBackupKindState = mutableStateOf("settings")
+
+    /** What the file picker was opened for (settings, ng). */
+    val restoreFileBackupKindState = mutableStateOf("settings")
     var restoreBackupKind by restoreBackupKindState
     val infoDialogState = mutableStateOf<String?>(null)
     var infoDialog by infoDialogState

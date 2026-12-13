@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.HistoryArchiveManifest
 import com.valoser.futacha.shared.model.HistoryArchivePayloadStatus
@@ -373,7 +374,8 @@ private suspend fun forEachFutachaHistoryArchiveManifest(
 }
 
 private suspend fun boundedHistoryArchiveCandidateNames(fileSystem: FileSystem): List<String> {
-    return fileSystem.listFiles(HISTORY_ARCHIVE_DIRECTORY)
+    // A list shown to the person: one that cannot be read shows as empty.
+    return fileSystem.listFilesOrNothing(HISTORY_ARCHIVE_DIRECTORY)
         .asSequence()
         .take(MAX_HISTORY_ARCHIVE_SCANNED_NAMES)
         .map { it.trim().trim('/') }

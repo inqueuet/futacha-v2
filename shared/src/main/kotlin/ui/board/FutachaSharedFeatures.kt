@@ -327,9 +327,7 @@ internal fun ProvideFutachaSharedFeatures(
     LaunchedEffect(fileSystem, selectedFont) {
         fontPath = if (fileSystem == null || selectedFont.isNullOrBlank() || selectedFont == "デフォルト") null
         else withContext(AppDispatchers.io) {
-            listOf("private/compat_font/font.ttf", "private/compat_font/font.otf").firstOrNull { path ->
-                try { fileSystem.exists(path) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
-            }?.let(fileSystem::resolveAbsolutePath)
+            com.valoser.futacha.shared.ui.toshiaki.sharedCustomFontFile(fileSystem, selectedFont)?.let(fileSystem::resolveAbsolutePath)
         }
     }
     val font = rememberCompatCustomFontFamily(fontPath)

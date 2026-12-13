@@ -126,9 +126,9 @@ class CompatDrawingRecoveryTest {
         var failReads = 0
         var failWrites = 0
         var deletes = 0
-        override suspend fun readBytes(path: String): Result<ByteArray> =
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> =
             if (path == this.path && failReads > 0) { failReads--; Result.failure(java.io.IOException("read failed once")) }
-            else fs.readBytes(path)
+            else fs.readByteStream(path, block)
         override suspend fun writeBytes(path: String, bytes: ByteArray): Result<Unit> =
             if (path == this.path && failWrites > 0) { failWrites--; Result.failure(java.io.IOException("write failed once")) }
             else fs.writeBytes(path, bytes)

@@ -94,11 +94,9 @@ internal fun FtutterThreadHost(
     val chooseDestination = com.valoser.futacha.shared.ui.board.rememberDirectoryPickerLauncher(
         onDirectorySelected = { location ->
             val target = mediaStore ?: return@rememberDirectoryPickerLauncher
-            scope.launch {
-                runCatching {
-                    target.savePreference(destinationKey, with(com.valoser.futacha.shared.model.SaveLocation.Companion) { location.toRawString() })
-                }.onFailure { onNotice("保存先を記録できませんでした") }
-            }
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                target.savePreference(destinationKey, with(com.valoser.futacha.shared.model.SaveLocation.Companion) { location.toRawString() })
+            }.onFailure { onNotice("保存先を記録できませんでした") }
         }
     )
     val saveService = remember(mediaServices) {

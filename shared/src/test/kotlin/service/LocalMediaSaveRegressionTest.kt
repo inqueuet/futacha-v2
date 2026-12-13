@@ -36,7 +36,6 @@ class LocalMediaSaveRegressionTest {
         val backing = InMemoryFileSystem()
         var reads = 0
         val fs = object : FileSystem by backing {
-            override suspend fun readBytes(path: String): Result<ByteArray> = error("Whole-file read is forbidden")
             override suspend fun <T> readByteStream(path: String, block: suspend (FileReadSource) -> T): Result<T> =
                 runSuspendCatchingPreservingCancellation {
                     var remaining = 200_000

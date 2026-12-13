@@ -3,8 +3,9 @@ package com.valoser.futacha.shared.ui.futaber.mht
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.RenameOutcome
 import com.valoser.futacha.shared.util.FileWriteSink
-import com.valoser.futacha.shared.util.writeByteStreamReplacingImpl
+import com.valoser.futacha.shared.util.writeByteStreamReplacing
 
 /**
  * The in-memory file system for the MHT library's tests. The library writes a file under a temporary name and swaps it in,
@@ -15,12 +16,6 @@ internal class MhtTestFileSystem(
     val delegate: InMemoryFileSystem = InMemoryFileSystem()
 ) : FileSystem by delegate {
     override fun supportsAtomicReplace(base: SaveLocation): Boolean = true
-
-    override suspend fun writeByteStreamReplacing(
-        base: SaveLocation,
-        relativePath: String,
-        block: suspend (FileWriteSink) -> Unit
-    ): Result<String> = writeByteStreamReplacingImpl(base, relativePath, block)
 
     override suspend fun writeByteStream(
         base: SaveLocation,
@@ -35,13 +30,13 @@ internal class MhtTestFileSystem(
     override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> = delegate.deleteRecursively(relativePath)
 
     /** As on the devices: the rename refuses a name that is taken. */
-    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> =
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> =
         runCatching {
-            if (delegate.exists(toRelative)) return@runCatching null
+            if (delegate.exists(toRelative)) return@runCatching RenameOutcome.Taken
             val bytes = delegate.readBytes(fromRelative).getOrThrow()
             delegate.writeBytes(toRelative, bytes).getOrThrow()
             delegate.delete(fromRelative).getOrThrow()
-            toRelative
+            RenameOutcome.Renamed(toRelative)
         }
 
     override suspend fun replaceAtomically(base: SaveLocation, fromRelative: String, toRelative: String): Result<Unit> =

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.readTextWithin
 import android.content.Context
 import com.valoser.futacha.shared.model.BoardSummary
 import java.io.File
@@ -20,7 +21,7 @@ class BoardImportRehearsal(private val context: Context, private val directory: 
     private val preRoom = File(directory, "pre-room")
 
     private val source get() = AppBoardsSource(
-        readValue = { value.takeIf(File::exists)?.readText() },
+        readValue = { value.takeIf(File::exists)?.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L) },
         writeValue = { value.writeText(it) },
         clearValue = { value.delete() },
         dataDirectory = File(directory, "data"),
@@ -43,8 +44,8 @@ class BoardImportRehearsal(private val context: Context, private val directory: 
             return State(
                 onTable = outcome.onTable,
                 appBoards = store.appBoards.value,
-                boardsJson = value.takeIf(File::exists)?.readText(),
-                copies = preRoom.walkTopDown().filter { it.isFile }.map { it.readText() }.toList(),
+                boardsJson = value.takeIf(File::exists)?.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L),
+                copies = preRoom.walkTopDown().filter { it.isFile }.map { it.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L) }.toList(),
             )
         } finally {
             store.closeForTest()

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,7 +59,7 @@ class FutaberBubbleAndWallpaperTest {
         val saved = mutableListOf<String>()
         val result = futaberSaveWallpaper(
             store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, "broken.png", byteArrayOf(9, 9, 9),
-            previous = "catalog-1.png", decodes = { false }
+            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { false }
         )
         assertEquals(FUTABER_WALLPAPER_UNREADABLE_MESSAGE, result.exceptionOrNull()?.message)
         assertEquals(listOf("catalog-1.png"), folder.names(), "the old picture stays and nothing new is written")
@@ -72,7 +73,7 @@ class FutaberBubbleAndWallpaperTest {
         saving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
             futaberSaveWallpaper(
                 store { _, v -> stored = v; saving.cancel() }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-                previous = null, decodes = { true }
+                current = { null }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { true }
             )
         }
         saving.join()
@@ -86,7 +87,7 @@ class FutaberBubbleAndWallpaperTest {
         futaberWallpaperBytesCache.put("catalog-1.png", byteArrayOf(1, 2, 3))
         val result = futaberSaveWallpaper(
             store { _, _ -> error("database full") }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-            previous = "catalog-1.png", decodes = { true }
+            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { true }
         )
         assertEquals("database full", result.exceptionOrNull()?.message)
         // Before: the new file stayed in the folder with nothing pointing at it.
@@ -102,15 +103,135 @@ class FutaberBubbleAndWallpaperTest {
         val saved = mutableListOf<String>()
         val name = futaberSaveWallpaper(
             store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-            previous = "catalog-1.png", decodes = { true }
+            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { true }
         ).getOrThrow()
         assertEquals(listOf(name), folder.names())
         assertEquals(listOf("${FutaberWallpaperSlot.Catalog.fileKey}=$name"), saved)
         assertNull(futaberWallpaperBytesCache.get("catalog-1.png"), "the replaced picture's bytes are not kept")
         // Taken away (「選択なし」): the file and its bytes go.
         futaberWallpaperBytesCache.put(name, byteArrayOf(4, 5, 6))
-        futaberClearWallpaper(store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, name).getOrThrow()
+        futaberClearWallpaper(store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, { name },
+            com.valoser.futacha.shared.util.ChangeCommit.Always).getOrThrow()
         assertEquals(emptyList<String>(), folder.names())
         assertNull(futaberWallpaperBytesCache.get(name))
+    }
+
+    /** A store holding what was saved, read back as the settings are. */
+    private fun keepingStore(held: kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>): com.valoser.futacha.shared.classic.ClassicStore =
+        java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(com.valoser.futacha.shared.classic.ClassicStore::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "savePreference" -> { held.value = held.value + (args[0] as String to args[1] as String); Unit }
+                "getPreferences" -> held
+                else -> error("not used here: ${method.name}")
+            }
+        } as com.valoser.futacha.shared.classic.ClassicStore
+
+    /** A decoder that throws is a picture refused, given as a failure: before, the error went past the caller's onFailure. */
+    @Test fun aDecoderThatThrowsRefusesThePictureAsAFailure() = withFolder { files, folder ->
+        val result = futaberSaveWallpaper(
+            store { _, _ -> error("not stored") }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
+            current = { null }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always,
+            decodes = { throw IllegalArgumentException("decoder") }
+        )
+        assertEquals(FUTABER_WALLPAPER_UNREADABLE_MESSAGE, result.exceptionOrNull()?.message)
+        assertEquals(emptyList<String>(), folder.names())
+    }
+
+    /** Where change A is when the person does something else. */
+    private enum class Stage { Reading, Decoding, Writing, Storing, AfterStored, Cleanup }
+
+    /** What the person does then: another picture, 「選択なし」, closing the screen (or changing the mode), and both. */
+    private enum class Later { Picture, Clear, ScreenGone, ScreenGoneThenClear }
+
+    /** Holds change A at [stage]: the first call that reaches it waits until [release]. */
+    private class Gate(private val stage: Stage) {
+        val reached = java.util.concurrent.CountDownLatch(1)
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        private val hit = java.util.concurrent.atomic.AtomicBoolean()
+
+        suspend fun at(here: Stage) {
+            if (here == stage && hit.compareAndSet(false, true)) { reached.countDown(); release.await() }
+        }
+
+        fun blockAt(here: Stage) {
+            if (here == stage && hit.compareAndSet(false, true)) { reached.countDown(); kotlinx.coroutines.runBlocking { release.await() } }
+        }
+    }
+
+    /**
+     * Every stage of a wallpaper change A (the picked file still being read, decoded, written, its name stored, the
+     * menu set, the old file removed) x every later action. What the person did last stays, and the folder holds
+     * exactly the file the stored name points at. The change is asked for as the picker opens: a picture read after
+     * 「選択なし」 used to start a change of its own then and came back.
+     */
+    @Test fun everyStageOfAChangeAgainstEveryLaterActionKeepsWhatWasDoneLast() {
+        val failures = mutableListOf<String>()
+        for (stage in Stage.entries) for (later in Later.entries) withFolder { files, folder ->
+            folder.mkdirs()
+            java.io.File(folder, "catalog-1.png").writeBytes(byteArrayOf(1, 2, 3))
+            val key = FutaberWallpaperSlot.Catalog.fileKey
+            val held = kotlinx.coroutines.flow.MutableStateFlow(mapOf(key to "catalog-1.png"))
+            val gate = Gate(stage)
+            val store = java.lang.reflect.Proxy.newProxyInstance(
+                javaClass.classLoader, arrayOf(com.valoser.futacha.shared.classic.ClassicStore::class.java)
+            ) { _, method, args ->
+                when (method.name) {
+                    "savePreference" -> { gate.blockAt(Stage.Storing); held.value = held.value + (args[0] as String to args[1] as String); Unit }
+                    "getPreferences" -> held
+                    else -> error("not used here: ${method.name}")
+                }
+            } as com.valoser.futacha.shared.classic.ClassicStore
+            val gated = object : com.valoser.futacha.shared.util.FileSystem by files {
+                override suspend fun writeBytes(path: String, bytes: ByteArray): Result<Unit> {
+                    gate.at(Stage.Writing); return files.writeBytes(path, bytes)
+                }
+                override suspend fun delete(path: String): Result<Unit> {
+                    gate.at(Stage.Cleanup); return files.delete(path)
+                }
+            }
+            val slot = FutaberWallpaperSlot.Catalog
+            val current: suspend () -> String? = { futaberStoredWallpaper(store, slot) }
+            val changes = com.valoser.futacha.shared.util.LatestChanges<FutaberWallpaperSlot>()
+            val screen = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.Job())
+            val afterwards = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default + kotlinx.coroutines.Job())
+            val a = changes.ask(slot) // the picker opens
+            fun saveA() = changes.start(screen, a) { commit ->
+                val _ = futaberSaveWallpaper(store, gated, slot, "a.png", byteArrayOf(10), current, commit,
+                    decodes = { gate.blockAt(Stage.Decoding); true }, afterStored = { gate.at(Stage.AfterStored) })
+            }
+            var aJob: kotlinx.coroutines.Job? = null
+            if (stage != Stage.Reading) {
+                aJob = saveA()
+                check(gate.reached.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "$stage was not reached" }
+            }
+            fun clear() = changes.start(afterwards, changes.ask(slot)) { commit ->
+                val _ = futaberClearWallpaper(store, gated, slot, current, commit)
+            }
+            val bJob = when (later) {
+                Later.Picture -> changes.start(afterwards, changes.ask(slot)) { commit ->
+                    val _ = futaberSaveWallpaper(store, gated, slot, "b.png", byteArrayOf(20), current, commit,
+                        decodes = { Thread.sleep(5); true }) // not in A's millisecond: the names differ
+                }
+                Later.Clear -> clear()
+                Later.ScreenGone -> { screen.cancel(); null }
+                Later.ScreenGoneThenClear -> { screen.cancel(); clear() }
+            }
+            if (stage == Stage.Reading) aJob = saveA() // the picked file is read only now
+            gate.release.complete(Unit)
+            kotlinx.coroutines.withTimeout(10_000) { aJob?.join(); bJob?.join() }
+            val stored = held.value[key].orEmpty()
+            val names = folder.names()
+            val expected = when (later) {
+                Later.Picture -> names.size == 1 && stored == names.single() &&
+                    java.io.File(folder, stored).readBytes().toList() == byteArrayOf(20).toList()
+                Later.Clear, Later.ScreenGoneThenClear -> stored == "" && names.isEmpty()
+                Later.ScreenGone -> names == listOf(stored)
+            }
+            if (!expected) failures += "$stage x $later: stored=$stored folder=$names"
+            screen.cancel(); afterwards.cancel()
+        }
+        assertEquals(emptyList<String>(), failures)
     }
 }

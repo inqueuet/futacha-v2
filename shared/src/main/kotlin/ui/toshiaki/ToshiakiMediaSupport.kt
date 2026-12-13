@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.toshiaki
 
 import com.valoser.futacha.shared.util.imageSignatureOf
@@ -464,7 +466,8 @@ internal suspend fun toshiakiImagePhashHiddenPostNos(
     val computed = linkedMapOf<String, String>()
     if (missing.isNotEmpty()) {
         try {
-            collectCompatImagePhashes(client, missing, onComputed = { id, phash -> computed[id] = phash })
+            // The values come through onComputed as they are made, so that the finally saves those of a cut-short run too.
+            val _ = collectCompatImagePhashes(client, missing, onComputed = { id, phash -> computed[id] = phash })
         } finally {
             saveComputedCompatImagePhashes(store, missing, computed, "CompatMedia")
         }
@@ -578,6 +581,7 @@ private suspend fun saveComputedCompatImagePhashes(
  * batch finishes. Returns what was found before the batch budget ran out;
  * unchecked images stay visible, as before.
  */
+@IgnorableReturnValue // callers may take the values through onComputed as they are made (kept by a cut-short run too)
 internal suspend fun collectCompatImagePhashes(
     httpClient: FutachaHttp,
     candidates: List<Pair<String, String>>,

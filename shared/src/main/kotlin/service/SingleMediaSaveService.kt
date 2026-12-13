@@ -1,5 +1,8 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -258,7 +261,7 @@ class SingleMediaSaveService(
         declaredSize: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): StreamedPayload {
-        if (replaceLocation == null) cleanupThreadSaveBinaryWriteTarget(fileSystem, binaryTarget)
+        // Nothing is removed before the write: a new file is made only where the name is free (see writeNewInPlace).
         val buffer = ByteArray(STREAM_READ_BUFFER_BYTES)
         var totalBytesRead = 0L
         var zeroReadCount = 0
@@ -313,35 +316,30 @@ class SingleMediaSaveService(
             check(declaredSize <= 0L || totalBytesRead == declaredSize) { "保存に失敗しました: ファイルを最後まで読み込めませんでした" }
         }
 
-        try {
-            var savedRelativePath: String? = null
-            if (replaceLocation == null) {
-                writeThreadSaveBinaryStream(
-                    fileSystem = fileSystem,
-                    target = binaryTarget,
-                    writeTimeoutMillis = WRITE_TIMEOUT_MILLIS,
-                    block = copy
-                )
-            } else {
-                savedRelativePath = fileSystem.writeByteStreamReplacing(replaceLocation, replaceRelativePath) { output ->
-                    copy(object : FileWriteSink {
-                        override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
-                            val completed = withTimeoutOrNull(WRITE_TIMEOUT_MILLIS) {
-                                output.write(bytes, offset, length)
-                                true
-                            } ?: false
-                            check(completed) { "Save aborted: timed out while writing media chunk" }
-                        }
-                    })
-                }.getOrThrow()
-            }
-            return StreamedPayload(totalBytesRead, savedRelativePath)
-        } catch (t: Throwable) {
-            // The in-place path leaves a partial file behind; a replacement never touched the
-            // existing file, so there is nothing of the previous save to clean up.
-            if (replaceLocation == null) cleanupThreadSaveBinaryWriteTarget(fileSystem, binaryTarget)
-            throw t
+        // Nothing to remove by name after a failure: a failed in-place write removed the very file it made, and a
+        // replacement never touched the existing file.
+        var savedRelativePath: String? = null
+        if (replaceLocation == null) {
+            writeThreadSaveBinaryStream(
+                fileSystem = fileSystem,
+                target = binaryTarget,
+                writeTimeoutMillis = WRITE_TIMEOUT_MILLIS,
+                block = copy
+            )
+        } else {
+            savedRelativePath = fileSystem.writeByteStreamReplacing(replaceLocation, replaceRelativePath) { output ->
+                copy(object : FileWriteSink {
+                    override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+                        val completed = withTimeoutOrNull(WRITE_TIMEOUT_MILLIS) {
+                            output.write(bytes, offset, length)
+                            true
+                        } ?: false
+                        check(completed) { "Save aborted: timed out while writing media chunk" }
+                    }
+                })
+            }.getOrThrow()
         }
+        return StreamedPayload(totalBytesRead, savedRelativePath)
     }
 
     private fun buildOutputFileName(mediaUrl: String, extension: String, savedAt: Long): String {

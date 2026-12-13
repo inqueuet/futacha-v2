@@ -57,11 +57,15 @@ class CompatAttachmentWorkTest {
     }
 
     @Test fun aFailureWhileAPictureLosesItsPlaceIsToldNotACrash() {
-        for (signature in listOf("    fun acceptAttachment(picked: ImageData) {", "    fun acceptUpsAttachment(picked: ImageData) {")) {
-            val accept = body(signature)
-            assertTrue(accept.contains("launchScreenAction {"), signature)
-            assertFalse(accept.contains("scope.launch"), signature)
-        }
+        val accept = body("    fun acceptAttachment(picked: ImageData) {")
+        assertTrue(accept.contains("launchScreenAction {"))
+        assertFalse(accept.contains("scope.launch"))
+        // The あぷ小 pick runs inside the pick's own read (picking again cancels it), so it catches its own failure and
+        // tells it; it starts no coroutine of its own.
+        val ups = body("    suspend fun acceptUpsAttachment(picked: ImageData) {")
+        assertTrue(ups.contains("runSuspendCatchingPreservingCancellation {"))
+        assertTrue(ups.contains(".onFailure { failure -> message = failure.toCompatUserMessage("))
+        assertFalse(ups.contains("scope.launch"))
     }
 
     @Test fun aCopyMadeForTheBoxesIsScrubbedWithoutAnotherCopy() {

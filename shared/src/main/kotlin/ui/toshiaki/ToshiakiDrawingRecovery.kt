@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.readBytesWithin
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -237,15 +239,15 @@ internal class ToshiakiDrawingRecovery(
 
     private suspend fun read(): ToshiakiDrawingRecovered? {
         if (!fileSystem.exists(path)) return null
-        // Only the upper limit is judged from the size: a size that could not be read comes back as 0, and that alone
+        // Only the upper limit is judged from the size: a size that could not be read comes back as -1, and that alone
         // is no reason to delete. The lower limit is judged on the bytes actually read.
-        val size = fileSystem.getFileSize(path)
+        val size = fileSystem.getFileSizeOrUnknown(path)
         if (size > TOSHIAKI_DRAWING_RECOVERY_MAX_BYTES) {
             Logger.w(TOSHIAKI_DRAWING_RECOVERY_TAG, "A kept drawing of $size bytes was deleted")
             delete()
             return null
         }
-        val bytes = fileSystem.readBytes(path).getOrElse { failure ->
+        val bytes = fileSystem.readBytesWithin(path, TOSHIAKI_DRAWING_RECOVERY_MAX_BYTES).getOrElse { failure ->
             Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Could not read the kept drawing; it stays for the next read", failure)
             return null
         }

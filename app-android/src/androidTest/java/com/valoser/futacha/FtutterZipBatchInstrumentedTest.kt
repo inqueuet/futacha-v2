@@ -98,16 +98,8 @@ class FtutterZipBatchInstrumentedTest {
             return delegate.saveBatchContext() + Token()
         }
         private suspend fun record() { tokens += coroutineContext[Token] }
-        override suspend fun readString(base: SaveLocation, relativePath: String): Result<String> {
-            record(); return delegate.readString(base, relativePath)
-        }
         override suspend fun getFileSize(base: SaveLocation, relativePath: String): Long {
             record(); return delegate.getFileSize(base, relativePath)
-        }
-        override suspend fun readBytes(base: SaveLocation, relativePath: String): Result<ByteArray> {
-            record()
-            if (relativePath == blockPath) { blocked.complete(Unit); awaitCancellation() }
-            return delegate.readBytes(base, relativePath)
         }
         // Audit 25 streams saved files into the ZIP: the streamed read is recorded and held the same way (11-1).
         override suspend fun <T> readByteStream(

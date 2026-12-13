@@ -31,10 +31,10 @@ class MediaFolderDestinationFailureTest {
             override suspend fun createDirectory(base: SaveLocation, relativePath: String): Result<Unit> =
                 if (afterFirst && writes == 0) backing.createDirectory(base, relativePath)
                 else Result.failure(IllegalStateException("permission lost"))
-            override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
-                block: suspend (FileWriteSink) -> Unit): Result<String> {
+            override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
+                block: suspend (FileWriteSink) -> Unit): Result<Unit> {
                 if (!afterFirst || writes > 0) return Result.failure(IllegalStateException("permission lost"))
-                return backing.writeByteStreamReplacing(base, relativePath, block).also { if (it.isSuccess) writes++ }
+                return backing.writeByteStream(base, relativePath, block).also { if (it.isSuccess) writes++ }
             }
         }
         FakeHttp(HttpStack.OkHttp) { requests++; respond(byteArrayOf(1, 2, 3)) }.use { client ->

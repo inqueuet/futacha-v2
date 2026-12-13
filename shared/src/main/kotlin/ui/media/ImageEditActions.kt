@@ -108,11 +108,9 @@ private fun ImageEditSaveDialog(input: ImageEditInput, host: ImageEditHost, onDi
     val picker = rememberDirectoryPickerLauncher(onDirectorySelected = { selected ->
         if (gate.isCurrent(permit)) {
             chosen = selected; locationError = null
-            scope.launch {
-                try { host.stateStore.setManualSaveLocation(selected) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { locationError = "保存先を設定に記録できませんでした。今回の保存には選んだ場所を使います。" }
-            }
+            try { host.stateStore.setManualSaveLocation(selected) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { locationError = "保存先を設定に記録できませんでした。今回の保存には選んだ場所を使います。" }
         }
     })
     var saved by remember { mutableStateOf<Pair<SaveLocation, String>?>(null) }

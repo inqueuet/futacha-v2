@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
@@ -105,7 +106,7 @@ class MediaFolderSaveInstrumentedTest {
                 withContext(fs.saveBatchContext()) {
                     fs.writeBytes(location, "$folder/target.jpg", byteArrayOf(9)).getOrThrow()
                 }
-                assertNull(fs.renameIfAbsent(location, "$folder/source.jpg", "$folder/target.jpg").getOrThrow())
+                assertEquals(com.valoser.futacha.shared.util.RenameOutcome.Taken, fs.renameIfAbsent(location, "$folder/source.jpg", "$folder/target.jpg").getOrThrow())
                 assertArrayEquals(byteArrayOf(9), fs.readBytes(location, "$folder/target.jpg").getOrThrow())
                 assertArrayEquals(payload, fs.readBytes(location, "$folder/source.jpg").getOrThrow())
             }

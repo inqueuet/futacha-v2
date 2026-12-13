@@ -6,6 +6,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -506,16 +508,17 @@ internal suspend fun toshiakiAttachmentCacheUsageBytes(fileSystem: FileSystem?):
     // Attachments are kept in a folder per post (L53: only the top level was counted, so the folders added nothing).
     suspend fun add(path: String, depth: Int) {
         val children = if (depth < TOSHIAKI_ATTACHMENT_USAGE_MAX_DEPTH) {
-            runSuspendCatchingPreservingCancellation { fileSystem.listFiles(path) }.getOrDefault(emptyList())
+            // A count shown to the person: a folder that cannot be listed counts as nothing.
+            fileSystem.listFilesOrNothing(path)
         } else emptyList()
         if (children.isNotEmpty()) {
             children.forEach { add("$path/$it", depth + 1) }
             return
         }
-        val size = runSuspendCatchingPreservingCancellation { fileSystem.getFileSize(path) }.getOrDefault(0L)
+        val size = fileSystem.getFileSizeOrUnknown(path)
         if (size > 0L && total <= Long.MAX_VALUE - size) total += size
     }
-    fileSystem.listFiles(directory).forEach { add("$directory/$it", 1) }
+    fileSystem.listFilesOrNothing(directory).forEach { add("$directory/$it", 1) }
     return total
 }
 

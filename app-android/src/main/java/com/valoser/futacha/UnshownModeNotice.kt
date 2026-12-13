@@ -38,7 +38,9 @@ internal class UnshownModeNotice(
         private const val KEY = "refused"
 
         fun of(context: Context): UnshownModeNotice {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            // Opened at the first read or write, not here: this is made on the main thread at the start, and opening
+            // the settings file reads the disk. The reads run in the background (see MainActivity).
+            val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
             return UnshownModeNotice(
                 read = { prefs.getString(KEY, null) },
                 // Written in the background (apply): this is called on the main thread, where a disk write could stall.

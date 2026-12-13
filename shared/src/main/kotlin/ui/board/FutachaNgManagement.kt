@@ -84,7 +84,8 @@ internal suspend fun registerFutachaImageNgRule(
     // A catalog picture's own cell is hidden at once: its hash is stored under the catalog's cache key (the same URL the
     // catalog hashes) before the rule is written, so the catalog finds it without fetching the picture again.
     if (source == ClassicImageNgSource.CATALOG && imageUrl.isNotBlank()) {
-        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+        // A cache: without it the catalog computes the hash again.
+        val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
             store.saveImagePhashes(mapOf(com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(imageUrl) to hash))
         }
     }

@@ -1,5 +1,10 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -13,6 +18,11 @@ import kotlin.time.Clock
 
 internal const val ZIP_RESUME_DIRECTORY = "private/zip-resume"
 private const val ZIP_RESUME_MANIFEST = "manifest.json"
+/**
+ * One item per picture of a thread (a few thousand at most, some hundred bytes each): far below this. A larger one
+ * reads as none, which only starts the download again (nothing saved is lost).
+ */
+private const val ZIP_RESUME_MANIFEST_MAX_BYTES = 16L * 1024L * 1024L
 private const val ZIP_RESUME_VERSION = 1
 private const val ZIP_RESUME_MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000
 
@@ -102,12 +112,14 @@ internal class ZipResumeSession private constructor(
 
     /** Takes [item] out again: its file was found changed and has been removed. */
     suspend fun forget(item: ZipResumeItem) = mutex.withLock {
-        if (items.removeAll { it.url == item.url }) writeManifest()
+        // Not written: the next save reads the item, finds its file gone or changed, and fetches it again.
+        if (items.removeAll { it.url == item.url }) writeManifest().onFailure { Logger.w("ImageZipResume", "Manifest not written: ${it.message}") }
     }
 
     /** Writes what [record] has not written yet. Called when the save ends without its archive. */
     suspend fun flush() = mutex.withLock {
-        if (!cleared && unwritten > 0) writeManifest()
+        // Not written: the next save fetches again what this one did not record (nothing is lost).
+        if (!cleared && unwritten > 0) writeManifest().onFailure { Logger.w("ImageZipResume", "Manifest not written: ${it.message}") }
     }
 
     private suspend fun writeManifest(): Result<Unit> {
@@ -135,26 +147,28 @@ internal class ZipResumeSession private constructor(
         ): ZipResumeSession {
             val directory = "$ZIP_RESUME_DIRECTORY/$key"
             val manifest = runCatching {
-                fileSystem.readString("$directory/$ZIP_RESUME_MANIFEST").getOrNull()
+                fileSystem.readStringWithin("$directory/$ZIP_RESUME_MANIFEST", ZIP_RESUME_MANIFEST_MAX_BYTES).getOrNull()
                     ?.let { zipResumeJson.decodeFromString(ZipResumeManifest.serializer(), it) }
             }.getOrNull()
             val usable = manifest?.takeIf { it.version == ZIP_RESUME_VERSION && it.listHash == listHash }
                 ?.items.orEmpty()
                 .filter { item ->
-                    item.file.startsWith("$directory/") && fileSystem.exists(item.file) && fileSystem.getFileSize(item.file) == item.byteCount
+                    item.file.startsWith("$directory/") && fileSystem.exists(item.file) && fileSystem.getFileSizeOrUnknown(item.file) == item.byteCount
                 }
                 .distinctBy { it.url }
             // Anything else in the folder (another list, a file whose manifest line was never written) goes.
             val keep = usable.map { it.file.substringAfterLast('/') }.toSet()
             fileSystem.createDirectory(directory).getOrThrow()
-            fileSystem.listFiles(directory)
+            // A sweep: a folder that cannot be listed removes nothing.
+            fileSystem.listFilesOrNothing(directory)
                 .map { it.trim().trimEnd('/').substringAfterLast('/') }
                 .filter { it.isNotBlank() && it !in keep && it != ZIP_RESUME_MANIFEST }
                 .forEach { fileSystem.delete("$directory/$it") }
             // Always written, also for a new folder and for one whose items are all usable: the sweep tells a folder's
             // age by its manifest, so every folder a save works in has one from the start, dated now (Phase 11 audit).
             return ZipResumeSession(fileSystem, directory, listHash, usable, storageLow).also {
-                it.mutex.withLock { it.writeManifest() }
+                // Not written: the sweep finds no manifest and removes the folder after its week (only progress is lost).
+                it.mutex.withLock { it.writeManifest() }.onFailure { failure -> Logger.w("ImageZipResume", "Manifest not written: ${failure.message}") }
             }
         }
     }
@@ -177,9 +191,10 @@ internal suspend fun sweepStaleZipResumeFolders(fileSystem: FileSystem, nowMilli
             .filter { it.isNotBlank() }
             .forEach { key ->
                 val directory = "$ZIP_RESUME_DIRECTORY/$key"
-                ZipResumeLocks.tryWithLock(key) {
+                // A folder in use (Busy) is left for the next sweep.
+                val _ = ZipResumeLocks.tryWithLock(key) {
                     val updated = runCatching {
-                        fileSystem.readString("$directory/$ZIP_RESUME_MANIFEST").getOrNull()
+                        fileSystem.readStringWithin("$directory/$ZIP_RESUME_MANIFEST", ZIP_RESUME_MANIFEST_MAX_BYTES).getOrNull()
                             ?.let { zipResumeJson.decodeFromString(ZipResumeManifest.serializer(), it).updatedAtMillis }
                     }.getOrNull()
                     if (updated == null || nowMillis - updated > ZIP_RESUME_MAX_AGE_MILLIS) {

@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -23,9 +24,9 @@ import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
-import java.io.ByteArrayOutputStream
 
 // A thread page is fetched up to 20 MiB of Shift_JIS and saved as UTF-8, where a Japanese letter takes 3 bytes instead
 // of 2: a saved page can be up to half as large again. At 21 MiB a page the app had saved could not be opened.
@@ -286,23 +287,22 @@ class SavedHtmlViewerActivity : ComponentActivity() {
     private suspend fun readSavedHtmlDocument(uri: Uri): String? {
         return runSuspendCatchingPreservingCancellation {
             // Sized from the file when it tells its size, so the buffer is not grown (and copied) again and again.
-            val knownSize = runCatching { contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: -1L
-            if (knownSize > MAX_SAVED_HTML_VIEWER_BYTES) return@runSuspendCatchingPreservingCancellation null
-            contentResolver.openInputStream(uri)?.use { input ->
-                val output = ByteArrayOutputStream(if (knownSize > 0) knownSize.toInt() + 1 else DEFAULT_BUFFER_SIZE)
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var totalBytes = 0
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val read = input.read(buffer)
-                    if (read == -1) break
-                    if (read == 0) continue
-                    totalBytes += read
-                    if (totalBytes > MAX_SAVED_HTML_VIEWER_BYTES) return@use null
-                    output.write(buffer, 0, read)
+            // On a worker of its own: closing the page stops the other app's open and read instead of waiting on them
+            // (OutsideDocuments).
+            com.valoser.futacha.shared.util.outsideCall { runInterruptible {
+                val knownSize = runCatching { descriptor(contentResolver, uri) { it.statSize } }.getOrNull() ?: -1L
+                if (knownSize > MAX_SAVED_HTML_VIEWER_BYTES) return@runInterruptible null
+                read(contentResolver, uri) { input ->
+                    // Through the shared bounded read: one array of the told size, or pieces with the memory left
+                    // asked for each one; a stream giving nothing ends. A buffer of its own grew and copied itself.
+                    val bytes = try {
+                        input.readBytesWithin(MAX_SAVED_HTML_VIEWER_BYTES.toLong(), "saved page", knownSize.takeIf { it > 0 })
+                    } catch (_: com.valoser.futacha.shared.util.ReadLimitExceededException) {
+                        return@read null
+                    }
+                    bytes.decodeToString()
                 }
-                output.toString(Charsets.UTF_8.name())
-            }
+            } }.getOrThrow()
         }.getOrNull()
     }
 

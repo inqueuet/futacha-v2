@@ -33,6 +33,7 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.ui.board.AndroidVideoPlaybackCache
 import com.valoser.futacha.shared.version.initializeVersionCheckerContext
 import kotlinx.coroutines.CoroutineScope
+import com.valoser.futacha.shared.util.finishInterruptedWrites
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -60,6 +61,7 @@ private const val STARTUP_ARCHIVE_REPORT_DELAY_MILLIS = 15_000L
 /** 12-S1 (design part 2, 1-5): the daily backup waits this long after the gate opened (not in the first screen's start). */
 internal const val STARTUP_DATABASE_BACKUP_DELAY_MILLIS = 20_000L
 private const val STARTUP_STRICT_MODE_DELAY_MILLIS = 3_000L
+private const val STRICT_MODE_FROM_START_FILE = "strict-mode-from-start"
 private val STARTUP_PROFILE_RECOVERY_RETRY_DELAYS_MILLIS = longArrayOf(0L, 250L, 1_000L)
 private const val PROFILE_ALIAS_SETTLE_DELAY_MILLIS = 1_500L
 
@@ -182,9 +184,8 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
 
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(base)
-        // 12-S2: the auto-save root's repositories choose their index through it. Here, before the content providers
-        // and onCreate, so nothing that starts earlier can make one without it (it would fail, not use index.json).
-        com.valoser.futacha.shared.state.room.compat.installSavedThreadIndexChoice()
+        // 12-S2: the auto-save root's repositories choose their index through it (see AppStorageStart).
+        AppStorageStart.beforeAnyRepository()
         // 11-8: the code and native libraries of :feature_ai once Play has fetched it (nothing when it is not there).
         com.google.android.play.core.splitcompat.SplitCompat.install(this)
     }
@@ -234,10 +235,15 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         applicationScope.launch {
             val _ = runCatching { com.valoser.futacha.shared.network.aimoge.AimogeAuthRegistry.auth?.discardExpired() }
         }
-        applicationScope.launch {
-            delay(STARTUP_STRICT_MODE_DELAY_MILLIS)
-            withContext(Dispatchers.Main.immediate) {
-                configureDebugStrictMode()
+        if (strictModeFromStartRequested()) {
+            // The device check of startup reads (tools/dev/strict-start.sh) asks for it from the very start.
+            configureDebugStrictMode()
+        } else {
+            applicationScope.launch {
+                delay(STARTUP_STRICT_MODE_DELAY_MILLIS)
+                withContext(Dispatchers.Main.immediate) {
+                    configureDebugStrictMode()
+                }
             }
         }
         initializeVersionCheckerContext(applicationContext)
@@ -248,11 +254,20 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         }
         // 12-S1 (design part 2, 1-2): the compatibility database's opening sequence starts before any store reads it,
         // on a background thread; the stores, the screens and the background work wait for it.
-        com.valoser.futacha.shared.state.room.compat.CompatDatabases.start(applicationContext)
+        AppStorageStart.openDatabase(applicationContext)
         fileSystemValue = fileSystemProvider.get()
+        // What a killed process was writing (see WriteJournal in shared): a cut file goes, a replaced file whose new
+        // copy was whole takes its name. In the background; readers of a replaced file read the new copy meanwhile.
+        applicationScope.launch(Dispatchers.IO) {
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { fileSystem.finishInterruptedWrites() }
+                .onFailure { failure ->
+                    // The records stay; the next start, or the next write of the same file, finishes them.
+                    com.valoser.futacha.shared.util.Logger.e("FutachaApplication", "Finishing interrupted writes failed", failure)
+                }
+        }
         appStateStoreValue = appStateStoreProvider.get()
         // 12-S6 (design §4): where the board list is kept, chosen once the database opened (the import runs there).
-        appStateStore.startBoardStoreChoice()
+        AppStorageStart.chooseBoardStore(appStateStore)
         // With the app lock on, the continue-reading shortcut does not carry the thread's title (Phase 11 audit).
         applicationScope.launch {
             appStateStore.appLockPasswordHash.collect { hash ->
@@ -349,6 +364,13 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                         com.valoser.futacha.shared.util.Logger.i("FutachaApplication", "Cleaned up $count temp files")
                     }
                 }
+            // A write to a document the person chose that a killed process left half way is settled (never by
+            // writing the document; its earlier content is rescued). One that fails is tried again at the next start.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.valoser.futacha.shared.util.recoverChosenDocuments(this@FutachaApplication)
+            }.onFailure { error ->
+                com.valoser.futacha.shared.util.Logger.w("FutachaApplication", "Could not settle a chosen document yet: ${error.message}")
+            }
         }
 
         // Built here, in this order, as before 10-11 (their users now take them from Hilt).
@@ -566,6 +588,14 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             }
         }
     }
+
+    /**
+     * A debug build with the file [STRICT_MODE_FROM_START_FILE] in its files folder installs StrictMode at the start
+     * instead of after the startup window, so a check can count every main-thread disk read of a cold start.
+     */
+    private fun strictModeFromStartRequested(): Boolean =
+        applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+            java.io.File(applicationInfo.dataDir, "files/$STRICT_MODE_FROM_START_FILE").exists()
 
     private fun configureDebugStrictMode() {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return

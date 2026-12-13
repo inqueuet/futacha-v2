@@ -22,7 +22,17 @@ internal object HeapHeadroom {
         if (bytes > available()) throw NotEnoughMemoryException(bytes)
     }
 
-    private fun runtimeHeadroom(): Long = Runtime.getRuntime().let { it.maxMemory() - (it.totalMemory() - it.freeMemory()) }
+    /**
+     * The free heap less an eighth of it: not every free byte can be had. The runtime keeps part for itself (the JVM's
+     * collector keeps a tenth back), a large array needs one run of free space, and other threads (drawing, decoding)
+     * go on asking for memory. Counting every free byte let a 32 MiB read through with 48 MiB of a 128 MiB heap in use,
+     * and the next small allocation ran out (BoundedReadMemoryTest).
+     */
+    private fun runtimeHeadroom(): Long = Runtime.getRuntime().let {
+        it.maxMemory() - (it.totalMemory() - it.freeMemory()) - it.maxMemory() / RESERVED_FRACTION
+    }
+
+    private const val RESERVED_FRACTION = 8L
 }
 
 /** A file too big for the memory left; said to the user as [NOT_ENOUGH_MEMORY_MESSAGE]. */

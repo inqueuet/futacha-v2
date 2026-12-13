@@ -37,7 +37,8 @@ object AimogeBoardIcons {
 
     suspend fun learnAndSave(store: ClassicStore?, boards: List<AimogeBoardInfo>) {
         val text = learn(boards)
-        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { (store ?: savedTo)?.savePreference(PREFERENCE_KEY, text) }
+        // Learned again from the next board list when not saved.
+        val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { (store ?: savedTo)?.savePreference(PREFERENCE_KEY, text) }
     }
 
     /** Reads the saved icons once per process; "loaded" is set only after a finished read (a cancel reads again). */

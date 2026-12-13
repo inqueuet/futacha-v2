@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.media.video
 
 
+import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.video.model.VideoFrameIndex
 import com.valoser.futacha.shared.util.*
@@ -92,7 +93,8 @@ internal class VideoEditSource private constructor(
             val key = fileSystem.resolveAbsolutePath(root).trimEnd('/')
             if (key !in preparedDirectories) {
                 // An undeletable leftover must not block every later import in this process.
-                fileSystem.listFiles(root).filter { it.matches(Regex("device-video-[0-9]+-[0-9a-z]+")) }
+                // A sweep: a folder that cannot be listed removes nothing, and the import goes on.
+                fileSystem.listFilesOrNothing(root).filter { it.matches(Regex("device-video-[0-9]+-[0-9a-z]+")) }
                     .forEach { name ->
                         fileSystem.deleteRecursively("${root.trimEnd('/')}/$name").onFailure {
                             Logger.w("VideoEditSource", "Failed to delete abandoned video session $name: ${it.message}")

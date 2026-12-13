@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.media.source.*
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
@@ -109,7 +110,8 @@ internal suspend fun <T> withMediaSaveSource(
     }
     if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
         val path = localMediaSavePath(url)
-        val size = fileSystem.getFileSize(path)
+        // A declared size only (unknown, -1, skips the early check); the read itself holds the limit.
+        val size = fileSystem.getFileSizeOrUnknown(path)
         return fileSystem.readByteStream(path) { source ->
             block(MediaSaveSource(null, size) { source.read(it) })
         }.getOrThrow()

@@ -45,14 +45,13 @@ internal fun rememberCompatManualSaveDestinationLauncher(
     preferences: Map<String, String>,
     onFailure: (Throwable) -> Unit
 ): ((SaveLocation?) -> Unit) -> Unit {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     return com.valoser.futacha.shared.ui.board.rememberManualSaveDestinationLauncher(
         location = preferences.toshiakiManualSaveLocation(),
         onSelected = { location ->
-            scope.launchCompatScreenAction("CompatSaveDestination", onFailure) {
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                 store.savePreference(classicPreferenceStorageKey("storage", "dummyDownloadDir"),
                     with(SaveLocation.Companion) { location.toRawString() })
-            }
+            }.onFailure(onFailure)
         }
     )
 }

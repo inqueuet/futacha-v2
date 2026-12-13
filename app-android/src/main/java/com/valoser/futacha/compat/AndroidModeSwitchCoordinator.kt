@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.compat
 
 import com.valoser.futacha.shared.mode.ExperienceProfile

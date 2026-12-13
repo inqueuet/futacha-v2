@@ -203,19 +203,18 @@ internal fun FutaberPostToolsHost(
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = tools.preferredFileManagerPackage,
         onSelectionError = { state.message = it },
+        // Within the pick's own read: picking again cancels this preparation, so an older picture never lands last.
         onImageSelected = { picked ->
-            scope.launch {
-                // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
-                when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(picked, FUTABER_UPS_STRIP)) {
-                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> state.message = "画像の位置情報を削除できませんでした"
-                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> state.message = "あぷ小は3000KBまでです"
-                    is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> {
-                        val prepared = pick.prepared
-                        if (prepared.shrunk) state.message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
-                        state.upsComment = ""
-                        state.upsDeleteKey = deleteKey
-                        state.upsImage = prepared.image
-                    }
+            // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
+            when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(picked, FUTABER_UPS_STRIP)) {
+                com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> state.message = "画像の位置情報を削除できませんでした"
+                com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> state.message = "あぷ小は3000KBまでです"
+                is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> {
+                    val prepared = pick.prepared
+                    if (prepared.shrunk) state.message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
+                    state.upsComment = ""
+                    state.upsDeleteKey = deleteKey
+                    state.upsImage = prepared.image
                 }
             }
         }

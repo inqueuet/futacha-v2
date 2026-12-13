@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room
 
+import com.valoser.futacha.shared.util.readBytesWithin
 import android.database.sqlite.SQLiteDatabase
 import android.util.AtomicFile
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -140,7 +141,7 @@ object MigrationStamp {
 class MigrationNumberFile(file: File) {
     private val atomic = AtomicFile(file)
 
-    fun read(): String? = runCatching { atomic.readFully().decodeToString().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+    fun read(): String? = runCatching { atomic.openRead().use { it.readBytesWithin(com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES, "migration stamp") }.decodeToString().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
 
     fun write(number: String) {
         val out = atomic.startWrite()

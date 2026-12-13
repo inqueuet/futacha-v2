@@ -31,9 +31,9 @@ class SavedThreadFolderIdentityTest {
     /** Counts metadata.json reads; a file's "time" is its contents' hash (it changes when the file is written anew). */
     private class TimedFileSystem(val delegate: InMemoryFileSystem = InMemoryFileSystem()) : FileSystem by delegate {
         var metadataReads = 0
-        override suspend fun readString(path: String): Result<String> {
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
             if (path.endsWith("metadata.json")) metadataReads += 1
-            return delegate.readString(path)
+            return delegate.readByteStream(path, block)
         }
         override suspend fun lastModifiedMillis(path: String): Long? =
             delegate.readBytes(path).getOrNull()?.contentHashCode()?.toLong()

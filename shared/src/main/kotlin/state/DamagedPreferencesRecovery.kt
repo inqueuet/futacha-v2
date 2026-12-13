@@ -36,7 +36,10 @@ private const val MAX_RESYNC_KEY_LENGTH = 256
 // A memory budget for one recovery (settings are a few hundred entries): a file of millions of small entries used to fill
 // the heap while it was being read at start-up.
 private const val MAX_RECOVERED_ENTRIES = 20_000
-private const val MAX_RECOVERED_CHARS = 8_000_000L
+// About 8 MB of text plus the objects that hold it; a set of millions of short items used to fill the heap inside one
+// entry, before any per-entry check ran.
+private const val MAX_RECOVERED_UNITS = 8_000_000L
+private const val RECOVERED_ITEM_OVERHEAD_UNITS = 32L
 private const val APP_LOCK_HASH_WINDOW_BYTES = 256
 private val appLockHashPattern = Regex("sha256-v1:[0-9a-f]{1,64}:[0-9a-f]{64}|pbkdf2-v1:[0-9]{1,7}:[0-9a-f]{32}:[0-9a-f]{64}")
 
@@ -49,13 +52,15 @@ internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesReco
         val advanced = when {
             tag == null -> false
             tag == ENTRY_TAG.toLong() -> reader.lengthDelimited()?.let { (start, end) ->
-                decodeEntry(bytes, start, end, requirePlainKey = false)?.let(values::putFirst)
+                values.startEntry()
+                decodeEntry(bytes, start, end, requirePlainKey = false, values)?.let(values::putFirst)
                 true
             } ?: false
             // Unknown top-level fields are skipped like protobuf does.
             (tag ushr 3) > 0 -> reader.skip((tag and 7).toInt())
             else -> false
         }
+        if (values.full) break
         position = if (advanced) reader.position else resync(bytes, position + 1, values) ?: break
     }
     // A decoded entry is authoritative (an empty value means the lock was turned off).
@@ -79,25 +84,44 @@ internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesReco
     return DamagedPreferencesRecovery(values, appLockPasswordLost = lockLost, stoppedAtBudget = values.full)
 }
 
-/** The recovered entries, up to [MAX_RECOVERED_ENTRIES] and [MAX_RECOVERED_CHARS] characters of keys and strings. */
+/**
+ * The recovered entries, up to [MAX_RECOVERED_ENTRIES] entries and [MAX_RECOVERED_UNITS] units for the whole file. Every
+ * key, string, string-set item and byte value is charged before it is decoded: its encoded length (never fewer than its
+ * characters) plus [RECOVERED_ITEM_OVERHEAD_UNITS] for the object and its place in a set. So one entry holding millions of
+ * set items stops at the budget like millions of entries do, before the heap fills. Charges of an entry that is not
+ * kept are given back; once the budget is spent the scan stops and [full] is set.
+ */
 private class BudgetedValues : LinkedHashMap<String, RecoveredPreference>() {
-    private var chars = 0L
+    private var committed = 0L
+    private var pending = 0L
     var full = false
         private set
 
+    /** Starts charging one entry's decoding. */
+    fun startEntry() {
+        pending = 0L
+    }
+
+    /** Charges [encodedLength] bytes about to be decoded; false (and [full]) when they do not fit. */
+    fun charge(encodedLength: Int): Boolean {
+        if (full) return false
+        val cost = encodedLength.toLong() + RECOVERED_ITEM_OVERHEAD_UNITS
+        if (committed + pending + cost > MAX_RECOVERED_UNITS) {
+            full = true
+            return false
+        }
+        pending += cost
+        return true
+    }
+
     fun putFirst(entry: Pair<String, RecoveredPreference>) {
         if (full || entry.first in this) return
-        val cost = entry.first.length + when (val value = entry.second) {
-            is RecoveredPreference.StringValue -> value.value.length.toLong()
-            is RecoveredPreference.StringSetValue -> value.value.sumOf { it.length.toLong() }
-            is RecoveredPreference.BytesValue -> value.value.size.toLong()
-            else -> 0L
-        }
-        if (size >= MAX_RECOVERED_ENTRIES || chars + cost > MAX_RECOVERED_CHARS) {
+        if (size >= MAX_RECOVERED_ENTRIES) {
             full = true
             return
         }
-        chars += cost
+        committed += pending
+        pending = 0L
         put(entry.first, entry.second)
     }
 }
@@ -105,11 +129,13 @@ private class BudgetedValues : LinkedHashMap<String, RecoveredPreference>() {
 /** Finds the next offset at which a whole entry decodes, recording that entry. */
 private fun resync(bytes: ByteArray, from: Int, values: BudgetedValues): Int? {
     var candidate = from
-    while (candidate < bytes.size) {
+    // The re-sync scan stops with the budget too: every candidate it tries is charged like an entry.
+    while (candidate < bytes.size && !values.full) {
         if (bytes[candidate].toInt() == ENTRY_TAG) {
             val reader = ProtoReader(bytes, candidate + 1, bytes.size)
             val range = reader.lengthDelimited()
-            val entry = range?.let { (start, end) -> decodeEntry(bytes, start, end, requirePlainKey = true) }
+            values.startEntry()
+            val entry = range?.let { (start, end) -> decodeEntry(bytes, start, end, requirePlainKey = true, values) }
             if (entry != null) {
                 values.putFirst(entry)
                 return reader.position
@@ -168,7 +194,8 @@ private fun decodeEntry(
     bytes: ByteArray,
     start: Int,
     end: Int,
-    requirePlainKey: Boolean
+    requirePlainKey: Boolean,
+    budget: BudgetedValues,
 ): Pair<String, RecoveredPreference>? {
     val reader = ProtoReader(bytes, start, end)
     var key: String? = null
@@ -178,11 +205,12 @@ private fun decodeEntry(
         when (tag) {
             0x0AL -> {
                 val (keyStart, keyEnd) = reader.lengthDelimited() ?: return null
+                if (!budget.charge(keyEnd - keyStart)) return null
                 key = decodeUtf8(bytes, keyStart, keyEnd) ?: return null
             }
             0x12L -> {
                 val (valueStart, valueEnd) = reader.lengthDelimited() ?: return null
-                value = decodeValue(bytes, valueStart, valueEnd) ?: return null
+                value = decodeValue(bytes, valueStart, valueEnd, budget) ?: return null
             }
             else -> if ((tag ushr 3) == 0L || !reader.skip((tag and 7).toInt())) return null
         }
@@ -194,7 +222,7 @@ private fun decodeEntry(
     return decodedKey to (value ?: return null)
 }
 
-private fun decodeValue(bytes: ByteArray, start: Int, end: Int): RecoveredPreference? {
+private fun decodeValue(bytes: ByteArray, start: Int, end: Int, budget: BudgetedValues): RecoveredPreference? {
     val reader = ProtoReader(bytes, start, end)
     var value: RecoveredPreference? = null
     while (!reader.atEnd) {
@@ -210,15 +238,17 @@ private fun decodeValue(bytes: ByteArray, start: Int, end: Int): RecoveredPrefer
             0x20L -> RecoveredPreference.LongValue(reader.varint() ?: return null)
             0x2AL -> {
                 val (valueStart, valueEnd) = reader.lengthDelimited() ?: return null
+                if (!budget.charge(valueEnd - valueStart)) return null
                 RecoveredPreference.StringValue(decodeUtf8(bytes, valueStart, valueEnd) ?: return null)
             }
             0x32L -> {
                 val (setStart, setEnd) = reader.lengthDelimited() ?: return null
-                RecoveredPreference.StringSetValue(decodeStringSet(bytes, setStart, setEnd) ?: return null)
+                RecoveredPreference.StringSetValue(decodeStringSet(bytes, setStart, setEnd, budget) ?: return null)
             }
             0x39L -> RecoveredPreference.DoubleValue(Double.fromBits(reader.fixed64() ?: return null))
             0x42L -> {
                 val (valueStart, valueEnd) = reader.lengthDelimited() ?: return null
+                if (!budget.charge(valueEnd - valueStart)) return null
                 RecoveredPreference.BytesValue(bytes.copyOfRange(valueStart, valueEnd))
             }
             else -> {
@@ -230,13 +260,15 @@ private fun decodeValue(bytes: ByteArray, start: Int, end: Int): RecoveredPrefer
     return value
 }
 
-private fun decodeStringSet(bytes: ByteArray, start: Int, end: Int): Set<String>? {
+private fun decodeStringSet(bytes: ByteArray, start: Int, end: Int, budget: BudgetedValues): Set<String>? {
     val reader = ProtoReader(bytes, start, end)
     val strings = LinkedHashSet<String>()
     while (!reader.atEnd) {
         val tag = reader.varint() ?: return null
         if (tag == 0x0AL) {
             val (itemStart, itemEnd) = reader.lengthDelimited() ?: return null
+            // Charged before it is decoded and added: a set that does not fit is dropped whole.
+            if (!budget.charge(itemEnd - itemStart)) return null
             strings += decodeUtf8(bytes, itemStart, itemEnd) ?: return null
         } else if ((tag ushr 3) == 0L || !reader.skip((tag and 7).toInt())) {
             return null

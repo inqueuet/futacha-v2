@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.board.thread
 
 import com.valoser.futacha.shared.state.room.StoreFactory

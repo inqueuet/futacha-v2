@@ -1,41 +1,39 @@
 package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.model.SaveLocation
-import com.valoser.futacha.shared.repository.InMemoryFileSystem
-import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.FaultyFileSystem
+import com.valoser.futacha.shared.util.writeJournalEntries
+import com.valoser.futacha.shared.util.writeNewInPlace
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
-/** L72: a save cancelled half way still removes the partial file it left. */
+/**
+ * A save cancelled half way leaves no partial file and no record: the write removes the very file it made (it used to
+ * be removed by name afterwards, which could take a file another app had made under the name by then).
+ */
 class ThreadSaveCleanupCancellationTest {
-    @Test fun theCleanupOfACancelledSaveStillDeletesThePartialFile() = runBlocking {
-        val deleted = mutableListOf<String>()
-        val fileSystem = object : FileSystem by InMemoryFileSystem() {
-            // A real delete suspends (it switches to the IO dispatcher), which a cancelled coroutine cannot do.
-            override suspend fun delete(path: String): Result<Unit> {
-                yield(); deleted += path; return Result.success(Unit)
+    @Test fun aWriteInPlaceCancelledHalfWayLeavesNothing() = runBlocking {
+        for (location in listOf(SaveLocation.Path("/data/saves"), SaveLocation.TreeUri("content://tree/x"))) {
+            val fs = FaultyFileSystem()
+            val halfWritten = CompletableDeferred<Unit>()
+            val save = launch(start = CoroutineStart.UNDISPATCHED) {
+                val _ = fs.writeNewInPlace(location, "media/partial.jpg") { sink ->
+                    sink.write(ByteArray(10) { 1 })
+                    halfWritten.complete(Unit)
+                    awaitCancellation()
+                }
             }
-            override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> {
-                yield(); deleted += relativePath; return Result.success(Unit)
-            }
+            halfWritten.await()
+            save.cancelAndJoin()
+            assertTrue(fs.snapshot().keys.none { it.endsWith("media/partial.jpg") }, "$location: ${fs.snapshot().keys}")
+            assertEquals(emptyList(), fs.writeJournalEntries().map { it.entry.own }, "$location")
         }
-        val save = launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                awaitCancellation()
-            } finally {
-                cleanupThreadSaveBinaryWriteTarget(fileSystem, ThreadSaveBinaryWriteTarget(null, null, "partial.jpg"))
-                cleanupThreadSaveBinaryWriteTarget(
-                    fileSystem, ThreadSaveBinaryWriteTarget(SaveLocation.Path("/saves"), "media/partial.jpg", null)
-                )
-            }
-        }
-        save.cancelAndJoin()
-        assertEquals(listOf("partial.jpg", "media/partial.jpg"), deleted)
     }
 }

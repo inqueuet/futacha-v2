@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.futaber
 
 import kotlinx.coroutines.NonCancellable
@@ -72,9 +74,7 @@ internal fun rememberFutaberCustomFontFamily(
     var path by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(fileSystem, selected) {
         path = if (fileSystem == null || selected == null) null else withContext(AppDispatchers.io) {
-            TOSHIAKI_CUSTOM_FONT_CANDIDATES.firstOrNull { candidate ->
-                try { fileSystem.exists(candidate) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
-            }?.let(fileSystem::resolveAbsolutePath)
+            com.valoser.futacha.shared.ui.toshiaki.sharedCustomFontFile(fileSystem, selected)?.let(fileSystem::resolveAbsolutePath)
         }
     }
     // The loader also follows a replacement of the file at the same path (a font replaced by one of the same extension).
@@ -83,7 +83,13 @@ internal fun rememberFutaberCustomFontFamily(
 }
 
 /** Copies a picked font to the shared place and names it in the shared preference (as the shared settings page does). */
-internal suspend fun futaberSaveCustomFont(store: ClassicStore, fileSystem: FileSystem, selected: ImageData): Result<Unit> {
+/** False, with nothing changed, when a newer change of the shared font was asked for ([asked]). */
+internal suspend fun futaberSaveCustomFont(
+    store: ClassicStore,
+    fileSystem: FileSystem,
+    selected: ImageData,
+    asked: com.valoser.futacha.shared.ui.toshiaki.SharedFontChange,
+): Result<Boolean> {
     val extension = selected.fileName.substringAfterLast('.', "").lowercase()
     if (extension !in setOf("ttf", "otf")) return Result.failure(IllegalArgumentException("フォントファイルではありません"))
     return try {
@@ -91,11 +97,12 @@ internal suspend fun futaberSaveCustomFont(store: ClassicStore, fileSystem: File
         // extension is kept, or a font replaced from OTF to TTF would leave two candidates.
         // The file and its name together, even when the screen goes meanwhile (else the new font is used under the
         // old name, or not at all).
-        changeCompatCustomFont(fileSystem) {
-            replaceCompatCustomFontFile(fileSystem, extension, selected.bytes)
-            store.savePreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY, selected.fileName)
+        val made = changeCompatCustomFont(fileSystem, asked) {
+            replaceCompatCustomFontFile(fileSystem, extension, selected.bytes) {
+                store.savePreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY, selected.fileName)
+            }
         }
-        Result.success(Unit)
+        Result.success(made != null)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {
@@ -103,13 +110,17 @@ internal suspend fun futaberSaveCustomFont(store: ClassicStore, fileSystem: File
     }
 }
 
-/** Removes the shared custom font (every mode goes back to its own letters). */
-internal suspend fun futaberResetCustomFont(store: ClassicStore, fileSystem: FileSystem?): Result<Unit> = try {
-    changeCompatCustomFont(fileSystem) {
+/** Removes the shared custom font (every mode goes back to its own letters); false when a newer change was asked for. */
+internal suspend fun futaberResetCustomFont(
+    store: ClassicStore,
+    fileSystem: FileSystem?,
+    asked: com.valoser.futacha.shared.ui.toshiaki.SharedFontChange,
+): Result<Boolean> = try {
+    val made = changeCompatCustomFont(fileSystem, asked) {
         fileSystem?.let { removeCompatCustomFontFiles(it) }
         store.savePreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY, "デフォルト")
     }
-    Result.success(Unit)
+    Result.success(made != null)
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: Throwable) {
@@ -134,14 +145,14 @@ internal fun rememberFutaberCustomFontActions(
     val currentServices by rememberUpdatedState(services)
     val notice by rememberUpdatedState(onNotice)
     val pick = rememberCompatFontPickerLauncher(
-        onSelected = { selected ->
+        onSelected = { selected, asked ->
             val target = currentServices
             val fileSystem = target?.fileSystem
             if (target == null || fileSystem == null) {
                 notice("フォントの保存先を利用できません")
             } else scope.launch {
-                futaberSaveCustomFont(target.store, fileSystem, selected)
-                    .onSuccess { notice(FUTABER_CUSTOM_FONT_RESTART_NOTICE) }
+                futaberSaveCustomFont(target.store, fileSystem, selected, asked)
+                    .onSuccess { made -> if (made) notice(FUTABER_CUSTOM_FONT_RESTART_NOTICE) }
                     .onFailure { error ->
                         Logger.e(FUTABER_CUSTOM_FONT_TAG, "Failed to copy the font", error)
                         notice(if (error is IllegalArgumentException) error.message.orEmpty() else "フォントのコピーに失敗しました")
@@ -154,9 +165,10 @@ internal fun rememberFutaberCustomFontActions(
         pick = pick,
         reset = {
             currentServices?.let { target ->
+                val asked = com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()
                 scope.launch {
-                    futaberResetCustomFont(target.store, target.fileSystem)
-                        .onSuccess { notice(FUTABER_CUSTOM_FONT_RESTART_NOTICE) }
+                    futaberResetCustomFont(target.store, target.fileSystem, asked)
+                        .onSuccess { made -> if (made) notice(FUTABER_CUSTOM_FONT_RESTART_NOTICE) }
                         .onFailure { error ->
                             Logger.e(FUTABER_CUSTOM_FONT_TAG, "Failed to reset the font", error)
                             notice("既存フォントの削除に失敗しました")

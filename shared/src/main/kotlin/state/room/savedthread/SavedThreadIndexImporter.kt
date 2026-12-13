@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repository.existsAt
 import com.valoser.futacha.shared.repository.getFileSizeAt
 import com.valoser.futacha.shared.repository.isValidSavedThreadIndexEntry
-import com.valoser.futacha.shared.repository.readStringAt
+import com.valoser.futacha.shared.repository.readStringAtWithLimit
 import com.valoser.futacha.shared.repository.resolveSavedThreadStorageId
 import com.valoser.futacha.shared.state.room.history.CheckpointStop
 import com.valoser.futacha.shared.state.room.history.HistorySourceMover
@@ -175,10 +175,7 @@ internal class SavedThreadIndexImporter(
     private suspend fun readableSource(): Pair<String, String>? {
         for (name in listOf(repository.indexRelativePath, "${repository.indexRelativePath}.backup")) {
             if (!repository.existsAt(name)) continue
-            val size = runCatching { repository.getFileSizeAt(name) }.getOrNull() ?: continue
-            if (size !in 0L..repository.indexByteLimit) continue
-            val text = repository.readStringAt(name).getOrNull() ?: continue
-            if (text.encodeToByteArray().size.toLong() > repository.indexByteLimit) continue
+            val text = repository.readStringAtWithLimit(name, repository.indexByteLimit).getOrNull() ?: continue
             if (runCatching { json.decodeFromString(SavedThreadIndex.serializer(), text) }.isFailure) continue
             return name to text
         }

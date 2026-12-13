@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.board.catalog
 
 import com.valoser.futacha.shared.model.CatalogItem

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -58,9 +60,8 @@ internal suspend fun shouldResetInaccessibleManualSaveBookmark(
     if (manualSaveLocation !is SaveLocation.Bookmark || fileSystem == null) {
         return false
     }
-    return !runSuspendCatchingPreservingCancellation {
-        fileSystem.exists(manualSaveLocation, "")
-    }.getOrDefault(false)
+    // Shown as missing only when known to be gone (a failed lookup used to show it missing too).
+    return fileSystem.presence(manualSaveLocation, "") == FilePresence.Missing
 }
 
 internal fun resolveFutachaManualSaveDirectoryDisplay(

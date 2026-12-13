@@ -10,7 +10,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.FileWriteSink
-import com.valoser.futacha.shared.util.writeByteStreamReplacingImpl
+import com.valoser.futacha.shared.util.writeByteStreamReplacing
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import kotlin.test.*
@@ -63,9 +63,6 @@ class FtutterHtmlSaveIntegrationTest {
             expiresAtLabel = null, posts = emptyList(), totalSize = 0)
         fs.writeString(base, "one/metadata.json", Json.encodeToString(metadata)).getOrThrow()
         val failing = object : FileSystem by fs {
-            override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
-                block: suspend (FileWriteSink) -> Unit): Result<String> =
-                writeByteStreamReplacingImpl(base, relativePath, block)
             override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
                 block: suspend (FileWriteSink) -> Unit): Result<Unit> {
                 fs.writeString(base, relativePath, "partial").getOrThrow()
@@ -87,9 +84,6 @@ class FtutterHtmlSaveIntegrationTest {
         fs.writeString(base, "one/metadata.json", Json.encodeToString(metadata)).getOrThrow()
         val earlier = fs.readBytes(base, ftutterZipSavedThread(fs, base, "one", emptySet())).getOrThrow()
         val failing = object : FileSystem by fs {
-            override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
-                block: suspend (FileWriteSink) -> Unit): Result<String> =
-                writeByteStreamReplacingImpl(base, relativePath, block)
             override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
                 block: suspend (FileWriteSink) -> Unit): Result<Unit> {
                 fs.writeString(base, relativePath, "partial").getOrThrow()
@@ -111,13 +105,8 @@ class FtutterHtmlSaveIntegrationTest {
         fs.writeString(base, "one/metadata.json", Json.encodeToString(metadata)).getOrThrow()
         val video = ByteArray(200_000) { (it % 251).toByte() }
         fs.writeBytes(base, "one/videos/1.mp4", video).getOrThrow()
-        val streamingOnly = object : FileSystem by fs {
-            override suspend fun readBytes(base: SaveLocation, relativePath: String): Result<ByteArray> =
-                if (relativePath.endsWith(".mp4")) Result.failure(AssertionError("whole-file read of $relativePath"))
-                else fs.readBytes(base, relativePath)
-        }
-
-        val zipPath = ftutterZipSavedThread(streamingOnly, base, "one", setOf("videos/1.mp4"))
+        // A whole-file read of the video without a limit is refused for all production code (BoundedReadArchitectureTest).
+        val zipPath = ftutterZipSavedThread(fs, base, "one", setOf("videos/1.mp4"))
 
         val entries = linkedMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(fs.readBytes(base, zipPath).getOrThrow())).use { zip ->

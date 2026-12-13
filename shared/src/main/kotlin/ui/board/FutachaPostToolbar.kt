@@ -97,19 +97,18 @@ internal fun FutachaPostToolbar(
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { message = it },
+        // Within the pick's own read: picking again cancels this preparation, so an older picture never lands last.
         onImageSelected = { picked ->
-            scope.launch {
-                // S-1: the picture for あぷ小 loses its place as the attachment does.
-                when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(picked, prepareExtra)) {
-                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> message = "画像の位置情報を削除できませんでした"
-                    com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> message = "あぷ小は3000KBまでです"
-                    is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> {
-                        val prepared = pick.prepared
-                        if (prepared.shrunk) message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
-                        upsComment = ""
-                        upsDeleteKey = features.preferences.toshiakiStoredPostDeleteKey().ifBlank { password }
-                        upsAttachment = prepared.image
-                    }
+            // S-1: the picture for あぷ小 loses its place as the attachment does.
+            when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(picked, prepareExtra)) {
+                com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> message = "画像の位置情報を削除できませんでした"
+                com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> message = "あぷ小は3000KBまでです"
+                is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> {
+                    val prepared = pick.prepared
+                    if (prepared.shrunk) message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
+                    upsComment = ""
+                    upsDeleteKey = features.preferences.toshiakiStoredPostDeleteKey().ifBlank { password }
+                    upsAttachment = prepared.image
                 }
             }
         }

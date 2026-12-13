@@ -6,7 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
-import com.valoser.futacha.shared.util.readSome
+import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -558,17 +558,14 @@ internal suspend fun FileSystem.readCompatBackupTextWithLimit(
     // stopped one byte past the limit.
     val size = getFileSize(location, fileName)
     require(size <= maxBytes) { "バックアップファイルが大きすぎます" }
-    val bytes = readByteStream(location, fileName) { source ->
-        val out = java.io.ByteArrayOutputStream(if (size > 0) size.toInt() else 8 * 1024)
-        val piece = ByteArray(8 * 1024)
-        while (true) {
-            val n = source.readSome(piece, 0, piece.size)
-            if (n < 0) break
-            require(out.size().toLong() + n <= maxBytes) { "バックアップファイルが大きすぎます" }
-            out.write(piece, 0, n)
+    // Through the shared bounded read (one array of the told size, or pieces with the memory left asked for each), not
+    // a buffer of its own that grew and copied itself.
+    val bytes = readBytesWithin(location, fileName, maxBytes).getOrElse { failure ->
+        if (failure is com.valoser.futacha.shared.util.ReadLimitExceededException) {
+            throw IllegalArgumentException("バックアップファイルが大きすぎます", failure)
         }
-        out.toByteArray()
-    }.getOrThrow()
+        throw failure
+    }
     return bytes.decodeToString()
 }
 

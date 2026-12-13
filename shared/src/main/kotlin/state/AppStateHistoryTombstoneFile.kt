@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -132,9 +133,7 @@ internal class AppStateHistoryTombstoneFile(
     private suspend fun readFile(path: String): PersistedHistoryTombstones? {
         if (!fileSystem.exists(path)) return null
         return runSuspendCatchingPreservingCancellation {
-            val size = fileSystem.getFileSize(path)
-            require(size in 0L..HISTORY_TOMBSTONE_MAX_BYTES) { "Tombstone file exceeds its permitted size" }
-            json.decodeFromString(PersistedHistoryTombstones.serializer(), fileSystem.readString(path).getOrThrow())
+            json.decodeFromString(PersistedHistoryTombstones.serializer(), fileSystem.readStringWithin(path, HISTORY_TOMBSTONE_MAX_BYTES).getOrThrow())
         }.onFailure { error -> Logger.w(tag, "Unreadable history tombstones at $path: ${error.message}") }.getOrNull()
     }
 }

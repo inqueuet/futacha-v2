@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.aimoge.AimogeApiException
 import com.valoser.futacha.shared.util.FileSystem
@@ -111,8 +112,7 @@ object SiteRefreshPause {
             loadedFrom = fs
             val read = runSuspendCatchingPreservingCancellation {
                 if (!fs.exists(SITE_REFRESH_PAUSE_PATH)) return@runSuspendCatchingPreservingCancellation null
-                require(fs.getFileSize(SITE_REFRESH_PAUSE_PATH) in 0L..SITE_REFRESH_PAUSE_MAX_BYTES)
-                json.decodeFromString(PersistedSitePause.serializer(), fs.readString(SITE_REFRESH_PAUSE_PATH).getOrThrow())
+                json.decodeFromString(PersistedSitePause.serializer(), fs.readStringWithin(SITE_REFRESH_PAUSE_PATH, SITE_REFRESH_PAUSE_MAX_BYTES).getOrThrow())
             }.getOrNull() ?: return
             // The later of what this process saw and what the file says.
             update { state ->

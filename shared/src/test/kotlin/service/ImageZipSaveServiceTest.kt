@@ -3,8 +3,9 @@ package com.valoser.futacha.shared.service
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.RenameOutcome
 import com.valoser.futacha.shared.util.FileWriteSink
-import com.valoser.futacha.shared.util.writeByteStreamReplacingImpl
+import com.valoser.futacha.shared.util.writeByteStreamReplacing
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
@@ -389,21 +390,16 @@ private class ReplaceTestFileSystem(
     private val failDeleteOf: String? = null,
     private val delegate: InMemoryFileSystem = InMemoryFileSystem()
 ) : FileSystem by delegate {
-    override suspend fun writeByteStreamReplacing(
-        base: SaveLocation,
-        relativePath: String,
-        block: suspend (FileWriteSink) -> Unit
-    ): Result<String> = writeByteStreamReplacingImpl(base, relativePath, block)
-
     override fun supportsAtomicReplace(base: SaveLocation): Boolean = atomic
 
     override suspend fun replaceAtomically(base: SaveLocation, fromRelative: String, toRelative: String): Result<Unit> =
         if (failAtomicReplace) Result.failure(IllegalStateException("rename failed"))
         else delegate.replaceAtomically(base, fromRelative, toRelative)
 
-    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> {
-        if (!renameSupported || delegate.exists(base, toRelative)) return Result.success(null)
-        return delegate.replaceAtomically(base, fromRelative, toRelative).map { toRelative }
+    override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> {
+        if (!renameSupported) return Result.success(RenameOutcome.Unsupported)
+        if (delegate.exists(base, toRelative)) return Result.success(RenameOutcome.Taken)
+        return delegate.replaceAtomically(base, fromRelative, toRelative).map { RenameOutcome.Renamed(toRelative) }
     }
 
     override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> {

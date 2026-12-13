@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.board
 
 import com.valoser.futacha.shared.classic.ClassicStore

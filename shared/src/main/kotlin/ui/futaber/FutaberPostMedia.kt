@@ -43,26 +43,30 @@ internal fun rememberFutaberPhotoPicker(
     val picked by rememberUpdatedState(onPicked)
     val finished by rememberUpdatedState(onFinished)
     val failed by rememberUpdatedState(onError)
+    // The newest pick's read only: opening the picker again cancels the read still under way, so an earlier, slower
+    // photo is never handed on after a later pick (nor its end taken for the later pick's).
+    val reads = androidx.compose.runtime.remember(scope) { com.valoser.futacha.shared.util.LatestPickedRead(scope) }
     val launcher = rememberExperienceProfileActivityResultLauncher(ActivityResultContracts.PickVisualMedia()) { uri: Uri?, _ ->
         if (uri == null) {
             finished()
             return@rememberExperienceProfileActivityResultLauncher
         }
-        scope.launch {
+        reads.start { isLatest ->
             try {
                 val image = withContext(Dispatchers.IO) { readImageDataFromUri(context, uri, maxBytes) }
-                if (image != null) picked(image) else failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE)
+                if (isLatest()) { if (image != null) picked(image) else failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: Throwable) {
+            } catch (@Suppress("TooGenericExceptionCaught") error: Throwable) {
                 Logger.e(FUTABER_MEDIA_TAG, "Failed to read the picked photo", error)
-                failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE)
+                if (isLatest()) failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE)
             } finally {
-                finished()
+                if (isLatest()) finished()
             }
         }
     }
     return {
+        reads.cancel()
         try {
             launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (error: Exception) {

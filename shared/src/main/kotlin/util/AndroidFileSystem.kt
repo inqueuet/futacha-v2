@@ -9,6 +9,7 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
@@ -382,7 +383,13 @@ class AndroidFileSystem(
 
     override suspend fun listFiles(directory: String): List<String> = withContext(Dispatchers.IO) {
         val dir = File(resolveAbsolutePath(directory))
-        dir.listFiles()?.map { it.name } ?: emptyList()
+        val names = dir.list()
+        when {
+            names != null -> names.toList()
+            // A folder that is there but cannot be listed is a failed lookup, not an empty folder.
+            dir.isDirectory -> throw java.io.IOException("Could not list $directory")
+            else -> emptyList()
+        }
     }
 
     override fun getAppDataDirectory(): String {
@@ -894,6 +901,125 @@ class AndroidFileSystem(
         }
     }
 
+    /**
+     * In a folder of the app's: the file is opened with CREATE_NEW, which fails on a name that is there in one step,
+     * and written through that open stream. In a chosen folder the document is made here and kept only when the
+     * provider gave it [relativePath]'s name (a provider that finds the name taken gives another one, "name (1)", and
+     * that document is removed again); it is then written through its own address, never found again by name, and on
+     * a failure that document, and only it, is removed.
+     */
+    override suspend fun fileIdentity(base: SaveLocation, relativePath: String): String? = withContext(Dispatchers.IO) {
+        validatePath(relativePath, "relativePath")
+        when (base) {
+            is SaveLocation.Path -> {
+                val file = File(resolveSaveLocationPath(base.path, relativePath))
+                if (!file.exists()) null else Os.stat(file.path).let { "${it.st_dev}:${it.st_ino}" }
+            }
+            is SaveLocation.TreeUri -> {
+                val baseDir = requireTreeBaseDirectory(base)
+                val (parentDir, fileName) = resolveTreeParentDirectory(baseDir, relativePath, createDirectories = false)
+                findTreeChild(parentDir, fileName)?.uri?.toString()
+            }
+            is SaveLocation.Bookmark -> null
+        }
+    }
+
+    override suspend fun writeIntoNewFile(
+        base: SaveLocation,
+        relativePath: String,
+        block: suspend (FileWriteSink) -> Unit,
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runFsCatching { validatePath(relativePath, "relativePath") }.getOrElse { return@withContext Result.failure(it) }
+        when (base) {
+            is SaveLocation.Path -> try {
+                val file = File(resolveSaveLocationPath(base.path, relativePath))
+                file.parentFile?.let { parent -> if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                    throw java.io.IOException("Failed to create directory: ${parent.path}")
+                } }
+                val output = try {
+                    java.nio.file.Files.newOutputStream(
+                        file.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE,
+                    )
+                } catch (_: java.nio.file.FileAlreadyExistsException) {
+                    return@withContext Result.success(false)
+                }
+                val identity = runCatching { Os.stat(file.path).let { "${it.st_dev}:${it.st_ino}" } }.getOrNull()
+                try {
+                    output.use { stream ->
+                        block(streamSink(stream, timed = false, identity))
+                        runInterruptible { stream.flush() }
+                    }
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // removed for every cause, then rethrown
+                    withContext(NonCancellable) { file.delete() }
+                    throw failure
+                }
+                Result.success(true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            is SaveLocation.TreeUri -> runTreeUriCatching(base, requireWrite = true) { baseDir ->
+                val (parentDir, fileName) = withSafWriteTimeout {
+                    resolveTreeParentDirectory(baseDir, relativePath, createDirectories = true)
+                }
+                val created = withSafWriteTimeout {
+                    runInterruptible { parentDir.createFile("application/octet-stream", fileName) }
+                } ?: throw IllegalStateException("Failed to create file: $fileName")
+                if (withSafWriteTimeout { runInterruptible { created.name } } != fileName) {
+                    withContext(NonCancellable) {
+                        runCatching { withSafWriteTimeout { runInterruptible { created.delete() } } }
+                            .onFailure { Logger.w("AndroidFileSystem", "Could not remove the document the provider renamed: ${it.message}") }
+                    }
+                    return@runTreeUriCatching false
+                }
+                recordTreeChild(parentDir, fileName, created)
+                try {
+                    val output = withSafWriteTimeout {
+                        runInterruptible { context.contentResolver.openOutputStream(created.uri, "w") }
+                    } ?: throw IllegalStateException("Failed to open output stream for ${created.uri}")
+                    withFileWriteCompletion(close = { withSafWriteTimeout { runInterruptible { output.close() } } }) {
+                        block(streamSink(output, timed = true, created.uri.toString()))
+                        withSafWriteTimeout { runInterruptible { output.flush() } }
+                    }
+                    // Asked of the document by its own address: one another app removed meanwhile did not keep the write.
+                    if (!withSafWriteTimeout { runInterruptible { created.exists() } }) {
+                        throw java.io.IOException("The document made for $relativePath is gone")
+                    }
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // removed for every cause, then rethrown
+                    // The document this call made, by its own address: another app's file under the name is not it.
+                    withContext(NonCancellable) {
+                        runCatching { withSafWriteTimeout { runInterruptible { created.delete() } } }
+                            .onFailure { Logger.w("AndroidFileSystem", "Could not remove the document of a failed write: ${it.message}") }
+                        forgetTreeChild(parentDir, fileName)
+                    }
+                    throw failure
+                }
+                true
+            }
+            is SaveLocation.Bookmark -> Result.failure(UnsupportedOperationException("Bookmark SaveLocation is not supported on Android"))
+        }
+    }
+
+    /** A sink over [output] with the checks of every write here; [timed] writes wait at most the provider's time. */
+    private fun streamSink(output: OutputStream, timed: Boolean, identity: String? = null): FileWriteSink = object : FileWriteSink {
+        override val identity: String? = identity
+        var totalWritten = 0L
+        override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+            coroutineContext.ensureActive()
+            require(offset >= 0 && length >= 0 && offset + length <= bytes.size) {
+                "Invalid write range: offset=$offset length=$length size=${bytes.size}"
+            }
+            val nextTotal = totalWritten + length
+            validateFileSystemStreamSize(nextTotal, "file")
+            if (length > 0) {
+                if (timed) withSafWriteTimeout { runInterruptible { output.write(bytes, offset, length) } }
+                else runInterruptible { output.write(bytes, offset, length) }
+                totalWritten = nextTotal
+            }
+        }
+    }
+
     override suspend fun linkOrCopy(fromPath: String, toPath: String): Result<Unit> = withContext(Dispatchers.IO) {
         runFsCatching {
             validatePath(fromPath, "fromPath")
@@ -938,7 +1064,7 @@ class AndroidFileSystem(
         base: SaveLocation,
         fromRelative: String,
         toRelative: String
-    ): Result<String?> = withContext(Dispatchers.IO) {
+    ): Result<RenameOutcome> = withContext(Dispatchers.IO) {
         runFsCatching {
             validatePath(fromRelative, "fromRelative")
             validatePath(toRelative, "toRelative")
@@ -950,7 +1076,12 @@ class AndroidFileSystem(
             is SaveLocation.Path -> runFsCatching {
                 val from = resolveSaveLocationPath(base.path, fromRelative)
                 val to = resolveSaveLocationPath(base.path, toRelative)
-                if (renameFileIfAbsent(from, to, AndroidRenameIfAbsentOps)) toRelative else null
+                when {
+                    renameFileIfAbsent(from, to, AndroidRenameIfAbsentOps) -> RenameOutcome.Renamed(toRelative)
+                    File(to).exists() -> RenameOutcome.Taken
+                    // Nothing at the target, yet the rename did not happen: a failure, not a name to write into.
+                    else -> throw java.io.IOException("Could not rename $fromRelative to $toRelative")
+                }
             }
             is SaveLocation.TreeUri -> runTreeUriCatching(base, requireWrite = true) { baseDir ->
                 val (parentDir, fileName) = withSafWriteTimeout {
@@ -966,21 +1097,26 @@ class AndroidFileSystem(
                 val existingTarget = children[targetName]
                 if (existingTarget != null) {
                     recordTreeChild(parentDir, targetName, existingTarget)
-                    return@runTreeUriCatching null
+                    return@runTreeUriCatching RenameOutcome.Taken
                 }
                 forgetTreeChild(parentDir, targetName)
                 // Providers without rename support return false or throw; the
                 // complete file then simply keeps its alternate name.
                 val renamed = withSafWriteTimeout { runCatching { source.renameTo(targetName) }.getOrDefault(false) }
-                if (!renamed) return@runTreeUriCatching null
+                if (!renamed) {
+                    // Refused: because another save or app made the name after the listing above, or because this
+                    // provider has no rename. Only the second may lead a caller to write into the name.
+                    val madeMeanwhile = withSafWriteTimeout { listTreeChildren(parentDir, setOf(targetName)) }[targetName]
+                    return@runTreeUriCatching if (madeMeanwhile != null) RenameOutcome.Taken else RenameOutcome.Unsupported
+                }
                 val actualName = source.name ?: targetName
                 // renameTo can change the document URI. Drop the old name and index
                 // the renamed DocumentFile so a later overwrite uses the new URI.
                 forgetTreeChild(parentDir, fileName)
                 recordTreeChild(parentDir, actualName, source)
-                siblingSavedFilePath(fromRelative, actualName)
+                RenameOutcome.Renamed(siblingSavedFilePath(fromRelative, actualName))
             }
-            is SaveLocation.Bookmark -> Result.success(null)
+            is SaveLocation.Bookmark -> Result.success(RenameOutcome.Unsupported)
         }
     }
 
@@ -1088,8 +1224,9 @@ class AndroidFileSystem(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    // Not "false": a failed lookup read as "not there", and what came next removed the file there.
                     Logger.e("AndroidFileSystem", "Error checking existence for TreeUri: ${base.uri}, path: $relativePath", e)
-                    false
+                    throw java.io.IOException("Could not tell whether $relativePath is there", e)
                 }
             }
             is SaveLocation.Bookmark -> {
@@ -1099,11 +1236,7 @@ class AndroidFileSystem(
     }
 
     override suspend fun getFileSize(base: SaveLocation, relativePath: String): Long = withContext(Dispatchers.IO) {
-        if (relativePath.isNotEmpty()) {
-            runFsCatching { validatePath(relativePath, "relativePath") }.getOrElse {
-                return@withContext 0L
-            }
-        }
+        if (relativePath.isNotEmpty()) validatePath(relativePath, "relativePath")
         when (base) {
             is SaveLocation.Path -> {
                 val fullPath = resolveSaveLocationPath(base.path, relativePath)
@@ -1124,8 +1257,8 @@ class AndroidFileSystem(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Logger.e("AndroidFileSystem", "Error reading TreeUri file size: ${base.uri}, path: $relativePath", e)
-                    0L
+                    // A failed lookup is not a missing file (0 was taken for one).
+                    throw java.io.IOException("Could not read the size of $relativePath", e)
                 }
             }
             is SaveLocation.Bookmark -> 0L
@@ -1133,26 +1266,14 @@ class AndroidFileSystem(
     }
 
     override suspend fun listFiles(base: SaveLocation, directory: String): List<String> = withContext(Dispatchers.IO) {
-        if (directory.isNotEmpty()) {
-            runFsCatching { validatePath(directory, "directory") }.getOrElse {
-                return@withContext emptyList()
-            }
-        }
+        if (directory.isNotEmpty()) validatePath(directory, "directory")
         when (base) {
             is SaveLocation.Path -> {
                 val fullPath = resolveSaveLocationPath(base.path, directory)
                 listFiles(fullPath)
             }
-            is SaveLocation.TreeUri -> {
-                try {
-                    listTreeUriNames(base, directory)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.e("AndroidFileSystem", "Error listing TreeUri files: ${base.uri}, path: $directory", e)
-                    emptyList()
-                }
-            }
+            // A provider failure throws: an empty list was taken for an empty folder.
+            is SaveLocation.TreeUri -> listTreeUriNames(base, directory)
             is SaveLocation.Bookmark -> emptyList()
         }
     }

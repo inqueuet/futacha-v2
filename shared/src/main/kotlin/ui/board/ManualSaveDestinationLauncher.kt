@@ -8,7 +8,8 @@ import com.valoser.futacha.shared.ui.isDefaultManualSaveRoot
 @Composable
 internal fun rememberManualSaveDestinationLauncher(
     location: SaveLocation?,
-    onSelected: (SaveLocation) -> Unit,
+    /** Run inside the folder pick's own read (see [rememberDirectoryPickerLauncher]). */
+    onSelected: suspend (SaveLocation) -> Unit,
     preferredFileManagerPackage: String? = null
 ): ((SaveLocation?) -> Unit) -> Unit {
     var selected by remember(location) { mutableStateOf(location) }

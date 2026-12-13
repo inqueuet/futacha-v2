@@ -42,10 +42,8 @@ class HistorySourceImporterTest {
     /** An entry file that is there but cannot be read for a while (a provider hiccup). */
     private class FlakyReadFileSystem(val delegate: InMemoryFileSystem = InMemoryFileSystem()) : FileSystem by delegate {
         var unreadablePath: String? = null
-        override suspend fun readString(path: String): Result<String> =
-            if (path == unreadablePath) Result.failure(IllegalStateException("provider unavailable")) else delegate.readString(path)
-        override suspend fun readBytes(path: String): Result<ByteArray> =
-            if (path == unreadablePath) Result.failure(IllegalStateException("provider unavailable")) else delegate.readBytes(path)
+        override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> =
+            if (path == unreadablePath) Result.failure(IllegalStateException("provider unavailable")) else delegate.readByteStream(path, block)
         /** Writes under this folder fail (a full disk). */
         var unwritableUnder: String? = null
         private fun refused(path: String) = unwritableUnder?.let { path.contains(it) } == true

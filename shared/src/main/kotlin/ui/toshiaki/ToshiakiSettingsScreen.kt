@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.clearFutachaImageCaches
 import com.valoser.futacha.shared.ui.image.originalMediaCacheSizeBytes
@@ -290,6 +291,7 @@ private fun ToshiakiSettingsScreenBody(
     var backupMessage by settingsStorage.backupMessageState
     var backupInProgress by ToshiakiSettingsWork.backup
     var restoreBackupKind by settingsDialogs.restoreBackupKindState
+    val restoreFileBackupKind by settingsDialogs.restoreFileBackupKindState
     var backupDates by remember(path, preferences) {
         mutableStateOf(
             listOfNotNull(
@@ -391,7 +393,7 @@ private fun ToshiakiSettingsScreenBody(
         maxBytes = MAX_COMPAT_SETTINGS_BACKUP_BYTES.toLong(),
         onImageSelected = { selected ->
             if (backupInProgress) return@rememberAttachmentPickerLauncher
-            val backupKind = restoreBackupKind
+            val backupKind = restoreFileBackupKind
             val currentBoards = boards
             backupInProgress = true
             launchSettingsSafely {
@@ -453,19 +455,25 @@ private fun ToshiakiSettingsScreenBody(
     )
     val downloadDirectoryPicker = rememberDirectoryPickerLauncher(
         onDirectorySelected = { location ->
+            // The setting shows the folder once it is stored, not before (a failed save keeps the one in use).
             val value = location.toRawString()
-            savedValues = savedValues + ("dummyDownloadDir" to value)
-            launchSettingsSafely {
+            runSuspendCatchingPreservingCancellation {
                 store.savePreference(classicPreferenceStorageKey("storage", "dummyDownloadDir"), value)
+            }.onSuccess { savedValues = savedValues + ("dummyDownloadDir" to value) }.onFailure { failure ->
+                Logger.e("CompatSettings", "Settings operation failed", failure)
+                tell("操作に失敗しました: ${failure.message.orEmpty()}") { transientNotice = it }
             }
         }
     )
     val drawingDirectoryPicker = rememberDirectoryPickerLauncher(
         onDirectorySelected = { location ->
+            // The setting shows the folder once it is stored, not before (a failed save keeps the one in use).
             val value = location.toRawString()
-            savedValues = savedValues + ("dummyDrawingDir" to value)
-            launchSettingsSafely {
+            runSuspendCatchingPreservingCancellation {
                 store.savePreference(classicPreferenceStorageKey("storage", "dummyDrawingDir"), value)
+            }.onSuccess { savedValues = savedValues + ("dummyDrawingDir" to value) }.onFailure { failure ->
+                Logger.e("CompatSettings", "Settings operation failed", failure)
+                tell("操作に失敗しました: ${failure.message.orEmpty()}") { transientNotice = it }
             }
         }
     )
@@ -567,7 +575,7 @@ private fun ToshiakiSettingsScreenBody(
         }
     )
     val launchCustomFontPicker = rememberCompatFontPickerLauncher(
-        onSelected = { selected ->
+        onSelected = { selected, asked ->
             val extension = selected.fileName.substringAfterLast('.', "").lowercase()
             if (extension !in setOf("ttf", "otf")) {
                 infoDialog = "フォントファイルではありません"
@@ -576,19 +584,20 @@ private fun ToshiakiSettingsScreenBody(
             } else {
                 launchSettingsSafely {
                     runSuspendCatchingPreservingCancellation {
-                        // Keep only the selected extension. Otherwise a font
-                        // replaced from OTF to TTF could leave two candidates
-                        // and make startup select the stale file. The new file
-                        // is written first, so a failed copy keeps the old font.
-                        // The file and its name together, even when the screen goes meanwhile.
-                        changeCompatCustomFont(fileSystem) {
-                            replaceCompatCustomFontFile(fileSystem, extension, selected.bytes)
-                            store.savePreference(
-                                classicPreferenceStorageKey("design", "dummyCustomFont"),
-                                selected.fileName
-                            )
+                        // The new file is written first, so a failed copy keeps the old font; it is named
+                        // before the other file goes (every mode loads the file its name points to). The file
+                        // and its name together, even when the screen goes meanwhile.
+                        changeCompatCustomFont(fileSystem, asked) {
+                            replaceCompatCustomFontFile(fileSystem, extension, selected.bytes) {
+                                store.savePreference(
+                                    classicPreferenceStorageKey("design", "dummyCustomFont"),
+                                    selected.fileName
+                                )
+                            }
                         }
-                    }.onSuccess {
+                    }.onSuccess { made ->
+                        // A newer change (another font, リセット) was asked for meanwhile: it decides.
+                        if (made == null) return@onSuccess
                         customFontName = selected.fileName
                         savedValues = savedValues + ("dummyCustomFont" to selected.fileName)
                         tell("アプリを再起動してください") { transientNotice = it }
@@ -782,7 +791,8 @@ private fun ToshiakiSettingsScreenBody(
                     onClick = {
                         launchSettingsSafely(ToshiakiSettingsWork.imageCacheClear) {
                             val usage = withContext(AppDispatchers.io) {
-                                runSuspendCatchingPreservingCancellation {
+                                // The sizes read next show what is left, so a clear that failed is seen.
+                                val _ = runSuspendCatchingPreservingCancellation {
                                     clearFutachaImageCaches(imageLoader, catalogImageLoader)
                                 }
                                 runSuspendCatchingPreservingCancellation {
@@ -1071,16 +1081,18 @@ private fun ToshiakiSettingsScreenBody(
                 Row {
                     TextButton(onClick = {
                         customFontDialogOpen = false
+                        val asked = newSharedFontChange()
                         launchSettingsSafely {
                             runSuspendCatchingPreservingCancellation {
-                                changeCompatCustomFont(fileSystem) {
+                                changeCompatCustomFont(fileSystem, asked) {
                                     fileSystem?.let { removeCompatCustomFontFiles(it) }
                                     store.savePreference(
                                         classicPreferenceStorageKey("design", "dummyCustomFont"),
                                         "デフォルト"
                                     )
                                 }
-                            }.onSuccess {
+                            }.onSuccess { made ->
+                                if (made == null) return@onSuccess
                                 customFontName = "デフォルト"
                                 savedValues = savedValues + ("dummyCustomFont" to "デフォルト")
                                 transientNotice = "アプリを再起動してください"

@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
@@ -47,7 +48,7 @@ class SafRenameInstrumentedTest {
             counted.packageManagerLookups.set(0)
             withContext(fs.saveBatchContext()) {
                 repeat(10) { index ->
-                    assertEquals("done-$index.jpg", fs.renameIfAbsent(location, "$index.jpg", "done-$index.jpg").getOrThrow())
+                    assertEquals(com.valoser.futacha.shared.util.RenameOutcome.Renamed("done-$index.jpg"), fs.renameIfAbsent(location, "$index.jpg", "done-$index.jpg").getOrThrow())
                 }
             }
             val lookups = counted.packageManagerLookups.get()
@@ -122,7 +123,7 @@ class SafRenameInstrumentedTest {
         withContext(fs.saveBatchContext()) {
             assertFalse(fs.exists(location, "outside.jpg"))
             context.contentResolver.call(control, "addOutsideTarget", "outside.jpg", null)
-            assertNull(fs.renameIfAbsent(location, "0.jpg", "outside.jpg").getOrThrow())
+            assertEquals(com.valoser.futacha.shared.util.RenameOutcome.Taken, fs.renameIfAbsent(location, "0.jpg", "outside.jpg").getOrThrow())
             assertTrue(fs.exists(location, "outside.jpg"))
             assertArrayEquals(byteArrayOf(99), fs.readBytes(location, "outside.jpg").getOrThrow())
             assertArrayEquals(byteArrayOf(0), fs.readBytes(location, "0.jpg").getOrThrow())

@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.futaber
 
 import androidx.compose.runtime.Stable
@@ -110,6 +112,7 @@ internal class FutaberAttachment(private val scope: CoroutineScope) {
      * A file the user picked or pasted. True when it is taken (being processed); false when refused or a question is
      * asked first (あぷ小, compression) (audit 2026-12-08 G13).
      */
+    @IgnorableReturnValue // a refusal or a question is shown by the attachment itself; the answer is for callers that go on
     fun offer(picked: ImageData, capabilities: BoardPostingCapabilities, isReply: Boolean): Boolean {
         error = null
         val attachmentAllowed = !isReply || capabilities.replyAttachmentsAllowed

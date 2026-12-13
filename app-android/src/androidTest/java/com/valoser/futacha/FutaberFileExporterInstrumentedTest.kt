@@ -56,16 +56,22 @@ class FutaberFileExporterInstrumentedTest {
         return restored
     }
 
+    /** Over a longer file the person picked to replace: the new picture is there whole, with no end of the old one. */
     @Test fun aPendingCopyIsWrittenAfterTheActivityIsMadeAgain() {
         val source = file("futaber-export-source.bin").apply { writeBytes(ByteArray(4096) { it.toByte() }) }
-        val target = file("futaber-export-target.bin")
+        val target = file("futaber-export-target.bin").apply { writeBytes(ByteArray(10_000) { 7 }) }
         assertEquals(listOf(true), exportAcrossRecreation(source, target))
         assertTrue(source.readBytes().contentEquals(target.readBytes()))
     }
 
-    @Test fun aCopyThatCannotBeWrittenReportsFailure() {
+    /**
+     * A copy whose source cannot be read reports failure, and the file the person picked keeps what it had (the export
+     * used to empty it first: 8 bytes before, 0 after). Checked by its content, not only the result.
+     */
+    @Test fun aCopyThatCannotBeWrittenReportsFailureAndKeepsThePersonsFile() {
         val source = file("futaber-export-missing.bin")
-        val target = file("futaber-export-failed.bin")
+        val target = file("futaber-export-failed.bin").apply { writeText("8 bytes!") }
         assertEquals(listOf(false), exportAcrossRecreation(source, target))
+        assertEquals("8 bytes!", target.readText())
     }
 }

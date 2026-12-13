@@ -193,36 +193,27 @@ class FtutterHtmlSaveProgressInstrumentedTest {
         val zip = requireNotNull(fs.zipPath.get())
         runBlocking { assertTrue(actual.exists(location, "${zip.removeSuffix(".zip")}/metadata.json")) }
     }
+    private companion object {
+        val DATED_ZIP_SUFFIX = Regex("-[0-9]{8}-[0-9]{6}-w[0-9a-z]+[.]zip$")
+    }
     private class BlockingZipFs(private val delegate: FileSystem) : FileSystem by delegate {
         var holdZip = false
         var failZip = false
         val blocked = CompletableDeferred<Unit>()
         val zipCleaned = CompletableDeferred<Unit>()
+        /** The ZIP's usual name. */
         val zipPath = AtomicReference<String?>()
+        /** The name the ZIP is written under first (in a chosen folder, a dated name that then takes the usual one). */
+        private val zipWritten = AtomicReference<String?>()
         private val writingZip = AtomicBoolean(false)
+        // Every way of writing a file ends in this call (the replacing write is made of these calls), so the hooks
+        // here see the ZIP however it is written.
         override suspend fun writeByteStream(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> {
             if (!relativePath.endsWith(".zip")) return delegate.writeByteStream(base, relativePath, block)
-            zipPath.set(relativePath); writingZip.set(true)
+            zipWritten.set(relativePath); zipPath.set(relativePath.replace(DATED_ZIP_SUFFIX, ".zip")); writingZip.set(true)
             if (failZip) { writingZip.set(false); return Result.failure(java.io.FileNotFoundException("File not found: $relativePath")) }
             return try { delegate.writeByteStream(base, relativePath, block) }
             finally { writingZip.set(false) }
-        }
-        // The ZIP is written as a whole new file that then takes its name. Delegated, this call would run entirely
-        // inside the real file system and never reach the hooks here; the unfinished file is removed inside it too.
-        override suspend fun writeByteStreamReplacing(
-            base: SaveLocation,
-            relativePath: String,
-            block: suspend (FileWriteSink) -> Unit
-        ): Result<String> {
-            if (!relativePath.endsWith(".zip")) return delegate.writeByteStreamReplacing(base, relativePath, block)
-            zipPath.set(relativePath); writingZip.set(true)
-            if (failZip) { writingZip.set(false); return Result.failure(java.io.FileNotFoundException("File not found: $relativePath")) }
-            return try { delegate.writeByteStreamReplacing(base, relativePath, block) }
-            finally { writingZip.set(false); zipCleaned.complete(Unit) }
-        }
-        override suspend fun readBytes(base: SaveLocation, relativePath: String): Result<ByteArray> {
-            holdWhileZipping(relativePath)
-            return delegate.readBytes(base, relativePath)
         }
         // Audit 25 streams each saved file into the ZIP; delegated, this went to the real file system and never
         // reached the hold above, so the ZIP finished before the test could see it running (11-1).
@@ -241,7 +232,7 @@ class FtutterHtmlSaveProgressInstrumentedTest {
         }
         override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> {
             val result = delegate.delete(base, relativePath)
-            if (relativePath == zipPath.get()) zipCleaned.complete(Unit)
+            if (relativePath == zipWritten.get()) zipCleaned.complete(Unit)
             return result
         }
     }

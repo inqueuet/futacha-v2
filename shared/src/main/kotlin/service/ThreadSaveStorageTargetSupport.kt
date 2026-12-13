@@ -1,9 +1,14 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.FileWriteSink
+import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.presence
+import com.valoser.futacha.shared.util.replaceFile
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.util.writeNewInPlace
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class ThreadSaveStorageTarget(
@@ -68,6 +73,7 @@ internal suspend fun prepareThreadSaveStorageTarget(
         // Keep page-save thumbnails out of Android gallery scanners, as the
         // reference app does. Some document providers reject dot-files, so
         // this marker is best effort and must never abort the whole save.
+        // In place: an empty marker, the same whole or cut.
         val _ = fileSystem.writeString(
             target.saveLocation,
             "$boardMediaPath/thumb/.nomedia",
@@ -98,17 +104,9 @@ internal suspend fun writeThreadSaveTextFile(
 ): Long {
     return if (target.saveLocation != null) {
         val path = target.relativeStoragePath(relativePath)
-        if (fileSystem.supportsAtomicReplace(target.saveLocation)) {
-            // A folder of the device: written beside and swapped in.
-            fileSystem.writeString(target.saveLocation, path, content).getOrThrow()
-        } else {
-            // A chosen folder writes in place, so a failed write cut the earlier page or record of a thread saved again
-            // (a thread that may be gone by now). Written beside it and swapped in only once whole.
-            val bytes = content.encodeToByteArray()
-            val written = fileSystem.writeByteStreamReplacing(target.saveLocation, path) { sink -> sink.write(bytes, 0, bytes.size) }
-                .getOrThrow()
-            if (written != path) throw java.io.IOException("保存先のファイル名を変えられませんでした（$written に残しました）")
-        }
+        // The earlier page or record of a thread saved again (a thread that may be gone by now) is kept until the new
+        // one is whole.
+        fileSystem.replaceFile(target.saveLocation, path, content).getOrThrow()
         measureThreadSaveUtf8ByteLength(content)
     } else {
         val absolutePath = target.absoluteStoragePath(relativePath)
@@ -183,39 +181,31 @@ internal suspend fun writeThreadSaveBinaryStream(
         }
     }
     when {
+        // A new file under its own name, written in place (a rename each would scan a chosen folder once per file) and
+        // recorded meanwhile, so a killed write is removed by the next start, never kept as a saved file.
         target.saveLocation != null && target.relativePath != null ->
-            fileSystem.writeByteStream(target.saveLocation, target.relativePath, boundedBlock).getOrThrow()
+            fileSystem.writeNewInPlace(target.saveLocation, target.relativePath, boundedBlock).getOrThrow()
         target.absolutePath != null ->
-            fileSystem.writeByteStream(target.absolutePath, boundedBlock).getOrThrow()
+            fileSystem.writeNewInPlace(
+                SaveLocation.Path(target.absolutePath.substringBeforeLast('/')),
+                target.absolutePath.substringAfterLast('/'),
+                boundedBlock,
+            ).getOrThrow()
         else -> error("No target path specified for media stream")
     }
     return null
 }
 
-/** Whether a file is at [target] now (a lookup that fails counts as "not there": the write then goes in place). */
-internal suspend fun threadSaveBinaryTargetExists(fileSystem: FileSystem, target: ThreadSaveBinaryWriteTarget): Boolean =
-    runSuspendCatchingPreservingCancellation {
-        when {
-            target.saveLocation != null && target.relativePath != null -> fileSystem.exists(target.saveLocation, target.relativePath)
-            target.absolutePath != null -> fileSystem.exists(target.absolutePath)
-            else -> false
-        }
-    }.getOrDefault(false)
-
-internal suspend fun cleanupThreadSaveBinaryWriteTarget(
-    fileSystem: FileSystem,
-    target: ThreadSaveBinaryWriteTarget
-) {
-    // Runs also when the save was cancelled (L72: the delete, which suspends, was itself cancelled and the partial
-    // file stayed).
-    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-        when {
-            target.saveLocation != null && target.relativePath != null -> {
-                fileSystem.delete(target.saveLocation, target.relativePath)
-            }
-            target.absolutePath != null -> {
-                fileSystem.delete(target.absolutePath)
-            }
-        }
+/**
+ * Whether a file may be at [target] now: only one known not to be there is written in place; one there, or one a failed
+ * lookup cannot rule out, is replaced beside it (the earlier file is never touched until the new one is whole). A failed
+ * lookup used to count as "not there", and the write in place went over the file that was there.
+ */
+internal suspend fun threadSaveBinaryTargetExists(fileSystem: FileSystem, target: ThreadSaveBinaryWriteTarget): Boolean {
+    val presence = when {
+        target.saveLocation != null && target.relativePath != null -> fileSystem.presence(target.saveLocation, target.relativePath)
+        target.absolutePath != null -> fileSystem.presence(target.absolutePath)
+        else -> FilePresence.Missing
     }
+    return presence != FilePresence.Missing
 }

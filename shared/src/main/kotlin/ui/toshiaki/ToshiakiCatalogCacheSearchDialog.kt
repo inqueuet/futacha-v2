@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.toshiaki
 
 import com.valoser.futacha.shared.network.http.*
@@ -478,7 +480,7 @@ internal suspend fun searchCompatCatalogCacheRemote(
     totalTimeoutMillis: Long = TOSHIAKI_CACHE_SEARCH_TOTAL_TIMEOUT_MILLIS,
     onRemoteTermMatch: (String, String) -> Unit = { _, _ -> },
     onRemoteFailure: (Throwable) -> Unit = {}
-): Result<List<CatalogItem>> {
+): Result<List<CatalogItem>> = com.valoser.futacha.shared.util.resultCatching {
     // The Futaba cache and archive services never see an あいもげ board (AM-B4): its scope sends each term to
     // あいもげ's own archive (`/archive/{slug}?q=`), and the legacy cache server is not asked.
     val aimoge = com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl) != null

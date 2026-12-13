@@ -29,10 +29,10 @@ class MediaOnlyFolderSaveTest {
         val writes = java.util.Collections.synchronizedList(mutableListOf<Batch?>())
         val fs = object : FileSystem by backing {
             override fun saveBatchContext(): CoroutineContext = Batch().also { batches += it }
-            override suspend fun writeByteStreamReplacing(base: SaveLocation, relativePath: String,
-                block: suspend (FileWriteSink) -> Unit): Result<String> {
+            override suspend fun writeByteStream(base: SaveLocation, relativePath: String,
+                block: suspend (FileWriteSink) -> Unit): Result<Unit> {
                 writes += currentCoroutineContext()[Batch]
-                return backing.writeByteStreamReplacing(base, relativePath, block)
+                return backing.writeByteStream(base, relativePath, block)
             }
         }
         val page = ThreadPage("1", "b", null, null, (0..2).map {

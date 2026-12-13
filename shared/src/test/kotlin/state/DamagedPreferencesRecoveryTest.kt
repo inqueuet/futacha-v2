@@ -181,6 +181,30 @@ class DamagedPreferencesRecoveryTest {
         assertTrue(grown < 192L * 1024 * 1024, "grew by $grown bytes")
     }
 
+    /**
+     * One entry holding a string set of 1.9 million short items (11 MB, 7.6 million characters): it is one key, and its
+     * characters alone stayed under the old check, which ran only after the whole set was in memory. The set is charged
+     * item by item as it is read, so the recovery stops at its budget, drops the set whole and keeps the entry before it.
+     */
+    @Test
+    fun aSetOfMillionsOfItemsInOneEntryStopsAtTheBudget() {
+        val n = 1_900_000
+        val items = java.io.ByteArrayOutputStream(n * 6)
+        for (i in 0 until n) {
+            items.write(10); items.write(4)
+            for (j in 0 until 4) items.write(33 + ((i ushr (6 * j)) and 63))
+        }
+        val set = field(0x32, items.toByteArray())
+        val raw = byteArrayOf(0) + stringEntry("kept", "v") + entry("big", set)
+        val before = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
+        val recovered = recoverDamagedPreferences(raw)
+        val grown = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() } - before
+        assertTrue(recovered.stoppedAtBudget, "the recovery stops at its budget")
+        assertEquals("v", string(recovered, "kept"))
+        assertTrue("big" !in recovered.values, "the set that does not fit is not taken")
+        assertTrue(grown < 192L * 1024 * 1024, "grew by $grown bytes")
+    }
+
     /** A hash in a file far bigger than a window is still found (it is read from where it starts). */
     @Test
     fun theLockHashIsFoundInABigDamagedFile() {

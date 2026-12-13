@@ -416,8 +416,7 @@ internal fun ToshiakiViewerScreen(
                     // Respect the preview setting, but warm the source URL the
                     // page decodes. A 1024px decode of the preview URL never
                     // produced a cache hit for the viewer page.
-                    resolveCompatPostPreviewUrl(post, upsThumbnailMethod, wifiConnected)
-                        ?: return@mapNotNull null
+                    if (resolveCompatPostPreviewUrl(post, upsThumbnailMethod, wifiConnected) == null) return@mapNotNull null
                     val url = resolveCompatViewerMediaUrl(post) ?: return@mapNotNull null
                     if (isCompatVideoMediaUrl(url)) return@mapNotNull null
                     ImageRequest.Builder(platformContext)

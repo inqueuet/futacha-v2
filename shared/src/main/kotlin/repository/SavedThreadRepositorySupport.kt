@@ -327,7 +327,7 @@ private suspend fun SavedThreadRepository.isPersistedSavedThreadIndexAlreadyNorm
 private suspend fun SavedThreadRepository.readNormalizedPersistedSavedThreadIndexOrNull(
     relativePath: String
 ): SavedThreadIndex? {
-    val payload = readStringAt(relativePath).getOrNull() ?: return null
+    val payload = readStringAtWithLimit(relativePath, indexByteLimit).getOrNull() ?: return null
     val persistedIndex = runSuspendCatchingPreservingCancellation {
         withContext(AppDispatchers.parsing) {
             json.decodeFromString<SavedThreadIndex>(payload)

@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.state
 
 import com.valoser.futacha.shared.model.BoardSummary
@@ -35,6 +37,7 @@ internal suspend fun encodeAppStateBoards(
  * The AppState board list's JSON, refused with today's messages over the limits (count, characters). 12-S6 (design
  * §2-2, S6R-M3): the board table refuses the same writes, though it does not keep the JSON.
  */
+@IgnorableReturnValue // also called only for its check of the limits, which throws when they are passed
 internal fun checkedAppStateBoardsJson(boards: List<BoardSummary>, json: Json = APP_STATE_BOARDS_JSON): String {
     require(boards.size <= APP_STATE_MAX_BOARDS) { "板の登録数が保存上限を超えています" }
     return json.encodeToString(ListSerializer(BoardSummary.serializer()), boards).also { encoded ->

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.rowset
 
+import com.valoser.futacha.shared.util.readTextWithin
 import com.valoser.futacha.shared.state.APP_STATE_SETTINGS_JSON_MAX_CHARS
 import com.valoser.futacha.shared.state.SELF_POST_THREAD_IDENTIFIER_MAX_ENTRIES
 import com.valoser.futacha.shared.state.decodeSelfPostIdentifierMapValue
@@ -13,6 +14,12 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+
+/**
+ * The copy of the own-post marks. Its writer has no limit (the setting value is copied as it is), so the reader takes
+ * what the file system can read at all: a smaller limit would refuse a real copy.
+ */
+private const val OWN_POST_COPY_MAX_BYTES = com.valoser.futacha.shared.util.MAX_FILE_SYSTEM_FILE_SIZE
 
 /**
  * 12-S4 (design part 2, 1-3 steps 5-7 and 5-1): futacha's own-post marks move from DataStore
@@ -142,7 +149,7 @@ internal class OwnPostSource(
     suspend fun read(): String? {
         if (restored.exists()) {
             val current = readValue()
-            val back = restored.readText()
+            val back = restored.readTextWithin(OWN_POST_COPY_MAX_BYTES)
             when {
                 isEmpty(current) -> writeValue(back)
                 // A start at 14 after the restore wrote newer marks to DataStore: both are kept, the restored ones
@@ -191,7 +198,7 @@ internal class OwnPostSource(
             // Phase 14 3-4: cut short after the copy was written and before the value was emptied, the copy already
             // there holds exactly the value; writing it again made a second copy (kill-points.sh, boards.MOVED_ASIDE).
             val alreadyKept = !restored.exists() && !isEmpty(value) && first.isFile &&
-                runCatching { first.readText() }.getOrNull() == value
+                runCatching { first.readTextWithin(OWN_POST_COPY_MAX_BYTES) }.getOrNull() == value
             var target = first
             if (target.exists() && !alreadyKept) target = File(target.path + "-" + nowMillis())
             val parent = checkNotNull(target.parentFile)

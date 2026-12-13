@@ -332,7 +332,8 @@ internal fun FutachaMixScreen(
                     onPartial = { partial -> value = cached + partial }
                 )
                 value = cached + computed
-                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                // A cache: hashes not saved are computed again next time.
+                val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                     val toSave = missing.mapNotNull { (id, url) ->
                         computed[id]?.let { com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(url) to it }
                     }.toMap()

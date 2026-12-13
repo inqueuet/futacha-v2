@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.network.http.FutachaHttp

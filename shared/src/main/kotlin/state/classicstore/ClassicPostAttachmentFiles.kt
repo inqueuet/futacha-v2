@@ -1,5 +1,8 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.util.fnv1a64
@@ -88,7 +91,7 @@ internal suspend fun persistCompatPostAttachment(
     tabKey: String,
     attachment: ImageData,
     payloadHash: (ByteArray) -> String = ::classicPostAttachmentPayloadHash
-): Result<String> {
+): Result<String> = com.valoser.futacha.shared.util.resultCatching {
     val savedAt = Clock.System.now().toEpochMilliseconds()
     // The hash reads the whole attachment (up to about 8 MB) on every save: away from the caller, the screen's
     // thread (L54). [payloadHash] is replaced only by tests.
@@ -155,7 +158,7 @@ internal suspend fun loadCompatPostAttachment(
     if (size !in 0..POST_ATTACHMENT_MAX_BYTES) {
         return Result.failure(IllegalArgumentException("Compatibility attachment is too large"))
     }
-    return fileSystem.readBytes(locator).mapCatching { bytes ->
+    return fileSystem.readBytesWithin(locator, POST_ATTACHMENT_MAX_BYTES).mapCatching { bytes ->
         require(bytes.size.toLong() <= POST_ATTACHMENT_MAX_BYTES) {
             "Compatibility attachment is too large"
         }
@@ -163,6 +166,7 @@ internal suspend fun loadCompatPostAttachment(
     }
 }
 
+@IgnorableReturnValue // clean-up of a file nothing points at any more; one left behind is swept with the drafts
 internal suspend fun deleteCompatPostAttachment(
     fileSystem: FileSystem,
     locator: String,

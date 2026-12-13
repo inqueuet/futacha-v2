@@ -574,16 +574,17 @@ internal fun ToshiakiPostScreen(
 
     // The あぷ小 pick has pickers of its own: a pick left without a choice left an "あぷ小 mode" behind, which then
     // took the next attachment, a shared image too, as an upload (L49).
-    fun acceptUpsAttachment(picked: ImageData) {
+    // Run within the pick's own read: picking again cancels this one, so an older picture never opens the dialog last.
+    suspend fun acceptUpsAttachment(picked: ImageData) {
         // Gemini 12-07 r2 R2-M02: a failure (a picture too large to go through in memory) is told, not a crash.
-        launchScreenAction {
+        runSuspendCatchingPreservingCancellation {
             // S-1 (owner 2026-12-06): the place goes, in place; the picture is otherwise uploaded as before.
             // SanitizedAttachment step 2: what the strip cannot finish is redrawn; one that cannot be is told as a failure.
             val located = SanitizedAttachment.locationOnly(picked).getOrThrow()
             val prepared = prepareCompatUpsUpload(located).getOrNull()
             if (prepared == null) {
                 message = "ファイルサイズ超過です\n3000KBまで"
-                return@launchScreenAction
+                return@runSuspendCatchingPreservingCancellation
             }
             if (prepared.shrunk) message = TOSHIAKI_UPS_SHRUNK_NOTICE
             val selected = prepared.image
@@ -595,7 +596,7 @@ internal fun ToshiakiPostScreen(
             upsComment = initialFields.comment
             upsDeleteKey = initialFields.deleteKey
             upsDialogOpen = true
-        }
+        }.onFailure { failure -> message = failure.toCompatUserMessage("操作に失敗しました") }
     }
 
     fun acceptLocatedAttachment(selected: SanitizedAttachment, pick: Int = attachmentWork.newPick()) {

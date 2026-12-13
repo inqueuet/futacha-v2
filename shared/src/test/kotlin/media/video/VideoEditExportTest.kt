@@ -129,12 +129,12 @@ class VideoEditExportTest {
     @Test fun aWholeSaveTakesTheFirstFreePlainName(): Unit = runBlocking {
         val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(videoEditorEnabled = true)) }
         val renaming = object : FileSystem by fs {
-            override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<String?> {
-                if (fs.exists(base, toRelative)) return Result.success(null)
+            override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> {
+                if (fs.exists(base, toRelative)) return Result.success(RenameOutcome.Taken)
                 val bytes = fs.readBytes(base, fromRelative).getOrThrow()
                 fs.writeBytes(base, toRelative, bytes).getOrThrow()
                 fs.delete(base, fromRelative).getOrThrow()
-                return Result.success(toRelative)
+                return Result.success(RenameOutcome.Renamed(toRelative))
             }
         }
         val source = source(fs, gate); val target = SaveLocation.Path("saved")

@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.toshiaki
 
 import androidx.compose.runtime.*
@@ -112,7 +114,7 @@ internal class ToshiakiThreadAiSession(
     private var retryGeneration = 0
 
     /** Cached per session: on Android each check is an IPC to the AI process. Failures are not cached. */
-    suspend fun availability(forModeration: Boolean = false): Result<AiAvailability> {
+    suspend fun availability(forModeration: Boolean = false): Result<AiAvailability> = com.valoser.futacha.shared.util.resultCatching {
         val cache = if (forModeration) moderationAvailability else summaryAvailability
         return cache.mutex.withLock {
             val cached = cache.value

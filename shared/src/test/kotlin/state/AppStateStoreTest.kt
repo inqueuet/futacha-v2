@@ -1385,9 +1385,9 @@ private class CountingHistoryFileSystem(
         return delegate.linkOrCopy(fromPath, toPath)
     }
 
-    override suspend fun readString(path: String): Result<String> {
+    override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
         readCount += 1
-        return delegate.readString(path)
+        return delegate.readByteStream(path, block)
     }
 
     override suspend fun writeString(path: String, content: String): Result<Unit> {

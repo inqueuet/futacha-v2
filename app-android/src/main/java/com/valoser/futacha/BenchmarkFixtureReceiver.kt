@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES
+import com.valoser.futacha.shared.util.readTextWithin
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -178,7 +180,7 @@ internal fun loadBenchmarkLargeThreadPostCount(context: Context) {
         java.io.File(file.parentFile, SECOND_THREAD_FILE).exists()
     if (!file.exists()) return
     com.valoser.futacha.shared.repo.mock.BenchmarkFixtureHooks.largeThreadPostCount =
-        runCatching { file.readText().trim().toInt() }.getOrDefault(0)
+        runCatching { file.readTextWithin(SMALL_STATE_FILE_MAX_BYTES).trim().toInt() }.getOrDefault(0)
 }
 
 /** Missing selects the default profile; an unknown name is rejected instead of throwing. */

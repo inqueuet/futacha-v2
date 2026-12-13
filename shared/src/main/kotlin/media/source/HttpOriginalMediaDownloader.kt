@@ -83,9 +83,9 @@ class HttpOriginalMediaDownloader(
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val count = response.readBodyChunk(buffer)
+                // Reads that give nothing are waited through and end with a failure (they went round until cancelled).
+                val count = com.valoser.futacha.shared.util.readWaitingThroughEmptyReads { response.readBodyChunk(buffer) }
                 if (count < 0) break
-                if (count == 0) continue
                 if (count > maxBytes - received) throw OriginalMediaRejectedResponse("Original media exceeds the size limit")
                 try { sink.write(buffer, 0, count); sink.emit() }
                 catch (failure: IOException) { throw OriginalMediaWriteFailure(failure) }

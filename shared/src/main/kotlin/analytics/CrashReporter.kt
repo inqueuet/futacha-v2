@@ -35,7 +35,8 @@ object CrashReporter {
     fun log(message: String) {
         val sanitized = message.take(MAX_CRASH_SOURCE_CHARS).trim().take(MAX_LOG_LENGTH)
         if (sanitized.isBlank()) return
-        runAnalyticsSdkCatching {
+        // A crash log line that cannot be written has nowhere else to go.
+        val _ = runAnalyticsSdkCatching {
             PlatformCrashReporter.log(sanitized)
         }
     }

@@ -187,6 +187,9 @@ class OriginalMediaSaveIntegrationTest {
         using(Fixture(payload = ByteArray(700_000) { it.toByte() })) { f ->
             f.session.acquire(request).use { display ->
                 var partialPath: String? = null
+                var partialBase: com.valoser.futacha.shared.model.SaveLocation? = null
+                // The bytes land on disk as they come, in either form of the call (a save into a location writes by
+                // its location), so a cancelled copy leaves a partial file unless the save removes it.
                 val partialOutput = object : com.valoser.futacha.shared.util.FileSystem by f.output {
                     override suspend fun writeByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit): Result<Unit> = runCatching {
                         partialPath = path
@@ -196,13 +199,40 @@ class OriginalMediaSaveIntegrationTest {
                             }
                         })
                     }
+                    // A new file is made only where the name is free, and written into that very file.
+                    override suspend fun writeIntoNewFile(
+                        base: com.valoser.futacha.shared.model.SaveLocation, relativePath: String,
+                        block: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit,
+                    ): Result<Boolean> = runCatching {
+                        partialPath = relativePath
+                        partialBase = base
+                        block(object : com.valoser.futacha.shared.util.FileWriteSink {
+                            override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+                                f.output.appendBytes(base, relativePath, bytes.copyOfRange(offset, offset + length)).getOrThrow()
+                            }
+                        })
+                        true
+                    }.onFailure { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { f.output.delete(base, relativePath) } }
+                    override suspend fun writeByteStream(
+                        base: com.valoser.futacha.shared.model.SaveLocation, relativePath: String,
+                        block: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit,
+                    ): Result<Unit> = runCatching {
+                        partialPath = relativePath
+                        partialBase = base
+                        block(object : com.valoser.futacha.shared.util.FileWriteSink {
+                            override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+                                f.output.appendBytes(base, relativePath, bytes.copyOfRange(offset, offset + length)).getOrThrow()
+                            }
+                        })
+                    }
                 }
                 assertFailsWith<CancellationException> {
                     SingleMediaSaveService(f.client.http, partialOutput).saveMedia(url, "b", "123", baseDirectory = "cancel",
                         onProgress = { _, _ -> throw CancellationException("cancel copy") }).getOrThrow()
                 }
-                assertNotNull(partialPath)
-                assertFalse(f.output.exists(partialPath), "Partial output must be deleted")
+                val written = assertNotNull(partialPath, "the copy wrote its bytes somewhere")
+                val left = partialBase?.let { f.output.exists(it, written) } ?: f.output.exists(written)
+                assertFalse(left, "Partial output must be deleted")
                 assertContentEquals(f.payload.copyOfRange(0, 64), display.readAt(0, 64))
                 assertEquals(1, f.calls.value)
             }

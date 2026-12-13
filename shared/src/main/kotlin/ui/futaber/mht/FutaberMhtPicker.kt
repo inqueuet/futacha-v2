@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.util.readBytesWithin
 import android.provider.OpenableColumns
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import com.valoser.futacha.shared.util.LatestPickedRead
 import kotlinx.coroutines.withContext
 
 
@@ -36,26 +38,26 @@ internal fun rememberFutaberMhtPickerLauncher(
         uri ?: return@rememberExperienceProfileActivityResultLauncher
         reads.start { isLatest ->
             try {
-                val picked = withContext(Dispatchers.IO) {
+                // On a worker of its own: a newer pick or a screen closing stops the other app's query and read
+                // instead of waiting on them (OutsideDocuments).
+                val picked = com.valoser.futacha.shared.util.outsideCall {
                     var name: String? = null
                     var declaredSize = -1L
-                    context.contentResolver.query(
-                        uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null
-                    )?.use { cursor ->
+                    runInterruptible { query(context.contentResolver, uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)) { cursor ->
                         if (cursor.moveToFirst()) {
                             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                             if (nameIndex >= 0 && !cursor.isNull(nameIndex)) name = cursor.getString(nameIndex)
                             val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
                             if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
                         }
-                    }
+                    } }
                     // The size the provider reports is checked before anything is read, so a file that is too big is refused at once.
                     if (declaredSize > FUTABER_MHT_MAX_READ_BYTES) error(FUTABER_MHT_TOO_LARGE_MESSAGE)
                     if (declaredSize == 0L) error("ファイルが空です")
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { input -> readMhtLimited(input, declaredSize, context.cacheDir) }
+                    val bytes = runInterruptible { open(context.contentResolver, uri) }?.use { input -> readMhtLimited(input, declaredSize, context.cacheDir) }
                         ?: error("ファイルを読み込めませんでした")
                     ImageData(bytes, name.orEmpty().ifBlank { "thread.mht" })
-                }
+                }.getOrThrow()
                 if (isLatest()) currentOnSelected.value(picked)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -69,24 +71,6 @@ internal fun rememberFutaberMhtPickerLauncher(
     // A .mht is reported under several types (or none) depending on the files app, so any file is offered.
     return {
         com.valoser.futacha.shared.mode.launchPickerOrReport(currentOnError.value) { launcher.launch(arrayOf("*/*")) }
-    }
-}
-
-/**
- * The reads of picked files, newest first: a pick made while an earlier file is still being read cancels that read,
- * and only the newest read's result (or error) is handed on, so a slow earlier file never replaces a later one.
- * Started and checked on the main thread.
- */
-internal class LatestPickedRead(private val scope: kotlinx.coroutines.CoroutineScope) {
-    private var latest: kotlinx.coroutines.Job? = null
-
-    fun start(read: suspend (isLatest: () -> Boolean) -> Unit): kotlinx.coroutines.Job {
-        latest?.cancel()
-        lateinit var job: kotlinx.coroutines.Job
-        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { read { latest === job } }
-        latest = job
-        job.start()
-        return job
     }
 }
 
@@ -163,8 +147,8 @@ internal suspend fun readMhtLimited(
             }
         }
         if (written == 0L) error("ファイルが空です")
-        com.valoser.futacha.shared.util.HeapHeadroom.require(written)
-        return runInterruptible { spool.readBytes() }
+        // The memory check is the shared read's own (it asks once, at the file's size).
+        return runInterruptible { spool.readBytesWithin(limit) }
     } finally {
         spool.delete()
     }

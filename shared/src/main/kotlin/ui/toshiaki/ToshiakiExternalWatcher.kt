@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.toshiaki
 
 
@@ -72,25 +74,11 @@ private class AndroidCompatExternalWatcher(
                     message = "にじろぐ(仮) 未インストール"
                 )
             }
-            val cursor = try {
-                context.contentResolver.query(
-                    providerUri,
-                    null,
-                    null,
-                    null,
-                    "datInsert desc"
-                )
-            } catch (_: SQLiteException) {
-                return@runCatching ToshiakiExternalWatcherSnapshot(
-                    installed = true,
-                    message = "にじろぐ(仮) 初期化されていない"
-                )
-            } ?: return@runCatching ToshiakiExternalWatcherSnapshot(
-                installed = true,
-                message = "にじろぐ(仮) バージョンが古い？"
-            )
+            // On a worker of its own: cancelling stops the other app's query instead of waiting on it
+            // (OutsideDocuments).
             try {
-                cursor.use { rows ->
+                com.valoser.futacha.shared.util.outsideCall { kotlinx.coroutines.runInterruptible {
+                query(context.contentResolver, providerUri, null, "datInsert desc") { rows ->
                     val entries = buildList {
                         // The drawer renders at most 100 rows. Do not materialize an
                         // unbounded third-party provider table into memory when a
@@ -106,6 +94,10 @@ private class AndroidCompatExternalWatcher(
                         entries = entries
                     )
                 }
+                } }.getOrThrow() ?: ToshiakiExternalWatcherSnapshot(
+                    installed = true,
+                    message = "にじろぐ(仮) バージョンが古い？"
+                )
             } catch (_: SQLiteException) {
                 ToshiakiExternalWatcherSnapshot(
                     installed = true,

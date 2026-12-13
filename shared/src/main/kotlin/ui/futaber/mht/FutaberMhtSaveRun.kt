@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.futaber.mht
 
 import com.valoser.futacha.shared.model.SavePhase

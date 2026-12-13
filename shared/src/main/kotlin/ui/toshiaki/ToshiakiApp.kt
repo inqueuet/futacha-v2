@@ -685,12 +685,7 @@ private fun ToshiakiAppContent(
             null
         } else {
             withContext(AppDispatchers.io) {
-                listOf("private/compat_font/font.ttf", "private/compat_font/font.otf")
-                    .firstOrNull { path ->
-                        runSuspendCatchingPreservingCancellation { fileSystem.exists(path) }
-                            .getOrDefault(false)
-                    }
-                    ?.let(fileSystem::resolveAbsolutePath)
+                sharedCustomFontFile(fileSystem, selectedFont)?.let(fileSystem::resolveAbsolutePath)
             }
         }
     }

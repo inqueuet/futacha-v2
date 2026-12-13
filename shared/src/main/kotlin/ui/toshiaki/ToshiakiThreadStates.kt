@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
 import com.valoser.futacha.shared.classic.ClassicNewReplyNotice
 import com.valoser.futacha.shared.classic.ClassicManualRefreshNotice
@@ -44,6 +45,21 @@ internal class ToshiakiReadAloudState(
 
 /** The loading state of the thread shown: its snapshot, the posts on screen, the notices and the opening page. A new one for each thread, like the `remember(tab.key)` states it replaced. */
 internal class ToshiakiThreadOpeningState {
+    /**
+     * The image search under way. Each new search (any engine, also one that only opens a link) cancels it first, so
+     * an older search that answers later never opens its result or message over the newer one.
+     */
+    private var imageSearch: Job? = null
+
+    fun startImageSearch(scope: kotlinx.coroutines.CoroutineScope, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+        imageSearch?.cancel()
+        imageSearch = scope.launch(block = block)
+    }
+
+    fun cancelImageSearch() {
+        imageSearch?.cancel()
+        imageSearch = null
+    }
     val ownReplyIncreasesState = mutableStateOf<List<ToshiakiOwnReplyIncrease>>(emptyList())
     var ownReplyIncreases by ownReplyIncreasesState
     val ownReplyNoticeState = mutableStateOf<List<ToshiakiOwnReplyIncrease>>(emptyList())

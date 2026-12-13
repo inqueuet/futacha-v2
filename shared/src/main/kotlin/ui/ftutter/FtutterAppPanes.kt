@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.ftutter
 
 import androidx.compose.material.icons.rounded.Settings
@@ -277,7 +279,7 @@ internal suspend fun ftutterAddBoardForUrl(
     boards: List<BoardSummary>,
     stateStore: AppStateStore,
     shownBoards: () -> List<BoardSummary>
-): Result<BoardSummary> {
+): Result<BoardSummary> = com.valoser.futacha.shared.util.resultCatching {
     val name = fetchFtutterBoardName(httpClient, kind) ?: return Result.failure(IllegalStateException("板を読み込めませんでした"))
     val added = com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary(name = name, url = kind, existingBoards = boards)
     var board = added

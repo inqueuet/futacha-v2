@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.network.BoardUrlResolver
@@ -641,10 +642,9 @@ class HistoryRefresher(
             if (fs != null) {
                 persistedHistoryRefreshCursor = runSuspendCatchingPreservingCancellation {
                     if (!fs.exists(historyRefreshCursorPath)) return@runSuspendCatchingPreservingCancellation null
-                    require(fs.getFileSize(historyRefreshCursorPath) in 0L..HISTORY_REFRESH_CURSOR_MAX_BYTES)
                     archiveSearchJson.decodeFromString(
                         PersistedHistoryRefreshCursor.serializer(),
-                        fs.readString(historyRefreshCursorPath).getOrThrow()
+                        fs.readStringWithin(historyRefreshCursorPath, HISTORY_REFRESH_CURSOR_MAX_BYTES).getOrThrow()
                     )
                 }.onFailure { error ->
                     Logger.w(HISTORY_REFRESH_TAG, "Ignoring unreadable history refresh cursor: ${error.message}")

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -282,7 +283,7 @@ internal inline fun rememberFutaberPasteboardLink(
                 val locator = item.imageLocator
                 if (locator == null || !futaberOwnsPasteboardFile(locator)) {
                     Result.failure(IllegalArgumentException("Not a pasteboard picture"))
-                } else fileSystem.readBytes(locator).map { bytes ->
+                } else fileSystem.readBytesWithin(locator, com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES).map { bytes ->
                     com.valoser.futacha.shared.util.ImageData(bytes, item.imageName.ifBlank { locator.substringAfterLast('/') })
                 }
             }
