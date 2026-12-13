@@ -56,7 +56,7 @@ class CatalogReadyTimingTest {
             ?: FutachaProfile.entries
         val device = smokeDevice
         device.wakeUp()
-        device.executeShellCommand("cmd statusbar collapse")
+        closeNotificationShade(device)
         for (profile in profiles) {
             prepare(device, profile)
             val phases = mutableListOf<Phases>()

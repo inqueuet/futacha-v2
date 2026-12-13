@@ -109,7 +109,17 @@ internal suspend fun FileSystem.beginWrite(entry: WriteJournalEntry): WriteJourn
         writeString(path, writeJournalJson.encodeToString(WriteJournalEntry.serializer(), entry)).getOrThrow()
         said = true
     } finally {
-        if (!said) liveWrites.remove(path)
+        if (!said) {
+            // The record may be there although the answer never came (a cancel while it was written): it goes at once,
+            // not at the next start (CombinedFaultSweepTest).
+            try {
+                withContext(NonCancellable) {
+                    delete(path).onFailure { Logger.w("WriteJournal", "Could not remove the unsaid $path: ${it.message}") }
+                }
+            } finally {
+                liveWrites.remove(path)
+            }
+        }
     }
     return WriteJournal(path, entry)
 }

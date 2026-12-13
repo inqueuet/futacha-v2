@@ -53,4 +53,25 @@ class BoundedReadTest {
         val stream = java.io.ByteArrayInputStream(ByteArray(10))
         assertIs<ReadLimitExceededException>(runCatching { stream.readBytesWithin(9) }.exceptionOrNull())
     }
+
+    /**
+     * The size is a hint (an early refusal, the array's first size): one that cannot be looked up does not fail the
+     * read, and the limit still holds. A failed look-up failed every read through this part (a kept attachment, a
+     * saved thread's metadata) whose provider could not tell a size.
+     */
+    @Test
+    fun aSizeThatCannotBeLookedUpIsNoReasonToFail() = runBlocking<Unit> {
+        val disk = FaultyFileSystem()
+        val location = SaveLocation.TreeUri("content://tree/x")
+        disk.writeBytes("/data/a.bin", ByteArray(100) { 1 }).getOrThrow()
+        disk.writeBytes(location, "b.bin", ByteArray(100) { 2 }).getOrThrow()
+        val sizeUnknown = object : FileSystem by disk {
+            override suspend fun getFileSize(path: String): Long = throw java.io.IOException("no size")
+            override suspend fun getFileSize(base: SaveLocation, relativePath: String): Long = throw java.io.IOException("no size")
+        }
+        assertEquals(100, sizeUnknown.readBytesWithin("/data/a.bin", 1_000).getOrThrow().size)
+        assertEquals(100, sizeUnknown.readBytesWithin(location, "b.bin", 1_000).getOrThrow().size)
+        assertIs<ReadLimitExceededException>(sizeUnknown.readBytesWithin("/data/a.bin", 99).exceptionOrNull())
+        assertIs<ReadLimitExceededException>(sizeUnknown.readBytesWithin(location, "b.bin", 99).exceptionOrNull())
+    }
 }

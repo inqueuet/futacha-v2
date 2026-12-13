@@ -2,6 +2,8 @@ package com.valoser.futacha.shared.util
 
 import com.valoser.futacha.shared.model.SaveLocation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 
 /**
@@ -72,6 +74,11 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     }
 
     fun resetCounting(failAt: Int? = null, takeNameAt: Int? = null, swapAfterMadeAt: Int? = null) {
+        cancelAt = null
+        cancelLosesAnswer = false
+        cancelJob = null
+        cancelled = false
+        failedOwnStep = false
         this.takeNameAt = takeNameAt
         this.swapAfterMadeAt = swapAfterMadeAt
         takenByAnother = null
@@ -96,11 +103,47 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     /** Every file and its bytes now (paths from the root, as `/a/b`). */
     fun snapshot(): Map<String, List<Byte>> = synchronized(this) { files.mapValues { it.value.toList() } }
 
-    private fun step(call: String): Boolean = synchronized(this) {
+    /**
+     * The step at which the job running the save is cancelled, or null for none. With [cancelLosesAnswer] false, the
+     * cancel comes just before the call, which then does nothing; with it true, the call does its work and the caller
+     * gets the cancellation instead of the answer (as `withContext(Dispatchers.IO)` does on the devices). Either way
+     * every later call throws the cancellation at once, except in a `NonCancellable` block. [cancelJob] is the job
+     * that is cancelled (the sweep's own).
+     */
+    var cancelAt: Int? = null
+    var cancelLosesAnswer = false
+    var cancelJob: kotlinx.coroutines.Job? = null
+    /** Whether the step [failAt] was reached (and failed) in this run. */
+    var failedOwnStep = false
+        private set
+    /** Whether the cancel was made in this run. */
+    var cancelled = false
+        private set
+
+    private suspend fun step(call: String): Boolean {
+        currentCoroutineContext().ensureActive()
+        val fails = countStep(call)
+        if (steps == cancelAt && !cancelled) {
+            cancelled = true
+            synchronized(this) { log += "$steps the save was cancelled ${if (cancelLosesAnswer) "while" else "before"} $call" }
+            checkNotNull(cancelJob) { "a cancel needs the job to cancel" }.cancel()
+            if (!cancelLosesAnswer) currentCoroutineContext().ensureActive()
+        }
+        return fails
+    }
+
+    /** The answer of a call, lost to a cancel that came while the call ran (see [cancelAt]). */
+    private suspend fun <T> answer(value: T): T {
+        currentCoroutineContext().ensureActive()
+        return value
+    }
+
+    private fun countStep(call: String): Boolean = synchronized(this) {
         if (dead) throw ProcessDied(call)
         steps += 1
         log += "$steps $call"
         val dies = steps == dieAt
+        if (steps == failAt) failedOwnStep = true
         val fail = steps == failAt || dies
         if (fail) failed = "$steps $call"
         // A write in place keeps half of what it is given first; any other call dies before it does anything.
@@ -138,7 +181,7 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
             return Result.failure(injected("appendBytes $path"))
         }
         synchronized(this) { ensureParent(p); files[p] = (files[p] ?: ByteArray(0)) + bytes }
-        return Result.success(Unit)
+        return answer(Result.success(Unit))
     }
 
     override suspend fun writeByteStream(path: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> =
@@ -163,7 +206,7 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
             owners.remove(p)
             if (files.remove(p) == null && p in directories && files.keys.none { it.startsWith("$p/") }) directories.remove(p)
         }
-        return Result.success(Unit)
+        return answer(Result.success(Unit))
     }
 
     override suspend fun deleteRecursively(path: String): Result<Unit> {
@@ -175,7 +218,7 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
             owners.keys.removeAll { it == p || it.startsWith("$p/") }
             directories.removeAll { it == p || it.startsWith("$p/") }
         }
-        return Result.success(Unit)
+        return answer(Result.success(Unit))
     }
 
     override suspend fun exists(path: String): Boolean {
@@ -184,7 +227,7 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         val there = synchronized(this) { p in files || p in directories }
         // Found free, then made by another app right after the look.
         if (!there) anotherAppTakes(p)
-        return there
+        return answer(there)
     }
 
     override suspend fun getFileSize(path: String): Long {
@@ -275,7 +318,7 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         if (result.isSuccess && synchronized(this) { owners[p] !== made }) {
             return Result.failure(IOException("the file made for $relativePath is no longer under its name"))
         }
-        return result.map { true }
+        return answer(result.map { true })
     }
 
     /** Which made file is under each name (see [writeIntoNewFile]). */
@@ -290,12 +333,12 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         val from = normalize(at(base, fromRelative))
         val to = normalize(at(base, toRelative))
         if (step("replaceAtomically $fromRelative -> $toRelative")) return Result.failure(injected("replaceAtomically"))
-        return synchronized(this) {
+        synchronized(this) {
             val bytes = files.remove(from) ?: return Result.failure(java.io.FileNotFoundException(fromRelative))
             files[to] = bytes
             moveOwner(from, to)
-            Result.success(Unit)
         }
+        return answer(Result.success(Unit))
     }
 
     override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> {
@@ -303,13 +346,13 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         val to = normalize(at(base, toRelative))
         if (step("renameIfAbsent $fromRelative -> $toRelative")) return Result.failure(injected("renameIfAbsent"))
         anotherAppTakes(to)
-        return synchronized(this) {
+        synchronized(this) {
             if (to in files || to in directories) return Result.success(RenameOutcome.Taken)
             val bytes = files.remove(from) ?: return Result.failure(java.io.FileNotFoundException(fromRelative))
             files[to] = bytes
             moveOwner(from, to)
-            Result.success(RenameOutcome.Renamed(toRelative))
         }
+        return answer(Result.success(RenameOutcome.Renamed(toRelative)))
     }
 
     // ---- inside ----
@@ -317,14 +360,14 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     private suspend fun guarded(call: String, action: () -> Unit): Result<Unit> {
         if (step(call)) return Result.failure(injected(call))
         synchronized(this) { action() }
-        return Result.success(Unit)
+        return answer(Result.success(Unit))
     }
 
     private suspend fun swapIn(call: String, path: String, bytes: ByteArray): Result<Unit> {
         val p = normalize(path)
         if (step(call)) return Result.failure(injected(call))
         synchronized(this) { ensureParent(p); files[p] = bytes.copyOf(); owners.remove(p) }
-        return Result.success(Unit)
+        return answer(Result.success(Unit))
     }
 
     /** A rename keeps who the file is (as an inode or a document does). */
@@ -349,6 +392,16 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         fun ours() = doc == null || owners[p] === doc
         synchronized(this) { if (ours()) { ensureParent(p); files[p] = ByteArray(0) } }
         var given = 0L
+        // Whether this write is the step the process dies at, decided now: the block may make other calls before its
+        // first byte (a copy says who its file is first), and a death judged by the step counted then became a plain
+        // failure, so no sweep ever killed the process in the middle of such a write.
+        val dies = synchronized(this) { steps == dieAt }
+        fun ending(): Throwable = if (dies) {
+            dead = true
+            ProcessDied(call)
+        } else {
+            IOException("injected failure at $call")
+        }
         val sink = object : FileWriteSink {
             override val identity: String? = identityOf(doc)
             override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
@@ -357,13 +410,13 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
                 val keep = if (fail) (length / 2).coerceAtLeast(0) else length
                 synchronized(this@FaultyFileSystem) { if (ours()) files[p] = (files[p] ?: ByteArray(0)) + bytes.copyOfRange(offset, offset + keep) }
                 given += length
-                if (fail) throw injected(call)
+                if (fail) throw ending()
             }
         }
         return try {
             block(sink)
-            if (fail) throw injected(call)
-            Result.success(Unit)
+            if (fail) throw ending()
+            answer(Result.success(Unit))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (died: ProcessDied) {

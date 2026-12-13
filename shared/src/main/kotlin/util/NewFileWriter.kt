@@ -57,39 +57,52 @@ internal suspend fun FileSystem.writeNewFile(
             }
             throw failure
         }
-        for (name in names) {
-            val target = pathOf(name)
-            val takenAsFarAsKnown = try {
-                exists(base, target)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (@Suppress("TooGenericExceptionCaught") _: Exception) { // unknown: the rename decides
-                false
-            }
-            if (takenAsFarAsKnown) continue
-            val renamed = renameIfAbsent(base, hidden, target).getOrElse { error ->
-                Logger.w("NewFileWriter", "The rename into $target failed: ${error.message}")
-                break
-            }
-            when (renamed) {
-                is RenameOutcome.Renamed -> {
-                    endWrite(journal)
-                    return renamed.path
-                }
-                // Taken in the meantime: the next name.
-                RenameOutcome.Taken -> Unit
-                // This storage cannot rename: no other name would work either.
-                RenameOutcome.Unsupported -> return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
-            }
-        }
-        // Every name taken, or a rename failed: a name of its own.
-        val renamed = renameIfAbsent(base, hidden, ownName).getOrNull()
-        if (renamed is RenameOutcome.Renamed) {
-            endWrite(journal)
-            return renamed.path
-        }
-        return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
+        // Whole and recorded: the commit. From here the file is put under a name to the end, also when the save is
+        // cancelled: a cancel left the hidden file and its record for the next start, or took a name and lost the answer.
+        withContext(NonCancellable) { nameNewFile(base, names.map(::pathOf), ownName, hidden, journal, writtenBytes) }
     }
+}
+
+/** The whole [hidden] file of [journal] under the first free of [targets], else [ownName] (see [writeNewFile]). */
+private suspend fun FileSystem.nameNewFile(
+    base: SaveLocation,
+    targets: List<String>,
+    ownName: String,
+    hidden: String,
+    journal: WriteJournal,
+    writtenBytes: Long,
+): String {
+    for (target in targets) {
+        val takenAsFarAsKnown = try {
+            exists(base, target)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (@Suppress("TooGenericExceptionCaught") _: Exception) { // unknown: the rename decides
+            false
+        }
+        if (takenAsFarAsKnown) continue
+        val renamed = renameIfAbsent(base, hidden, target).getOrElse { error ->
+            Logger.w("NewFileWriter", "The rename into $target failed: ${error.message}")
+            break
+        }
+        when (renamed) {
+            is RenameOutcome.Renamed -> {
+                endWrite(journal)
+                return renamed.path
+            }
+            // Taken in the meantime: the next name.
+            RenameOutcome.Taken -> Unit
+            // This storage cannot rename: no other name would work either.
+            RenameOutcome.Unsupported -> return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
+        }
+    }
+    // Every name taken, or a rename failed: a name of its own.
+    val renamed = renameIfAbsent(base, hidden, ownName).getOrNull()
+    if (renamed is RenameOutcome.Renamed) {
+        endWrite(journal)
+        return renamed.path
+    }
+    return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
 }
 
 /**

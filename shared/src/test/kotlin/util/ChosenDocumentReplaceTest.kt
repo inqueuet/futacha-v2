@@ -87,16 +87,23 @@ class ChosenDocumentReplaceTest {
         var onOperation: (String) -> Unit = {}
 
         /** True when this operation is the faulty one; it throws unless [beforeThrow] is to run first. */
+        /** A second fault in the same run, by operation number (in the clean-up the first one started, too). */
+        val more = HashMap<Int, String>()
+
+        /** The faults that came in this run. */
+        val met = HashSet<String>()
+
         fun op(name: String, beforeThrow: (() -> Unit)? = null) {
             if (dead) throw Died()
             operations++
             onOperation(name)
-            if (operations != faultAt) return
+            val now = if (operations == faultAt) fault else more[operations] ?: return
             faulted = true
+            met += now
             beforeThrow?.invoke()
             editAtFault?.let { if (bytes != null) bytes = it.copyOf() }
             atFault = bytes?.copyOf()
-            when (fault) {
+            when (now) {
                 "die" -> { dead = true; throw Died() }
                 // A cancel closes what is open: the operation under way fails, and the coroutine is cancelled.
                 "cancel" -> { job?.cancel(); throw IOException("closed by the cancel at $name") }
@@ -277,6 +284,53 @@ class ChosenDocumentReplaceTest {
                 assertTrue(world.records.isEmpty() && world.kept.isEmpty(), "$where: nothing left aside")
             }
             for (fault in listOf("fail", "cancel", "die")) assertTrue((faulted[fault] ?: 0) > 0, "$kind: no $fault was injected")
+        }
+    }
+
+    /**
+     * Two faults in one write: a failure or a cancel at each operation, then a failure, a cancel or a kill at each
+     * operation after it (the clean-up the first started: the settling, the rescue, the drop). The same rules hold as
+     * with one: the document is never written after a fault, the earlier content is kept or rescued, and nothing is
+     * left aside once the next start has run. Each pair must come in some run (zero is not a pass).
+     */
+    @Test
+    fun twoFaultsInOneWriteLoseNothing() {
+        val pairs = listOf("fail" to "fail", "fail" to "cancel", "fail" to "die", "cancel" to "fail", "cancel" to "die")
+        for (kind in kinds) for (from in sources.take(2)) {
+            val good = World(kind)
+            val _ = run(good, from)
+            val met = HashMap<Pair<String, String>, Int>()
+            for ((first, second) in pairs) for (n in 1..good.operations) {
+                val alone = World(kind).apply { faultAt = n; fault = first }
+                try { val _ = run(alone, from) } catch (_: Died) { }
+                if (!alone.faulted) continue
+                for (m in n + 1..alone.operations + 1) {
+                    val world = World(kind).apply { faultAt = n; fault = first; more[m] = second }
+                    val where = "$kind, ${from.size} bytes, $first at operation $n and $second at $m"
+                    val result = try {
+                        run(world, from)
+                    } catch (_: Died) {
+                        null
+                    }
+                    if (first in world.met && second in world.met) met.merge(first to second, 1, Int::plus)
+                    val atLastFault = world.atFault
+                    if (result?.isSuccess == true) {
+                        assertContentEquals(from, world.bytes, "$where: told as done, so the new file is there")
+                    } else if (world.faulted) {
+                        assertContentEquals(atLastFault, world.bytes, "$where: the document was written after the fault")
+                    }
+                    // The next start (after the kill, or to settle a record a fault left): never writes the document.
+                    val before = world.bytes?.copyOf()
+                    world.restart()
+                    world.more.clear()
+                    world.recover()
+                    assertContentEquals(before, world.bytes, "$where, then the next start: the document was written")
+                    if (world.everRecorded || result?.isSuccess == true) assertNothingLost(kind, from, world, "$where, then the next start")
+                    assertTrue(world.records.isEmpty() && world.kept.isEmpty(), "$where, then the next start: something left aside")
+                }
+            }
+            val unmet = pairs.filter { (met[it] ?: 0) == 0 }
+            assertTrue(unmet.isEmpty(), "$kind, ${from.size} bytes: pairs no run met: $unmet")
         }
     }
 

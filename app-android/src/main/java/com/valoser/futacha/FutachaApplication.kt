@@ -216,6 +216,8 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         experienceProfileStore = experienceProfileStoreProvider.get()
         registerActivityLifecycleCallbacks(MainActivityStartTracker(startedMainActivitiesValue))
         if (isLightweightWorkerProcess()) {
+            // The AI process is watched as the main one is (it returned before StrictMode; MonitoringArchitectureTest).
+            configureDebugStrictMode()
             return
         }
         // 11-6 (S-3): the launcher's "読み上げの続き" shortcut follows the reader in every mode.

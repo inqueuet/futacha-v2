@@ -386,8 +386,13 @@ interface FileSystem {
  * Writes [relativePath] only as a file this call makes ([FileSystem.createNewFile]). Returns the path written, or null
  * when the name is taken (nothing is written then and the file there is left alone). A failed or cancelled write
  * removes only the file this call made.
+ *
+ * It keeps no write record, so a process killed while it writes leaves a cut file under the final name that the next
+ * start cannot tell from a whole one. It is only a step of the forms that keep one ([writeNewFile] and the copy of
+ * [writeByteStreamReplacing]), which say who the made file is before its first byte; nothing else may save with it
+ * (internal, and FileSystemArchitectureTest.aMadeFileIsWrittenOnlyUnderAWriteRecord).
  */
-suspend fun FileSystem.writeNewByteStream(
+internal suspend fun FileSystem.writeNewByteStream(
     base: SaveLocation,
     relativePath: String,
     block: suspend (FileWriteSink) -> Unit

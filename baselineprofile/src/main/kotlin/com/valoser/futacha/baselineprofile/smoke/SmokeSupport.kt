@@ -24,6 +24,28 @@ internal fun assumeSmokeRun() {
 
 internal val smokeDevice: UiDevice get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
+/** Whether the notification shade (or the lock screen, which lives in the same window) has the input focus. */
+private fun shadeHasFocus(device: UiDevice): Boolean =
+    device.executeShellCommand("dumpsys window").lineSequence()
+        .firstOrNull { "mCurrentFocus=" in it }.orEmpty().contains("NotificationShade")
+
+/**
+ * Closes the notification shade, and checks it closed. The only way the journeys close it. On a moto g13 (Android 14)
+ * `cmd statusbar collapse`, Back and a swipe up all left an open shade open: every journey after one that opened it
+ * (a notification's stop button, the watch alert) timed out behind it, 68 of 86. Turning the screen off and on
+ * closes it there. A shade that stays open fails here with that reason, not as a later wait that ran out.
+ */
+internal fun closeNotificationShade(device: UiDevice) {
+    device.executeShellCommand("cmd statusbar collapse")
+    if (!shadeHasFocus(device)) return
+    device.sleep()
+    Thread.sleep(1_000)
+    device.wakeUp()
+    device.executeShellCommand("wm dismiss-keyguard")
+    Thread.sleep(1_000)
+    check(!shadeHasFocus(device)) { "The notification shade stays open over the app" }
+}
+
 /** Errors that mean R8 or resources broke something; none may appear in the app's log during a journey. */
 internal val SMOKE_FATAL_PATTERNS = listOf(
     "FATAL EXCEPTION", "Fatal signal", "ClassNotFoundException", "NoClassDefFoundError", "NoSuchMethodException",
@@ -42,7 +64,7 @@ internal fun smokeJourney(profile: FutachaProfile, clearData: Boolean = true, bo
     // A real device turns its screen off between journeys; the taps of a journey keep it on afterwards.
     device.wakeUp()
     // A journey that failed with the notification shade open must not leave the next one behind it.
-    device.executeShellCommand("cmd statusbar collapse")
+    closeNotificationShade(device)
     device.executeShellCommand("am force-stop $TARGET_PACKAGE")
     if (clearData) device.executeShellCommand("pm clear $TARGET_PACKAGE")
     // pm clear also takes back runtime permissions; the read-aloud and watch journeys need the notification one.
@@ -58,7 +80,7 @@ internal fun smokeJourney(profile: FutachaProfile, clearData: Boolean = true, bo
     try {
         body(device)
     } finally {
-        device.executeShellCommand("cmd statusbar collapse")
+        closeNotificationShade(device)
         pids += currentPids(device)
         assertNoFatalLog(device, pids)
     }

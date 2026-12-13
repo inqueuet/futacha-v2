@@ -148,20 +148,10 @@ internal suspend fun loadCompatPostAttachment(
     if (!isCompatPostAttachmentLocator(locator)) {
         return Result.failure(IllegalArgumentException("Invalid compatibility attachment locator"))
     }
-    val size = try {
-        fileSystem.getFileSize(locator)
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (error: Throwable) {
-        return Result.failure(error)
-    }
-    if (size !in 0..POST_ATTACHMENT_MAX_BYTES) {
-        return Result.failure(IllegalArgumentException("Compatibility attachment is too large"))
-    }
-    return fileSystem.readBytesWithin(locator, POST_ATTACHMENT_MAX_BYTES).mapCatching { bytes ->
-        require(bytes.size.toLong() <= POST_ATTACHMENT_MAX_BYTES) {
-            "Compatibility attachment is too large"
-        }
+    // The read itself stops past the limit (ReadLimitExceededException). The size looked up first, and checked again
+    // after, came from before the shared limited read; the look-up also turned a size that could not be read into a
+    // failure to read the attachment.
+    return fileSystem.readBytesWithin(locator, POST_ATTACHMENT_MAX_BYTES).map { bytes ->
         ImageData(bytes = bytes, fileName = locator.substringAfterLast('/'))
     }
 }

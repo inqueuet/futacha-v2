@@ -14,6 +14,16 @@ import dagger.hilt.android.HiltAndroidApp
 class FutachaWearApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // A debug build watches the main thread's disk and network use here too (it was the phone's only; see
+        // MonitoringArchitectureTest). Only logged, never stops the app.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            android.os.StrictMode.setThreadPolicy(
+                android.os.StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()
+            )
+            android.os.StrictMode.setVmPolicy(
+                android.os.StrictMode.VmPolicy.Builder().detectLeakedClosableObjects().detectLeakedRegistrationObjects().penaltyLog().build()
+            )
+        }
         // 12-7(b): the watch posts its own watch-word alert, so the phone's copy of it is not bridged here. Other
         // phone notifications (the save progress) still are.
         val _ = runCatching {

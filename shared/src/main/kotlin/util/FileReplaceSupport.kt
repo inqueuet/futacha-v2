@@ -35,7 +35,8 @@ suspend fun FileSystem.writeByteStreamReplacing(
         )
         try {
             writeByteStream(base, temp, block).getOrThrow()
-            replaceAtomically(base, temp, relativePath).getOrThrow()
+            // The commit: once asked, its answer is not lost to a cancel (a swapped file the caller took for not saved).
+            withContext(NonCancellable) { replaceAtomically(base, temp, relativePath) }.getOrThrow()
         } catch (failure: Throwable) {
             withContext(NonCancellable) { delete(base, temp) }
             throw failure
@@ -61,16 +62,18 @@ suspend fun FileSystem.writeByteStreamReplacing(
                         }
                     })
                 }.getOrThrow()
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any failure removes the own file
+                // The new file is whole; only now may the previous one go away. This is the commit (see below).
+                updateWrite(journal, journal.entry.copy(state = WriteState.Whole, bytes = writtenBytes))
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any ending before the commit, a cancel too, removes the own file
                 withContext(NonCancellable) {
                     delete(base, own)
                     endWrite(journal)
                 }
                 throw failure
             }
-            // The new file is whole; only now may the previous one go away.
-            updateWrite(journal, journal.entry.copy(state = WriteState.Whole, bytes = writtenBytes))
-            publishReplacement(base, relativePath, journal)
+            // From the commit on, the replace runs to its end, also when the save is cancelled: a cancel left it to the
+            // next start, which then put in the new file the caller had been told was not saved (CombinedFaultSweepTest).
+            withContext(NonCancellable) { publishReplacement(base, relativePath, journal) }
         }
     }
 }

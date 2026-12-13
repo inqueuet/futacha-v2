@@ -116,6 +116,8 @@ class FileSystemArchitectureTest {
         val forms = Konsist.scopeFromProduction().files
             .filter { "withWriteJournal(" in it.text }
             .flatMap { file -> form.findAll(file.text).map { it.groupValues[1] }.toList() }
+            // Named "write" but reads the records: no save.
+            .filter { it != "writeJournalEntries" }
         val file = Konsist.scopeFromProject().files.single { it.nameWithExtension == "SaveInterferenceSweepTest.kt" }.text
         // The dead-process test itself, up to the next test: a form named elsewhere in the file (the race test) is not
         // in this sweep.
@@ -126,6 +128,36 @@ class FileSystemArchitectureTest {
         assertTrue("the save forms were found: $forms", forms.size >= 3)
         val missing = forms.filter { !Regex("""\.$it\s*\(""").containsMatchIn(sweep) }
         assertEquals("save forms missing from SaveInterferenceSweepTest", emptyList<String>(), missing)
+        // And in the sweep of two faults in one save (its list of forms, up to the first test).
+        val combinedFile = Konsist.scopeFromProject().files.single { it.nameWithExtension == "CombinedFaultSweepTest.kt" }.text
+        val combined = combinedFile.substring(combinedFile.indexOf("private val forms"), combinedFile.indexOf("@Test"))
+        val missingFromCombined = forms.filter { !Regex("""\.$it\s*\(""").containsMatchIn(combined) }
+        assertEquals("save forms missing from CombinedFaultSweepTest", emptyList<String>(), missingFromCombined)
+    }
+
+    /**
+     * A file this process makes and writes (writeIntoNewFile, writeNewByteStream) keeps no write record of its own: a
+     * process killed while it writes leaves a cut file under the final name, and the next start cannot tell it from a
+     * whole one. Only the forms that say who the made file is in their record before its first byte may make one (the
+     * combined fault sweep found the bare form a save of its own could use).
+     */
+    @Test fun aMadeFileIsWrittenOnlyUnderAWriteRecord() {
+        val call = Regex("""\b(writeIntoNewFile|writeNewByteStream)\s*\(""")
+        val definition = Regex("""\bfun\s+(FileSystem\.)?(writeIntoNewFile|writeNewByteStream)\s*\(""")
+        val allowed = setOf("WriteJournal.kt", "NewFileWriter.kt", "FileReplaceSupport.kt")
+        val callers = Konsist.scopeFromProduction().files.filter { file ->
+            val code = blankCommentsAndStrings(file.text).replace(definition, "")
+            call.containsMatchIn(code)
+        }
+        assertTrue("the recorded forms were found: ${callers.map { it.name }}", callers.any { it.nameWithExtension == "WriteJournal.kt" })
+        // FileSystem.kt: writeNewByteStream itself is the one step over writeIntoNewFile.
+        val offenders = callers.filter { it.nameWithExtension !in allowed && !(it.nameWithExtension == "FileSystem.kt" && "/util/" in it.path) }
+            .map { it.path.substringAfter("/src/") }
+        assertEquals("files that make a file to write without a write record", emptyList<String>(), offenders)
+        // Each allowed caller says who the made file is before its first byte.
+        val unsaid = callers.filter { it.nameWithExtension in allowed && !Regex("""Identity\s*=\s*made""").containsMatchIn(it.text) }
+            .map { it.nameWithExtension }
+        assertEquals("allowed callers that do not record who the made file is", emptyList<String>(), unsaid)
     }
 
     @Test fun theWritesMadeOfSeveralStepsAreNotMembers() {

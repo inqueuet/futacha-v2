@@ -207,10 +207,12 @@ class FtutterHtmlSaveProgressInstrumentedTest {
         private val zipWritten = AtomicReference<String?>()
         private val writingZip = AtomicBoolean(false)
         // Every way of writing a file ends in this call (the replacing write is made of these calls), so the hooks
-        // here see the ZIP however it is written.
+        // here see the ZIP however it is written. The bytes go under a hidden name (`.<id>.zip.partial-…`): which
+        // file is being saved is told by the name it is saved for, never by the end of the path written.
         override suspend fun writeByteStream(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> {
-            if (!relativePath.endsWith(".zip")) return delegate.writeByteStream(base, relativePath, block)
-            zipWritten.set(relativePath); zipPath.set(relativePath.replace(DATED_ZIP_SUFFIX, ".zip")); writingZip.set(true)
+            val saved = savedNameOf(relativePath)
+            if (!saved.endsWith(".zip")) return delegate.writeByteStream(base, relativePath, block)
+            zipWritten.set(relativePath); zipPath.set(saved.replace(DATED_ZIP_SUFFIX, ".zip")); writingZip.set(true)
             if (failZip) { writingZip.set(false); return Result.failure(java.io.FileNotFoundException("File not found: $relativePath")) }
             return try { delegate.writeByteStream(base, relativePath, block) }
             finally { writingZip.set(false) }

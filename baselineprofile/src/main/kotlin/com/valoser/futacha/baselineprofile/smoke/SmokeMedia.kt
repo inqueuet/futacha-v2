@@ -186,11 +186,11 @@ private fun stopFromNotification(device: UiDevice, profile: FutachaProfile) {
     if (device.hasObject(stop)) {
         println("futacha smoke: read-aloud stopped with the notification's 停止")
         click(device, stop, "通知の停止")
-        device.executeShellCommand("cmd statusbar collapse")
+        closeNotificationShade(device)
     } else {
         println("futacha smoke: the shade offers only 一時停止 (media player); paused there, stopped in the app")
         click(device, pause, "通知の一時停止")
-        device.executeShellCommand("cmd statusbar collapse")
+        closeNotificationShade(device)
         waitAppInFront(device)
         when (profile) {
             FutachaProfile.FUTACHA -> {

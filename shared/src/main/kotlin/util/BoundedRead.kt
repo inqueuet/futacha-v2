@@ -160,7 +160,9 @@ private suspend fun FileReadSource.collect(into: BoundedBytes) {
 suspend fun FileSystem.readBytesWithin(path: String, maxBytes: Long, budget: DecodeBudget? = null): Result<ByteArray> =
     withContext(AppDispatchers.io) {
         runSuspendCatchingPreservingCancellation {
-            val told = getFileSize(path)
+            // A hint only (an early refusal, the array's first size): a size that cannot be looked up is not known, and
+            // the read itself still stops past the limit. A failed look-up used to fail the whole read.
+            val told = getFileSizeOrUnknown(path)
             if (told > maxBytes) throw ReadLimitExceededException(path, maxBytes)
             val collected = BoundedBytes(path, maxBytes, budget, told.takeIf { it > 0 })
             readByteStream(path) { source -> source.collect(collected) }.getOrThrow()
@@ -183,7 +185,7 @@ suspend fun FileSystem.readBytesWithin(
         val path = runSuspendCatchingPreservingCancellation { unfinishedReplacement(base, relativePath) }.getOrNull()
             ?.also { Logger.w("BoundedRead", "$relativePath is being replaced; read the whole new file $it") }
             ?: relativePath
-        val told = getFileSize(base, path)
+        val told = getFileSizeOrUnknown(base, path) // a hint only, as above
         if (told > maxBytes) throw ReadLimitExceededException(relativePath, maxBytes)
         val collected = BoundedBytes(relativePath, maxBytes, budget, told.takeIf { it > 0 })
         readByteStream(base, path) { source -> source.collect(collected) }.getOrThrow()
