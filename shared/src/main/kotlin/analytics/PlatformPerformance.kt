@@ -9,7 +9,7 @@ import com.google.firebase.perf.FirebasePerformance
 object PlatformPerformance {
     fun configure(platformContext: Context?) {
         val context = platformContext ?: return
-        ensureFirebaseInitialized(context) ?: return
+        startedFirebaseApp(context) ?: return
         performance = FirebasePerformance.getInstance()
     }
 

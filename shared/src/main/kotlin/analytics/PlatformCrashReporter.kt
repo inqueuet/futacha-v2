@@ -9,7 +9,7 @@ object PlatformCrashReporter {
 
     fun configure(platformContext: Context?) {
         val context = platformContext ?: return
-        ensureFirebaseInitialized(context) ?: return
+        startedFirebaseApp(context) ?: return
         crashlytics = FirebaseCrashlytics.getInstance()
     }
 

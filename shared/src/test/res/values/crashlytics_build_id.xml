@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Unit tests only: the Crashlytics plugin writes this id into the app; Crashlytics refuses to start on the
+     main thread without one (FirebaseStartLockOrderTest starts Firebase there). -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="com.google.firebase.crashlytics.mapping_file_id" translatable="false" tools:ignore="UnusedResources">00000000000000000000000000000000</string>
+</resources>

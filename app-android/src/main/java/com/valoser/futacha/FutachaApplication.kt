@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
 
 private const val BACKGROUND_FLOW_MAX_RETRIES = 12L
@@ -61,6 +62,8 @@ private const val STARTUP_ARCHIVE_REPORT_DELAY_MILLIS = 15_000L
 /** 12-S1 (design part 2, 1-5): the daily backup waits this long after the gate opened (not in the first screen's start). */
 internal const val STARTUP_DATABASE_BACKUP_DELAY_MILLIS = 20_000L
 private const val STARTUP_STRICT_MODE_DELAY_MILLIS = 3_000L
+// How long the Firebase start waits for a screen before it starts with none (a widget or a background job).
+private const val FIREBASE_START_SCREEN_WAIT_MILLIS = 3_000L
 private const val STRICT_MODE_FROM_START_FILE = "strict-mode-from-start"
 private val STARTUP_PROFILE_RECOVERY_RETRY_DELAYS_MILLIS = longArrayOf(0L, 250L, 1_000L)
 private const val PROFILE_ALIAS_SETTLE_DELAY_MILLIS = 1_500L
@@ -575,6 +578,15 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
     }
 
     private suspend fun configureTelemetry() {
+        // Firebase starts on the main thread only (FirebaseStart says why: off it, Firebase's own locks froze or crashed
+        // the app). It waits for the first frame of a started screen, so it does not hold that frame back; a start
+        // with no screen (a widget or a background job) waits a little and then starts it too.
+        withTimeoutOrNull(FIREBASE_START_SCREEN_WAIT_MILLIS) { startedMainActivities.first { it > 0 } }
+        withContext(Dispatchers.Main) {
+            kotlinx.coroutines.android.awaitFrame()
+            kotlinx.coroutines.android.awaitFrame()
+            com.valoser.futacha.shared.analytics.FirebaseStart.onMainThread(applicationContext)
+        }
         withContext(Dispatchers.IO) {
             runCatching {
                 AnalyticsTracker.configure(applicationContext)

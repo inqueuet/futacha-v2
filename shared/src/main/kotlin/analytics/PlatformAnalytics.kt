@@ -10,7 +10,7 @@ object PlatformAnalytics {
     /** True once Firebase Analytics is set up; false when there is no context or Firebase could not start. */
     fun configure(platformContext: Context?): Boolean {
         val context = platformContext ?: return false
-        ensureFirebaseInitialized(context) ?: return false
+        startedFirebaseApp(context) ?: return false
         analytics = FirebaseAnalytics.getInstance(context.applicationContext)
         return true
     }
