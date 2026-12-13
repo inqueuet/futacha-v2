@@ -84,7 +84,8 @@ android {
         // Gemini 12-07 M-13: above Phase 7's built 100_000_038, as the watch app changed in Phase 13 too;
         // 100_000_040 with versionName 15.0 (audit 2026-12-08 S16-05).
         // 100_000_041: Phase 14 changes the watch's code (stage 4, 11-S2), so its versionCode goes up (design 11-2, 6).
-        versionCode = 100_000_041
+        // 100_000_042: the owner had both bundles rebuilt with the versionCodes one up (2026-12-13).
+        versionCode = 100_000_042
         versionName = "15.0"
     }
 

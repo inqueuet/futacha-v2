@@ -151,7 +151,7 @@ android {
         applicationId = "com.valoser.futacha"
         minSdk = 26
         targetSdk = 37
-        versionCode = 275
+        versionCode = 276
         versionName = "15.0"
 
         // H-5: the @HiltAndroidTest tests need HiltTestApplication, the others the real
